@@ -25,7 +25,8 @@ import numpy as np
 
 from . import codegen
 from . import rules as R
-from .frontend import ModelContext, lower, model_context
+from .frontend import ModelContext, NotRepresentable, lower, model_context
+from .opaque import OpaqueRegime
 from .ir import MAX_PLUS, Semiring
 from .planner import BellmanPlan, Schedule, auto_schedules, candidate_plans
 
@@ -42,6 +43,8 @@ class FactoredGridSearch:
     semiring: Semiring = MAX_PLUS
     memory_budget: int = 4 * 2**30
     max_compiles: int = 6
+    fallback: bool = True  # unrepresentable regimes run GridSearch's own period core
+    force_fallback: tuple[str, ...] = ()  # regimes always run as the fallback
 
     @property
     def enabled(self) -> set:
@@ -65,6 +68,7 @@ class CompiledGroup:
 class Solution:
     values: dict  # period -> regime -> np.ndarray
     groups: list[CompiledGroup] = field(default_factory=list)
+    fallbacks: list = field(default_factory=list)  # opaque.OpaquePeriod
     compile_seconds: float = 0.0
     run_seconds: float = 0.0
 
@@ -162,31 +166,85 @@ def _check_schedule(ir, sched: Schedule) -> None:
 
 def solve(model, params, opts: FactoredGridSearch | None = None, *,
           regimes: tuple[str, ...] | None = None, verbose: bool = False) -> Solution:
-    """Backward induction with one compiled program per regime and period group."""
+    """Backward induction: compiled plans where the IR applies, GridSearch's core elsewhere."""
     opts = opts or FactoredGridSearch()
     ctx = model_context(model, params)
     sol = Solution(values={})
     t0 = time.perf_counter()
-    by_period: dict = {}
+    runners: dict = {}  # period -> [(regime, targets, run)]
     for r in regimes or tuple(ctx.regimes):
+        opaque_regime = None
         for periods, targets in ctx.period_groups(r):
-            g = compile_group(ctx, r, periods, targets, opts)
-            sol.groups.append(g)
-            if verbose:
-                print(f"compiled {r} periods {periods[0]}..{periods[-1]} in "
-                      f"{g.compile_seconds:.1f} s", flush=True)
+            reason = None
+            if r in opts.force_fallback:
+                reason = "forced by force_fallback"
+            else:
+                try:
+                    g = compile_group(ctx, r, periods, targets, opts)
+                except NotRepresentable as e:
+                    if not opts.fallback:
+                        raise
+                    reason = str(e)
+                except MemoryError as e:
+                    if not opts.fallback:
+                        raise
+                    reason = f"no factored plan fits the budget ({str(e).splitlines()[0]})"
+            if reason is None:
+                sol.groups.append(g)
+                for p in periods:
+                    runners.setdefault(p, []).append((r, g.targets, g))
+                if verbose:
+                    print(f"compiled {r} periods {periods[0]}..{periods[-1]}", flush=True)
+                continue
+            opaque_regime = opaque_regime or OpaqueRegime(ctx, r, reason, opts.memory_budget)
             for p in periods:
-                by_period.setdefault(p, []).append(g)
+                targets_p = ctx.targets(r, p)
+                sol.fallbacks.append(opaque_regime.compile(p, codegen.v_specs(ctx, targets_p)))
+                runners.setdefault(p, []).append((r, None, opaque_regime))
+            if verbose:
+                print(f"fallback {r} periods {periods[0]}..{periods[-1]}: {reason}", flush=True)
     sol.compile_seconds = time.perf_counter() - t0
     t0 = time.perf_counter()
     V: dict = {}
-    for p in sorted(by_period, reverse=True):
+    C: dict = {}  # continuation payloads published by fallback kernels, rolled like pylcm
+    for p in sorted(runners, reverse=True):
         V[p] = {}
-        for g in by_period[p]:
-            nxt = {t: V[p + 1][t] for t in g.targets}
-            V[p][g.regime] = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+        published = {}
+        for r, targets, runner in _same_period_order(ctx, runners[p]):
+            if isinstance(runner, OpaqueRegime):
+                V[p][r], payload = runner.run(p, dict(V.get(p + 1, {})), dict(C), V[p])
+                if payload is not None:
+                    published[r] = payload
+            else:
+                V[p][r] = runner.compiled(jnp.asarray(p, jnp.int32),
+                                          {t: V[p + 1][t] for t in targets})
+        for r, internal in ctx.model._regimes.items():
+            spec = internal.solution.continuation_spec
+            if spec is None:
+                continue
+            if r in published:
+                C[r] = published[r]
+            elif spec.templates_by_period:
+                C.pop(r, None)
     jax.block_until_ready(V)
     sol.run_seconds = time.perf_counter() - t0
     sol.values = {p: {r: np.asarray(v) for r, v in vs.items()} for p, vs in V.items()}
     sol.ctx = ctx
     return sol
+
+
+def _same_period_order(ctx, runs):
+    """Regimes another regime reads in the same period are solved first."""
+    refs = {r: set(ctx.model._regimes[r].same_period_ref_regimes) for r, _, _ in runs}
+    done, out, todo = set(), [], list(runs)
+    while todo:
+        for item in todo:
+            if refs[item[0]] <= done | {item[0]} or not (refs[item[0]] & {x[0] for x in todo}):
+                out.append(item)
+                done.add(item[0])
+                todo.remove(item)
+                break
+        else:
+            out += todo
+            break
+    return out

@@ -27,6 +27,7 @@ regime DAG ──lower──▶ IR ──rewrite──▶ IR' ──plan──�
 | Two-level IR | `ir.py`, `facts.py` | Factor graph (variables, factors with scopes and facts, semiring reductions) over traced bodies (one jaxpr per function). |
 | Facts from bodies | `facts.py` | Abstract interpretation over each jaxpr: dependence, additive terms, monotonicity, predicates/bounds, select (`where(a != l, d, 0)`), table lookups, identity laws. Whitelisted primitives; anything else keeps dependence only (e.g. `reduce_or` in the regime-transition function). |
 | Infer everything | `frontend.py` | Scopes, additive pieces, identity laws (`next_wealth = saving` on the same grid), IID vs Markov processes and the stay/switch structure all come from the bodies and the regime, never from names. |
+| Fallback for everything else | `opaque.py` | Unrepresentable regimes run pylcm's own period kernel (see below), bit-identical to GridSearch. |
 | Continuation reads | `frontend.py`, `tables.py` | An identity law onto the same grid is a substitution. Any other law of motion is read with pylcm's own interpolation: the grid's `get_coordinate` and `_lcm.regime_building.ndimage.map_coordinates` (linear with extrapolation, zero-safe corners, −∞ under any nonzero weight makes the read −∞), called over the interpolated axes only and vmapped over the rest. Two equivalent forms, chosen by the cost model: one joint read of all interpolated axes, as GridSearch reads (same rounding, one step agrees to 2e-16), or the `split_reads` rule, one read per axis, so the expectation sums can run first (cheaper tables, different association). |
 | Rules decide legality only | `rules.py` | `scopes`, `additive_split` (through the DAG and into bodies: `consumption_utility` splits into two pieces), `early_expectation`, `elimination_order`, `stay_switch_split`. Each records applied / refused / disabled with a reason. |
 | Cost model, admission, fallback | `planner.py`, `solver.py` | Every legal action order is a candidate plan; each gets schedule templates. Candidates are dropped by estimated memory, then by XLA's own memory report after compiling, down to the brute-force plan. |
@@ -57,22 +58,46 @@ From `run_mahler_yum.py` (full log in `results.txt`). Every comparison covers al
 | Automatic scheduling, working regime (`admission` section) | 512 MiB: no loops, 235 MiB, 35 ms/period · 64 MiB: loop over `lagged_effort`, 56 MiB, 41 ms · 24 MiB: three nested loops, 23 MiB, 86 ms · 16 MiB: refused (the output alone is 13.7 MiB); full solve at 32 MiB matches GridSearch |
 | Weights 1e-200 · 1e-200 meeting −∞ | plain einsum gives NaN; the support-tracked expectation gives −∞ |
 
+## Fallback: every GridSearch model
+
+The brute-force plan is always legal, so the compiler never refuses a model. A regime the IR cannot represent (`frontend.unsupported` is a
+whitelist; `NotRepresentable` names the construct) is solved by pylcm's own period kernel (`opaque.py`), as one opaque factor over its states:
+
+- the kernel is called through the engine's protocol, `kernel(compiled_cores=..., next_regime_to_V_arr=..., next_regime_to_continuation=...)`,
+  so it covers a single GridSearch core (taste shocks, current-period shocks, nonlinear certainty equivalents, Decoupled) and kernels that are
+  graphs of programs (collective policy queries, exits, participation checks);
+- continuation payloads are rolled from period to period with `consume_kernel_output`, as backward induction does, so participation checks
+  see their producer-date payloads;
+- a single-program core gets its tile widths (cells, action blocks) from admission against the memory budget with XLA's own report, halving
+  one axis at a time;
+- a model mixes freely: compiled regimes read fallback values and the other way round. `FactoredGridSearch(force_fallback=(...))` forces it.
+
+Not covered: gated edges (they need pylcm's edge fold) and invariant-block schedules of a single regime (they are executed as a kernel graph,
+untested here).
+
 ## Other models
 
-`survey_models.py` (output in `survey_results.txt`) compiles every example model in `lcm_examples` and compares with `GridSearch` (two runs each; warm times):
+`survey_models.py` (output in `survey_results.txt`) solves every example model and three GridSearch-only ones with `FactoredGridSearch()`
+and compares with `GridSearch` (two runs each; warm times):
 
-| Model | Result | Warm time (factored / GridSearch) |
-| --- | --- | --- |
-| `tiny` | matches, max rel diff 2.9e-16 | 0.10 s / 0.02 s |
-| `mortality` | matches exactly | 0.15 s / 0.03 s |
-| `iskhakov_et_al_2017` | matches exactly | 0.18 s / 0.05 s |
-| `precautionary_savings` (Rouwenhorst, runtime process params) | matches, 2.1e-16 | 0.08 s / 0.03 s |
-| `precautionary_savings_health` (2-D interpolated reads) | matches, 4.2e-11 | 2.6 s / 6.1 s |
-| `mahler_yum_2024` | matches, 2.4e-15 | 1.30 s / 30.3 s |
-| `stochastic_volatility` | refused: current-period shocks (`ShockGroup`) | – |
+| Model | Compiled / fallback regimes | Max rel diff | Warm (factored / GridSearch) |
+| --- | --- | --- | --- |
+| `tiny` | all compiled | 2.9e-16 | 0.11 s / 0.02 s |
+| `mortality` | all compiled | 0 | 0.15 s / 0.03 s |
+| `iskhakov_et_al_2017` | all compiled | 0 | 0.15 s / 0.05 s |
+| `precautionary_savings` | all compiled | 2.1e-16 | 0.08 s / 0.03 s |
+| `precautionary_savings_health` | all compiled | 4.2e-11 | 2.6 s / 6.1 s |
+| `mahler_yum_2024` | all compiled | 2.4e-15 | 1.2 s / 30.3 s |
+| `stochastic_volatility` | fallback (current-period shocks) | 0 | 1.9 s / 0.04 s |
+| `epstein_zin` (PowerMean and expected utility) | fallback (CES aggregator) | 0 | 0.5 s / 0.03 s |
+| `collective_household` | fallback (exit, stakeholders, per-target laws); terminal singles compiled | 0 | 9.6 s / 2.1 s |
+| `taste_shocks_toy` (tests) | fallback (EV1 taste shocks) | 0 | 0.09 s / 0.01 s |
 
-The factored "warm" time re-lowers, re-plans and re-traces every regime on each `solve` (only XLA's compilation cache is reused), which dominates
-on the small models; those also have little structure to exploit (their work is close to brute force).
+Mixed Mahler-Yum solves also match: working compiled with retirement on the fallback 2.4e-15, the other way round 1.4e-15, everything on the
+fallback at a 256 MiB budget bit-identical (the working core is admitted at 375-action blocks and 100k-cell tiles, 189 MiB instead of 1032 MiB).
+
+The factored "warm" time re-lowers, re-plans and re-traces every regime on each `solve`, and lowers every fallback core again (only XLA's
+compilation cache is reused). That dominates on the small models, which also have little structure to exploit.
 
 `precautionary_savings_health` extrapolates far (`next_health` reaches 2 on a health grid ending at 1, so corner weights reach about ±100). From
 GridSearch's own V′, one period agrees to 2.2e-16 with the joint read and to 2e-14 with split reads (reassociation, amplified by the extrapolation
@@ -81,7 +106,8 @@ weights). Over the full backward induction these one-ulp differences grow to 2.1
 
 ## Limits
 
-- Current-period shocks (`ShockGroup`), taste shocks, nonlinear certainty equivalents, collective and gated readers are refused.
+- The IR itself has no factor for current-period shocks, taste shocks, nonlinear certainty equivalents, collective regimes, exits, participation,
+  value constraints or per-target laws; those regimes run on the fallback, correct but without the factored speed-up.
 - No runtime checks (GridSearch's `runtime_checks=True` validates transition probabilities); malformed regime mass shows up as NaN, as in GridSearch.
 - The memory estimate is 2–3× below XLA's number for looped schedules (transients, the loop's stacked output); admission catches it.
 - Continuation reads must land on the target's grid (identity laws). Interpolated reads raise `NotRepresentable`.

@@ -1,8 +1,22 @@
+  warnings.warn(
+  warnings.warn(
 
-tiny                           matches  max rel diff 2.9e-16, finite/NaN pattern equal; warm 0.11 s vs GridSearch 0.02 s; work/period 4.02e+04 vs brute 2e+04
-mortality                      matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.15 s vs GridSearch 0.03 s; work/period 8.51e+05 vs brute 5e+05
-iskhakov_et_al_2017            matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.15 s vs GridSearch 0.05 s; work/period 8.51e+05 vs brute 5e+05
-precautionary_savings          matches  max rel diff 2.1e-16, finite/NaN pattern equal; warm 0.08 s vs GridSearch 0.03 s; work/period 3.27e+03 vs brute 2.7e+03
-precautionary_savings_health   matches  max rel diff 4.2e-11, finite/NaN pattern equal; warm 2.58 s vs GridSearch 6.17 s; work/period 2.82e+09 vs brute 3.2e+09
-stochastic_volatility          refused  alive: declares current-period shocks ('income_risk',) (ShockGroup); the IR has no factor for them yet
-mahler_yum_2024                matches  max rel diff 2.4e-15, finite/NaN pattern equal; warm 1.26 s vs GridSearch 30.11 s; work/period 1.53e+08 vs brute 4.9e+11
+tiny                           matches  max rel diff 2.9e-16, finite/NaN pattern equal; warm 0.12 s vs GridSearch 0.02 s; compiled ['working_life'], fallback -
+mortality                      matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.16 s vs GridSearch 0.03 s; compiled ['retirement', 'working_life'], fallback -
+iskhakov_et_al_2017            matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.17 s vs GridSearch 0.05 s; compiled ['retirement', 'working_life'], fallback -
+precautionary_savings          matches  max rel diff 2.1e-16, finite/NaN pattern equal; warm 0.09 s vs GridSearch 0.03 s; compiled ['alive'], fallback -
+precautionary_savings_health   matches  max rel diff 4.2e-11, finite/NaN pattern equal; warm 2.87 s vs GridSearch 6.92 s; compiled ['working_life'], fallback -
+stochastic_volatility          matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 1.96 s vs GridSearch 0.04 s; compiled -, fallback ['alive']
+                                        fallback(regime='alive', period=0): GridSearch core [action_block_width=30, cell_width=80], XLA 0.7 MiB; alive: declares current-period shocks (ShockGroup); the IR has no factor for it yet
+mahler_yum_2024                matches  max rel diff 2.4e-15, finite/NaN pattern equal; warm 1.32 s vs GridSearch 32.06 s; compiled ['retirement', 'working'], fallback -
+epstein_zin (PowerMean)        matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.53 s vs GridSearch 0.03 s; compiled -, fallback ['alive']
+                                        fallback(regime='alive', period=0): GridSearch core [action_block_width=7, cell_width=12], XLA 0.0 MiB; alive: declares a custom Koopmans aggregator (CESAggregator); the IR has no factor for it yet
+epstein_zin (expected utility) matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.44 s vs GridSearch 0.03 s; compiled -, fallback ['alive']
+                                        fallback(regime='alive', period=0): GridSearch core [action_block_width=7, cell_width=12], XLA 0.0 MiB; alive: declares a custom Koopmans aggregator (CESAggregator); the IR has no factor for it yet
+collective_household           matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 9.83 s vs GridSearch 1.99 s; compiled ['single_f_terminal', 'single_m_terminal'], fallback ['couple', 'couple_terminal', 'single_f', 'single_m']
+                                        fallback(regime='couple', period=0): kernel graph ('_outside:single_f', '_outside:single_m', '_initialize', '_chunks', '_finish'), jitted cores; couple: declares an exit; the IR has no factor for it yet
+                                        fallback(regime='couple_terminal', period=1): kernel graph ('main',), jitted cores; couple_terminal: declares stakeholders (collective regime); the IR has no factor for it yet
+                                        fallback(regime='single_f', period=0): kernel graph ('_initialize', '_chunks', '_finish'), jitted cores; single_f: law of motion of 'wealth' is a mappingproxy
+                                        fallback(regime='single_m', period=0): kernel graph ('_initialize', '_chunks', '_finish'), jitted cores; single_m: law of motion of 'wealth' is a mappingproxy
+taste_shocks_toy (tests)       matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.07 s vs GridSearch 0.01 s; compiled -, fallback ['alive']
+                                        fallback(regime='alive', period=0): GridSearch core [cell_width=6], XLA 0.0 MiB; alive: declares EV1 taste shocks; the IR has no factor for it yet

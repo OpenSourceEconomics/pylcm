@@ -48,6 +48,7 @@ class RegimeContext:
     active_periods: tuple[int, ...]
     terminal: bool
     process_probs: dict = field(default_factory=dict)  # process state -> transition matrix
+    problem: str | None = None  # why the front end cannot lower this regime
 
 
 @dataclass
@@ -56,6 +57,8 @@ class ModelContext:
     n_periods: int
     transitions: dict = field(default_factory=dict)  # regime -> target -> fn
     ages: object = None  # age of each period
+    model: object = None
+    flat: object = None  # pylcm's resolved flat params
 
     def targets(self, regime: str, period: int) -> tuple[str, ...]:
         """Target regimes whose value function exists in the next period."""
@@ -84,6 +87,7 @@ def model_context(model, params) -> ModelContext:
         grids = {**{k: np.asarray(v) for k, v in sas.states.items()},
                  **{k: np.asarray(v) for k, v in sas.actions.items()}}
         process_probs = {}
+        problem = None
         for s, proc in user.states.items():
             if not hasattr(proc, "compute_transition_probs"):
                 continue
@@ -91,21 +95,29 @@ def model_context(model, params) -> ModelContext:
             kw = {**dict(getattr(proc, "params", {}) or {}),
                   **{k.split("__", 1)[1]: v for k, v in flat[name].items()
                      if k.startswith(f"{s}__")}}
-            grids[s] = np.asarray(proc.compute_gridpoints(**kw))
-            process_probs[s] = np.asarray(proc.compute_transition_probs(**kw))
+            try:
+                grids[s] = np.asarray(proc.compute_gridpoints(**kw))
+                process_probs[s] = np.asarray(proc.compute_transition_probs(**kw))
+            except Exception as e:  # noqa: BLE001 - reported as the fallback's reason
+                problem = f"process {s!r} cannot be resolved by the front end ({e})"
         regimes[name] = RegimeContext(
             name=name, user=user, internal=internal, params=dict(flat[name]),
             fixed=dict(internal.resolved_fixed_params),
             state_names=tuple(variables.state_names),
             action_names=tuple(variables.action_names), grids=grids,
             active_periods=tuple(internal.active_periods), terminal=bool(internal.terminal),
-            process_probs=process_probs)
+            process_probs=process_probs, problem=problem)
         if not internal.terminal:
             edges = dict(flat.get("edges", {}).get(name, {}))
-            transitions[name] = _regime_transition_functions(internal, edges, grids)
+            try:
+                transitions[name] = _regime_transition_functions(internal, edges, grids)
+            except Exception as e:  # noqa: BLE001 - reported as the fallback's reason
+                regimes[name].problem = f"regime transition cannot be lowered ({e})"
+                transitions[name] = {}
     n_periods = 1 + max(p for r in regimes.values() for p in r.active_periods)
     return ModelContext(regimes=regimes, n_periods=n_periods, transitions=transitions,
-                        ages=jnp.asarray(np.asarray(model.ages.values)))
+                        ages=jnp.asarray(np.asarray(model.ages.values)), model=model,
+                        flat=flat)
 
 
 def _regime_transition_functions(internal, edge_params: dict, grids: dict) -> dict:
@@ -126,6 +138,62 @@ def _regime_transition_functions(internal, edge_params: dict, grids: dict) -> di
         p.__name__ = f"P[{target}]"
         out[target] = p
     return out
+
+
+# --------------------------------------------------------------------------- whitelist
+
+# Regime fields the IR understands. Every other field must hold its default; a regime
+# that uses one is lowered by the fallback (GridSearch's own period core) instead.
+_DEFAULT_FIELDS = {
+    "joint_transitions": "joint transitions",
+    "derived_categoricals": "derived categoricals",
+    "taste_shocks": "EV1 taste shocks",
+    "koopmans_aggregator": "a custom Koopmans aggregator",
+    "certainty_equivalent": "a certainty equivalent",
+    "shocks": "current-period shocks (ShockGroup)",
+    "exit": "an exit",
+    "problem": "a problem declaration",
+    "stakeholders": "stakeholders (collective regime)",
+    "pareto_objective": "a Pareto objective",
+    "value_constraints": "value-dependent constraints",
+    "same_period_refs": "same-period references",
+}
+
+
+def unsupported(user) -> str | None:
+    """Why the IR cannot represent a user regime, or None (a whitelist, not a blacklist)."""
+    from lcm import ConditionalAction  # noqa: PLC0415
+    from lcm.solvers import GridSearch  # noqa: PLC0415
+
+    if type(user).__name__ != "Regime":
+        return f"is a {type(user).__name__}, not a plain Regime"
+    if not isinstance(user.solver, GridSearch):
+        return f"uses solver {type(user.solver).__name__}"
+    from lcm import LinearExpectation  # noqa: PLC0415
+    from lcm.koopmans_aggregation import LinearAggregator  # noqa: PLC0415
+
+    # W = utility + discount_factor * E[V'] is the one aggregator the IR models
+    linear = {"koopmans_aggregator": LinearAggregator, "certainty_equivalent": LinearExpectation}
+    for name, what in _DEFAULT_FIELDS.items():
+        value = getattr(user, name, None)
+        if name in linear and type(value) is linear[name]:
+            continue
+        if value not in (None, (), {}) and not (hasattr(value, "__len__") and len(value) == 0):
+            shown = type(value).__name__ if name in linear else what
+            return f"declares {what} ({shown}); the IR has no factor for it yet" if (
+                name in linear) else f"declares {what}; the IR has no factor for it yet"
+    for name, grid in {**user.states, **user.actions}.items():
+        if isinstance(grid, ConditionalAction):
+            return f"{name!r} is a ConditionalAction (grid depends on a state)"
+        if getattr(grid, "state_conditioned", None) is not None:
+            return f"process {name!r} is state-conditioned"
+    for name, law in user.state_transitions.items():
+        if not (callable(law) or isinstance(law, StochasticTransition)):
+            return f"law of motion of {name!r} is a {type(law).__name__}"
+    for name, f in user.functions.items():
+        if not callable(f):
+            return f"function {name!r} is a {type(f).__name__}"
+    return None
 
 
 # --------------------------------------------------------------------------- binding
@@ -192,10 +260,17 @@ def lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
     interpolated axes of a target are read jointly, in one call, as GridSearch does.
     """
     regime = ctx.regimes[regime_name]
-    if getattr(regime.user, "shocks", None):
-        msg = (f"{regime_name}: declares current-period shocks {tuple(regime.user.shocks)} "
-               "(ShockGroup); the IR has no factor for them yet")
-        raise NotRepresentable(msg)
+    if regime.problem:
+        raise NotRepresentable(f"{regime_name}: {regime.problem}")
+    reason = unsupported(regime.user)
+    if reason:
+        raise NotRepresentable(f"{regime_name}: {reason}")
+    if regime.internal.solution.continuation_spec is not None:
+        raise NotRepresentable(f"{regime_name}: publishes a continuation payload (read by a "
+                               "participation check); the IR publishes values only")
+    for t in targets:
+        if ctx.regimes[t].internal.solution.continuation_spec is not None:
+            raise NotRepresentable(f"{regime_name}: reads {t}'s continuation payload")
     funcs = regime_functions(regime)
     for target, p in ctx.transitions.get(regime_name, {}).items():
         if target in targets:
