@@ -1,0 +1,441 @@
+devices [CudaDevice(id=0)], x64 True
+
+====================================================================================================
+1. Front end: bodies (facts per function) and the factor graph
+====================================================================================================
+facts per function (from the traced jaxprs)
+  utility                          reads (adjustment_cost_penalty, consumption_utility, effort_cost, work_disutility)  {additive +(consumption_utility) -(work_disutility) -(effort_cost) -(adjustment_cost_penalty); monotone(adjustment_cost_penalty-, consumption_utility+, effort_cost-, work_disutility-)}
+  effort_value                     reads (effort)  {table lookup}
+  lagged_effort_value              reads (lagged_effort)  {table lookup}
+  work_disutility                  reads (education, health, labor_supply)
+  effort_cost                      reads (education, effort_value, health)
+  consumption_utility              reads (consumption, health)  {additive +(consumption, health) +(health)}
+  consumption                      reads (net_income, saving, wealth)  {monotone(net_income+, saving-)}
+  base_income                      reads (education, health)
+  income                           reads (base_income, labor_supply, productivity, scaled_productivity_shock)
+  benefits                         reads (health, labor_supply)
+  adjustment_cost_penalty          reads (adjustment_cost, effort, lagged_effort)  {select(effort != lagged_effort, value over (adjustment_cost), else 0)}
+  net_income                       reads (benefits, taxed_income)  {additive +(taxed_income) +(benefits); monotone(benefits+, taxed_income+)}
+  taxed_income                     reads (income)
+  scaled_productivity_shock        reads (productivity_shock)
+  discount_factor                  reads (discount_type)  {table lookup}
+  constraint:savings_constraint    reads (net_income, saving, wealth)  {bound(g(net_income, wealth) ge saving)}
+  next_wealth                      reads (saving)  {monotone(saving+); identity(saving)}
+  next_health                      reads (education, effort_value, health, health_type, lagged_effort_value)
+  next_lagged_effort               reads (effort)  {monotone(effort+); identity(effort)}
+  next_education                   reads (education)  {monotone(education+); identity(education)}
+  next_productivity                reads (productivity)  {monotone(productivity+); identity(productivity)}
+  next_health_type                 reads (health_type)  {monotone(health_type+); identity(health_type)}
+  next_discount_type               reads (discount_type)  {monotone(discount_type+); identity(discount_type)}
+  P[working]                       reads (education, health)  {no rule for ['reduce_or']: dependence only}
+  P[dead]                          reads (education, health)  {no rule for ['reduce_or']: dependence only}
+
+lowered IR (no rewrites yet: full scopes, utility is one term)
+
+bellman_ir @working  periods 0..18  semiring max-plus
+
+  variables
+    %health                       state  [2]
+    %productivity_shock           state  [5]
+    %lagged_effort                state  [40]
+    %adjustment_cost              state  [5]
+    %education                    state  [2]
+    %productivity                 state  [2]
+    %health_type                  state  [2]
+    %discount_type                state  [2]
+    %wealth                       state  [50]
+    %labor_supply                 action [3]
+    %saving                       action [50]
+    %effort                       action [40]
+    %health'@working              draw   [2]   next_health
+    %productivity_shock'@working  draw   [5]   RouwenhorstAR1Process
+    %adjustment_cost'@working     draw   [5]   UniformIIDProcess
+
+  factors
+    u0   term          utility
+         scope (health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth, labor_supply, saving, effort)   {additive +(consumption_utility) -(work_disutility) -(effort_cost) -(adjustment_cost_penalty); monotone(adjustment_cost_penalty-, consumption_utility+, effort_cost-, work_disutility-)}
+    c0   mask          savings_constraint
+         scope (health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth, labor_supply, saving, effort)   {bound(g(net_income, wealth) ge saving)}
+    b0   discount      discount_factor
+         scope (health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth, labor_supply, saving, effort)   {table lookup}
+    w0   weight        next_health -> health'@working
+         scope (health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth, labor_supply, saving, effort, health'@working)
+    w1   weight        RouwenhorstAR1Process -> productivity_shock'@working
+         scope (productivity_shock, productivity_shock'@working)
+    w2   weight        UniformIIDProcess -> adjustment_cost'@working
+         scope (adjustment_cost'@working)   {iid: reads no state}
+    p0   regime_weight P[working]
+         scope (health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth, labor_supply, saving, effort)
+    v0   read          V'[working]  (lagged_effort'=effort, wealth'=saving on grid)
+         scope (health'@working, productivity_shock'@working, effort, adjustment_cost'@working, education, productivity, health_type, discount_type, saving)   {ordinary reader}
+    p1   regime_weight P[dead]
+         scope (health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth, labor_supply, saving, effort)
+    v1   read          V'[dead]
+         scope (discount_type)   {ordinary reader}
+
+  equation
+    V[health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth] =
+      max_{labor_supply, saving, effort} [c0] ( u0
+        + b0 * p0 * sum_{health'@working, productivity_shock'@working, adjustment_cost'@working} w0 * w1 * w2 * v0
+        + b0 * p1 * sum_{} v1 )
+
+  notes
+    P[working]: no transfer rule for ['reduce_or']; dependence only
+    P[dead]: no transfer rule for ['reduce_or']; dependence only
+
+IR' after the factor-graph rules
+
+  scopes           applied: exact scopes from the bodies: u0(10), c0(7), b0(1), w0(5), p0(2), p1(2)
+  additive_split   applied: utility = consumption_utility[0] + consumption_utility[1] - work_disutility - effort_cost - adjustment_cost_penalty  ->  5 terms
+
+bellman_ir @working  periods 0..18  semiring max-plus
+
+  variables
+    %health                       state  [2]
+    %productivity_shock           state  [5]
+    %lagged_effort                state  [40]
+    %adjustment_cost              state  [5]
+    %education                    state  [2]
+    %productivity                 state  [2]
+    %health_type                  state  [2]
+    %discount_type                state  [2]
+    %wealth                       state  [50]
+    %labor_supply                 action [3]
+    %saving                       action [50]
+    %effort                       action [40]
+    %health'@working              draw   [2]   next_health
+    %productivity_shock'@working  draw   [5]   RouwenhorstAR1Process
+    %adjustment_cost'@working     draw   [5]   UniformIIDProcess
+
+  factors
+    u0   term          consumption_utility[0]
+         scope (health, productivity_shock, education, productivity, wealth, labor_supply, saving)
+    u1   term          consumption_utility[1]
+         scope (health)
+    u2   term          - work_disutility
+         scope (health, education, labor_supply)
+    u3   term          - effort_cost
+         scope (health, education, effort)
+    u4   term          - adjustment_cost_penalty
+         scope (lagged_effort, adjustment_cost, effort)   {select(effort != lagged_effort, value over (adjustment_cost), else 0)}
+    c0   mask          savings_constraint
+         scope (health, productivity_shock, education, productivity, wealth, labor_supply, saving)   {bound(g(net_income, wealth) ge saving)}
+    b0   discount      discount_factor
+         scope (discount_type)   {table lookup}
+    w0   weight        next_health -> health'@working
+         scope (health, lagged_effort, education, health_type, effort, health'@working)
+    w1   weight        RouwenhorstAR1Process -> productivity_shock'@working
+         scope (productivity_shock, productivity_shock'@working)
+    w2   weight        UniformIIDProcess -> adjustment_cost'@working
+         scope (adjustment_cost'@working)   {iid: reads no state}
+    p0   regime_weight P[working]
+         scope (health, education)
+    v0   read          V'[working]  (lagged_effort'=effort, wealth'=saving on grid)
+         scope (health'@working, productivity_shock'@working, effort, adjustment_cost'@working, education, productivity, health_type, discount_type, saving)   {ordinary reader}
+    p1   regime_weight P[dead]
+         scope (health, education)
+    v1   read          V'[dead]
+         scope (discount_type)   {ordinary reader}
+
+  equation
+    V[health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth] =
+      max_{labor_supply, saving, effort} [c0] ( u0 + u1 + u2 + u3 + u4
+        + b0 * p0 * sum_{health'@working, productivity_shock'@working, adjustment_cost'@working} w0 * w1 * w2 * v0
+        + b0 * p1 * sum_{} v1 )
+
+  notes
+    P[working]: no transfer rule for ['reduce_or']; dependence only
+    P[dead]: no transfer rule for ['reduce_or']; dependence only
+
+====================================================================================================
+2. Full solve with FactoredGridSearch() vs GridSearch
+====================================================================================================
+BellmanPlan(regime='working', periods=0..18, semiring=max-plus)
+  rules
+    scopes               applied   exact scopes from the bodies: u0(10), c0(7), b0(1), w0(5), p0(2), p1(2)
+    additive_split       applied   utility = consumption_utility[0] + consumption_utility[1] - work_disutility - effort_cost - adjustment_cost_penalty  ->  5 terms
+    early_expectation    applied   draws summed one at a time, inside every max: adjustment_cost'@working (keeps saving,effort); productivity_shock'@working (keeps saving,effort); health'@working (keeps saving,effort)
+    elimination_order    applied   actions maxed out one at a time: labor_supply -> effort -> saving
+    stay_switch_split    applied   u4: [effort != lagged_effort] * d(adjustment_cost) leaves the max
+  steps
+    t0   = sum adjustment_cost'@working(w2, v0)
+           [8 axes: education, productivity, health_type, discount_type, saving, effort, health', productivity_shock']  320k entries 2.4 MiB  work 1.6M  no loop, stored
+    t1   = sum productivity_shock'@working(w1, t0)
+           [8 axes: productivity_shock, education, productivity, health_type, discount_type, saving, effort, health']  320k entries 2.4 MiB  work 1.6M  no loop, stored
+    t2   = sum health'@working(w0, t1)
+           [9 axes: health, productivity_shock, lagged_effort, education, productivity, health_type, discount_type, saving, effort]  12.8M entries 97.7 MiB  work 25.6M  no loop, stored
+    t3   = combine(t2, p0, v1, p1, b0)
+           [9 axes: health, productivity_shock, lagged_effort, education, productivity, health_type, discount_type, saving, effort]  12.8M entries 97.7 MiB  work 25.6M  no loop, stored
+           beta * sum_r P_r E_r, finalized (support-tracked)
+    t4   = max labor_supply(u0, u2, c0)
+           [health, productivity_shock, education, productivity, wealth, saving]  100k entries 0.9 MiB  work 300k  no loop, stored
+    t5   = stay_switch effort(t3, u3, u4.d)
+           [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, saving]  1.6M entries 13.7 MiB  work 14.4M  no loop, stored
+           stay/switch on u4: adjustment_cost leaves the inner max
+    t6   = max saving(t4, t5)
+           [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth]  1.6M entries 13.7 MiB  work 80M  no loop, stored
+           max-plus product over saving
+    V    = final(u1, t6)
+           [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth]  1.6M entries 13.7 MiB  work 1.6M  no loop, stored
+  schedule   no loops
+  memory     estimated peak 259.3 MiB, admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+  work per period 153M  (brute force: 490G = states x actions x draws)
+
+  FactoredGridSearch vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 5.68e-13, max rel diff 2.43e-15
+  compile (all 5 groups) 0.4 s, backward induction 637 ms (first) / 609 ms (second run, 1.1 s with compile)
+  GridSearch model.solve: 38.5 s in this process (39.5 s when the cache was filled)
+
+====================================================================================================
+3. Inspecting and overriding plans
+====================================================================================================
+opaque=('adjustment_cost_penalty',): its select fact is not used
+
+  additive_split     applied  utility = consumption_utility[0] + consumption_utility[1] - work_disutility - effort_cost - adjustment_cost_penalty  ->  5 terms
+  stay_switch_split  refused  no term has a select fact (where(a != l, d, 0))
+  work per period 203M (default plan 153M)
+  opaque penalty vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 5.68e-13, max rel diff 2.43e-15
+
+illegal override: an expectation outside a max
+  IllegalOverride: elimination_order moves the expectation over "health'@working" outside the max over 'labor_supply': E[max] != max E[], an expectation must stay inside every max
+
+legal override: elimination_order effort -> labor_supply -> saving
+  BellmanPlan(regime='working', periods=0..18, semiring=max-plus)
+    rules
+      scopes               applied   exact scopes from the bodies: u0(10), c0(7), b0(1), w0(5), p0(2), p1(2)
+      additive_split       applied   utility = consumption_utility[0] + consumption_utility[1] - work_disutility - effort_cost - adjustment_cost_penalty  ->  5 terms
+      early_expectation    applied   draws summed one at a time, inside every max: adjustment_cost'@working (keeps saving,effort); productivity_shock'@working (keeps saving,effort); health'@working (keeps saving,effort)
+      elimination_order    applied   actions maxed out one at a time: effort -> labor_supply -> saving
+      stay_switch_split    applied   u4: [effort != lagged_effort] * d(adjustment_cost) leaves the max
+    steps
+      t0   = sum adjustment_cost'@working(w2, v0)
+             [8 axes: education, productivity, health_type, discount_type, saving, effort, health', productivity_shock']  320k entries 2.4 MiB  work 1.6M  no loop, stored
+      t1   = sum productivity_shock'@working(w1, t0)
+             [8 axes: productivity_shock, education, productivity, health_type, discount_type, saving, effort, health']  320k entries 2.4 MiB  work 1.6M  no loop, stored
+      t2   = sum health'@working(w0, t1)
+             [9 axes: health, productivity_shock, lagged_effort, education, productivity, health_type, discount_type, saving, effort]  12.8M entries 97.7 MiB  work 25.6M  no loop, stored
+      t3   = combine(t2, p0, v1, p1, b0)
+             [9 axes: health, productivity_shock, lagged_effort, education, productivity, health_type, discount_type, saving, effort]  12.8M entries 97.7 MiB  work 25.6M  no loop, stored
+             beta * sum_r P_r E_r, finalized (support-tracked)
+      t4   = stay_switch effort(t3, u3, u4.d)
+             [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, saving]  1.6M entries 13.7 MiB  work 14.4M  no loop, stored
+             stay/switch on u4: adjustment_cost leaves the inner max
+      t5   = max labor_supply(u0, u2, c0)
+             [health, productivity_shock, education, productivity, wealth, saving]  100k entries 0.9 MiB  work 300k  no loop, stored
+      t6   = max saving(t4, t5)
+             [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth]  1.6M entries 13.7 MiB  work 80M  no loop, stored
+             max-plus product over saving
+      V    = final(u1, t6)
+             [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth]  1.6M entries 13.7 MiB  work 1.6M  no loop, stored
+    schedule   no loops
+    memory     estimated peak 259.3 MiB, admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+    work per period 153M  (brute force: 490G = states x actions x draws)
+  period 18, overridden order vs GridSearch: 1 value arrays, same finite/NaN pattern, max abs diff 1.14e-13, max rel diff 1.04e-15
+
+====================================================================================================
+4. Schedules: no outer state loop, loops placed per step
+====================================================================================================
+
+  no loops: 28.4 ms/period, reference; admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+
+  loop wealth (width 10): 28.6 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+    no loop                      w0     next_health -> health'@working                       stored
+    no loop                      w1     RouwenhorstAR1Process -> productivity_shock'@working stored
+    no loop                      w2     UniformIIDProcess -> adjustment_cost'@working        stored
+    no loop                      t0     sum adjustment_cost'@working                         stored
+    no loop                      t1     sum productivity_shock'@working                      stored
+    no loop                      t2     sum health'@working                                  stored
+    no loop                      p0     P[working]                                           stored
+    no loop                      p1     P[dead]                                              stored
+    no loop                      b0     discount_factor                                      stored
+    no loop                      t3     combine                                              stored
+    loop wealth[10]              u0     consumption_utility[0]                               per block
+    no loop                      u1     consumption_utility[1]                               stored
+    no loop                      u2     - work_disutility                                    stored
+    no loop                      u3     - effort_cost                                        stored
+    no loop                      u4     - adjustment_cost_penalty                            stored
+    loop wealth[10]              c0     savings_constraint                                   per block
+    loop wealth[10]              t4     max labor_supply                                     per block
+    no loop                      u4.d   switch cost of u4                                    stored
+    no loop                      t5     stay_switch effort                                   stored
+    loop wealth[10]              t6     max saving                                           per block
+    loop wealth[10]              V      final                                                per block
+
+  loop wealth (width 10), store t4: 28.5 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+    no loop                      w0     next_health -> health'@working                       stored
+    no loop                      w1     RouwenhorstAR1Process -> productivity_shock'@working stored
+    no loop                      w2     UniformIIDProcess -> adjustment_cost'@working        stored
+    no loop                      t0     sum adjustment_cost'@working                         stored
+    no loop                      t1     sum productivity_shock'@working                      stored
+    no loop                      t2     sum health'@working                                  stored
+    no loop                      p0     P[working]                                           stored
+    no loop                      p1     P[dead]                                              stored
+    no loop                      b0     discount_factor                                      stored
+    no loop                      t3     combine                                              stored
+    no loop                      u0     consumption_utility[0]                               stored
+    no loop                      u1     consumption_utility[1]                               stored
+    no loop                      u2     - work_disutility                                    stored
+    no loop                      u3     - effort_cost                                        stored
+    no loop                      u4     - adjustment_cost_penalty                            stored
+    no loop                      c0     savings_constraint                                   stored
+    no loop                      t4     max labor_supply                                     stored
+    no loop                      u4.d   switch cost of u4                                    stored
+    no loop                      t5     stay_switch effort                                   stored
+    loop wealth[10]              t6     max saving                                           per block
+    loop wealth[10]              V      final                                                per block
+
+  stream t6 (width 10): 17.3 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+    no loop                      w0     next_health -> health'@working                       stored
+    no loop                      w1     RouwenhorstAR1Process -> productivity_shock'@working stored
+    no loop                      w2     UniformIIDProcess -> adjustment_cost'@working        stored
+    no loop                      t0     sum adjustment_cost'@working                         stored
+    no loop                      t1     sum productivity_shock'@working                      stored
+    no loop                      t2     sum health'@working                                  stored
+    no loop                      p0     P[working]                                           stored
+    no loop                      p1     P[dead]                                              stored
+    no loop                      b0     discount_factor                                      stored
+    no loop                      t3     combine                                              stored
+    no loop                      u0     consumption_utility[0]                               stored
+    no loop                      u1     consumption_utility[1]                               stored
+    no loop                      u2     - work_disutility                                    stored
+    no loop                      u3     - effort_cost                                        stored
+    no loop                      u4     - adjustment_cost_penalty                            stored
+    no loop                      c0     savings_constraint                                   stored
+    no loop                      t4     max labor_supply                                     stored
+    no loop                      u4.d   switch cost of u4                                    stored
+    no loop                      t5     stay_switch effort                                   stored
+    no loop                      t6     max saving  (streams saving in blocks of 10)         stored
+    no loop                      V      final                                                stored
+
+  loop lagged_effort (width 8), stream t6 (width 5): 23.1 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 114.6 MiB (budget 4096 MiB)
+    loop lagged_effort[8]        w0     next_health -> health'@working                       per block
+    no loop                      w1     RouwenhorstAR1Process -> productivity_shock'@working stored
+    no loop                      w2     UniformIIDProcess -> adjustment_cost'@working        stored
+    no loop                      t0     sum adjustment_cost'@working                         stored
+    no loop                      t1     sum productivity_shock'@working                      stored
+    loop lagged_effort[8]        t2     sum health'@working                                  per block
+    no loop                      p0     P[working]                                           stored
+    no loop                      p1     P[dead]                                              stored
+    no loop                      b0     discount_factor                                      stored
+    loop lagged_effort[8]        t3     combine                                              per block
+    no loop                      u0     consumption_utility[0]                               stored
+    no loop                      u1     consumption_utility[1]                               stored
+    no loop                      u2     - work_disutility                                    stored
+    no loop                      u3     - effort_cost                                        stored
+    loop lagged_effort[8]        u4     - adjustment_cost_penalty                            per block
+    no loop                      c0     savings_constraint                                   stored
+    no loop                      t4     max labor_supply                                     stored
+    no loop                      u4.d   switch cost of u4                                    stored
+    loop lagged_effort[8]        t5     stay_switch effort                                   per block
+    loop lagged_effort[8]        t6     max saving  (streams saving in blocks of 5)          per block
+    loop lagged_effort[8]        V      final                                                per block
+
+  loop wealth (width 5), loop lagged_effort (width 4): 30.9 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.4 MiB (budget 4096 MiB)
+    no loop                      w0     next_health -> health'@working                       stored
+    no loop                      w1     RouwenhorstAR1Process -> productivity_shock'@working stored
+    no loop                      w2     UniformIIDProcess -> adjustment_cost'@working        stored
+    no loop                      t0     sum adjustment_cost'@working                         stored
+    no loop                      t1     sum productivity_shock'@working                      stored
+    no loop                      t2     sum health'@working                                  stored
+    no loop                      p0     P[working]                                           stored
+    no loop                      p1     P[dead]                                              stored
+    no loop                      b0     discount_factor                                      stored
+    no loop                      t3     combine                                              stored
+    loop wealth[5]               u0     consumption_utility[0]                               per block
+    no loop                      u1     consumption_utility[1]                               stored
+    no loop                      u2     - work_disutility                                    stored
+    no loop                      u3     - effort_cost                                        stored
+    no loop                      u4     - adjustment_cost_penalty                            stored
+    loop wealth[5]               c0     savings_constraint                                   per block
+    loop wealth[5]               t4     max labor_supply                                     per block
+    no loop                      u4.d   switch cost of u4                                    stored
+    no loop                      t5     stay_switch effort                                   stored
+    loop wealth[5] > lagged_effort[4] t6     max saving                                           per block
+    loop wealth[5] > lagged_effort[4] V      final                                                per block
+
+  illegal schedule: a loop over an action
+  IllegalOverride: a loop over 'saving' would reduce it inside the loop; loops over actions must stream the max that reduces them (Schedule.stream)
+
+====================================================================================================
+5. Admission: the cheapest plan that fits a 128 MiB budget
+====================================================================================================
+BellmanPlan(regime='working', periods=0..18, semiring=max-plus)
+  rules
+    scopes               applied   exact scopes from the bodies: u0(10), c0(7), b0(1), w0(5), p0(2), p1(2)
+    additive_split       applied   utility = consumption_utility[0] + consumption_utility[1] - work_disutility - effort_cost - adjustment_cost_penalty  ->  5 terms
+    early_expectation    applied   draws summed one at a time, inside every max: adjustment_cost'@working (keeps saving,effort); productivity_shock'@working (keeps saving,effort); health'@working (keeps saving,effort)
+    elimination_order    applied   actions maxed out one at a time: labor_supply -> effort -> saving
+    stay_switch_split    applied   u4: [effort != lagged_effort] * d(adjustment_cost) leaves the max
+  steps
+    t0   = sum adjustment_cost'@working(w2, v0)
+           [8 axes: education, productivity, health_type, discount_type, saving, effort, health', productivity_shock']  320k entries 2.4 MiB  work 1.6M  no loop, stored
+    t1   = sum productivity_shock'@working(w1, t0)
+           [8 axes: productivity_shock, education, productivity, health_type, discount_type, saving, effort, health']  320k entries 2.4 MiB  work 1.6M  no loop, stored
+    t2   = sum health'@working(w0, t1)
+           [9 axes: health, productivity_shock, lagged_effort, education, productivity, health_type, discount_type, saving, effort]  12.8M entries 97.7 MiB  work 25.6M  loop lagged_effort, per block
+    t3   = combine(t2, p0, v1, p1, b0)
+           [9 axes: health, productivity_shock, lagged_effort, education, productivity, health_type, discount_type, saving, effort]  12.8M entries 97.7 MiB  work 25.6M  loop lagged_effort, per block
+           beta * sum_r P_r E_r, finalized (support-tracked)
+    t4   = max labor_supply(u0, u2, c0)
+           [health, productivity_shock, education, productivity, wealth, saving]  100k entries 0.9 MiB  work 300k  no loop, stored
+    t5   = stay_switch effort(t3, u3, u4.d)
+           [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, saving]  1.6M entries 13.7 MiB  work 14.4M  loop lagged_effort, per block
+           stay/switch on u4: adjustment_cost leaves the inner max
+    t6   = max saving(t4, t5)
+           [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth]  1.6M entries 13.7 MiB  work 80M  loop lagged_effort, per block
+           max-plus product over saving
+    V    = final(u1, t6)
+           [9 axes: health, productivity_shock, lagged_effort, adjustment_cost, education, productivity, health_type, discount_type, wealth]  1.6M entries 13.7 MiB  work 1.6M  loop lagged_effort, per block
+  schedule   loop lagged_effort (width 8)
+  memory     estimated peak 69.9 MiB, admitted: XLA temp+output 114.6 MiB (budget 128 MiB)
+  dropped    order labor_supply -> effort -> saving, no loops: estimated 259 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, stream t6 (width 10): estimated 259 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, loop wealth (width 25): estimated 243 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, loop wealth (width 10): estimated 233 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, loop wealth (width 5): estimated 230 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, loop wealth (width 2): estimated 228 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, loop lagged_effort (width 20): estimated 141 MiB > budget 128 MiB
+  dropped    order labor_supply -> effort -> saving, loop lagged_effort (width 10): XLA needs 139 MiB > budget 128 MiB
+  work per period 153M  (brute force: 490G = states x actions x draws)
+  budget-limited plan vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 5.68e-13, max rel diff 2.43e-15
+
+====================================================================================================
+6. Rule by rule on a smaller Mahler-Yum (wealth/saving 10 points, effort 4 levels)
+====================================================================================================
+Each rule disabled on its own, then all of them (the brute-force plan).
+
+  all rules (default): working work/period 0.6M, run 0.02 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.25e-13, max rel diff 2.77e-15
+
+  without stay_switch_split: working work/period 0.7M, run 0.02 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.82e-13, max rel diff 2.92e-15
+
+  without elimination_order: working work/period 4.1M, run 0.02 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.25e-13, max rel diff 2.77e-15
+
+  without early_expectation: working work/period 1.7M, run 0.02 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.25e-13, max rel diff 2.77e-15
+
+  without additive_split: working work/period 3.6M, run 0.03 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.54e-13, max rel diff 2.81e-15
+
+  without scopes: working work/period 42.9M, run 0.30 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 5.68e-13, max rel diff 2.96e-15
+
+  no rules (brute force): working work/period 230.5M, run 0.34 s, schedule no loops
+  vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.82e-13, max rel diff 2.96e-15
+
+====================================================================================================
+7. Another semiring: log-sum-exp over actions (smoothed max), small model
+====================================================================================================
+  scopes             applied  exact scopes from the bodies: u0(10), c0(7), b0(1), w0(5), p0(2), p1(2)
+  additive_split     applied  utility = consumption_utility[0] + consumption_utility[1] - work_disutility - effort_cost - adjustment_cost_penalty  ->  5 terms
+  early_expectation  applied  draws summed one at a time, inside every max: adjustment_cost'@working (keeps saving,effort); productivity_shock'@working (keeps saving,effort); health'@working (keeps saving,effort)
+  elimination_order  applied  actions maxed out one at a time: labor_supply -> saving -> effort
+  stay_switch_split  refused  u4 over effort: log-sum-exp(scale=0.05)-plus is not idempotent, so max(g(l,l), max_e g - d) has no analogue
+  factored log-sum-exp plan vs brute-force log-sum-exp plan: 76 value arrays, same finite/NaN pattern, max abs diff 3.13e-13, max rel diff 1.59e-15
+
+====================================================================================================
+8. Numerical contract: support tracked apart from the weight's value (float64)
+====================================================================================================
+  weights 1e-200 * 1e-200 underflow to 0.0
+  plain einsum of finite parts 2.000000; einsum with the -inf nan; support-tracked expectation -inf

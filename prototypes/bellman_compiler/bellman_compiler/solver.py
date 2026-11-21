@@ -1,0 +1,171 @@
+"""`FactoredGridSearch`: the compiler pipeline and a backward induction around it.
+
+    regime DAG --lower--> IR --rewrite--> IR' --plan--> BellmanPlan --codegen--> program
+                (bodies,     (scopes,       (order, schedule,      (one JAX function per
+                 facts)       split)         store vs recompute)    regime and period group)
+
+Choosing a plan, in three layers:
+
+1. rules produce the legal rewrites (brute force, with no rewrites, is always legal);
+2. the cost model ranks candidate plans (every legal elimination order) and their
+   schedules by work, and drops every one whose estimated tables exceed the budget;
+3. admission compiles the best remaining candidate and checks it against XLA's own
+   memory report; if it does not fit, the next candidate is tried, down to brute force.
+
+The prototype runs its own backward induction over all regimes of a pylcm model and
+stores one value function per regime and period, exactly like `GridSearch`.
+"""
+
+import time
+from dataclasses import dataclass, field
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from . import codegen
+from . import rules as R
+from .frontend import ModelContext, lower, model_context
+from .ir import MAX_PLUS, Semiring
+from .planner import BellmanPlan, Schedule, candidate_plans, schedules
+
+
+@dataclass
+class FactoredGridSearch:
+    """Options of the factored solver. All default to letting the compiler decide."""
+
+    elimination_order: dict | None = None  # regime -> order (actions, optionally draws)
+    store: tuple[str, ...] = ()  # step ids forced out of every loop
+    disable_rules: tuple[str, ...] = ()
+    opaque: tuple[str, ...] = ()  # functions whose bodies are not used for facts
+    schedule: dict | None = None  # regime -> Schedule override
+    semiring: Semiring = MAX_PLUS
+    memory_budget: int = 4 * 2**30
+    max_compiles: int = 6
+
+    @property
+    def enabled(self) -> set:
+        unknown = set(self.disable_rules) - set(R.ALL_RULES)
+        if unknown:
+            raise R.IllegalOverride(f"unknown rules {sorted(unknown)}")
+        return set(R.ALL_RULES) - set(self.disable_rules)
+
+
+@dataclass
+class CompiledGroup:
+    regime: str
+    periods: tuple[int, ...]
+    targets: tuple[str, ...]
+    plan: BellmanPlan
+    compiled: object
+    compile_seconds: float
+
+
+@dataclass
+class Solution:
+    values: dict  # period -> regime -> np.ndarray
+    groups: list[CompiledGroup] = field(default_factory=list)
+    compile_seconds: float = 0.0
+    run_seconds: float = 0.0
+
+    def plan(self, regime: str, period: int) -> BellmanPlan:
+        return next(g.plan for g in self.groups if g.regime == regime and period in g.periods)
+
+
+def compile_group(ctx: ModelContext, regime: str, periods, targets,
+                  opts: FactoredGridSearch, _dropped: list | None = None) -> CompiledGroup:
+    t0 = time.perf_counter()
+    enabled = opts.enabled
+    ir = lower(ctx, regime, periods, targets, opaque=opts.opaque, semiring=opts.semiring)
+    decisions = R.apply_scopes(ir, "scopes" in enabled)
+    decisions += R.apply_additive_split(ir, "additive_split" in enabled)
+    draw_order = action_order = None
+    order = (opts.elimination_order or {}).get(regime)
+    if order is not None:
+        draw_order, action_order = R.check_order(ir, tuple(order))
+    plans = candidate_plans(ir, enabled, decisions, action_order=action_order,
+                            draw_order=draw_order)
+    override = (opts.schedule or {}).get(regime)
+    if override is not None:
+        _check_schedule(ir, override)
+    specs = codegen.v_specs(ctx, targets)
+    dropped: list[str] = list(_dropped or [])
+    compiles = 0
+    for plan in plans:
+        scheds = [override] if override is not None else schedules(plan, opts.store)
+        for sched in scheds:
+            plan = _with_schedule(plan, sched)
+            order_s = " -> ".join(a if isinstance(a, str) else "+".join(a) for a in plan.order[1])
+            label = f"order {order_s or '-'}, {sched.describe()}"
+            est = plan.peak_bytes()
+            if est > opts.memory_budget:
+                dropped.append(f"{label}: estimated {est / 2**20:.0f} MiB > budget "
+                               f"{opts.memory_budget / 2**20:.0f} MiB")
+                continue
+            if compiles >= opts.max_compiles:
+                break
+            compiles += 1
+            compiled, need = codegen.compile_and_measure(codegen.emit(plan), ir, specs)
+            if need > opts.memory_budget:
+                dropped.append(f"{label}: XLA needs {need / 2**20:.0f} MiB > budget "
+                               f"{opts.memory_budget / 2**20:.0f} MiB")
+                continue
+            plan.dropped = dropped
+            plan.admission = (f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
+                              f"(budget {opts.memory_budget / 2**20:.0f} MiB)")
+            return CompiledGroup(regime, tuple(periods), tuple(targets), plan, compiled,
+                                 time.perf_counter() - t0)
+    if enabled:
+        # last resort: the brute-force plan
+        brute = FactoredGridSearch(disable_rules=R.ALL_RULES, memory_budget=opts.memory_budget,
+                                   semiring=opts.semiring, max_compiles=opts.max_compiles)
+        return compile_group(ctx, regime, periods, targets, brute,
+                             _dropped=dropped + ["-> falling back to the brute-force plan"])
+    msg = f"{regime}: no plan fits the memory budget\n  " + "\n  ".join(dropped)
+    raise MemoryError(msg)
+
+
+def _with_schedule(plan: BellmanPlan, sched: Schedule) -> BellmanPlan:
+    return BellmanPlan(plan.ir, plan.steps, plan.decisions, plan.order, sched)
+
+
+def _check_schedule(ir, sched: Schedule) -> None:
+    for a, w in sched.loops:
+        if a not in ir.states:
+            msg = (f"a loop over {a!r} would reduce it inside the loop; loops over actions "
+                   "must stream the max that reduces them (Schedule.stream)")
+            raise R.IllegalOverride(msg)
+        if ir.vars[a].size % w:
+            raise R.IllegalOverride(f"width {w} does not divide the {a} grid ({ir.vars[a].size})")
+
+
+def solve(model, params, opts: FactoredGridSearch | None = None, *,
+          regimes: tuple[str, ...] | None = None, verbose: bool = False) -> Solution:
+    """Backward induction with one compiled program per regime and period group."""
+    opts = opts or FactoredGridSearch()
+    ctx = model_context(model, params)
+    sol = Solution(values={})
+    t0 = time.perf_counter()
+    by_period: dict = {}
+    for r in regimes or tuple(ctx.regimes):
+        for periods, targets in ctx.period_groups(r):
+            g = compile_group(ctx, r, periods, targets, opts)
+            sol.groups.append(g)
+            if verbose:
+                print(f"compiled {r} periods {periods[0]}..{periods[-1]} in "
+                      f"{g.compile_seconds:.1f} s", flush=True)
+            for p in periods:
+                by_period.setdefault(p, []).append(g)
+    sol.compile_seconds = time.perf_counter() - t0
+    t0 = time.perf_counter()
+    V: dict = {}
+    for p in sorted(by_period, reverse=True):
+        V[p] = {}
+        for g in by_period[p]:
+            nxt = {t: V[p + 1][t] for t in g.targets}
+            V[p][g.regime] = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+    jax.block_until_ready(V)
+    sol.run_seconds = time.perf_counter() - t0
+    sol.values = {p: {r: np.asarray(v) for r, v in vs.items()} for p, vs in V.items()}
+    sol.ctx = ctx
+    return sol

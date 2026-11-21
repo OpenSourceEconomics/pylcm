@@ -1,0 +1,214 @@
+"""Code generation: a plan and its schedule become one JAX function.
+
+The emitted function is an ordinary closure over the plan that calls `jnp`/`lax` and the
+user's functions; JAX traces it and XLA compiles it. The compiler never writes jaxprs.
+
+- a factor no rule touched runs the user's function, mapped over exactly its scope with
+  `vmap`; a split function runs the piece of its traced body;
+- the elimination steps are array operations on named axes (`tables.py`);
+- there is no outer loop over the state space: loops come from the schedule. A loop
+  over a state axis encloses exactly the steps that read that axis (`lax.map` over
+  blocks, results concatenated); everything else runs once, outside. A max step can
+  stream over the action it reduces (`lax.fori_loop` with a running max).
+"""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from . import tables as T
+from .planner import BellmanPlan, Step
+
+
+def _evaluate(fn, scope, grids, period):
+    if not scope:
+        return jnp.asarray(fn({}, period))
+    mesh = jnp.meshgrid(*[grids[v] for v in scope], indexing="ij")
+    flat = [m.ravel() for m in mesh]
+    out = jax.vmap(lambda *xs: fn(dict(zip(scope, xs, strict=True)), period))(*flat)
+    return out.reshape(mesh[0].shape + out.shape[1:])
+
+
+def _slice(arr, axes, blocks):
+    for a, (start, width) in blocks.items():
+        if a in axes:
+            arr = jax.lax.dynamic_slice_in_dim(arr, start, width, axis=axes.index(a))
+    return arr
+
+
+def _slice_obj(obj, blocks):
+    if isinstance(obj, T.Table):
+        return T.Table(None if obj.value is None else _slice(obj.value, obj.axes, blocks),
+                       obj.axes, None if obj.feas is None else _slice(obj.feas, obj.axes, blocks))
+    if isinstance(obj, T.ETable):
+        return T.ETable(*(_slice(getattr(obj, k), obj.axes, blocks) if k != "axes" else obj.axes
+                          for k in ("val", "axes", "ninf", "pinf", "nan")))
+    if isinstance(obj, T.Weight):
+        return T.Weight(_slice(obj.w, obj.axes, blocks), obj.axes)
+    return obj
+
+
+def emit(plan: BellmanPlan):
+    """Return `fn(period, V_next) -> V` for the plan's regime and period group."""
+    ir = plan.ir
+    order = tuple(ir.vars)
+    sched = plan.schedule
+    depth = plan.placement()
+    by_id = {s.id: s for s in plan.steps}
+    consumers: dict = {}
+    for s in plan.steps:
+        for i in s.inputs:
+            consumers.setdefault(i, []).append(s.id)
+    full_grids = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
+
+    def run_step(s: Step, env, grids, blocks, period, V_next):
+        if s.kind == "build":
+            return _build(s, grids, blocks, period, V_next)
+        ins = [env[i] for i in s.inputs]
+        if s.kind == "sum":
+            ws = [x for x in ins if isinstance(x, T.Weight)]
+            (x,) = [x for x in ins if isinstance(x, T.ETable)]
+            out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
+            return T.contract(ws, x, out_axes)
+        if s.kind == "combine":
+            parts = []
+            for e_id, p_ids in s.extra["blocks"]:
+                e = env[e_id]
+                for p in p_ids:
+                    e = T.scale(e, env[p], order)
+                parts.append(e)
+            e = T.esum(parts, order)
+            for d in s.extra["disc"]:
+                e = T.scale(e, env[d], order)
+            return T.finalize(e)
+        if s.kind == "max":
+            if sched.stream and sched.stream[0] == s.id:
+                return _streamed_max(s, ins, ir, order, sched.stream[1])
+            t = T.add(ins, order)
+            return T.reduce(t, s.axes, ir.semiring)
+        if s.kind == "stay_switch":
+            g = T.add([env[i] for i in s.extra["g"]], order)
+            d = env[s.extra["d"]]
+            return T.stay_switch(g, s.reduces[0], s.extra["state"], d, order,
+                                 grids[s.reduces[0]], grids[s.extra["state"]])
+        if s.kind == "final":
+            t = T.add(ins, order) if ins else T.Table(jnp.zeros(()), ())
+            v = T.final(t, order)
+            axes = t.axes
+            shape = tuple(grids[a].shape[0] for a in ir.states)
+            return T.Table(jnp.broadcast_to(T.expand(v, axes, ir.states), shape), ir.states)
+        raise NotImplementedError(s.kind)
+
+    def _build(s, grids, blocks, period, V_next):
+        f = s.extra["factor"]
+        if f.kind == "read":
+            arr = jnp.asarray(V_next[f.block])
+            return T.etable(_slice(arr, f.read_axes, blocks), f.read_axes)
+        if f.kind == "weight" and f.table is not None:
+            axes = f.full_scope
+            return T.Weight(_slice(jnp.asarray(f.table), axes, blocks), axes)
+        scope = tuple(a for a in s.axes if a != f.out_var)
+        val = _evaluate(f.fn, scope, grids, period)
+        if f.kind == "mask":
+            return T.Table(None, scope, val.astype(bool))
+        if f.kind in ("weight", "regime_weight", "discount"):
+            if f.out_var is not None:
+                return T.Weight(val, scope + (f.out_var,))
+            return T.Weight(val, scope)
+        return T.Table(val.astype(jnp.float64), scope)
+
+    def run(level, steps, env, grids, blocks, period, V_next):
+        if level == len(sched.loops):
+            for s in steps:
+                env[s.id] = run_step(s, env, grids, blocks, period, V_next)
+            return env
+        axis, width = sched.loops[level]
+        outer = [s for s in steps if depth[s.id] == level]
+        inner = [s for s in steps if depth[s.id] > level]
+        inner_ids = {s.id for s in inner}
+        for s in outer:
+            if any(i in inner_ids for i in s.inputs):
+                msg = f"{s.id} reads a table built inside the loop over {axis}"
+                raise ValueError(msg)
+            env[s.id] = run_step(s, env, grids, blocks, period, V_next)
+        needed = [s.id for s in inner
+                  if s.id == "V" or any(c not in inner_ids for c in consumers.get(s.id, []))]
+        n = ir.vars[axis].size // width
+
+        out_axes: dict = {}
+
+        def body(b):
+            start = b * width
+            blk = {**blocks, axis: (start, width)}
+            sub_env = {k: _slice_obj(v, {axis: (start, width)}) for k, v in env.items()}
+            sub_grids = {**grids, axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width)}
+            out = run(level + 1, inner, sub_env, sub_grids, blk, period, V_next)
+            res = []
+            for i in needed:
+                tab = out[i]
+                out_axes[i] = (tab.axes, tab.feas is not None)
+                res.append((tab.value, tab.feas if tab.feas is not None else jnp.zeros((), bool)))
+            return res
+
+        stacked = jax.lax.map(body, jnp.arange(n))
+        for i, (value, feas) in zip(needed, stacked, strict=True):
+            axes, has_feas = out_axes[i]
+            env[i] = T.Table(_merge(value, axes.index(axis)), axes,
+                             _merge(feas, axes.index(axis)) if has_feas else None)
+        return env
+
+    def fn(period, V_next):
+        env = run(0, list(plan.steps), {}, full_grids, {}, period, V_next)
+        return env["V"].value
+
+    return fn
+
+
+def _merge(x, i):
+    """(n_blocks, ..., width at i, ...) -> (..., n_blocks * width at i, ...)."""
+    x = jnp.moveaxis(x, 0, i)
+    return x.reshape(x.shape[:i] + (x.shape[i] * x.shape[i + 1],) + x.shape[i + 2:])
+
+
+def _streamed_max(s: Step, ins, ir, order, width):
+    """max over one action in blocks of `width`, folded with a running (max, feasible)."""
+    a = s.reduces[0]
+    n = ir.vars[a].size
+
+    def part(b):
+        blk = [_slice_obj(t, {a: (b * width, width)}) for t in ins]
+        r = T.reduce(T.add(blk, order), s.axes, ir.semiring)
+        f = r.feas if r.feas is not None else jnp.ones(r.value.shape, bool)
+        return T.Table(r.value, r.axes, f)
+
+    init = part(0)
+
+    def body(b, carry):
+        acc = T.combine(T.Table(carry[0], init.axes, carry[1]), part(b), ir.semiring)
+        return acc.value, acc.feas
+
+    v, f = jax.lax.fori_loop(1, n // width, body, (init.value, init.feas))
+    return T.Table(v, init.axes, f)
+
+
+# --------------------------------------------------------------------------- admission
+
+
+def compile_and_measure(fn, ir, V_specs: dict):
+    """Compile for the given V' shapes and return (compiled, bytes the program needs)."""
+    jitted = jax.jit(fn)
+    period = jax.ShapeDtypeStruct((), jnp.int32)
+    lowered = jitted.lower(period, V_specs)
+    compiled = lowered.compile()
+    mem = compiled.memory_analysis()
+    need = int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem is not None else 0
+    return compiled, need
+
+
+def v_specs(ctx, targets) -> dict:
+    out = {}
+    for t in targets:
+        r = ctx.regimes[t]
+        out[t] = jax.ShapeDtypeStruct(tuple(np.shape(r.grids[s])[0] for s in r.state_names),
+                                      jnp.float64)
+    return out
