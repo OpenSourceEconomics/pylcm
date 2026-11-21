@@ -9,6 +9,8 @@ model's and admission's business (`planner.py`).
 | scopes             | factor graph | every factor gets the exact scope its body depends on     |
 | additive_split     | factor graph | utility becomes one term per additive piece, through the  |
 |                    |              | DAG and into function bodies                              |
+| split_reads        | factor graph | a multilinear read of V' becomes one linear read per axis |
+|                    |              | (exact in real arithmetic), so sums can run before reads  |
 | early_expectation  | plan         | draws are summed one at a time, inside the expectation    |
 | elimination_order  | plan         | actions are maxed out one at a time (max-plus             |
 |                    |              | distributivity), in an order the cost model picks         |
@@ -23,8 +25,8 @@ from dataclasses import dataclass
 from .facts import piece_function
 from .ir import BellmanIR, Factor
 
-ALL_RULES = ("scopes", "additive_split", "early_expectation", "elimination_order",
-             "stay_switch_split")
+ALL_RULES = ("scopes", "additive_split", "split_reads", "early_expectation",
+             "elimination_order", "stay_switch_split")
 
 
 @dataclass(frozen=True)

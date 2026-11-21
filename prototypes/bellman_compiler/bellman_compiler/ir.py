@@ -50,6 +50,9 @@ class Factor:
     facts: tuple[str, ...] = ()
     select: tuple | None = None  # stay/switch candidate: (action, state, value factor)
     bodies: tuple[str, ...] = ()  # names of the functions the factor was composed from
+    interp: bool = False  # split read along out_var: fn returns the coordinate
+    pinned: bool = False  # split read on a discrete grid (one node, no interpolation)
+    coords: tuple = ()  # joint read: (V' axis, coordinate fn, scope, pinned, law name)
 
     @property
     def full_scope(self) -> tuple[str, ...]:

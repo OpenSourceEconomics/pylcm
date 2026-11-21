@@ -1,0 +1,8 @@
+
+tiny                           matches  max rel diff 2.9e-16, finite/NaN pattern equal; warm 0.11 s vs GridSearch 0.02 s; work/period 4.02e+04 vs brute 2e+04
+mortality                      matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.15 s vs GridSearch 0.03 s; work/period 8.51e+05 vs brute 5e+05
+iskhakov_et_al_2017            matches  max rel diff 0.0e+00, finite/NaN pattern equal; warm 0.15 s vs GridSearch 0.05 s; work/period 8.51e+05 vs brute 5e+05
+precautionary_savings          matches  max rel diff 2.1e-16, finite/NaN pattern equal; warm 0.08 s vs GridSearch 0.03 s; work/period 3.27e+03 vs brute 2.7e+03
+precautionary_savings_health   matches  max rel diff 4.2e-11, finite/NaN pattern equal; warm 2.58 s vs GridSearch 6.17 s; work/period 2.82e+09 vs brute 3.2e+09
+stochastic_volatility          refused  alive: declares current-period shocks ('income_risk',) (ShockGroup); the IR has no factor for them yet
+mahler_yum_2024                matches  max rel diff 2.4e-15, finite/NaN pattern equal; warm 1.26 s vs GridSearch 30.11 s; work/period 1.53e+08 vs brute 4.9e+11

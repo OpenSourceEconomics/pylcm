@@ -19,6 +19,8 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from _lcm.regime_building.ndimage import map_coordinates
+
 HIGHEST = jax.lax.Precision.HIGHEST
 
 
@@ -40,8 +42,29 @@ class ETable:
 
 @dataclass
 class Weight:
-    w: jax.Array
+    w: jax.Array | None  # dense weights over `axes` (None for a split read)
     axes: tuple[str, ...]
+    interp: bool = False  # split read along axes[-1]: `coord` over axes[:-1]
+    coord: jax.Array | None = None
+    pinned: bool = False  # discrete target grid: the coordinate names one node
+    n: int = 0  # nodes of the read's axis
+
+    @property
+    def support(self) -> jax.Array:
+        w = self.dense()
+        return (w != 0) if self.interp else (w > 0)
+
+    def dense(self) -> jax.Array:
+        """Dense read weights over the nodes (only for the brute-force contraction)."""
+        if self.coord is None:
+            return self.w
+        k = jnp.arange(self.n)
+        c = self.coord[..., None]
+        if self.pinned:
+            return (k == jnp.round(c)).astype(jnp.float64)
+        lo = jnp.clip(jnp.floor(c), 0, self.n - 2)
+        up = c - lo
+        return jnp.where(k == lo, 1.0 - up, 0.0) + jnp.where(k == lo + 1, up, 0.0)
 
 
 def expand(x: jax.Array, axes: tuple[str, ...], target: tuple[str, ...]) -> jax.Array:
@@ -148,6 +171,9 @@ def etable(v: jax.Array, axes) -> ETable:
 
 def contract(weights: list[Weight], x: ETable, out_axes: tuple[str, ...]) -> ETable:
     """sum over the axes not in `out_axes` of prod(weights) * x, with support tracking."""
+    if len(weights) == 1 and weights[0].coord is not None:
+        return read_along(weights[0], x, out_axes)
+    weights = [Weight(w.dense(), w.axes, w.interp) for w in weights]
     letters = {}
     for t in [*weights, x]:
         for a in t.axes:
@@ -155,11 +181,72 @@ def contract(weights: list[Weight], x: ETable, out_axes: tuple[str, ...]) -> ETa
     spec = lambda axes: "".join(letters[a] for a in axes)  # noqa: E731
     eq = ",".join([*(spec(w.axes) for w in weights), spec(x.axes)]) + "->" + spec(out_axes)
     ws = [w.w for w in weights]
-    sup = [(w.w > 0).astype(jnp.float64) for w in weights]
+    sup = [w.support.astype(jnp.float64) for w in weights]
     val = jnp.einsum(eq, *ws, x.val, precision=HIGHEST)
     flags = [jnp.einsum(eq, *sup, f.astype(jnp.float64), precision=HIGHEST) > 0
              for f in (x.ninf, x.pinf, x.nan)]
+    # mass normalization, as GridSearch: sum(w v) / sum(w), NaN where the mass is zero
+    probs = [w for w in weights if not w.interp]
+    if probs:
+        w_axes = union(out_axes, *(w.axes for w in probs))
+        m_axes = tuple(a for a in out_axes if a in w_axes)
+        m_eq = ",".join(spec(w.axes) for w in probs) + "->" + spec(m_axes)
+        mass = expand(jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST),
+                      m_axes, out_axes)
+        val = val / jnp.where(mass == 0, 1.0, mass)
+        flags[2] = flags[2] | (mass == 0)
     return ETable(val, out_axes, *flags)
+
+
+def read_values(values, axes, coords: dict, out_axes, pinned) -> jax.Array:
+    """Read `values` (named `axes`) at coordinates with pylcm's `map_coordinates`.
+
+    `coords` maps the position of each interpolated axis to its coordinate array and
+    that array's axes. `map_coordinates` runs over the interpolated axes only; every
+    other axis is vmapped over (sharing the coordinate's axis where they coincide), so
+    no index array is built for it. `pinned` lists interpolated positions on discrete
+    grids, read at one node. The result is named `out_axes`.
+    """
+    K = sorted(coords)
+    plain = [i for i in range(len(axes)) if i not in coords]
+    U = tuple(a for a in out_axes if any(a in c_axes for _, c_axes in coords.values()))
+    shared = tuple(axes[i] for i in plain if axes[i] in U)
+    priv = tuple(axes[i] for i in plain if axes[i] not in U)
+    inner = tuple(a for a in U if a not in shared)
+    target = shared + inner
+    shape = tuple(values.shape[axes.index(a)] if a in axes else None for a in target)
+    cs = []
+    for i in K:
+        c, c_axes = coords[i]
+        e = expand(c, c_axes, target)
+        cs.append(e)
+    full = jnp.broadcast_shapes(*(c.shape for c in cs))
+    cs = [jnp.broadcast_to(c, full) for c in cs]
+    del shape
+    v = jnp.transpose(values, [axes.index(a) for a in shared + priv] + K)
+    pin = tuple(j for j, i in enumerate(K) if i in pinned)
+
+    def f(v, *cs):
+        return map_coordinates(input=v, coordinates=list(cs), pinned_axes=pin)
+
+    fn = f
+    for _ in priv:  # v's leading private axes, coordinates unchanged
+        fn = jax.vmap(fn, in_axes=(0,) + (None,) * len(cs))
+    for _ in shared:  # axes the coordinates also carry
+        fn = jax.vmap(fn, in_axes=(0,) + (0,) * len(cs))
+    out = fn(v, *cs)  # axes: shared + priv + inner
+    got = shared + priv + inner
+    return jnp.transpose(out, [got.index(a) for a in out_axes])
+
+
+def read_along(wt: Weight, x: ETable, out_axes) -> ETable:
+    """A split read: interpolate one axis of an expectation table at a coordinate."""
+    k = wt.axes[-1]
+    v = finalize(x).value
+    i = x.axes.index(k)
+    out = read_values(v, x.axes, {i: (wt.coord, wt.axes[:-1])}, out_axes,
+                      [i] if wt.pinned else [])
+    return etable(out, out_axes)
 
 
 def scale(x: ETable, w: Weight, order) -> ETable:
@@ -180,6 +267,21 @@ def esum(xs: list[ETable], order) -> ETable:
         jnp.any(jnp.stack(jnp.broadcast_arrays(*(b(getattr(x, k), x) for x in xs))), axis=0)
         for k in ("ninf", "pinf", "nan")))
     return out
+
+
+MAX_REGIME_MASS_DEVIATION = 1e-3  # pylcm's tolerance for a regime mixture
+
+
+def regime_mixture(parts: list[ETable], probs: list[Weight], order) -> Table:
+    """sum_r P_r E_r / sum_r P_r; NaN unless the P_r form a distribution (as GridSearch)."""
+    e = finalize(esum([scale(x, p, order) for x, p in zip(parts, probs, strict=True)], order))
+    axes = union(order, e.axes, *(p.axes for p in probs))
+    mass = sum(expand(p.w, p.axes, axes) for p in probs)
+    negative = jnp.any(jnp.stack(jnp.broadcast_arrays(
+        *(expand(p.w, p.axes, axes) < 0 for p in probs))), axis=0)
+    bad = negative | ~(jnp.abs(mass - 1.0) <= MAX_REGIME_MASS_DEVIATION)
+    v = expand(e.value, e.axes, axes) / jnp.where(bad, 1.0, mass)
+    return Table(jnp.where(bad, jnp.nan, v), axes, None)
 
 
 def finalize(x: ETable) -> Table:

@@ -19,6 +19,7 @@ the action it reduces.
 """
 
 import itertools
+import math
 from dataclasses import dataclass, field
 
 from . import rules as R
@@ -69,8 +70,15 @@ class BellmanPlan:
         return sum(s.work for s in self.steps)
 
     def bytes(self, step: Step) -> int:
+        """Bytes of a step's table: float64 values, plus a mask or the three
+        support-tracking flags of an expectation table."""
         n = self.ir.size(step.axes)
-        return n * (8 + (1 if step.kind in ("max", "stay_switch", "final") else 0))
+        if step.kind in ("sum",) or (step.kind == "build"
+                                     and step.extra["factor"].kind == "read"):
+            return n * 11
+        if step.kind == "build" and step.extra["factor"].kind == "mask":
+            return n
+        return n * (9 if step.kind in ("max", "stay_switch", "final") else 8)
 
     def placement(self) -> dict[str, int]:
         """Loop depth of every step: 0 = outside every loop."""
@@ -98,21 +106,64 @@ class BellmanPlan:
             depth[s.id] = d
         return depth
 
-    def peak_bytes(self) -> int:
-        """Stored tables are live together; in-loop tables count per block."""
+    def run_order(self) -> list[Step]:
+        """Steps in the order the emitted code runs them (outer loops first)."""
         depth = self.placement()
-        total = 0
-        for s in self.steps:
-            b = self.bytes(s)
-            for a, w in self.schedule.loops[: depth[s.id]]:
-                b = b * w // self.ir.vars[a].size
-            total += b
-        return total
+        return sorted(self.steps, key=lambda s: depth[s.id])  # stable
+
+    def block_bytes(self, step: Step, depth: int) -> int:
+        b = self.bytes(step)
+        for a, w in self.schedule.loops[:depth]:
+            b = b * w // self.ir.vars[a].size
+        return b
+
+    def peak_bytes(self) -> int:
+        """Peak of the live tables: a table lives from its step to its last use.
+
+        Tables inside a loop count per block; the final value is always whole (the
+        loop concatenates it). Inputs V' are not counted (they are the arguments).
+        """
+        depth = self.placement()
+        seq = self.run_order()
+        pos = {s.id: i for i, s in enumerate(seq)}
+        last = {s.id: pos[s.id] for s in seq}
+        for s in seq:
+            for i in s.inputs:
+                last[i] = max(last.get(i, 0), pos[s.id])
+        live = peak = 0
+        frees: dict = {}
+        for k, s in enumerate(seq):
+            if s.kind == "build" and s.extra["factor"].kind == "read" and \
+                    not s.extra["factor"].coords:
+                b = 0  # the argument V' itself
+            elif s.kind == "final":
+                b = self.bytes(s)
+            else:
+                b = self.block_bytes(s, depth[s.id])
+            live += b
+            peak = max(peak, live)
+            frees.setdefault(last[s.id], []).append(b)
+            live -= sum(frees.pop(k, []))
+        return peak
+
+    def iterations(self) -> int:
+        return math.prod(self.ir.vars[a].size // w for a, w in self.schedule.loops)
 
     def brute_work(self) -> int:
+        """States x actions x (draws, with a read counted as its 2 corners per axis)."""
         ir = self.ir
         n = ir.size(ir.states + ir.actions)
-        return sum(n * ir.size(d) for d in ir.blocks.values()) or n
+        out = 0
+        for r, draws in ir.blocks.items():
+            k = 1
+            for d in draws:
+                f = next((f for f in ir.factors if f.out_var == d), None)
+                k *= 2 if f is not None and f.interp and not f.pinned else (
+                    1 if f is not None and f.interp else ir.vars[d].size)
+            read = next(f for f in ir.factors if f.kind == "read" and f.block == r)
+            k *= 2 ** sum(not c[3] for c in read.coords)
+            out += n * k
+        return out or n
 
     # ----------------------------------------------------------------- printing
 
@@ -133,6 +184,79 @@ class BellmanPlan:
             kept = "stored" if not loops else "per block"
             out.append(f"{where:28s} {s.id:6s} {what[:52]:52s} {kept}")
         return out
+
+    def program(self) -> str:
+        """The emitted computation as pseudo-code, in the order and loop nest it runs."""
+        ir = self.ir
+        short = _short_names(tuple(ir.vars))
+        ax = lambda axes: ",".join(short[a] for a in axes)  # noqa: E731
+        depth = self.placement()
+        sched = self.schedule
+
+        def line(s: Step) -> str:
+            out = f"{s.id}[{ax(s.axes)}]"
+            if s.kind == "build":
+                f = s.extra["factor"]
+                if f.kind == "read" and f.coords:
+                    at = ", ".join(f"{short.get(f.read_axes[i].split('=@')[0], f.read_axes[i].split('=@')[0])}"
+                                   f"={law}({ax(sc)})" for i, _, sc, _, law in f.coords)
+                    return f"{out} = map_coordinates({f.source.split()[0]}, at {at})   # joint read"
+                if f.kind == "read":
+                    return f"{out} = input {f.source.split()[0]}"
+                if f.table is not None:
+                    return f"{out} = transition matrix of {f.source.split(' ->')[0]}"
+                what = {"mask": "mask", "weight": "read coordinate" if f.interp else
+                        "probabilities"}.get(f.kind, "")
+                return (f"{out} = vmap({f.source}) over ({ax(tuple(a for a in s.axes if a != f.out_var))})"
+                        + (f"   # {what}" if what else ""))
+            ins = ", ".join(s.inputs)
+            if s.kind == "sum":
+                if "split read" in s.note:
+                    w, x = s.inputs
+                    return f"{out} = map_coordinates({x}, {ax(s.reduces)} at {w})   # split read"
+                return f"{out} = einsum({ins}) summing {ax(s.reduces)}   # support-tracked"
+            if s.kind == "combine":
+                blocks = " + ".join("*".join((e, *ps)) for e, ps in s.extra["blocks"])
+                mass = " + ".join(ps[0] for _, ps in s.extra["blocks"])
+                disc = "*".join(s.extra["disc"])
+                return f"{out} = {disc} * finalize({blocks}) / ({mass})   # NaN unless a distribution"
+            masks = [i for i in s.inputs if i.startswith("c")]
+            vals = [i for i in s.inputs if i not in masks]
+            body = " + ".join(vals)
+            if s.kind == "max":
+                red = "max" if ir.semiring.name == "max" else "lse"
+                inner = f"where({' & '.join(masks)}, {body}, -inf)" if masks else body
+                stream = (f"   # streamed over {short[s.reduces[0]]} in blocks of {sched.stream[1]}"
+                          if sched.stream and sched.stream[0] == s.id else "")
+                note = f"   # {s.note}" if s.note and not stream else stream
+                return f"{out} = {red}_{{{ax(s.reduces)}}} {inner}{note}"
+            if s.kind == "stay_switch":
+                a, l_ = short[s.reduces[0]], short[s.extra["state"]]
+                g = " + ".join(i for i in s.extra["g"])
+                return (f"{out} = max( g[{a}={l_}],  max_{{{a}!={l_}}} g + {s.extra['d']} )"
+                        f"   with g = {g}")
+            if s.kind == "final":
+                return f"V[{ax(s.axes)}] = " + (f"where({' & '.join(masks)}, {body}, -inf)"
+                                                if masks else body)
+            return f"{out} = {s.kind}({ins})"
+
+        lines = [f"def period_{ir.regime}(period, V_next):   # periods {_fmt(ir.periods)}",
+                 "    # axes: " + ", ".join(f"{v}={k}" for k, v in short.items())]
+
+        def emit(level, steps, indent):
+            if level == len(sched.loops):
+                lines.extend(indent + line(s) for s in steps)
+                return
+            a, w = sched.loops[level]
+            lines.extend(indent + line(s) for s in steps if depth[s.id] == level)
+            inner = [s for s in steps if depth[s.id] > level]
+            lines.append(f"{indent}for {short[a]} in {ir.vars[a].size // w} blocks of {w}:"
+                         "   # lax.map, results concatenated")
+            emit(level + 1, inner, indent + "    ")
+
+        emit(0, self.steps, "    ")
+        lines.append("    return V")
+        return "\n".join(lines)
 
     def pretty(self) -> str:
         ir = self.ir
@@ -178,8 +302,9 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
 
     def build(f: Factor) -> str:
         if not any(s.id == f.id for s in steps):
-            axes = ir.order(f.full_scope) if f.kind != "read" else f.read_axes
-            steps.append(Step(f.id, "build", (), tuple(axes), work=ir.size(axes),
+            axes = f.read_axes if f.kind == "read" and not f.coords else ir.order(f.full_scope)
+            work = ir.size(axes) * (2 ** sum(not c[3] for c in f.coords) if f.coords else 1)
+            steps.append(Step(f.id, "build", (), tuple(axes), work=work,
                               extra={"factor": f}))
         return f.id
 
@@ -212,7 +337,12 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
                 out = tuple(a for a in u if a != d)
                 sid = new_id()
                 acts = [a for a in out if a in ir.actions]
-                steps.append(Step(sid, "sum", tuple(used), out, (d,), ir.size(u)))
+                read = [t for t in used if t in by_factor and by_factor[t].interp]
+                if read and len(used) == 2:
+                    steps.append(Step(sid, "sum", tuple(used), out, (d,), 2 * ir.size(out),
+                                      note="split read: map_coordinates along one axis"))
+                else:
+                    steps.append(Step(sid, "sum", tuple(used), out, (d,), ir.size(u)))
                 notes_early.append(f"{d}" + (f" (keeps {','.join(acts)})" if acts else ""))
                 tables = [t for t in tables if t not in used] + [sid]
             e = tables[0] if len(tables) == 1 else None
@@ -236,7 +366,7 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
         u = union(flat)
         cont = new_id()
         steps.append(Step(cont, "combine", tuple(flat), u, (), ir.size(u) * len(ir.blocks),
-                          note="beta * sum_r P_r E_r, finalized (support-tracked)",
+                          note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
                           extra={"blocks": tuple(block_tables), "disc": tuple(disc)}))
         terms = [cont]
     else:
@@ -338,27 +468,55 @@ def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *,
     return plans
 
 
-def schedules(plan: BellmanPlan, store=frozenset()) -> list[Schedule]:
-    """Schedule templates, most memory first: no loops, loops over the largest state
-    axes at decreasing widths, a streamed max-plus product."""
+def auto_schedules(plan: BellmanPlan, budget: int, store=frozenset(), max_loops: int = 3):
+    """Memory-driven schedules, from no loops to ever tighter loop nests.
+
+    While the estimated peak exceeds the budget, take the loop that lowers it the most
+    (a new innermost loop over any state axis, or a narrower innermost width); among
+    the loops that fit, take the one with the fewest iterations. Once a schedule fits,
+    keep yielding tighter ones, so admission can move on when XLA needs more memory
+    than estimated.
+    """
     ir = plan.ir
-    out = [Schedule(store=frozenset(store))]
-    big = sorted(ir.states, key=lambda a: -ir.vars[a].size)[:2]
-    for a in big:
-        n = ir.vars[a].size
-        for w in sorted({d for d in range(1, n + 1) if n % d == 0 and d < n}, reverse=True)[:4]:
-            out.append(Schedule(loops=((a, w),), store=frozenset(store)))
-    if len(big) == 2:
-        a, b = big
-        out.append(Schedule(loops=((a, 1), (b, 1)), store=frozenset(store)))
-    for s in plan.steps:
-        if s.kind == "max" and "max-plus" in s.note:
-            n = ir.vars[s.reduces[0]].size
-            w = max(d for d in range(1, n) if n % d == 0 and d <= max(1, n // 5))
-            out.insert(1, Schedule(stream=(s.id, w), store=frozenset(store)))
-            for a in big[:1]:
-                out.append(Schedule(loops=((a, 1),), stream=(s.id, w), store=frozenset(store)))
-    return out
+    store = frozenset(store)
+
+    def est(s: Schedule):
+        return BellmanPlan(ir, plan.steps, plan.decisions, plan.order, s).peak_bytes()
+
+    def iters(s: Schedule):
+        return math.prod(ir.vars[a].size // w for a, w in s.loops)
+
+    cur = Schedule(store=store)
+    yield cur
+    while True:
+        cands = []
+        looped = {a for a, _ in cur.loops}
+        if len(cur.loops) < max_loops:
+            for a in ir.states:
+                n = ir.vars[a].size
+                if a in looped or n == 1:
+                    continue
+                cands += [Schedule(loops=(*cur.loops, (a, w)), store=store)
+                          for w in _divisors(n) if w < n]
+        if cur.loops:
+            a, w = cur.loops[-1]
+            cands += [Schedule(loops=(*cur.loops[:-1], (a, v)), store=store)
+                      for v in _divisors(ir.vars[a].size) if v < w]
+        here = est(cur)
+        cands = [(s, est(s)) for s in cands]
+        cands = [(s, e) for s, e in cands if e < here]
+        if not cands:
+            return
+        fitting = [(s, e) for s, e in cands if e <= budget]
+        if fitting:
+            cur = min(fitting, key=lambda se: (iters(se[0]), se[1]))[0]
+        else:
+            cur = min(cands, key=lambda se: (se[1], iters(se[0])))[0]
+        yield cur
+
+
+def _divisors(n: int) -> list[int]:
+    return [d for d in range(1, n + 1) if n % d == 0]
 
 
 def _fmt(periods):
@@ -380,3 +538,20 @@ def _n(n):
 
 def _mib(b):
     return f"{b / 2**20:.1f} MiB" if b < 2**30 else f"{b / 2**30:.2f} GiB"
+
+
+def _short_names(names) -> dict[str, str]:
+    """health_type -> ht, adjustment_cost'@working -> ac'; colliding initials use the
+    first three letters (education -> edu, effort -> eff)."""
+    def parts(n):
+        base, prime = n.split("@")[0].rstrip("'"), "'" if "'" in n else ""
+        return base, prime
+    initials = {n: "".join(w[0] for w in parts(n)[0].split("_")) + parts(n)[1] for n in names}
+    counts: dict = {}
+    for s in initials.values():
+        counts[s] = counts.get(s, 0) + 1
+    out = {}
+    for n in names:
+        base, prime = parts(n)
+        out[n] = initials[n] if counts[initials[n]] == 1 else base[:3] + prime
+    return out

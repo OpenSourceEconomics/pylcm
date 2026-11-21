@@ -221,13 +221,63 @@ def section_schedules(model, params, gs, base):
         print(f"  IllegalOverride: {e}")
 
 
+def section_program(model, params, gs):
+    header("1b. The computation that runs: the working regime's plan as emitted code")
+    ctx = model_context(model, params)
+    periods, targets = ctx.period_groups("working")[0]
+    g = compile_group(ctx, "working", periods, targets, FactoredGridSearch())
+    print(g.plan.program())
+    hlo = g.compiled.as_text()
+    print(f"\n  XLA program: {hlo.count(' fusion(') + hlo.count('fusion.')} fusion "
+          f"references, {len(hlo.splitlines())} HLO lines; {g.plan.admission}")
+    gl = compile_group(ctx, "working", periods, targets, FactoredGridSearch(
+        schedule={"working": Schedule(loops=(("lagged_effort", 8),), stream=("t6", 10))}))
+    print("\nthe same plan under a schedule with a loop and a streamed max-plus product:\n")
+    print(gl.plan.program())
+
+
 def section_admission(model, params, gs):
-    header("5. Admission: the cheapest plan that fits a 128 MiB budget")
-    sol = solve(model, params, FactoredGridSearch(memory_budget=128 * 2**20))
+    header("5. Automatic scheduling: the same plan under shrinking memory budgets")
+    ctx = model_context(model, params)
+    periods, targets = ctx.period_groups("working")[0]
+    p = periods[-1]
+    nxt = {t: jnp.asarray(gs[p + 1][t]) for t in targets}
+    print(f"  {'budget':>8s}  {'schedule':44s} {'estimate':>9s} {'XLA':>9s} {'ms/period':>9s}  "
+          "candidates dropped  check")
+    for mib in (512, 128, 64, 32, 24, 16):
+        try:
+            g = compile_group(ctx, "working", periods, targets,
+                              FactoredGridSearch(memory_budget=mib * 2**20, max_compiles=12))
+        except MemoryError as e:
+            n = len(str(e).splitlines()) - 1
+            print(f"  {mib:6d}MiB  no plan fits ({n} candidates dropped; the output V alone is "
+                  "13.7 MiB, and the loop's concatenation needs about another copy)")
+            continue
+        out = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+        jax.block_until_ready(out)
+        t0 = time.perf_counter()
+        out = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+        jax.block_until_ready(out)
+        ms = (time.perf_counter() - t0) * 1e3
+        ref = gs[p]["working"]
+        rel = float(np.max(np.abs(np.asarray(out) - ref) / np.maximum(1, np.abs(ref))))
+        xla = g.plan.admission.split("output ")[1].split(" (")[0]
+        print(f"  {mib:6d}MiB  {g.plan.schedule.describe()[:44]:44s} "
+              f"{g.plan.peak_bytes() / 2**20:7.1f}Mi {xla:>9s} {ms:9.1f}  "
+              f"{len([d for d in g.plan.dropped if 'falling' not in d]):18d}  "
+              f"rel diff {rel:.1e} vs GridSearch")
+        if mib == 24:
+            last = g
+    print("\n  the 24 MiB search, as the plan records it:")
+    for d in last.plan.dropped[-6:]:
+        print(f"    dropped {d}")
+    print("\n  full solve at a 32 MiB budget")
+    sol = solve(model, params, FactoredGridSearch(memory_budget=32 * 2**20, max_compiles=12))
     for g in sol.groups:
-        if g.regime == "working" and 0 in g.periods:
-            print(g.plan.pretty())
-    compare(sol.values, gs, "budget-limited plan vs GridSearch")
+        print(f"    {g.regime:10s} periods {g.periods[0]:2d}..{g.periods[-1]:2d}: "
+              f"{g.plan.schedule.describe()}, {g.plan.admission.split(': ')[1]}")
+    compare(sol.values, gs, "32 MiB budget vs GridSearch")
+    print(f"    backward induction {sol.run_seconds:.2f} s")
 
 
 def section_rules(gs_small, model, params):
@@ -270,7 +320,7 @@ def section_numerics():
 
 
 def main(argv):
-    sections = argv or ["ir", "solve", "overrides", "schedules", "admission", "rules",
+    sections = argv or ["ir", "program", "solve", "overrides", "schedules", "admission", "rules",
                         "semiring", "numerics"]
     print(f"devices {jax.devices()}, x64 {jax.config.jax_enable_x64}")
     model, params = full_model()
@@ -278,6 +328,8 @@ def main(argv):
     base = None
     if "ir" in sections:
         section_ir(model, params, gs)
+    if "program" in sections:
+        section_program(model, params, gs)
     if set(sections) & {"solve", "overrides", "schedules"}:
         base = section_solve(model, params, gs, gs_seconds) if "solve" in sections else solve(
             model, params, FactoredGridSearch())

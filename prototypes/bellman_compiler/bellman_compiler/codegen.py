@@ -44,7 +44,10 @@ def _slice_obj(obj, blocks):
         return T.ETable(*(_slice(getattr(obj, k), obj.axes, blocks) if k != "axes" else obj.axes
                           for k in ("val", "axes", "ninf", "pinf", "nan")))
     if isinstance(obj, T.Weight):
-        return T.Weight(_slice(obj.w, obj.axes, blocks), obj.axes)
+        if obj.coord is not None:
+            return T.Weight(None, obj.axes, True, _slice(obj.coord, obj.axes[:-1], blocks),
+                            obj.pinned, obj.n)
+        return T.Weight(_slice(obj.w, obj.axes, blocks), obj.axes, obj.interp)
     return obj
 
 
@@ -71,16 +74,20 @@ def emit(plan: BellmanPlan):
             out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
             return T.contract(ws, x, out_axes)
         if s.kind == "combine":
-            parts = []
+            parts, probs = [], []
             for e_id, p_ids in s.extra["blocks"]:
                 e = env[e_id]
-                for p in p_ids:
+                for p in p_ids[1:]:
                     e = T.scale(e, env[p], order)
                 parts.append(e)
-            e = T.esum(parts, order)
+                probs.append(env[p_ids[0]])
+            mix = T.regime_mixture(parts, probs, order)
             for d in s.extra["disc"]:
-                e = T.scale(e, env[d], order)
-            return T.finalize(e)
+                w = env[d]
+                axes = T.union(order, mix.axes, w.axes)
+                mix = T.Table(T.expand(mix.value, mix.axes, axes) * T.expand(w.w, w.axes, axes),
+                              axes, None)
+            return mix
         if s.kind == "max":
             if sched.stream and sched.stream[0] == s.id:
                 return _streamed_max(s, ins, ir, order, sched.stream[1])
@@ -102,8 +109,14 @@ def emit(plan: BellmanPlan):
     def _build(s, grids, blocks, period, V_next):
         f = s.extra["factor"]
         if f.kind == "read":
-            arr = jnp.asarray(V_next[f.block])
-            return T.etable(_slice(arr, f.read_axes, blocks), f.read_axes)
+            arr = _slice(jnp.asarray(V_next[f.block]), f.read_axes, blocks)
+            if not f.coords:
+                return T.etable(arr, f.read_axes)
+            # joint read of every interpolated axis, as GridSearch: one map_coordinates
+            coords = {i: (_evaluate(fn, sc, grids, period), sc) for i, fn, sc, _, _ in f.coords}
+            pinned = [c[0] for c in f.coords if c[3]]
+            out = T.read_values(arr, f.read_axes, coords, s.axes, pinned)
+            return T.etable(out, s.axes)
         if f.kind == "weight" and f.table is not None:
             axes = f.full_scope
             return T.Weight(_slice(jnp.asarray(f.table), axes, blocks), axes)
@@ -112,8 +125,11 @@ def emit(plan: BellmanPlan):
         if f.kind == "mask":
             return T.Table(None, scope, val.astype(bool))
         if f.kind in ("weight", "regime_weight", "discount"):
+            if f.out_var is not None and f.interp:
+                return T.Weight(None, scope + (f.out_var,), True, val, f.pinned,
+                                ir.vars[f.out_var].size)
             if f.out_var is not None:
-                return T.Weight(val, scope + (f.out_var,))
+                return T.Weight(val, scope + (f.out_var,), f.interp)
             return T.Weight(val, scope)
         return T.Table(val.astype(jnp.float64), scope)
 

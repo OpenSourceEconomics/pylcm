@@ -27,7 +27,7 @@ from . import codegen
 from . import rules as R
 from .frontend import ModelContext, lower, model_context
 from .ir import MAX_PLUS, Semiring
-from .planner import BellmanPlan, Schedule, candidate_plans, schedules
+from .planner import BellmanPlan, Schedule, auto_schedules, candidate_plans
 
 
 @dataclass
@@ -76,15 +76,35 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
                   opts: FactoredGridSearch, _dropped: list | None = None) -> CompiledGroup:
     t0 = time.perf_counter()
     enabled = opts.enabled
-    ir = lower(ctx, regime, periods, targets, opaque=opts.opaque, semiring=opts.semiring)
-    decisions = R.apply_scopes(ir, "scopes" in enabled)
-    decisions += R.apply_additive_split(ir, "additive_split" in enabled)
-    draw_order = action_order = None
-    order = (opts.elimination_order or {}).get(regime)
-    if order is not None:
-        draw_order, action_order = R.check_order(ir, tuple(order))
-    plans = candidate_plans(ir, enabled, decisions, action_order=action_order,
-                            draw_order=draw_order)
+    # the rules that change the factor graph give IR variants; the cost model picks
+    plans = []
+    variants = [True, False] if "split_reads" in enabled else [False]
+    for split in variants:
+        ir = lower(ctx, regime, periods, targets, opaque=opts.opaque, semiring=opts.semiring,
+                   split_reads=split)
+        reads = [f for f in ir.factors if f.interp or f.coords]
+        if split and not reads:
+            variants = [True]  # nothing to split: one variant is enough
+        decisions = R.apply_scopes(ir, "scopes" in enabled)
+        decisions += R.apply_additive_split(ir, "additive_split" in enabled)
+        if reads:
+            laws = sorted({b for f in reads for b in (f.bodies or ())} |
+                          {c[4] for f in reads for c in f.coords})
+            decisions.append(R.Decision(
+                "split_reads", "applied" if split else
+                ("disabled" if "split_reads" not in enabled else "not used"),
+                ("interpolated axes read one at a time, after the sums that precede them: "
+                 if split else "one joint read of all interpolated axes, as GridSearch: ")
+                + ", ".join(laws)))
+        draw_order = action_order = None
+        order = (opts.elimination_order or {}).get(regime)
+        if order is not None:
+            draw_order, action_order = R.check_order(ir, tuple(order))
+        plans += candidate_plans(ir, enabled, decisions, action_order=action_order,
+                                 draw_order=draw_order)
+        if split and not reads:
+            break
+    plans.sort(key=lambda p: (p.work, p.peak_bytes()))
     override = (opts.schedule or {}).get(regime)
     if override is not None:
         _check_schedule(ir, override)
@@ -92,7 +112,8 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
     dropped: list[str] = list(_dropped or [])
     compiles = 0
     for plan in plans:
-        scheds = [override] if override is not None else schedules(plan, opts.store)
+        scheds = [override] if override is not None else auto_schedules(
+            plan, opts.memory_budget, opts.store)
         for sched in scheds:
             plan = _with_schedule(plan, sched)
             order_s = " -> ".join(a if isinstance(a, str) else "+".join(a) for a in plan.order[1])
