@@ -14,7 +14,9 @@ target's grid (identity laws such as `next_wealth = saving` on the same grid), a
 only the default aggregator `W = utility + discount_factor * E[V']` is supported.
 """
 
+import functools
 import inspect
+import types
 from dataclasses import dataclass, field
 
 import dags
@@ -22,6 +24,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.processes.iid import _IIDProcess
+from _lcm.regime_building.processing import _get_weights_func_for_process
 from lcm import StochasticTransition
 
 from . import params as P
@@ -169,9 +172,19 @@ _DEFAULT_FIELDS = {
 }
 
 
+# building blocks lowered natively (see coverage.REGISTRY); anything else -> fallback
+_NATIVE_GRIDS = {
+    "DiscreteGrid", "LinSpacedGrid", "LogSpacedGrid", "IrregSpacedGrid",
+    "PiecewiseLinSpacedGrid", "PiecewiseLogSpacedGrid", "RouwenhorstAR1Process",
+    "TauchenAR1Process", "TauchenNormalMixtureAR1Process", "UniformIIDProcess",
+    "NormalIIDProcess", "LogNormalIIDProcess", "NormalMixtureIIDProcess",
+}
+_NATIVE_LAWS = {"StochasticTransition", "DeterministicTransition", "_IdentityTransition"}
+_PLAIN_FUNCTIONS = (types.FunctionType, functools.partial)
+
+
 def unsupported(user) -> str | None:
     """Why the IR cannot represent a user regime, or None (a whitelist, not a blacklist)."""
-    from lcm import ConditionalAction  # noqa: PLC0415
     from lcm.solvers import GridSearch  # noqa: PLC0415
 
     if type(user).__name__ != "Regime":
@@ -192,15 +205,15 @@ def unsupported(user) -> str | None:
             return f"declares {what} ({shown}); the IR has no factor for it yet" if (
                 name in linear) else f"declares {what}; the IR has no factor for it yet"
     for name, grid in {**user.states, **user.actions}.items():
-        if isinstance(grid, ConditionalAction):
-            return f"{name!r} is a ConditionalAction (grid depends on a state)"
+        if type(grid).__name__ not in _NATIVE_GRIDS:
+            return f"{name!r} is a {type(grid).__name__}"
         if getattr(grid, "state_conditioned", None) is not None:
-            return f"process {name!r} is state-conditioned"
+            return f"process {name!r} is state-conditioned (StateConditioned)"
     for name, law in user.state_transitions.items():
-        if not (callable(law) or isinstance(law, StochasticTransition)):
+        if not (isinstance(law, _PLAIN_FUNCTIONS) or type(law).__name__ in _NATIVE_LAWS):
             return f"law of motion of {name!r} is a {type(law).__name__}"
-    for name, f in user.functions.items():
-        if not callable(f):
+    for name, f in {**user.functions, **user.constraints}.items():
+        if not isinstance(f, _PLAIN_FUNCTIONS):
             return f"function {name!r} is a {type(f).__name__}"
     return None
 
@@ -261,7 +274,8 @@ def regime_functions(regime: RegimeContext) -> dict:
     raw = dict(user.functions)
     raw.update({f"constraint:{k}": v for k, v in user.constraints.items()})
     for state, law in user.state_transitions.items():
-        raw[f"next_{state}"] = law.func if isinstance(law, StochasticTransition) else law
+        raw[f"next_{state}"] = law.func if type(law).__name__ in (
+            "StochasticTransition", "DeterministicTransition") else law
     dag_names = {k for k in user.functions}
     return {k: _bind(f, fname=k.split(":")[-1], regime=regime, dag_names=dag_names)
             for k, f in raw.items()}
@@ -424,16 +438,26 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
                 d = f"{ts}'@{target}"
                 vars_[d] = Var(d, "draw", tgrid, _is_discrete(tgrid), target=target,
                                law=type(proc).__name__)
-                table = tctx.process_tables[ts]
+                # GridSearch's own row function: the law's row at the current value (the
+                # tabulated row exactly at a node), Rouwenhorst rows blended between nodes
+                weights = _get_weights_func_for_process(
+                    name=ts, grid=proc, source_grid=regime.user.states.get(ts))
+                wsig = [a for a in inspect.signature(weights).parameters if a != ts]
                 if isinstance(proc, _IIDProcess):
-                    factors.append(Factor(f"w{n_w}", "weight", f"{type(proc).__name__} -> {d}",
-                                          (), out_var=d, table=lambda _t=table: _t()[0],
-                                          block=target, facts=("iid: reads no state",)))
+                    scope_w = ()
                 else:
                     if ts not in regime.state_names:
                         raise NotRepresentable(f"{target}.{ts}: process without a source state")
-                    factors.append(Factor(f"w{n_w}", "weight", f"{type(proc).__name__} -> {d}",
-                                          (ts,), out_var=d, table=table, block=target))
+                    scope_w = (ts,)
+
+                def wfn(values, period, _w=weights, _s=ts, _args=tuple(wsig), _t=target,
+                        _r=regime_name, _iid=not scope_w):
+                    kw = {a: P.get(_t if a in ctx.flat[_t] else _r, a) for a in _args}
+                    return _w(**kw) if _iid else _w(**{_s: values[_s]}, **kw)
+
+                factors.append(Factor(f"w{n_w}", "weight", f"{type(proc).__name__} -> {d}",
+                                      scope_w, out_var=d, fn=wfn, block=target,
+                                      facts=("iid: reads no state",) if not scope_w else ()))
                 n_w += 1
                 draws.append(d)
                 read_axes.append(d)
