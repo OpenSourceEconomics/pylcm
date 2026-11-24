@@ -82,22 +82,33 @@ and compares with `GridSearch` (two runs each; warm times):
 
 | Model | Compiled / fallback regimes | Max rel diff | Warm (factored / GridSearch) |
 | --- | --- | --- | --- |
-| `tiny` | all compiled | 2.9e-16 | 0.11 s / 0.02 s |
-| `mortality` | all compiled | 0 | 0.15 s / 0.03 s |
-| `iskhakov_et_al_2017` | all compiled | 0 | 0.15 s / 0.05 s |
-| `precautionary_savings` | all compiled | 2.1e-16 | 0.08 s / 0.03 s |
-| `precautionary_savings_health` | all compiled | 4.2e-11 | 2.6 s / 6.1 s |
-| `mahler_yum_2024` | all compiled | 2.4e-15 | 1.2 s / 30.3 s |
-| `stochastic_volatility` | fallback (current-period shocks) | 0 | 1.9 s / 0.04 s |
-| `epstein_zin` (PowerMean and expected utility) | fallback (CES aggregator) | 0 | 0.5 s / 0.03 s |
-| `collective_household` | fallback (exit, stakeholders, per-target laws); terminal singles compiled | 0 | 9.6 s / 2.1 s |
-| `taste_shocks_toy` (tests) | fallback (EV1 taste shocks) | 0 | 0.09 s / 0.01 s |
+| `tiny` | all compiled | 2.1e-16 | 0.01 s / 0.02 s |
+| `mortality` | all compiled | 0 | 0.02 s / 0.03 s |
+| `iskhakov_et_al_2017` | all compiled | 0 | 0.02 s / 0.05 s |
+| `precautionary_savings` | all compiled | 2.1e-16 | 0.02 s / 0.03 s |
+| `precautionary_savings_health` | all compiled | 4.2e-11 | 2.5 s / 6.6 s |
+| `mahler_yum_2024` | all compiled | 3.3e-15 | 0.87 s / 30.2 s |
+| `stochastic_volatility` | fallback (current-period shocks) | 0 | 0.01 s / 0.04 s |
+| `epstein_zin` (PowerMean and expected utility) | fallback (CES aggregator) | 0 | 0.01 s / 0.03 s |
+| `collective_household` | fallback (exit, stakeholders, per-target laws); terminal singles compiled | 0 | 0.61 s / 2.0 s |
+| `taste_shocks_toy` (tests) | fallback (EV1 taste shocks) | 0 | 0.01 s / 0.01 s |
 
 Mixed Mahler-Yum solves also match: working compiled with retirement on the fallback 2.4e-15, the other way round 1.4e-15, everything on the
 fallback at a 256 MiB budget bit-identical (the working core is admitted at 375-action blocks and 100k-cell tiles, 189 MiB instead of 1032 MiB).
 
-The factored "warm" time re-lowers, re-plans and re-traces every regime on each `solve`, and lowers every fallback core again (only XLA's
-compilation cache is reused). That dominates on the small models, which also have little structure to exploit.
+## The compiled program and its inputs
+
+Per regime and period group the compiler produces one XLA executable. It takes the same inputs as GridSearch's `CoreProgram`, as one
+mapping (`codegen.arguments`): the state and action grids, `next_regime_to_V_arr`, pylcm's `flat_params` (all regimes and edges, so process
+laws and regime transitions read their runtime parameters), `period` and `age`. Fixed params are constants, as GridSearch binds them. The
+user's functions keep their signatures; their parameters are read from the flat parameters current while the program is traced
+(`params.runtime`).
+
+`solve` caches the executables (and the fallback's cores) per model, regime, period group, options and parameter shapes. A solve with a new
+parameter vector reuses them: on Mahler-Yum the first solve takes 3.9 s (3.1 s lowering, planning and compiling), every later one 0.8 s, of
+which 0.66 s is the backward induction; with a new discount factor and effort elasticity it still matches a fresh GridSearch solve (3.7e-15).
+Passing parameters as inputs instead of folding them in moves Mahler-Yum's agreement from 2.4e-15 to 3.3e-15 (rounding of a few operations
+XLA no longer constant-folds).
 
 `precautionary_savings_health` extrapolates far (`next_health` reaches 2 on a health grid ending at 1, so corner weights reach about ±100). From
 GridSearch's own V′, one period agrees to 2.2e-16 with the joint read and to 2e-14 with split reads (reassociation, amplified by the extrapolation

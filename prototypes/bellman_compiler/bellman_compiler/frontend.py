@@ -24,6 +24,7 @@ import numpy as np
 from _lcm.processes.iid import _IIDProcess
 from lcm import StochasticTransition
 
+from . import params as P
 from .facts import Facts, analyze
 from .ir import MAX_PLUS, BellmanIR, Factor, Semiring, Var
 
@@ -48,6 +49,7 @@ class RegimeContext:
     active_periods: tuple[int, ...]
     terminal: bool
     process_probs: dict = field(default_factory=dict)  # process state -> transition matrix
+    process_tables: dict = field(default_factory=dict)  # state -> fn() under runtime params
     problem: str | None = None  # why the front end cannot lower this regime
 
 
@@ -82,11 +84,12 @@ def model_context(model, params) -> ModelContext:
     transitions = {}
     for name, internal in model._regimes.items():
         user = model._user_regimes[name]
-        sas = internal.solution._base_state_action_space
+        sas = internal.solution.state_action_space(regime_params=flat[name])
         variables = internal.solution._variables
         grids = {**{k: np.asarray(v) for k, v in sas.states.items()},
                  **{k: np.asarray(v) for k, v in sas.actions.items()}}
         process_probs = {}
+        process_tables = {}
         problem = None
         for s, proc in user.states.items():
             if not hasattr(proc, "compute_transition_probs"):
@@ -96,8 +99,8 @@ def model_context(model, params) -> ModelContext:
                   **{k.split("__", 1)[1]: v for k, v in flat[name].items()
                      if k.startswith(f"{s}__")}}
             try:
-                grids[s] = np.asarray(proc.compute_gridpoints(**kw))
                 process_probs[s] = np.asarray(proc.compute_transition_probs(**kw))
+                process_tables[s] = _process_table(proc, name, s, flat[name])
             except Exception as e:  # noqa: BLE001 - reported as the fallback's reason
                 problem = f"process {s!r} cannot be resolved by the front end ({e})"
         regimes[name] = RegimeContext(
@@ -106,11 +109,13 @@ def model_context(model, params) -> ModelContext:
             state_names=tuple(variables.state_names),
             action_names=tuple(variables.action_names), grids=grids,
             active_periods=tuple(internal.active_periods), terminal=bool(internal.terminal),
-            process_probs=process_probs, problem=problem)
+            process_probs=process_probs, process_tables=process_tables, problem=problem)
         if not internal.terminal:
             edges = dict(flat.get("edges", {}).get(name, {}))
             try:
-                transitions[name] = _regime_transition_functions(internal, edges, grids)
+                with P.runtime(flat):
+                    transitions[name] = _regime_transition_functions(internal, edges, grids,
+                                                                     name)
             except Exception as e:  # noqa: BLE001 - reported as the fallback's reason
                 regimes[name].problem = f"regime transition cannot be lowered ({e})"
                 transitions[name] = {}
@@ -120,19 +125,23 @@ def model_context(model, params) -> ModelContext:
                         flat=flat)
 
 
-def _regime_transition_functions(internal, edge_params: dict, grids: dict) -> dict:
+def _regime_transition_functions(internal, edge_params: dict, grids: dict, name: str) -> dict:
     fn = internal.solution.compute_regime_transition_probs
     sig = list(inspect.signature(fn).parameters)
     fixed = internal.resolved_fixed_params
-    bound = {a: (fixed[a] if a in fixed else jnp.asarray(edge_params[a]))
-             for a in sig if a in fixed or a in edge_params}
-    free = [a for a in sig if a not in bound]
-    probe = fn(**bound, **{a: jnp.asarray(grids[a][0]) if a in grids else jnp.asarray(0, jnp.int32)
-                           for a in free})
+    consts = {a: fixed[a] for a in sig if a in fixed}
+    runtime = [a for a in sig if a not in fixed and a in edge_params]
+    free = [a for a in sig if a not in consts and a not in runtime]
+
+    def bound(**kw):
+        return fn(**consts, **{a: P.get(f"edges/{name}", a) for a in runtime}, **kw)
+
+    probe = bound(**{a: jnp.asarray(grids[a][0]) if a in grids else jnp.asarray(0, jnp.int32)
+                     for a in free})
     out = {}
     for target in probe:
         def p(*, _t=target, **kw):
-            return fn(**bound, **kw)[_t]
+            return bound(**kw)[_t]
         p.__signature__ = inspect.Signature(
             [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in free])
         p.__name__ = f"P[{target}]"
@@ -200,30 +209,50 @@ def unsupported(user) -> str | None:
 
 
 def _bind(fn, *, fname: str, regime: RegimeContext, dag_names: set) -> object:
-    """Bind a function's parameters; keep variables, DAG nodes and `period` free."""
+    """Bind a function's parameters; keep variables, DAG nodes and `period` free.
+
+    Runtime parameters are read from the flat parameters current when the function is
+    traced (`params.runtime`), so they are inputs of the compiled program; fixed params
+    are constants, as GridSearch binds them.
+    """
     sig = list(inspect.signature(fn).parameters)
     variables = set(regime.state_names) | set(regime.action_names)
-    bound = {}
+    consts, runtime = {}, {}
     for a in sig:
         if a in variables or a in dag_names or a in ("period", "age"):
             continue
         for key in (f"{fname}__{a}", f"{regime.name}__{fname}__{a}", a):
-            src = regime.params if key in regime.params else regime.fixed
-            if key in src:
-                bound[a] = jnp.asarray(src[key])
+            if key in regime.params:
+                runtime[a] = key
+                break
+            if key in regime.fixed:
+                consts[a] = jnp.asarray(regime.fixed[key])
                 break
         else:
             msg = f"{regime.name}: no parameter value for argument {a!r} of {fname!r}"
             raise NotRepresentable(msg)
-    free = [a for a in sig if a not in bound]
+    free = [a for a in sig if a not in consts and a not in runtime]
+    name = regime.name
 
     def bound_fn(**kw):
-        return fn(**bound, **kw)
+        return fn(**consts, **{a: P.get(name, k) for a, k in runtime.items()}, **kw)
 
     bound_fn.__signature__ = inspect.Signature(
         [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in free])
     bound_fn.__name__ = fname
     return bound_fn
+
+
+def _process_table(proc, regime: str, state: str, flat_regime) -> object:
+    """The transition matrix of a process, computed from its runtime parameters."""
+    static = dict(getattr(proc, "params", {}) or {})
+    keys = [k for k in flat_regime if k.startswith(f"{state}__")]
+
+    def table():
+        kw = {**static, **{k.split("__", 1)[1]: P.get(regime, k) for k in keys}}
+        return proc.compute_transition_probs(**kw)
+
+    return table
 
 
 def regime_functions(regime: RegimeContext) -> dict:
@@ -253,6 +282,15 @@ def _dtype(regime: RegimeContext, name: str):
 def lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
           targets: tuple[str, ...], *, opaque: tuple[str, ...] = (),
           semiring: Semiring = MAX_PLUS, split_reads: bool = True) -> BellmanIR:
+    """Lower one regime and period group to the (unrewritten) Bellman IR."""
+    with P.runtime(ctx.flat):
+        return _lower(ctx, regime_name, periods, targets, opaque=opaque, semiring=semiring,
+                      split_reads=split_reads)
+
+
+def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
+           targets: tuple[str, ...], *, opaque: tuple[str, ...] = (),
+           semiring: Semiring = MAX_PLUS, split_reads: bool = True) -> BellmanIR:
     """Lower one regime and period group to the (unrewritten) Bellman IR.
 
     `split_reads` (the rule of that name): off-grid continuation reads become one
@@ -366,9 +404,9 @@ def lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
             msg = (f"{regime_name}: only W = utility + discount_factor * E[V'] is supported "
                    "(no discount_factor function or aggregator parameter found)")
             raise NotRepresentable(msg)
-        beta = jnp.asarray(regime.params[keys[0]])
         factors.append(Factor("b0", "discount", keys[0], full,
-                              fn=lambda values, period, _b=beta: _b))
+                              fn=lambda values, period, _k=keys[0], _r=regime_name:
+                              P.get(_r, _k)))
         ir.exact_scopes["b0"] = ()
 
     n_w = 0
@@ -386,16 +424,16 @@ def lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
                 d = f"{ts}'@{target}"
                 vars_[d] = Var(d, "draw", tgrid, _is_discrete(tgrid), target=target,
                                law=type(proc).__name__)
-                probs = tctx.process_probs[ts]
+                table = tctx.process_tables[ts]
                 if isinstance(proc, _IIDProcess):
                     factors.append(Factor(f"w{n_w}", "weight", f"{type(proc).__name__} -> {d}",
-                                          (), out_var=d, table=probs[0], block=target,
-                                          facts=("iid: reads no state",)))
+                                          (), out_var=d, table=lambda _t=table: _t()[0],
+                                          block=target, facts=("iid: reads no state",)))
                 else:
                     if ts not in regime.state_names:
                         raise NotRepresentable(f"{target}.{ts}: process without a source state")
                     factors.append(Factor(f"w{n_w}", "weight", f"{type(proc).__name__} -> {d}",
-                                          (ts,), out_var=d, table=probs, block=target))
+                                          (ts,), out_var=d, table=table, block=target))
                 n_w += 1
                 draws.append(d)
                 read_axes.append(d)

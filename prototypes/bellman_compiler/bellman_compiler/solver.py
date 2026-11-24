@@ -130,7 +130,8 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
             if compiles >= opts.max_compiles:
                 break
             compiles += 1
-            compiled, need = codegen.compile_and_measure(codegen.emit(plan), ir, specs)
+            compiled, need = codegen.compile_and_measure(
+                codegen.emit(plan), ir, specs, codegen.arguments(ctx, regime, periods[0], {}))
             if need > opts.memory_budget:
                 dropped.append(f"{label}: XLA needs {need / 2**20:.0f} MiB > budget "
                                f"{opts.memory_budget / 2**20:.0f} MiB")
@@ -164,13 +165,19 @@ def _check_schedule(ir, sched: Schedule) -> None:
             raise R.IllegalOverride(f"width {w} does not divide the {a} grid ({ir.vars[a].size})")
 
 
+# compiled groups and fallback regimes, reused by every solve of the same model whose
+# parameters have the same shapes: (id(model), regime, ...) -> (model, compiled)
+_CACHE: dict = {}
+
+
 def solve(model, params, opts: FactoredGridSearch | None = None, *,
           regimes: tuple[str, ...] | None = None, verbose: bool = False) -> Solution:
     """Backward induction: compiled plans where the IR applies, GridSearch's core elsewhere."""
     opts = opts or FactoredGridSearch()
-    ctx = model_context(model, params)
-    sol = Solution(values={})
     t0 = time.perf_counter()
+    ctx = model_context(model, params)
+    shapes = str(jax.tree.map(lambda x: (np.shape(x), str(np.asarray(x).dtype)), ctx.flat))
+    sol = Solution(values={})
     runners: dict = {}  # period -> [(regime, targets, run)]
     for r in regimes or tuple(ctx.regimes):
         opaque_regime = None
@@ -179,8 +186,12 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
             if r in opts.force_fallback:
                 reason = "forced by force_fallback"
             else:
+                key = (id(model), r, periods, targets, repr(opts), shapes)
                 try:
-                    g = compile_group(ctx, r, periods, targets, opts)
+                    hit = _CACHE.get(key)
+                    g = hit[1] if hit is not None and hit[0] is model else compile_group(
+                        ctx, r, periods, targets, opts)
+                    _CACHE[key] = (model, g)
                 except NotRepresentable as e:
                     if not opts.fallback:
                         raise
@@ -196,10 +207,20 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                 if verbose:
                     print(f"compiled {r} periods {periods[0]}..{periods[-1]}", flush=True)
                 continue
-            opaque_regime = opaque_regime or OpaqueRegime(ctx, r, reason, opts.memory_budget)
+            if opaque_regime is None:
+                okey = (id(model), r, repr(opts), shapes)
+                hit = _CACHE.get(okey)
+                if hit is not None and hit[0] is model:
+                    opaque_regime = hit[1]
+                    opaque_regime.refresh(ctx)
+                else:
+                    opaque_regime = OpaqueRegime(ctx, r, reason, opts.memory_budget)
+                    _CACHE[okey] = (model, opaque_regime)
             for p in periods:
                 targets_p = ctx.targets(r, p)
-                sol.fallbacks.append(opaque_regime.compile(p, codegen.v_specs(ctx, targets_p)))
+                op = opaque_regime.periods.get(p) or opaque_regime.compile(
+                    p, codegen.v_specs(ctx, targets_p))
+                sol.fallbacks.append(op)
                 runners.setdefault(p, []).append((r, None, opaque_regime))
             if verbose:
                 print(f"fallback {r} periods {periods[0]}..{periods[-1]}: {reason}", flush=True)
@@ -216,8 +237,8 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                 if payload is not None:
                     published[r] = payload
             else:
-                V[p][r] = runner.compiled(jnp.asarray(p, jnp.int32),
-                                          {t: V[p + 1][t] for t in targets})
+                V[p][r] = runner.compiled(codegen.arguments(
+                    ctx, r, p, {t: V[p + 1][t] for t in targets}))
         for r, internal in ctx.model._regimes.items():
             spec = internal.solution.continuation_spec
             if spec is None:

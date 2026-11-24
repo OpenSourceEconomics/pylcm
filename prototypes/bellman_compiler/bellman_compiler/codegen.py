@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from . import params as P
 from . import tables as T
 from .planner import BellmanPlan, Step
 
@@ -119,7 +120,8 @@ def emit(plan: BellmanPlan):
             return T.etable(out, s.axes)
         if f.kind == "weight" and f.table is not None:
             axes = f.full_scope
-            return T.Weight(_slice(jnp.asarray(f.table), axes, blocks), axes)
+            table = f.table() if callable(f.table) else f.table
+            return T.Weight(_slice(jnp.asarray(table), axes, blocks), axes)
         scope = tuple(a for a in s.axes if a != f.out_var)
         val = _evaluate(f.fn, scope, grids, period)
         if f.kind == "mask":
@@ -173,8 +175,17 @@ def emit(plan: BellmanPlan):
                              _merge(feas, axes.index(axis)) if has_feas else None)
         return env
 
-    def fn(period, V_next):
-        env = run(0, list(plan.steps), {}, full_grids, {}, period, V_next)
+    grid_names = ir.states + ir.actions
+
+    def fn(*, period, age, next_regime_to_V_arr, flat_params, **grids):
+        """The CoreProgram-style inputs: grids, next-period values, flat params, period.
+
+        `age` is accepted for the same layout; functions read it as `ages[period]`.
+        """
+        del age
+        g = {**full_grids, **{k: jnp.asarray(grids[k]) for k in grid_names}}
+        with P.runtime(flat_params):
+            env = run(0, list(plan.steps), {}, g, {}, period, next_regime_to_V_arr)
         return env["V"].value
 
     return fn
@@ -210,15 +221,32 @@ def _streamed_max(s: Step, ins, ir, order, width):
 # --------------------------------------------------------------------------- admission
 
 
-def compile_and_measure(fn, ir, V_specs: dict):
-    """Compile for the given V' shapes and return (compiled, bytes the program needs)."""
-    jitted = jax.jit(fn)
-    period = jax.ShapeDtypeStruct((), jnp.int32)
-    lowered = jitted.lower(period, V_specs)
-    compiled = lowered.compile()
+def compile_and_measure(fn, ir, V_specs: dict, example: dict | None = None):
+    """Compile for the given input shapes; return (compiled, bytes the program needs).
+
+    The compiled program is called with one mapping of the CoreProgram-style inputs
+    (`arguments`), so it serves every parameter vector of the same shapes.
+    """
+    jitted = jax.jit(lambda kw: fn(**kw))
+    specs = jax.tree.map(lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype),
+                         example)
+    specs["next_regime_to_V_arr"] = dict(V_specs)
+    compiled = jitted.lower(specs).compile()
     mem = compiled.memory_analysis()
     need = int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem is not None else 0
     return compiled, need
+
+
+def arguments(ctx, regime: str, period: int, V_next: dict) -> dict:
+    """The program's inputs, laid out like GridSearch's CoreProgram arguments."""
+    r = ctx.regimes[regime]
+    return {
+        **{name: jnp.asarray(r.grids[name]) for name in r.state_names + r.action_names},
+        "next_regime_to_V_arr": dict(V_next),
+        "flat_params": ctx.flat,
+        "period": jnp.asarray(period, jnp.int32),
+        "age": jnp.asarray(ctx.ages[period]),
+    }
 
 
 def v_specs(ctx, targets) -> dict:

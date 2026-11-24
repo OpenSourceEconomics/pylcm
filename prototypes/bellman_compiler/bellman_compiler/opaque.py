@@ -73,6 +73,12 @@ class OpaqueRegime:
         self.payloads = any(r.solution.continuation_spec is not None
                             for r in ctx.model._regimes.values())
 
+    def refresh(self, ctx) -> None:
+        """Reuse the compiled cores for a new solve: take its parameters and grids."""
+        self.ctx = ctx
+        self.flat = ctx.flat
+        self.base = self.internal.solution.state_action_space(regime_params=ctx.flat[self.name])
+
     def _space(self, period: int):
         return dataclasses.replace(self.base, states=MappingProxyType(dict(
             _states_for_period(regime=self.internal, state_action_space=self.base,
