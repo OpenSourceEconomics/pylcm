@@ -124,7 +124,7 @@ def model_context(model, params) -> ModelContext:
                 transitions[name] = {}
     n_periods = 1 + max(p for r in regimes.values() for p in r.active_periods)
     return ModelContext(regimes=regimes, n_periods=n_periods, transitions=transitions,
-                        ages=jnp.asarray(np.asarray(model.ages.values)), model=model,
+                        ages=jnp.asarray(np.asarray(model._time.values)), model=model,
                         flat=flat)
 
 
@@ -209,6 +209,8 @@ def unsupported(user) -> str | None:
             return f"{name!r} is a {type(grid).__name__}"
         if getattr(grid, "state_conditioned", None) is not None:
             return f"process {name!r} is state-conditioned (StateConditioned)"
+        if getattr(grid, "off_grid", "extrapolate") != "extrapolate":
+            return f"{name!r} declares off_grid={grid.off_grid!r}; reads extrapolate"
     for name, law in user.state_transitions.items():
         if not (isinstance(law, _PLAIN_FUNCTIONS) or type(law).__name__ in _NATIVE_LAWS):
             return f"law of motion of {name!r} is a {type(law).__name__}"

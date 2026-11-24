@@ -115,6 +115,13 @@ GridSearch's own V′, one period agrees to 2.2e-16 with the joint read and to 2
 weights). Over the full backward induction these one-ulp differences grow to 2.1e-11 (joint, `disable_rules=("split_reads",)`, 6.2 s) and 4.2e-11
 (split, the cost model's choice, 2.6 s).
 
+## Coverage of pylcm's building blocks
+
+`bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves 35
+verification models (the survey, `verification_models.py` and test models) with both solvers, detects which blocks each regime uses, and
+writes `coverage.md`. Of 97 modelling blocks, 38 (39%) are lowered natively, all of them verified on a model that matches GridSearch;
+57 (59%) run on the fallback, 18 of them exercised by a verification model; 2 (`Gate`, `StakeholderRoute`) are unsupported.
+
 ## Limits
 
 - The IR itself has no factor for current-period shocks, taste shocks, nonlinear certainty equivalents, collective regimes, exits, participation,

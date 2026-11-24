@@ -1,0 +1,263 @@
+"""Small GridSearch models that exercise the building blocks no example model uses.
+
+Each entry is `(name, model, params, exercises)`; `exercises` maps a regime to the
+registry blocks it uses that `coverage.blocks_used` cannot see from the declarations
+(decorators that return plain functions, helper functions, edge-target declarations).
+"""
+
+import jax.numpy as jnp
+
+import lcm
+from lcm import (
+    AgeGrid,
+    DiscreteGrid,
+    GridBreakpoint,
+    LinSpacedGrid,
+    Model,
+    NormalMixtureIIDProcess,
+    PiecewiseLinSpacedGrid,
+    PiecewiseLogSpacedGrid,
+    Regime,
+    TauchenNormalMixtureAR1Process,
+    Transition,
+    categorical,
+)
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
+
+
+@categorical(ordered=False)
+class RegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+@categorical(ordered=True)
+class Health:
+    bad: ScalarInt
+    good: ScalarInt
+
+
+AGES = AgeGrid(start=0, inclusive_stop=3, step="Y")  # periods 0..3
+ALIVE_EDGES = {"alive": {"alive": (0, 1), "dead": (2,)}}
+
+
+def _utility(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _dead_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _constraint(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
+    return consumption <= wealth
+
+
+DEAD = Regime(functions={"utility": _dead_utility})
+CONSUMPTION = LinSpacedGrid(start=0.5, stop=10.0, n_points=12)
+
+
+def _model(alive: Regime, *, edges=None, ages=AGES, **kw) -> Model:
+    return Model(regimes={"alive": alive, "dead": DEAD}, ages=ages, regime_id_class=RegimeId,
+                 initial_nodes={ages.exact_values[0]: "alive"},
+                 edges=edges if edges is not None else ALIVE_EDGES, **kw)
+
+
+# --------------------------------------------------------------------------- grids
+
+
+def _next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction,
+                 interest_rate: float) -> ContinuousState:
+    return (1 + interest_rate) * (wealth - consumption) + 1.0
+
+
+def piecewise_grid_model(kind: str):
+    grid_cls = PiecewiseLinSpacedGrid if kind == "lin" else PiecewiseLogSpacedGrid
+    grid = grid_cls(start=1.0, stop=10.0, breakpoints=(GridBreakpoint(value=4.0),),
+                    points_per_segment=(5, 6))
+    alive = Regime(states={"wealth": grid}, state_transitions={"wealth": _next_wealth},
+                   actions={"consumption": CONSUMPTION}, functions={"utility": _utility},
+                   constraints={"c": _constraint})
+    return _model(alive), {"discount_factor": 0.95, "alive": {"next_wealth":
+                                                              {"interest_rate": 0.03}}}
+
+
+# --------------------------------------------------------------------------- processes
+
+
+def _next_wealth_income(*, wealth: ContinuousState, consumption: ContinuousAction,
+                        income: ContinuousState, interest_rate: float) -> ContinuousState:
+    return (1 + interest_rate) * (wealth - consumption) + jnp.exp(income)
+
+
+def mixture_process_model(kind: str):
+    if kind == "iid":
+        income = NormalMixtureIIDProcess(n_points=5, n_std=3.0, p1=0.9, mu1=0.0, sigma1=0.1,
+                                         mu2=-0.5, sigma2=0.3)
+    else:
+        income = TauchenNormalMixtureAR1Process(n_points=5, rho=0.9, mu=0.0, n_std=3.0,
+                                                p1=0.7, mu1=0.0, sigma1=0.2, mu2=0.1,
+                                                sigma2=0.3)
+    alive = Regime(states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+                           "income": income},
+                   state_transitions={"wealth": _next_wealth_income},
+                   actions={"consumption": CONSUMPTION}, functions={"utility": _utility},
+                   constraints={"c": _constraint})
+    return _model(alive), {"discount_factor": 0.95, "alive": {"next_wealth":
+                                                              {"interest_rate": 0.03}}}
+
+
+# --------------------------------------------------------------------------- time
+
+
+@lcm.time_varying_params("wage")
+def _wage_income(*, wage: FloatND) -> FloatND:
+    return wage
+
+
+def _next_wealth_wage(*, wealth: ContinuousState, consumption: ContinuousAction,
+                      wage_income: FloatND) -> ContinuousState:
+    return 1.03 * (wealth - consumption) + wage_income
+
+
+def _alive_with_wage() -> Regime:
+    return Regime(states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+                  state_transitions={"wealth": _next_wealth_wage},
+                  actions={"consumption": CONSUMPTION},
+                  functions={"utility": _utility, "wage_income": _wage_income},
+                  constraints={"c": _constraint})
+
+
+def _wage_params(*, ages: bool = False):
+    label = {"ages": (0, 1, 2)} if ages else {"periods": (0, 1, 2)}
+    return {"discount_factor": 0.95,
+            "wage": lcm.TimeVarying(values=jnp.array([1.0, 1.5, 0.5]), **label)}
+
+
+def temporal_model(edges: str):
+    """Time-varying parameters, with the alive -> dead edges declared one of four ways."""
+    if edges == "periods":
+        e = {"alive": {"alive": lcm.Periods(values=(0, 1)), "dead": lcm.Periods(values=(2,))}}
+        return Model(regimes={"alive": _alive_with_wage(), "dead": DEAD}, n_periods=4,
+                     regime_id_class=RegimeId,
+                     initial_nodes=lcm.InitialNodes(by_period={0: "alive"}), edges=e), \
+            _wage_params()
+    if edges == "period_range":
+        e = {"alive": {"alive": lcm.PeriodRange(start=0, exclusive_stop=2),
+                       "dead": lcm.PeriodRange(start=2, exclusive_stop=3)}}
+        return Model(regimes={"alive": _alive_with_wage(), "dead": DEAD}, n_periods=4,
+                     regime_id_class=RegimeId,
+                     initial_nodes=lcm.InitialNodes(by_period={0: "alive"}), edges=e), \
+            _wage_params()
+    if edges == "age_range":
+        e = {"alive": {"alive": lcm.AgeRange(start=0, exclusive_stop=2),
+                       "dead": lcm.AgeRange(start=2, exclusive_stop=3)}}
+        return _model(_alive_with_wage(), edges=e), _wage_params(ages=True)
+    if edges == "by_period":
+        e = {"alive": Transition(law=lcm.ByPeriod(cases={0: "alive", 1: "alive", 2: "dead"}))}
+        return Model(regimes={"alive": _alive_with_wage(), "dead": DEAD}, n_periods=4,
+                     regime_id_class=RegimeId,
+                     initial_nodes=lcm.InitialNodes(by_period={0: "alive"}), edges=e), \
+            _wage_params()
+    raise ValueError(edges)
+
+
+# --------------------------------------------------------------------------- functions
+
+
+@lcm.piecewise_affine(output="tax", variable="liquid",
+                      breakpoints=(lcm.affine_breakpoint(threshold="bracket"),))
+def _tax(*, liquid: ContinuousState, rate: float, bracket: float) -> FloatND:
+    return rate * jnp.maximum(liquid - bracket, 0.0)
+
+
+@lcm.smooth_helper
+def _floor(*, cash_on_hand: FloatND) -> FloatND:
+    return jnp.maximum(cash_on_hand, 0.1)
+
+
+def _resources(*, floored: FloatND, tax: FloatND) -> FloatND:
+    return floored - tax
+
+
+def _utility_liquid(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _constraint_resources(*, consumption: ContinuousAction, resources: FloatND) -> BoolND:
+    return consumption <= resources
+
+
+def _income() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+@lcm.stochastic_transition()
+def _next_health(*, health: DiscreteState, effort_probs: FloatND) -> FloatND:
+    return effort_probs[health]
+
+
+@lcm.deterministic_transition()
+def _next_flag(*, flag: DiscreteState) -> DiscreteState:
+    return flag
+
+
+def _savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
+    return resources - consumption
+
+
+def function_model(law: str):
+    """Decorated DAG functions, pylcm's helper functions and decorated laws."""
+    functions = {
+        "utility": _utility_liquid, "tax": _tax, "floored": _floor,
+        "cash_on_hand": lcm.cash_on_hand_with_subsidy, "resources": _resources,
+        "income": _income,
+    }
+    actions = {"consumption": CONSUMPTION}
+    if law == "resources":
+        liquid_law = lcm.liquid_law_from_resources
+    else:
+        liquid_law = lcm.liquid_law_from_savings
+        functions["savings"] = _savings
+    alive = Regime(
+        states={"liquid": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+                "health": DiscreteGrid(category_class=Health),
+                "flag": DiscreteGrid(category_class=Health)},
+        state_transitions={"liquid": liquid_law, "health": _next_health, "flag": _next_flag},
+        actions=actions, functions=functions,
+        constraints={"c": _constraint_resources})
+    params = {"discount_factor": 0.95,
+              "alive": {"tax": {"rate": 0.2, "bracket": 5.0},
+                        "cash_on_hand": {"subsidy": 0.3},
+                        "next_liquid": {"return_liquid": 0.03},
+                        "next_health": {"effort_probs": jnp.array([[0.7, 0.3], [0.2, 0.8]])}}}
+    return _model(alive), params
+
+
+def models():
+    """(name, model, params, exercises) for every verification model."""
+    for kind in ("lin", "log"):
+        m, p = piecewise_grid_model(kind)
+        yield f"piecewise {kind} grid", m, p, {}
+    for kind in ("iid", "ar1"):
+        m, p = mixture_process_model(kind)
+        yield f"normal mixture ({kind})", m, p, {}
+    for edges, block in (("periods", "Periods"), ("period_range", "PeriodRange"),
+                         ("age_range", "AgeRange"), ("by_period", "ByPeriod")):
+        m, p = temporal_model(edges)
+        yield (f"time-varying wage, {edges} edges", m, p,
+               {"alive": {block, "TimeVarying", "time_varying_params"}})
+    for law, helper in (("resources", "liquid_law_from_resources"),
+                        ("savings", "liquid_law_from_savings")):
+        m, p = function_model(law)
+        yield (f"decorated functions, {helper}", m, p,
+               {"alive": {helper, "piecewise_affine", "affine_breakpoint", "smooth_helper",
+                          "cash_on_hand_with_subsidy", "deterministic_transition",
+                          "stochastic_transition"}})

@@ -1,12 +1,12 @@
 # Coverage of pylcm's building blocks by the IR
 
-96 modelling building blocks (of 123 classified names; 27 are tooling or helpers).
+97 modelling building blocks (of 124 classified names; 27 are tooling or helpers).
 
 | | blocks | share |
 | --- | --- | --- |
-| native (lowered into the factor graph) | 40 | 42% |
-| of which verified on a model | 20 | 21% |
-| fallback (pylcm's own kernel) | 54 | 56% |
+| native (lowered into the factor graph) | 38 | 39% |
+| of which verified on a model | 38 | 39% |
+| fallback (pylcm's own kernel) | 57 | 59% |
 | unsupported | 2 | 2% |
 
 Every model is solved either way (native or fallback), except models with unsupported blocks.
@@ -15,46 +15,44 @@ Every model is solved either way (native or fallback), except models with unsupp
 
 | block | category | status | verified on | note |
 | --- | --- | --- | --- | --- |
-| `LinearAggregator` | aggregation | native | independent_types (tests), iskhakov_et_al_2017 … | W = u + beta * E[V'] |
-| `LinearExpectation` | aggregation | native | independent_types (tests), iskhakov_et_al_2017 … | the weighted expectation |
-| `AgeRange` | edge | native (unverified) | - | edge target declaration |
+| `LinearAggregator` | aggregation | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings … | W = u + beta * E[V'] |
+| `LinearExpectation` | aggregation | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings … | the weighted expectation |
+| `AgeRange` | edge | native | time-varying wage, age_range edges | edge target declaration |
 | `ByAge` | edge | native | mahler_yum_2024 | regime weights (pylcm's resolved transition) |
-| `ByPeriod` | edge | native (unverified) | - | regime weights (pylcm's resolved transition) |
-| `PeriodRange` | edge | native (unverified) | - | edge target declaration |
-| `Periods` | edge | native (unverified) | - | edge target declaration |
+| `ByPeriod` | edge | native | time-varying wage, by_period edges | regime weights (pylcm's resolved transition) |
+| `PeriodRange` | edge | native | time-varying wage, period_range edges | edge target declaration |
+| `Periods` | edge | native | time-varying wage, periods edges | edge target declaration |
 | `Transition` | edge | native | collective_household, epstein_zin (PowerMean) … | regime weights |
-| `DAG function` | function | native | collective_household, epstein_zin (PowerMean) … | traced, facts from its body |
-| `affine_breakpoint` | function | native (unverified) | - | part of piecewise_affine |
-| `case_boundary` | function | native (unverified) | - | traced like any function |
-| `cash_on_hand_with_subsidy` | function | native (unverified) | - | a plain function |
-| `liquid_law_from_resources` | function | native (unverified) | - | a plain law function |
-| `liquid_law_from_savings` | function | native (unverified) | - | a plain law function |
-| `piece` | function | native (unverified) | - | traced like any function |
-| `piecewise_affine` | function | native (unverified) | - | traced like any function |
-| `smooth_helper` | function | native (unverified) | - | traced like any function |
-| `DiscreteGrid` | grid | native | independent_types (tests), iskhakov_et_al_2017 … | codes; one-hot reads off the grid |
+| `DAG function` | function | native | collective_household, decorated functions, liquid_law_from_resources … | traced, facts from its body |
+| `affine_breakpoint` | function | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | part of piecewise_affine |
+| `cash_on_hand_with_subsidy` | function | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | a plain function |
+| `liquid_law_from_resources` | function | native | decorated functions, liquid_law_from_resources | a plain law function |
+| `liquid_law_from_savings` | function | native | decorated functions, liquid_law_from_savings | a plain law function |
+| `piecewise_affine` | function | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | traced like any function |
+| `smooth_helper` | function | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | traced like any function |
+| `DiscreteGrid` | grid | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings … | codes; one-hot reads off the grid |
 | `IrregSpacedGrid` | grid | native | mahler_yum_2024 | get_coordinate + map_coordinates |
-| `LinSpacedGrid` | grid | native | collective_household, epstein_zin (PowerMean) … | get_coordinate + map_coordinates |
+| `LinSpacedGrid` | grid | native | collective_household, decorated functions, liquid_law_from_resources … | get_coordinate + map_coordinates |
 | `LogSpacedGrid` | grid | native | tiny | get_coordinate + map_coordinates |
-| `PiecewiseLinSpacedGrid` | grid | native (unverified) | - | get_coordinate + map_coordinates |
-| `PiecewiseLogSpacedGrid` | grid | native (unverified) | - | get_coordinate + map_coordinates |
-| `DeterministicTransition` | law | native | iskhakov_et_al_2017, precautionary_savings … | as a function law |
-| `StochasticTransition` | law | native | mahler_yum_2024, mortality … | weight factor over the next state |
-| `deterministic_transition` | law | native (unverified) | - | decorator producing DeterministicTransition |
+| `PiecewiseLinSpacedGrid` | grid | native | piecewise lin grid | get_coordinate + map_coordinates |
+| `PiecewiseLogSpacedGrid` | grid | native | piecewise log grid | get_coordinate + map_coordinates |
+| `DeterministicTransition` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings … | as a function law |
+| `StochasticTransition` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings … | weight factor over the next state |
+| `deterministic_transition` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | decorator producing DeterministicTransition |
 | `fixed_transition` | law | native | independent_types (tests), mahler_yum_2024 | identity substitution |
-| `function law` | law | native | independent_types (tests), iskhakov_et_al_2017 … | identity substitution or interpolated read |
-| `stochastic_transition` | law | native (unverified) | - | decorator producing StochasticTransition |
-| `TimeVarying` | parameter | native (unverified) | - | resolved into flat parameters |
-| `time_varying_params` | parameter | native (unverified) | - | resolved into flat parameters |
+| `function law` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings … | identity substitution or interpolated read |
+| `stochastic_transition` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | decorator producing StochasticTransition |
+| `TimeVarying` | parameter | native | time-varying wage, age_range edges, time-varying wage, by_period edges … | resolved into flat parameters |
+| `time_varying_params` | parameter | native | time-varying wage, age_range edges, time-varying wage, by_period edges … | resolved into flat parameters |
 | `LogNormalIIDProcess` | process | native | processes (lognormal), processes, two regimes (lognormal) | weight factor (state') |
 | `NormalIIDProcess` | process | native | processes (normal), processes, two regimes (normal) | weight factor (state') |
-| `NormalMixtureIIDProcess` | process | native (unverified) | - | weight factor (state') |
+| `NormalMixtureIIDProcess` | process | native | normal mixture (iid) | weight factor (state') |
 | `RouwenhorstAR1Process` | process | native | mahler_yum_2024, precautionary_savings … | weight factor (state, state') |
 | `TauchenAR1Process` | process | native | processes (tauchen), processes, two regimes (tauchen) | weight factor (state, state') |
-| `TauchenNormalMixtureAR1Process` | process | native (unverified) | - | weight factor (state, state') |
+| `TauchenNormalMixtureAR1Process` | process | native | normal mixture (ar1) | weight factor (state, state') |
 | `UniformIIDProcess` | process | native | mahler_yum_2024, processes (uniform) … | weight factor (state'), reads no state |
-| `AgeGrid` | regime | native | collective_household, epstein_zin (PowerMean) … | the time axis |
-| `Regime` | regime | native | collective_household, epstein_zin (PowerMean) … | the plain regime |
+| `AgeGrid` | regime | native | collective_household, decorated functions, liquid_law_from_resources … | the time axis |
+| `Regime` | regime | native | collective_household, decorated functions, liquid_law_from_resources … | the plain regime |
 | `CESAggregator` | aggregation | fallback | epstein_zin (PowerMean), epstein_zin (expected utility) | Epstein-Zin aggregator |
 | `CertaintyEquivalent` | aggregation | fallback | - | user-defined certainty equivalent |
 | `Decoupled` | aggregation | fallback | - | choose by one objective, store another |
@@ -81,9 +79,12 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `post_decision_lower_bound` | egm | fallback | - | part of an EGM-family regime |
 | `AgeSpecializedFunction` | function | fallback | - | closure bound per age |
 | `PeriodSpecializedFunction` | function | fallback | - | closure bound per period |
+| `case_boundary` | function | fallback | medicaid toy, brute (case_boundary, piece) | a Condition object as a DAG function; pylcm composes pieces at finalization, the front end reads the declarations |
+| `piece` | function | fallback | medicaid toy, brute (case_boundary, piece) | part of a case split |
 | `AgeSpecializedGrid` | grid | fallback | - | grid differs by age |
 | `ConditionalAction` | grid | fallback | - | action grid that depends on a discrete action |
 | `PeriodSpecializedGrid` | grid | fallback | - | grid differs by period |
+| `off_grid clip/raise` | grid | fallback | - | a continuous grid or process that does not extrapolate off its nodes |
 | `AdditiveShockTransition` | law | fallback | - | next = base + shock |
 | `JointTransition` | law | fallback | - | one lottery shared by several laws |
 | `Phased` | law | fallback | - | phase-specific variants |
@@ -127,6 +128,17 @@ Every model is solved either way (native or fallback), except models with unsupp
 | epstein_zin (expected utility) | matches (max rel diff 0.0e+00) | dead | alive |
 | collective_household | matches (max rel diff 0.0e+00) | single_f_terminal, single_m_terminal | couple, couple_terminal, single_f, single_m |
 | taste_shocks_toy (tests) | matches (max rel diff 0.0e+00) | done | alive |
+| piecewise lin grid | matches (max rel diff 0.0e+00) | alive, dead | - |
+| piecewise log grid | matches (max rel diff 0.0e+00) | alive, dead | - |
+| normal mixture (iid) | matches (max rel diff 3.6e-16) | alive, dead | - |
+| normal mixture (ar1) | matches (max rel diff 3.3e-16) | alive, dead | - |
+| time-varying wage, periods edges | matches (max rel diff 0.0e+00) | alive, dead | - |
+| time-varying wage, period_range edges | matches (max rel diff 0.0e+00) | alive, dead | - |
+| time-varying wage, age_range edges | matches (max rel diff 0.0e+00) | alive, dead | - |
+| time-varying wage, by_period edges | matches (max rel diff 0.0e+00) | alive, dead | - |
+| decorated functions, liquid_law_from_resources | matches (max rel diff 3.5e-16) | alive, dead | - |
+| decorated functions, liquid_law_from_savings | matches (max rel diff 3.5e-16) | alive, dead | - |
+| medicaid toy, brute (case_boundary, piece) | matches (max rel diff 0.0e+00) | dead | alive |
 | processes (uniform) | matches (max rel diff 4.1e-16) | alive, dead | - |
 | processes, two regimes (uniform) | matches (max rel diff 6.3e-16) | dead, retire, work | - |
 | processes (normal) | matches (max rel diff 1.2e-15) | alive, dead | - |

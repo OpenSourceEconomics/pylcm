@@ -36,6 +36,8 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "PiecewiseLinSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "PiecewiseLogSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "ConditionalAction": ("grid", F, "action grid that depends on a discrete action"),
+    "off_grid clip/raise": ("grid", F, "a continuous grid or process that does not "
+                            "extrapolate off its nodes"),
     "AgeSpecializedGrid": ("grid", F, "grid differs by age"),
     "PeriodSpecializedGrid": ("grid", F, "grid differs by period"),
     # processes
@@ -114,8 +116,9 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "PeriodSpecializedFunction": ("function", F, "closure bound per period"),
     "piecewise_affine": ("function", N, "traced like any function"),
     "affine_breakpoint": ("function", N, "part of piecewise_affine"),
-    "case_boundary": ("function", N, "traced like any function"),
-    "piece": ("function", N, "traced like any function"),
+    "case_boundary": ("function", F, "a Condition object as a DAG function; pylcm composes "
+                      "pieces at finalization, the front end reads the declarations"),
+    "piece": ("function", F, "part of a case split"),
     "smooth_helper": ("function", N, "traced like any function"),
     "TimeVarying": ("parameter", N, "resolved into flat parameters"),
     "time_varying_params": ("parameter", N, "resolved into flat parameters"),
@@ -228,6 +231,9 @@ def blocks_used(model) -> dict[str, set]:
                 found.add("function law")
             elif isinstance(law, dict) or type(law).__name__ == "mappingproxy":
                 found.add("per-target laws")
+        for grid in {**user.states, **user.actions}.values():
+            if getattr(grid, "off_grid", "extrapolate") != "extrapolate":
+                found.add("off_grid clip/raise")
         for g in getattr(user, "shocks", ()) or ():
             if g in shock_groups:
                 _walk(shock_groups[g], found, set())

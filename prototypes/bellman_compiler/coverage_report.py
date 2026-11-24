@@ -29,17 +29,31 @@ OUT = Path(__file__).parent / "coverage.md"
 
 
 def verification_models():
-    yield from survey()
+    """(name, model, params, exercises): exercises are blocks the walker cannot see."""
+    for name, model, params in survey():
+        yield name, model, params, {}
+    import verification_models as vm
+    yield from vm.models()
+    from tests.test_models import nbegm_medicaid_toy
+    yield ("medicaid toy, brute (case_boundary, piece)",
+           nbegm_medicaid_toy.build_model(variant="brute"), nbegm_medicaid_toy.build_params(),
+           {"alive": {"case_boundary", "piece"}})
+    yield from _tests_models()
+
+
+def _tests_models():
     from tests.test_models import independent_types, many_actions, processes, stochastic
     for dist in ("uniform", "normal", "lognormal", "tauchen", "rouwenhorst"):
         yield (f"processes ({dist})", processes.get_model(n_periods=4, distribution_type=dist),
-               processes.get_params(distribution_type=dist))
+               processes.get_params(distribution_type=dist), {})
         yield (f"processes, two regimes ({dist})",
                processes.get_multi_regime_model(n_periods=6, distribution_type=dist),
-               processes.get_multi_regime_params(distribution_type=dist))
-    yield "stochastic (tests)", stochastic.get_model(n_periods=4), stochastic.get_params(n_periods=4)
-    yield "independent_types (tests)", independent_types.get_model(), independent_types.get_params()
-    yield "many_actions (tests)", many_actions.get_model(), many_actions.get_params()
+               processes.get_multi_regime_params(distribution_type=dist), {})
+    yield ("stochastic (tests)", stochastic.get_model(n_periods=4),
+           stochastic.get_params(n_periods=4), {})
+    yield ("independent_types (tests)", independent_types.get_model(),
+           independent_types.get_params(), {})
+    yield "many_actions (tests)", many_actions.get_model(), many_actions.get_params(), {}
 
 
 def _compare(sol, gs) -> tuple[bool, float]:
@@ -81,7 +95,7 @@ def main():
     seen_native: dict[str, set] = {}
     seen_fallback: dict[str, set] = {}
     rows = []
-    for name, model, params in verification_models():
+    for name, model, params, exercises in verification_models():
         try:
             gs = model.solve(params=params, log_level="off", runtime_checks=False,
                              retention=ResultRetention.VALUES)
@@ -110,6 +124,8 @@ def main():
         compiled = {g.regime for g in sol.groups}
         fallback = {f.regime for f in sol.fallbacks}
         used = blocks_used(model)
+        for regime, blocks in exercises.items():
+            used.setdefault(regime, set()).update(blocks)
         for regime, blocks in used.items():
             for b in blocks:
                 if not ok:
