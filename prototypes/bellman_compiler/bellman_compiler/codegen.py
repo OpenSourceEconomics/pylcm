@@ -93,12 +93,23 @@ def emit(plan: BellmanPlan):
             if sched.stream and sched.stream[0] == s.id:
                 return _streamed_max(s, ins, ir, order, sched.stream[1])
             t = T.add(ins, order)
-            return T.reduce(t, s.axes, ir.semiring)
+            return T.reduce(t, s.axes, ir.semiring_of(s.reduces[0]))
         if s.kind == "stay_switch":
             g = T.add([env[i] for i in s.extra["g"]], order)
             d = env[s.extra["d"]]
             return T.stay_switch(g, s.reduces[0], s.extra["state"], d, order,
                                  grids[s.reduces[0]], grids[s.extra["state"]])
+        if s.kind == "outer_sum":
+            t = T.add([env[i] for i in s.extra["parts"]], order)
+            v = T.final(t, order)  # infeasible -> -inf
+            w = env[s.extra["weight"]]
+            axes = T.union(order, t.axes, w.axes)
+            vv, ww = T.expand(v, t.axes, axes), T.expand(w.w, w.axes, axes)
+            # a zero-weight row contributes nothing, whatever its value
+            terms = jnp.where(ww == 0, 0.0, ww * vv)
+            red = tuple(i for i, a in enumerate(axes) if a in s.reduces)
+            return T.Table(jnp.sum(terms, axis=red),
+                           tuple(a for a in axes if a not in s.reduces), None)
         if s.kind == "final":
             t = T.add(ins, order) if ins else T.Table(jnp.zeros(()), ())
             v = T.final(t, order)
@@ -126,7 +137,7 @@ def emit(plan: BellmanPlan):
         val = _evaluate(f.fn, scope, grids, period)
         if f.kind == "mask":
             return T.Table(None, scope, val.astype(bool))
-        if f.kind in ("weight", "regime_weight", "discount"):
+        if f.kind in ("weight", "regime_weight", "discount", "outer_weight"):
             if f.out_var is not None and f.interp:
                 return T.Weight(None, scope + (f.out_var,), True, val, f.pinned,
                                 ir.vars[f.out_var].size)
@@ -204,14 +215,14 @@ def _streamed_max(s: Step, ins, ir, order, width):
 
     def part(b):
         blk = [_slice_obj(t, {a: (b * width, width)}) for t in ins]
-        r = T.reduce(T.add(blk, order), s.axes, ir.semiring)
+        r = T.reduce(T.add(blk, order), s.axes, ir.semiring_of(a))
         f = r.feas if r.feas is not None else jnp.ones(r.value.shape, bool)
         return T.Table(r.value, r.axes, f)
 
     init = part(0)
 
     def body(b, carry):
-        acc = T.combine(T.Table(carry[0], init.axes, carry[1]), part(b), ir.semiring)
+        acc = T.combine(T.Table(carry[0], init.axes, carry[1]), part(b), ir.semiring_of(a))
         return acc.value, acc.feas
 
     v, f = jax.lax.fori_loop(1, n // width, body, (init.value, init.feas))
@@ -240,8 +251,9 @@ def compile_and_measure(fn, ir, V_specs: dict, example: dict | None = None):
 def arguments(ctx, regime: str, period: int, V_next: dict) -> dict:
     """The program's inputs, laid out like GridSearch's CoreProgram arguments."""
     r = ctx.regimes[regime]
+    grids = ctx.grids_at(regime, period)
     return {
-        **{name: jnp.asarray(r.grids[name]) for name in r.state_names + r.action_names},
+        **{name: jnp.asarray(grids[name]) for name in r.state_names + r.action_names},
         "next_regime_to_V_arr": dict(V_next),
         "flat_params": ctx.flat,
         "period": jnp.asarray(period, jnp.int32),

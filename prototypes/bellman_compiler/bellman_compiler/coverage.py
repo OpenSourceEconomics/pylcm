@@ -36,10 +36,11 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "PiecewiseLinSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "PiecewiseLogSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "ConditionalAction": ("grid", F, "action grid that depends on a discrete action"),
-    "off_grid clip/raise": ("grid", F, "a continuous grid or process that does not "
-                            "extrapolate off its nodes"),
-    "AgeSpecializedGrid": ("grid", F, "grid differs by age"),
-    "PeriodSpecializedGrid": ("grid", F, "grid differs by period"),
+    "off_grid clip": ("grid", N, "clip_lookup / clip_state: the value is clipped before the "
+                      "coordinate, as GridSearch"),
+    "off_grid raise": ("grid", F, "needs GridSearch's landing counts"),
+    "AgeSpecializedGrid": ("grid", N, "built per period group; period grids are program inputs"),
+    "PeriodSpecializedGrid": ("grid", N, "built per period group; period grids are program inputs"),
     # processes
     "RouwenhorstAR1Process": ("process", N, "weight factor (state, state')"),
     "TauchenAR1Process": ("process", N, "weight factor (state, state')"),
@@ -49,7 +50,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "LogNormalIIDProcess": ("process", N, "weight factor (state')"),
     "NormalMixtureIIDProcess": ("process", N, "weight factor (state')"),
     "JointNormalIIDProcess": ("process", F, "several jointly normal states"),
-    "StateConditioned": ("process", F, "process parameter depends on a state"),
+    "StateConditioned": ("process", N, "pylcm's weight function / shock realisation reads the state"),
     # laws of motion
     "function law": ("law", N, "identity substitution or interpolated read"),
     "StochasticTransition": ("law", N, "weight factor over the next state"),
@@ -57,10 +58,10 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "fixed_transition": ("law", N, "identity substitution"),
     "deterministic_transition": ("law", N, "decorator producing DeterministicTransition"),
     "stochastic_transition": ("law", N, "decorator producing StochasticTransition"),
-    "AdditiveShockTransition": ("law", F, "next = base + shock"),
+    "AdditiveShockTransition": ("law", N, "post-decision shock: a fed draw inside the expectation"),
     "JointTransition": ("law", F, "one lottery shared by several laws"),
-    "Phased": ("law", F, "phase-specific variants"),
-    "per-target laws": ("law", F, "a law of motion per target regime"),
+    "Phased": ("law", N, "the solve variant, from the finalized regime"),
+    "per-target laws": ("law", N, "each target block reads its own finalized laws"),
     # edges between regimes
     "Transition": ("edge", N, "regime weights"),
     "ByAge": ("edge", N, "regime weights (pylcm's resolved transition)"),
@@ -81,20 +82,20 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "QuasiArithmeticMean": ("aggregation", F, "nonlinear certainty equivalent"),
     "CertaintyEquivalent": ("aggregation", F, "user-defined certainty equivalent"),
     # shocks
-    "ExtremeValueTasteShocks": ("shock", F, "log-sum-exp over discrete actions"),
-    "ShockGroup": ("shock", F, "current-period shocks"),
-    "Normal": ("shock", F, "shock law"),
-    "LogNormal": ("shock", F, "shock law"),
-    "Uniform": ("shock", F, "shock law"),
-    "NormalMixture": ("shock", F, "shock law"),
-    "Discrete": ("shock", F, "shock law"),
-    "GaussHermite": ("shock", F, "node rule"),
-    "EqualSpaced": ("shock", F, "node rule"),
-    "EqualSpacedUniform": ("shock", F, "node rule"),
-    "MonteCarlo": ("shock", F, "node rule"),
-    "QuasiMonteCarlo": ("shock", F, "node rule"),
-    "Product": ("shock", F, "node rule"),
-    "UserNodes": ("shock", F, "node rule"),
+    "ExtremeValueTasteShocks": ("shock", N, "log-sum-exp semiring on the discrete actions, after the max over the continuous ones"),
+    "ShockGroup": ("shock", N, "a fed draw summed outside the actions (current) or inside the expectation (post-decision); nodes from pylcm's realise_nodes"),
+    "Normal": ("shock", N, "shock law"),
+    "LogNormal": ("shock", N, "shock law"),
+    "Uniform": ("shock", N, "shock law"),
+    "NormalMixture": ("shock", N, "shock law"),
+    "Discrete": ("shock", N, "shock law"),
+    "GaussHermite": ("shock", N, "node rule"),
+    "EqualSpaced": ("shock", N, "node rule"),
+    "EqualSpacedUniform": ("shock", N, "node rule"),
+    "MonteCarlo": ("shock", N, "node rule"),
+    "QuasiMonteCarlo": ("shock", N, "node rule"),
+    "Product": ("shock", N, "node rule"),
+    "UserNodes": ("shock", N, "node rule"),
     # collective regimes, exits
     "CollectiveUtility": ("collective", F, "stakeholders"),
     "ParetoObjective": ("collective", F, "Pareto scalarization"),
@@ -111,14 +112,13 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     # states, functions, parameters
     "DAG function": ("function", N, "traced, facts from its body"),
     "CompositeState": ("state", F, "one axis over reachable tuples"),
-    "derived_categoricals": ("state", F, "derived categorical states"),
-    "AgeSpecializedFunction": ("function", F, "closure bound per age"),
-    "PeriodSpecializedFunction": ("function", F, "closure bound per period"),
+    "derived_categoricals": ("state", N, "read from the finalized functions"),
+    "AgeSpecializedFunction": ("function", N, "built per period group (split by its signature)"),
+    "PeriodSpecializedFunction": ("function", N, "built per period group (split by its signature)"),
     "piecewise_affine": ("function", N, "traced like any function"),
     "affine_breakpoint": ("function", N, "part of piecewise_affine"),
-    "case_boundary": ("function", F, "a Condition object as a DAG function; pylcm composes "
-                      "pieces at finalization, the front end reads the declarations"),
-    "piece": ("function", F, "part of a case split"),
+    "case_boundary": ("function", N, "read from pylcm's finalized functions (pieces composed)"),
+    "piece": ("function", N, "read from pylcm's finalized functions"),
     "smooth_helper": ("function", N, "traced like any function"),
     "TimeVarying": ("parameter", N, "resolved into flat parameters"),
     "time_varying_params": ("parameter", N, "resolved into flat parameters"),
@@ -232,8 +232,13 @@ def blocks_used(model) -> dict[str, set]:
             elif isinstance(law, dict) or type(law).__name__ == "mappingproxy":
                 found.add("per-target laws")
         for grid in {**user.states, **user.actions}.values():
-            if getattr(grid, "off_grid", "extrapolate") != "extrapolate":
-                found.add("off_grid clip/raise")
+            mode = getattr(grid, "off_grid", "extrapolate")
+            if mode in ("clip_lookup", "clip_state"):
+                found.add("off_grid clip")
+            elif mode == "raise":
+                found.add("off_grid raise")
+        if getattr(user, "derived_categoricals", None):
+            found.add("derived_categoricals")
         for g in getattr(user, "shocks", ()) or ():
             if g in shock_groups:
                 _walk(shock_groups[g], found, set())

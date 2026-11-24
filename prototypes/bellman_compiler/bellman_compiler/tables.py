@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import jax
 import jax.numpy as jnp
 
+from _lcm.logsum import logsum_and_softmax
 from _lcm.regime_building.ndimage import map_coordinates
 
 HIGHEST = jax.lax.Precision.HIGHEST
@@ -101,20 +102,23 @@ def reduce(t: Table, axes_out: tuple[str, ...], semiring) -> Table:
     v = t.value if t.feas is None else jnp.where(t.feas, t.value, -jnp.inf)
     if semiring.name == "max":
         out = jnp.max(v, axis=red)
-    else:
-        s = semiring.scale
-        out = s * jax.nn.logsumexp(v / s, axis=red)
+    else:  # pylcm's own smoothed max: m + s * logsumexp((v - m) / s), -inf safe
+        out, _ = logsum_and_softmax(values=v, scale=_scale(semiring), axes=red)
     feas = None if t.feas is None else jnp.any(t.feas, axis=red)
     kept = tuple(a for a in t.axes if a not in set(t.axes[i] for i in red))
     return Table(out, kept, feas)
+
+
+def _scale(semiring):
+    return semiring.scale_value() if hasattr(semiring, "scale_value") else semiring.scale
 
 
 def combine(a: Table, b: Table, semiring) -> Table:
     """Semiring sum of two tables over the same axes (used by the streamed max)."""
     va = a.value if a.feas is None else jnp.where(a.feas, a.value, -jnp.inf)
     vb = b.value if b.feas is None else jnp.where(b.feas, b.value, -jnp.inf)
-    v = jnp.maximum(va, vb) if semiring.name == "max" else (
-        semiring.scale * jnp.logaddexp(va / semiring.scale, vb / semiring.scale))
+    s = None if semiring.name == "max" else _scale(semiring)
+    v = jnp.maximum(va, vb) if semiring.name == "max" else s * jnp.logaddexp(va / s, vb / s)
     feas = None if a.feas is None or b.feas is None else a.feas | b.feas
     return Table(v, a.axes, feas)
 

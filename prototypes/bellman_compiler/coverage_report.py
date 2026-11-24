@@ -38,6 +38,16 @@ def verification_models():
     yield ("medicaid toy, brute (case_boundary, piece)",
            nbegm_medicaid_toy.build_model(variant="brute"), nbegm_medicaid_toy.build_params(),
            {"alive": {"case_boundary", "piece"}})
+    import tests.regime_building.test_additive_shock_transition as ad
+    import tests.test_folded_derived_code_alias as dc
+    import tests.test_state_conditioned_model as scm
+    yield ("additive shock transition (tests)", ad._model(additive=True), ad._params(), {})
+    yield ("derived categoricals (tests)",
+           dc._make_model(placement="regime", process_placement="regime", values=False,
+                          code_phase="both", enable_jit=True), {"discount_factor": 1.0}, {})
+    yield ("state-conditioned process (tests)",
+           scm._model_with_income(scm._income_process(sigma_low=0.1, sigma_high=0.4)),
+           scm._params(), {})
     yield from _tests_models()
 
 

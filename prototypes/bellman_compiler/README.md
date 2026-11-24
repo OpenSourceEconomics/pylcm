@@ -117,15 +117,26 @@ weights). Over the full backward induction these one-ulp differences grow to 2.1
 
 ## Coverage of pylcm's building blocks
 
-`bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves 35
+`bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves the
 verification models (the survey, `verification_models.py` and test models) with both solvers, detects which blocks each regime uses, and
-writes `coverage.md`. Of 97 modelling blocks, 38 (39%) are lowered natively, all of them verified on a model that matches GridSearch;
-57 (59%) run on the fallback, 18 of them exercised by a verification model; 2 (`Gate`, `StakeholderRoute`) are unsupported.
+writes `coverage.md`. Of 98 modelling blocks, 64 (65%) are lowered natively, all verified on a model that matches GridSearch; 32 (33%) run
+on the fallback; 2 (`Gate`, `StakeholderRoute`) are unsupported.
+
+The front end reads pylcm's finalized regime (`solution.functions`, `solution.transitions[target]` and the `weight_<target>__<law>`
+functions), so case pieces, `Phased` variants and per-target laws arrive resolved. On top of that the IR has:
+
+- **age/period specialization**: period groups split by the specialized objects' signatures; period grids are program inputs;
+- **per-action semirings**: EV1 taste shocks are pylcm's smoothed max over the discrete actions after the max over the continuous ones;
+- **fed draws**: a draw whose node value is passed to the functions that read it. Current-period shocks (`ShockGroup`, every law and
+  node rule, state-conditioned laws) are a fed draw summed outside every action, with nodes and weights from pylcm's `realise_nodes`;
+  post-decision shocks (`AdditiveShockTransition`) and laws reading a realized next state are fed draws inside the expectation.
+
+Still on the fallback: joint transitions and joint-normal processes (structured nodes), nonlinear aggregators and certainty equivalents,
+`Decoupled`, collective regimes, exits, participation, EGM-family regimes, `CompositeState`, `ConditionalAction` and `off_grid="raise"`.
 
 ## Limits
 
-- The IR itself has no factor for current-period shocks, taste shocks, nonlinear certainty equivalents, collective regimes, exits, participation,
-  value constraints or per-target laws; those regimes run on the fallback, correct but without the factored speed-up.
+- Regimes with the fallback blocks listed above run pylcm's own kernel: correct, without the factored speed-up.
 - No runtime checks (GridSearch's `runtime_checks=True` validates transition probabilities); malformed regime mass shows up as NaN, as in GridSearch.
 - The memory estimate is 2–3× below XLA's number for looped schedules (transients, the loop's stacked output); admission catches it.
 - Continuation reads must land on the target's grid (identity laws). Interpolated reads raise `NotRepresentable`.

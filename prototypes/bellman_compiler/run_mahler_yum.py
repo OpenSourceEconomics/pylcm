@@ -23,6 +23,7 @@ import numpy as np  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 
 import lcm_examples.mahler_yum_2024 as my  # noqa: E402
+from bellman_compiler import codegen  # noqa: E402
 from bellman_compiler import rules as R  # noqa: E402
 from bellman_compiler import tables as T  # noqa: E402
 from bellman_compiler.frontend import lower, model_context  # noqa: E402
@@ -177,8 +178,8 @@ def section_overrides(model, params, gs, base):
         elimination_order={"working": ("effort", "labor_supply", "saving")}))
     print("\n".join("  " + line for line in g.plan.pretty().splitlines()))
     p = periods[-1]
-    v = np.asarray(g.compiled(jnp.asarray(p, jnp.int32),
-                              {t: jnp.asarray(gs[p + 1][t]) for t in targets}))
+    v = np.asarray(g.compiled(codegen.arguments(
+        ctx, "working", p, {t: jnp.asarray(gs[p + 1][t]) for t in targets})))
     compare({p: {"working": v}}, gs, f"period {p}, overridden order vs GridSearch")
 
 
@@ -197,10 +198,10 @@ def section_schedules(model, params, gs, base):
                   Schedule(loops=(("wealth", 5), ("lagged_effort", 4)))):
         g = compile_group(ctx, "working", periods, targets,
                           FactoredGridSearch(schedule={"working": sched}))
-        v = np.asarray(g.compiled(jnp.asarray(p, jnp.int32), nxt))
+        v = np.asarray(g.compiled(codegen.arguments(ctx, "working", p, nxt)))
         t0 = time.perf_counter()
         for _ in range(5):
-            out = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+            out = g.compiled(codegen.arguments(ctx, "working", p, nxt))
         jax.block_until_ready(out)
         ms = (time.perf_counter() - t0) / 5 * 1e3
         if ref is None:
@@ -253,10 +254,10 @@ def section_admission(model, params, gs):
             print(f"  {mib:6d}MiB  no plan fits ({n} candidates dropped; the output V alone is "
                   "13.7 MiB, and the loop's concatenation needs about another copy)")
             continue
-        out = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+        out = g.compiled(codegen.arguments(ctx, "working", p, nxt))
         jax.block_until_ready(out)
         t0 = time.perf_counter()
-        out = g.compiled(jnp.asarray(p, jnp.int32), nxt)
+        out = g.compiled(codegen.arguments(ctx, "working", p, nxt))
         jax.block_until_ready(out)
         ms = (time.perf_counter() - t0) * 1e3
         ref = gs[p]["working"]

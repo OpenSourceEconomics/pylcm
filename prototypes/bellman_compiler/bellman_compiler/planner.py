@@ -224,7 +224,7 @@ class BellmanPlan:
             vals = [i for i in s.inputs if i not in masks]
             body = " + ".join(vals)
             if s.kind == "max":
-                red = "max" if ir.semiring.name == "max" else "lse"
+                red = "max" if ir.semiring_of(s.reduces[0]).name == "max" else "lse"
                 inner = f"where({' & '.join(masks)}, {body}, -inf)" if masks else body
                 stream = (f"   # streamed over {short[s.reduces[0]]} in blocks of {sched.stream[1]}"
                           if sched.stream and sched.stream[0] == s.id else "")
@@ -235,6 +235,10 @@ class BellmanPlan:
                 g = " + ".join(i for i in s.extra["g"])
                 return (f"{out} = max( g[{a}={l_}],  max_{{{a}!={l_}}} g + {s.extra['d']} )"
                         f"   with g = {g}")
+            if s.kind == "outer_sum":
+                parts = " + ".join(s.extra["parts"])
+                return (f"{out} = sum_{{{ax(s.reduces)}}} {s.extra['weight']} * ({parts})"
+                        "   # current shocks, outside the actions")
             if s.kind == "final":
                 return f"V[{ax(s.axes)}] = " + (f"where({' & '.join(masks)}, {body}, -inf)"
                                                 if masks else body)
@@ -380,9 +384,13 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
         decisions.append(R.Decision("elimination_order", "applied",
                                     "actions maxed out one at a time: " + " -> ".join(a_order)))
     else:
-        a_order = (ir.actions,) if ir.actions else ()
+        first = tuple(a for a in ir.actions if a in ir.eliminate_first)
+        rest = tuple(a for a in ir.actions if a not in ir.eliminate_first)
+        a_order = tuple(g for g in (first, rest) if g) if first else (
+            (ir.actions,) if ir.actions else ())
         decisions.append(R.Decision("elimination_order", "disabled",
-                                    "one max over all actions jointly"))
+                                    "one reduction over all actions jointly" + (
+                                        " (continuous first, then discrete)" if first else "")))
     ss_done = []
     ss_refused = []
     for acts in a_order:
@@ -441,6 +449,15 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
     else:
         decisions.append(R.Decision("stay_switch_split", "refused",
                                     "no term has a select fact (where(a != l, d, 0))"))
+    if ir.outer:
+        # current shocks are realised before the choice: sum them outside every action
+        ow = [build(f) for f in ir.factors if f.kind == "outer_weight"]
+        sid = new_id()
+        steps.append(Step(sid, "outer_sum", tuple(terms + masks + ow), ir.states, ir.outer,
+                          ir.size(ir.states + ir.outer),
+                          note="sum over the current shocks' rows, outside the actions",
+                          extra={"weight": ow[0], "parts": tuple(terms + masks)}))
+        terms, masks = [sid], []
     steps.append(Step("V", "final", tuple(terms + masks), ir.states, (), ir.size(ir.states)))
     return BellmanPlan(ir, steps, decisions, (draw_order or (), a_order))
 
@@ -458,10 +475,12 @@ def _signed(fn, sign):
 def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *,
                     action_order=None, draw_order=None) -> list[BellmanPlan]:
     """Every legal elimination order, cheapest work first."""
+    first = set(ir.eliminate_first)
     if action_order is not None or "elimination_order" not in enabled:
         orders = [action_order]
     else:
-        orders = list(itertools.permutations(ir.actions)) or [()]
+        orders = [o for o in itertools.permutations(ir.actions)
+                  if not first or all(a in first for a in o[:len(first)])] or [()]
     plans = [build_plan(ir, enabled, decisions=decisions, action_order=o,
                         draw_order=draw_order) for o in orders]
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))

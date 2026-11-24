@@ -171,8 +171,8 @@ def stay_switch_legal(ir: BellmanIR, factor: Factor, action: str) -> tuple[bool,
     if action not in (a, b):
         return False, "not this action"
     other = b if action == a else a
-    if not ir.semiring.idempotent:
-        return False, (f"{ir.semiring.describe()} is not idempotent, so "
+    if not ir.semiring_of(action).idempotent:
+        return False, (f"{ir.semiring_of(action).describe()} is not idempotent, so "
                        f"max(g(l,l), max_e g - d) has no analogue")
     if ir.vars[other].kind != "state":
         return False, f"{other} is not a state"
@@ -202,5 +202,13 @@ def check_order(ir: BellmanIR, order: tuple[str, ...]) -> tuple[tuple, tuple]:
             msg = (f"elimination_order moves the expectation over {v!r} outside the max "
                    f"over {seen_action!r}: E[max] != max E[], an expectation must stay "
                    "inside every max")
+            raise IllegalOverride(msg)
+    first = set(ir.eliminate_first)
+    if first:
+        later = [a for a in a_order if a not in first]
+        if later and any(a in first for a in a_order[a_order.index(later[0]):]):
+            msg = (f"elimination_order reduces {later[0]!r} before {sorted(first)}: under "
+                   "taste shocks the continuous actions are maxed out before the smoothed "
+                   "max over the discrete ones, and the two do not commute")
             raise IllegalOverride(msg)
     return tuple(v for v in order if v in draws), a_order

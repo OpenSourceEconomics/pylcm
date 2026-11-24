@@ -14,22 +14,21 @@ target's grid (identity laws such as `next_wealth = saving` on the same grid), a
 only the default aggregator `W = utility + discount_factor * E[V']` is supported.
 """
 
-import functools
 import inspect
-import types
 from dataclasses import dataclass, field
 
 import dags
+import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.processes.iid import _IIDProcess
-from _lcm.regime_building.processing import _get_weights_func_for_process
 from lcm import StochasticTransition
+
+from _lcm.regime_building.V import _clip_grid_value
 
 from . import params as P
 from .facts import Facts, analyze
-from .ir import MAX_PLUS, BellmanIR, Factor, Semiring, Var
+from .ir import MAX_PLUS, BellmanIR, Factor, Semiring, Var, log_sum_exp_param
 
 
 class NotRepresentable(Exception):
@@ -51,8 +50,6 @@ class RegimeContext:
     grids: dict  # variable -> grid values
     active_periods: tuple[int, ...]
     terminal: bool
-    process_probs: dict = field(default_factory=dict)  # process state -> transition matrix
-    process_tables: dict = field(default_factory=dict)  # state -> fn() under runtime params
     problem: str | None = None  # why the front end cannot lower this regime
 
 
@@ -68,16 +65,86 @@ class ModelContext:
     def targets(self, regime: str, period: int) -> tuple[str, ...]:
         """Target regimes whose value function exists in the next period."""
         out = []
+        reachable = self.regimes[regime].internal.solution.transitions
         for target in self.transitions.get(regime, {}):
-            if period + 1 in self.regimes[target].active_periods:
+            # pylcm's regime-transition function also names unreachable targets
+            # (probability 0); the finalized regime has laws only toward real ones
+            # (a stateless target such as `dead` needs no laws, so it is never listed)
+            if period + 1 in self.regimes[target].active_periods and (
+                    target in reachable or not self.regimes[target].state_names):
                 out.append(target)
         return tuple(out)
 
     def period_groups(self, regime: str) -> list[tuple[tuple[int, ...], tuple[str, ...]]]:
+        """Periods sharing targets and every age/period-specialized object."""
         groups: dict = {}
         for p in self.regimes[regime].active_periods:
-            groups.setdefault(self.targets(regime, p), []).append(p)
-        return [(tuple(ps), t) for t, ps in groups.items()]
+            targets = self.targets(regime, p)
+            key = (targets, specialization_key(self, regime, p, targets))
+            groups.setdefault(key, []).append(p)
+        return [(tuple(ps), key[0]) for key, ps in groups.items()]
+
+    def grids_at(self, regime: str, period: int) -> dict:
+        """A regime's grid values in a period (age/period-specialized grids built)."""
+        r = self.regimes[regime]
+        out = dict(r.grids)
+        for name, w in specialized_grids(r.user).items():
+            out[name] = np.asarray(w.build(_coordinate_of(self, w, period)).to_jax())
+        return out
+
+    def grid_object_at(self, regime: str, state: str, period: int):
+        r = self.regimes[regime]
+        w = specialized_grids(r.user).get(state)
+        return r.internal.solution.grids[state] if w is None else w.build(
+            _coordinate_of(self, w, period))
+
+
+_SPECIALIZED = {"AgeSpecializedFunction", "PeriodSpecializedFunction", "AgeSpecializedGrid",
+                "PeriodSpecializedGrid"}
+
+
+def _unphased(obj):
+    return obj.solve if type(obj).__name__ == "Phased" else obj
+
+
+def specialized_functions(user) -> dict:
+    out = {}
+    for name, f in {**user.functions, **user.constraints}.items():
+        f = _unphased(f)
+        if type(f).__name__ in ("AgeSpecializedFunction", "PeriodSpecializedFunction"):
+            out[name] = f
+    return out
+
+
+def specialized_grids(user) -> dict:
+    return {n: g for n, g in {**user.states, **user.actions}.items()
+            if type(g).__name__ in ("AgeSpecializedGrid", "PeriodSpecializedGrid")}
+
+
+def _coordinate_of(ctx, wrapper, period: int):
+    """`build`'s argument: the period itself, or the period's age."""
+    if type(wrapper).__name__.startswith("Period"):
+        return period
+    return ctx.model._time.exact_values[period]
+
+
+def specialization_key(ctx, regime: str, period: int, targets) -> tuple:
+    """What must be equal for two periods to share one lowered program."""
+    r = ctx.regimes[regime]
+    key = []
+    for name, w in specialized_functions(r.user).items():
+        c = _coordinate_of(ctx, w, period)
+        key.append((name, w.signature(c) if w.signature is not None else ("period", period)))
+    for name in specialized_grids(r.user):
+        key.append((name, tuple(ctx.grids_at(regime, period)[name].tolist())))
+    for t in targets:
+        for name in specialized_grids(ctx.regimes[t].user):
+            key.append((t, name, tuple(ctx.grids_at(t, period + 1)[name].tolist())))
+    plan = _current_plan(r, period)
+    if plan is not None:  # node banks are resolved per exact age
+        key.append(("shocks", tuple(np.asarray(leaf).tobytes() for leaf in
+                                    jax.tree.leaves(plan.node_operands))))
+    return tuple(key)
 
 
 def model_context(model, params) -> ModelContext:
@@ -91,28 +158,14 @@ def model_context(model, params) -> ModelContext:
         variables = internal.solution._variables
         grids = {**{k: np.asarray(v) for k, v in sas.states.items()},
                  **{k: np.asarray(v) for k, v in sas.actions.items()}}
-        process_probs = {}
-        process_tables = {}
         problem = None
-        for s, proc in user.states.items():
-            if not hasattr(proc, "compute_transition_probs"):
-                continue
-            # processes may take parameters at runtime: resolve them from the flat params
-            kw = {**dict(getattr(proc, "params", {}) or {}),
-                  **{k.split("__", 1)[1]: v for k, v in flat[name].items()
-                     if k.startswith(f"{s}__")}}
-            try:
-                process_probs[s] = np.asarray(proc.compute_transition_probs(**kw))
-                process_tables[s] = _process_table(proc, name, s, flat[name])
-            except Exception as e:  # noqa: BLE001 - reported as the fallback's reason
-                problem = f"process {s!r} cannot be resolved by the front end ({e})"
         regimes[name] = RegimeContext(
             name=name, user=user, internal=internal, params=dict(flat[name]),
             fixed=dict(internal.resolved_fixed_params),
             state_names=tuple(variables.state_names),
             action_names=tuple(variables.action_names), grids=grids,
             active_periods=tuple(internal.active_periods), terminal=bool(internal.terminal),
-            process_probs=process_probs, process_tables=process_tables, problem=problem)
+            problem=problem)
         if not internal.terminal:
             edges = dict(flat.get("edges", {}).get(name, {}))
             try:
@@ -158,7 +211,6 @@ def _regime_transition_functions(internal, edge_params: dict, grids: dict, name:
 # that uses one is lowered by the fallback (GridSearch's own period core) instead.
 _DEFAULT_FIELDS = {
     "joint_transitions": "joint transitions",
-    "derived_categoricals": "derived categoricals",
     "taste_shocks": "EV1 taste shocks",
     "koopmans_aggregator": "a custom Koopmans aggregator",
     "certainty_equivalent": "a certainty equivalent",
@@ -179,8 +231,18 @@ _NATIVE_GRIDS = {
     "TauchenAR1Process", "TauchenNormalMixtureAR1Process", "UniformIIDProcess",
     "NormalIIDProcess", "LogNormalIIDProcess", "NormalMixtureIIDProcess",
 }
-_NATIVE_LAWS = {"StochasticTransition", "DeterministicTransition", "_IdentityTransition"}
-_PLAIN_FUNCTIONS = (types.FunctionType, functools.partial)
+_NOT_LOWERED = {"JointTransition"}
+
+
+def _leaves(obj):
+    """A declaration and what it wraps: per-target dicts and phase variants."""
+    yield obj
+    if hasattr(obj, "items") and callable(obj.items):
+        for v in obj.values():
+            yield from _leaves(v)
+    for attr in ("solve", "simulate"):
+        if type(obj).__name__ == "Phased" and hasattr(obj, attr):
+            yield from _leaves(getattr(obj, attr))
 
 
 def unsupported(user) -> str | None:
@@ -200,35 +262,45 @@ def unsupported(user) -> str | None:
         value = getattr(user, name, None)
         if name in linear and type(value) is linear[name]:
             continue
+        if name == "taste_shocks" and type(value).__name__ == "ExtremeValueTasteShocks":
+            continue  # lowered: log-sum-exp over the discrete actions
+        if name == "shocks":
+            continue  # current-period shocks: a fed draw summed outside the actions
         if value not in (None, (), {}) and not (hasattr(value, "__len__") and len(value) == 0):
             shown = type(value).__name__ if name in linear else what
             return f"declares {what} ({shown}); the IR has no factor for it yet" if (
                 name in linear) else f"declares {what}; the IR has no factor for it yet"
     for name, grid in {**user.states, **user.actions}.items():
+        if type(grid).__name__ in ("AgeSpecializedGrid", "PeriodSpecializedGrid"):
+            continue  # built per period group; the built grid must be a native type
         if type(grid).__name__ not in _NATIVE_GRIDS:
             return f"{name!r} is a {type(grid).__name__}"
-        if getattr(grid, "state_conditioned", None) is not None:
-            return f"process {name!r} is state-conditioned (StateConditioned)"
-        if getattr(grid, "off_grid", "extrapolate") != "extrapolate":
-            return f"{name!r} declares off_grid={grid.off_grid!r}; reads extrapolate"
+        if getattr(grid, "off_grid", "extrapolate") == "raise" and not hasattr(
+                grid, "compute_transition_probs"):
+            return f"{name!r} declares off_grid='raise' (needs GridSearch's landing counts)"
+    # laws and functions are read from pylcm's finalized regime (pieces composed,
+    # per-target laws resolved); refuse only the forms whose semantics the IR lacks
     for name, law in user.state_transitions.items():
-        if not (isinstance(law, _PLAIN_FUNCTIONS) or type(law).__name__ in _NATIVE_LAWS):
-            return f"law of motion of {name!r} is a {type(law).__name__}"
-    for name, f in {**user.functions, **user.constraints}.items():
-        if not isinstance(f, _PLAIN_FUNCTIONS):
-            return f"function {name!r} is a {type(f).__name__}"
+        for leaf in _leaves(law):
+            if type(leaf).__name__ in _NOT_LOWERED:
+                return f"law of motion of {name!r} is a {type(leaf).__name__}"
+    for name, f in user.functions.items():
+        for leaf in _leaves(f):
+            if type(leaf).__name__ in _NOT_LOWERED:
+                return f"function {name!r} is a {type(leaf).__name__}"
     return None
 
 
 # --------------------------------------------------------------------------- binding
 
 
-def _bind(fn, *, fname: str, regime: RegimeContext, dag_names: set) -> object:
-    """Bind a function's parameters; keep variables, DAG nodes and `period` free.
+def _bind(fn, *, fname: str, regime: RegimeContext, ctx, dag_names: set) -> object:
+    """Bind a finalized function's parameters; keep variables, DAG nodes, period free.
 
-    Runtime parameters are read from the flat parameters current when the function is
-    traced (`params.runtime`), so they are inputs of the compiled program; fixed params
-    are constants, as GridSearch binds them.
+    pylcm's finalized functions name their parameters by their qualified flat keys
+    (`work_disutility__work_disutility_grid`). Runtime parameters are read from the
+    flat parameters current when the function is traced (`params.runtime`), so they are
+    inputs of the compiled program; fixed params are constants, as GridSearch binds them.
     """
     sig = list(inspect.signature(fn).parameters)
     variables = set(regime.state_names) | set(regime.action_names)
@@ -236,21 +308,23 @@ def _bind(fn, *, fname: str, regime: RegimeContext, dag_names: set) -> object:
     for a in sig:
         if a in variables or a in dag_names or a in ("period", "age"):
             continue
-        for key in (f"{fname}__{a}", f"{regime.name}__{fname}__{a}", a):
-            if key in regime.params:
-                runtime[a] = key
-                break
-            if key in regime.fixed:
-                consts[a] = jnp.asarray(regime.fixed[key])
-                break
+        # finalized functions use qualified keys; a function built from a specialized
+        # factory names its parameters as the user wrote them
+        keys = (a, f"{fname}__{a}", f"{regime.name}__{fname}__{a}")
+        found = next(((r, k) for k in keys for r in (regime.name, *ctx.regimes)
+                      if k in ctx.regimes[r].params), None)
+        fixed_key = next((k for k in keys if k in regime.fixed), None)
+        if found is not None:
+            runtime[a] = found
+        elif fixed_key is not None:
+            consts[a] = jnp.asarray(regime.fixed[fixed_key])
         else:
             msg = f"{regime.name}: no parameter value for argument {a!r} of {fname!r}"
             raise NotRepresentable(msg)
     free = [a for a in sig if a not in consts and a not in runtime]
-    name = regime.name
 
     def bound_fn(**kw):
-        return fn(**consts, **{a: P.get(name, k) for a, k in runtime.items()}, **kw)
+        return fn(**consts, **{a: P.get(r, k) for a, (r, k) in runtime.items()}, **kw)
 
     bound_fn.__signature__ = inspect.Signature(
         [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in free])
@@ -258,28 +332,33 @@ def _bind(fn, *, fname: str, regime: RegimeContext, dag_names: set) -> object:
     return bound_fn
 
 
-def _process_table(proc, regime: str, state: str, flat_regime) -> object:
-    """The transition matrix of a process, computed from its runtime parameters."""
-    static = dict(getattr(proc, "params", {}) or {})
-    keys = [k for k in flat_regime if k.startswith(f"{state}__")]
+def regime_functions(regime: RegimeContext, ctx, targets, period: int,
+                     fed: frozenset = frozenset()) -> dict:
+    """The finalized functions of a regime, parameters bound, keyed as in the DAG.
 
-    def table():
-        kw = {**static, **{k.split("__", 1)[1]: P.get(regime, k) for k in keys}}
-        return proc.compute_transition_probs(**kw)
+    Read from pylcm's finalized regime, where case pieces are composed, per-target laws
+    resolved and every draw has its weight function `weight_<target>__next_<state>`:
 
-    return table
-
-
-def regime_functions(regime: RegimeContext) -> dict:
-    """All functions of a regime, parameters bound, keyed as in the DAG."""
-    user = regime.user
-    raw = dict(user.functions)
-    raw.update({f"constraint:{k}": v for k, v in user.constraints.items()})
-    for state, law in user.state_transitions.items():
-        raw[f"next_{state}"] = law.func if type(law).__name__ in (
-            "StochasticTransition", "DeterministicTransition") else law
-    dag_names = {k for k in user.functions}
-    return {k: _bind(f, fname=k.split(":")[-1], regime=regime, dag_names=dag_names)
+    - DAG functions under their names, constraints as `constraint:<name>`;
+    - deterministic laws as `next_<state>@<target>`;
+    - weights as `weight_<target>__next_<state>`.
+    """
+    s = regime.internal.solution
+    raw = {n: f for n, f in s.functions.items() if not n.startswith("weight_")}
+    dag_names = set(raw)
+    raw.update({f"constraint:{k}": v for k, v in s.constraints.items()})
+    # age/period-specialized functions: the concrete function of this period group
+    for name, w in specialized_functions(regime.user).items():
+        built = w.build(_coordinate_of(ctx, w, period))
+        key = name if name in s.functions else f"constraint:{name}"
+        raw[key] = built
+    for target in targets:
+        for law, f in s.transitions.get(target, {}).items():
+            if f"weight_{target}__{law}" in s.functions:
+                raw[f"weight_{target}__{law}"] = s.functions[f"weight_{target}__{law}"]
+            else:
+                raw[f"{law}@{target}"] = f
+    return {k: _bind(f, fname=k, regime=regime, ctx=ctx, dag_names=dag_names | set(fed))
             for k, f in raw.items()}
 
 
@@ -325,14 +404,30 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
     for t in targets:
         if ctx.regimes[t].internal.solution.continuation_spec is not None:
             raise NotRepresentable(f"{regime_name}: reads {t}'s continuation payload")
-    funcs = regime_functions(regime)
+    plan = _current_plan(regime, periods[0])
+    if plan is not None and ctx.model._shock_timing.get(regime_name, ((), ()))[1]:
+        raise NotRepresentable(f"{regime_name}: post-decision shocks are not lowered yet")
+    fed = frozenset(plan.physical_names) if plan is not None else frozenset()
+    # lotteries of each target's block: their realized node is read by name
+    # (`next_health`, a post-decision shock `next_xi`, a joint transition `match`)
+    sol = regime.internal.solution
+    lotteries = {tg: [law for law in sol.transitions.get(tg, {})
+                      if f"weight_{tg}__{law}" in sol.functions] for tg in targets}
+    fed_inner = frozenset(x for xs in lotteries.values() for x in xs)
+    funcs = regime_functions(regime, ctx, targets, periods[0], fed=fed | fed_inner)
     for target, p in ctx.transitions.get(regime_name, {}).items():
         if target in targets:
             funcs[f"P[{target}]"] = p
     variables = set(regime.state_names) | set(regime.action_names)
-    dag_inputs = variables | set(funcs) | {n.split(":")[-1] for n in funcs}
+    dag_inputs = (variables | set(funcs) | {n.split(":")[-1] for n in funcs} | set(fed)
+                  | set(fed_inner))
     bodies: dict[str, Facts] = {}
     out_dtypes: dict = {}  # DAG node -> dtype of its traced output
+    for tg, laws in lotteries.items():  # a discrete target state's draw feeds its code
+        for law in laws:
+            g = ctx.regimes[tg].grids.get(law.removeprefix("next_"))
+            if law.startswith("next_") and g is not None and _is_discrete(g):
+                out_dtypes[law] = jnp.int32
     pending = dict(funcs)
     while pending:  # trace in DAG order, so every input gets its producer's dtype
         ready = [n for n, f in pending.items()
@@ -349,21 +444,42 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
             if outs:
                 out_dtypes[name] = outs[0].dtype
 
-    def scope(name: str) -> tuple[str, ...]:
+    cur = CURRENT_DRAW
+    shock_scope = ({cur} | (set(plan.state_inputs) & variables)) if plan is not None else set()
+
+    feeds: dict = {tg: {} for tg in targets}  # block -> fed name -> (draw, value fn)
+
+    def scope(name: str, block: str | None = None) -> tuple[str, ...]:
         out: set = set()
         for d in bodies[name].scope:
-            out |= set(scope(d)) if d in bodies and d != name else ({d} & variables)
+            if d in fed:
+                out |= shock_scope  # a shock's value: its row and the states its law reads
+            elif block is not None and d in feeds.get(block, {}):
+                out |= {feeds[block][d][0]} | set(feeds[block][d][2])
+            elif d in fed_inner:
+                continue  # read inside a block only
+            else:
+                out |= set(scope(d, block)) if d in bodies and d != name else ({d} & variables)
         return tuple(out)
 
     vars_: dict[str, Var] = {}
+    grids = ctx.grids_at(regime_name, periods[0])
     for s in regime.state_names:
-        vars_[s] = Var(s, "state", regime.grids[s], _is_discrete(regime.grids[s]))
+        vars_[s] = Var(s, "state", grids[s], _is_discrete(grids[s]))
     for a in regime.action_names:
-        vars_[a] = Var(a, "action", regime.grids[a], _is_discrete(regime.grids[a]))
+        vars_[a] = Var(a, "action", grids[a], _is_discrete(grids[a]))
     full = tuple(regime.state_names) + tuple(regime.action_names)
+    realise = None
+    if plan is not None:
+        n_rows = int(np.shape(plan.indices)[0])
+        vars_[cur] = Var(cur, "draw", np.arange(n_rows), True,
+                         law="current-period shocks " + ", ".join(sorted(plan.physical_names)))
+        full = full + (cur,)
+        realise = _realiser(plan, ctx, vars_)
 
-    def composed(target_name: str, extra: dict | None = None):
-        fns = {k: v for k, v in funcs.items() if not k.startswith(("constraint:", "next_", "P["))}
+    def composed(target_name: str, extra: dict | None = None, block: str | None = None):
+        fns = {k: v for k, v in funcs.items()
+               if not k.startswith(("constraint:", "P[", "weight_")) and "@" not in k}
         fns.update(extra or {})
         if target_name in funcs and target_name not in fns:
             fns[target_name] = funcs[target_name]
@@ -379,6 +495,11 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
                     kw[a] = period
                 elif a == "age":
                     kw[a] = ages[period]
+                elif a in fed:  # a current shock's value at this row (pylcm's realisation)
+                    physical, _ = realise(values, period)
+                    kw[a] = physical[a]
+                elif block is not None and a in feeds.get(block, {}):
+                    kw[a] = feeds[block][a][1](values, period)  # the block draw's node
                 else:
                     kw[a] = values.get(a, vars_[a].values[0] if a in vars_ else 0)
             return c(**kw)
@@ -389,6 +510,13 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
     ir = BellmanIR(regime_name, periods, vars_, factors, tuple(regime.state_names),
                    tuple(regime.action_names), {}, semiring, bodies)
     ir.hooks = {"compose": composed, "scope": scope, "funcs": funcs, "variables": variables}
+    if getattr(regime.user, "taste_shocks", None) is not None:
+        # EV1 taste shocks on the discrete actions: max over the continuous actions,
+        # then pylcm's smoothed max with the runtime scale over the discrete ones
+        lse = log_sum_exp_param(regime_name, "taste_shocks__scale")
+        discrete = [a for a in regime.action_names if _is_discrete(grids[a])]
+        ir.action_semiring = dict.fromkeys(discrete, lse)
+        ir.eliminate_first = tuple(a for a in regime.action_names if a not in discrete)
 
     # utility: one term over the full product (the additive split is a rule)
     util = "utility"
@@ -401,6 +529,14 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
                               fn=composed(name, {name: funcs[name]}),
                               facts=tuple(bodies[name].describe()), bodies=(name,)))
         ir.exact_scopes[fid] = scope(name)
+
+    if plan is not None:
+        # the current shocks' weights: pylcm's factors, multiplied across groups
+        ws = tuple(sorted(set(plan.state_inputs) & variables))
+        factors.append(Factor("o0", "outer_weight", "current-period shocks", ws, out_var=cur,
+                              fn=lambda values, period: realise(values, period)[1]))
+        ir.exact_scopes["o0"] = ws
+        ir.outer = (cur,)
 
     if regime.terminal or not targets:
         if not regime.terminal:
@@ -432,54 +568,73 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
         read_axes = []
         subst_notes = []
         coords: list = []  # joint read: (V' axis, coordinate fn, its scope, pinned, law)
+        tgrids = ctx.grids_at(target, periods[0] + 1)
+        # every lottery's draw, and the node value it feeds to the functions reading it
+        for law in lotteries[target]:
+            ts = law.removeprefix("next_") if law.startswith("next_") else None
+            is_state = ts in tctx.state_names
+            wname = f"weight_{target}__{law}"
+            n_nodes = int(bodies[wname].closed.out_avals[0].shape[-1])
+            d = f"{ts if is_state else law}'@{target}"
+            support = f"support_{law}@{target}"
+            if support in funcs:
+                avals = bodies[support].closed.out_avals
+                if len(avals) != 1 or len(avals[0].shape) != 1:
+                    raise NotRepresentable(f"{regime_name}: lottery {law!r} toward {target} "
+                                           "feeds a structured node; not lowered yet")
+                sfn = composed(support, {support: funcs[support]})
+                sscope = tuple(scope(support, target))
+
+                def value(values, period, _f=sfn, _d=d):
+                    return jax.tree.map(lambda leaf: jnp.asarray(leaf)[values[_d]],
+                                        _f(values, period))
+            elif is_state:
+                sscope = ()
+
+                def value(values, period, _g=jnp.asarray(tgrids[ts]), _d=d):
+                    return _g[values[_d]]
+            else:
+                raise NotRepresentable(f"{regime_name}: lottery {law!r} toward {target} "
+                                       "has no support function")
+            feeds[target][law] = (d, value, sscope)
+            vars_[d] = Var(d, "draw", tgrids[ts] if is_state else np.arange(n_nodes),
+                           is_state and _is_discrete(tgrids[ts]) or not is_state,
+                           target=target, law=law)
+        for law in lotteries[target]:
+            d = feeds[target][law][0]
+            if d.split("'@")[0] in tctx.state_names:
+                continue  # a target state's draw: built in the loop below
+            wname = f"weight_{target}__{law}"
+            fid = f"w{n_w}"
+            factors.append(Factor(fid, "weight", f"{wname} -> {d}", full, out_var=d,
+                                  fn=composed(wname, {wname: funcs[wname]}, block=target),
+                                  block=target, bodies=(wname,),
+                                  facts=tuple(bodies[wname].describe())))
+            ir.exact_scopes[fid] = scope(wname, target)
+            n_w += 1
+            draws.append(d)
         for ts in tctx.state_names:
-            tgrid = tctx.grids[ts]
-            proc = tctx.user.states.get(ts) if tctx.user is not None else None
-            law = regime.user.state_transitions.get(ts)
-            if proc is not None and hasattr(proc, "get_transition_probs"):
+            tgrid = tgrids[ts]
+            wname = f"weight_{target}__next_{ts}"
+            name = f"next_{ts}@{target}"
+            if wname in funcs:
+                # a draw: pylcm's own weight function (processes and stochastic laws)
                 d = f"{ts}'@{target}"
                 vars_[d] = Var(d, "draw", tgrid, _is_discrete(tgrid), target=target,
-                               law=type(proc).__name__)
-                # GridSearch's own row function: the law's row at the current value (the
-                # tabulated row exactly at a node), Rouwenhorst rows blended between nodes
-                weights = _get_weights_func_for_process(
-                    name=ts, grid=proc, source_grid=regime.user.states.get(ts))
-                wsig = [a for a in inspect.signature(weights).parameters if a != ts]
-                if isinstance(proc, _IIDProcess):
-                    scope_w = ()
-                else:
-                    if ts not in regime.state_names:
-                        raise NotRepresentable(f"{target}.{ts}: process without a source state")
-                    scope_w = (ts,)
-
-                def wfn(values, period, _w=weights, _s=ts, _args=tuple(wsig), _t=target,
-                        _r=regime_name, _iid=not scope_w):
-                    kw = {a: P.get(_t if a in ctx.flat[_t] else _r, a) for a in _args}
-                    return _w(**kw) if _iid else _w(**{_s: values[_s]}, **kw)
-
-                factors.append(Factor(f"w{n_w}", "weight", f"{type(proc).__name__} -> {d}",
-                                      scope_w, out_var=d, fn=wfn, block=target,
-                                      facts=("iid: reads no state",) if not scope_w else ()))
+                               law=wname.split("__", 1)[1])
+                fid = f"w{n_w}"
+                factors.append(Factor(fid, "weight", f"{wname} -> {d}", full, out_var=d,
+                                      fn=composed(wname, {wname: funcs[wname]}, block=target),
+                                      block=target, facts=tuple(bodies[wname].describe()),
+                                      bodies=(wname,)))
+                ir.exact_scopes[fid] = scope(wname, target)
                 n_w += 1
                 draws.append(d)
                 read_axes.append(d)
-            elif law is not None and isinstance(law, StochasticTransition):
-                d = f"{ts}'@{target}"
-                vars_[d] = Var(d, "draw", tgrid, _is_discrete(tgrid), target=target,
-                               law=f"next_{ts}")
-                name = f"next_{ts}"
-                factors.append(Factor(f"w{n_w}", "weight", f"{name} -> {d}", full, out_var=d,
-                                      fn=composed(name, {name: funcs[name]}), block=target,
-                                      facts=tuple(bodies[name].describe()), bodies=(name,)))
-                ir.exact_scopes[f"w{n_w}"] = scope(name)
-                n_w += 1
-                draws.append(d)
-                read_axes.append(d)
-            elif law is not None:
-                name = f"next_{ts}"
+            elif name in funcs:
                 origin = bodies[name].origin
                 if origin is not None and origin in vars_ and np.array_equal(
-                        np.asarray(regime.grids[origin]), np.asarray(tgrid)):
+                        np.asarray(grids[origin]), np.asarray(tgrid)):
                     # identity law onto the same grid: a substitution, no read weights
                     read_axes.append(origin)
                     if origin != ts:
@@ -488,27 +643,27 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
                     # off-grid law: read V' at the law's value with pylcm's own
                     # interpolation (`map_coordinates`, linear with extrapolation on
                     # continuous grids, the node itself on discrete ones)
-                    tgrid_obj = tctx.user.states[ts]
+                    tgrid_obj = ctx.grid_object_at(target, ts, periods[0] + 1)
                     kind = "node" if _is_discrete(tgrid) else "linear interpolation"
-                    coord = _coordinate(composed(name, {name: funcs[name]}), tgrid_obj,
-                                        np.asarray(tgrid))
+                    coord = _coordinate(composed(name, {name: funcs[name]}, block=target),
+                                        tgrid_obj, np.asarray(tgrid))
                     if split_reads:
                         d = f"{ts}'@{target}"
                         vars_[d] = Var(d, "draw", tgrid, _is_discrete(tgrid), target=target,
-                                       law=f"{name} ({kind})")
+                                       law=f"next_{ts} ({kind})")
                         fid = f"w{n_w}"
                         factors.append(Factor(
-                            fid, "weight", f"{name} -> {d} ({kind})", full, out_var=d,
+                            fid, "weight", f"next_{ts} -> {d} ({kind})", full, out_var=d,
                             fn=coord, block=target, interp=True, bodies=(name,),
                             pinned=_is_discrete(tgrid), facts=tuple(bodies[name].describe())))
-                        ir.exact_scopes[fid] = scope(name)
+                        ir.exact_scopes[fid] = scope(name, target)
                         n_w += 1
                         draws.append(d)
                         read_axes.append(d)
                     else:
-                        coords.append((len(read_axes), coord, ir.order(scope(name)),
-                                       _is_discrete(tgrid), name))
-                        read_axes.append(f"{ts}'=@{name}")
+                        coords.append((len(read_axes), coord, ir.order(scope(name, target)),
+                                       _is_discrete(tgrid), f"next_{ts}"))
+                        read_axes.append(f"{ts}'=@next_{ts}")
             else:
                 raise NotRepresentable(f"{target}.{ts}: no law of motion in {regime_name}")
         ir.blocks[target] = tuple(draws)
@@ -549,13 +704,48 @@ def _coordinate(law, grid_obj, nodes):
     discrete = _is_discrete(nodes)
     codes = jnp.asarray(nodes)
 
+    clip = getattr(grid_obj, "off_grid", "extrapolate") in ("clip_lookup", "clip_state")
+    points = jnp.asarray(grid_obj.to_jax()) if clip else None
+
     def coordinate(values, period):
         x = law(values, period)
         if discrete:
             return jnp.argmax(codes == x).astype(jnp.float64)
+        if clip:  # as GridSearch: clip the value to the grid before the coordinate
+            x = _clip_grid_value(value=x, points=points)
         return grid_obj.get_coordinate(x)
 
     return coordinate
+
+
+CURRENT_DRAW = "shocks~"
+
+
+def _current_plan(regime: RegimeContext, period: int):
+    plans = getattr(regime.internal.solution, "current_iid_plans", None) or {}
+    return plans.get(period)
+
+
+def _realiser(plan, ctx, vars_):
+    """pylcm's realisation of the current shocks at one row of their joint support.
+
+    Returns (physical value of every shock, weight of the row): `plan.realise_nodes`
+    with the group parameters from the flat parameters, the plan's node banks and rows.
+    """
+    def realise(values, period):
+        arguments = {s: values.get(s, vars_[s].values[0] if s in vars_ else 0)
+                     for s in plan.state_inputs}
+        arguments.update(period=period, age=ctx.ages[period])
+        group_params = {g: {k: P.get(g, k) for k in ctx.flat.get(g, {})}
+                        for g, _, _ in plan.bindings}
+        physical, factors, _ = plan.realise_nodes(
+            arguments=arguments, group_params=group_params,
+            node_operands=plan.node_operands, indices=plan.indices)
+        row = values.get(CURRENT_DRAW, 0)
+        return ({k: jnp.asarray(v)[row] for k, v in physical.items()},
+                jnp.prod(jnp.asarray(factors), axis=0))
+
+    return realise
 
 
 def _is_discrete(grid) -> bool:

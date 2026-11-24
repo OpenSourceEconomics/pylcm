@@ -66,9 +66,20 @@ class Semiring:
     name: str
     idempotent: bool  # max(x, x) = x: needed by stay/switch
     scale: float = 0.0  # log-sum-exp temperature
+    scale_param: tuple | None = None  # (regime, flat key): the scale is a runtime parameter
+
+    def scale_value(self):
+        if self.scale_param is None:
+            return self.scale
+        from . import params as P  # noqa: PLC0415
+
+        return P.get(*self.scale_param)
 
     def describe(self) -> str:
-        return "max-plus" if self.name == "max" else f"log-sum-exp(scale={self.scale})-plus"
+        if self.name == "max":
+            return "max-plus"
+        s = self.scale_param[1] if self.scale_param else self.scale
+        return f"log-sum-exp(scale={s})-plus"
 
 
 MAX_PLUS = Semiring("max", idempotent=True)
@@ -76,6 +87,11 @@ MAX_PLUS = Semiring("max", idempotent=True)
 
 def log_sum_exp(scale: float) -> Semiring:
     return Semiring("logsumexp", idempotent=False, scale=scale)
+
+
+def log_sum_exp_param(regime: str, key: str) -> Semiring:
+    """EV1 taste shocks: log-sum-exp whose scale is the runtime parameter `key`."""
+    return Semiring("logsumexp", idempotent=False, scale_param=(regime, key))
 
 
 @dataclass
@@ -91,6 +107,14 @@ class BellmanIR:
     bodies: dict = field(default_factory=dict)  # function name -> Facts
     exact_scopes: dict = field(default_factory=dict)  # factor id -> scope from the facts
     hooks: dict = field(default_factory=dict)  # front-end callbacks the rules use
+    action_semiring: dict = field(default_factory=dict)  # action -> semiring (default above)
+    # actions that must all be eliminated before the others (taste shocks: continuous
+    # actions are maxed out before the smoothed max over the discrete ones)
+    eliminate_first: tuple[str, ...] = ()
+    outer: tuple[str, ...] = ()  # current-period draws, summed outside every action
+
+    def semiring_of(self, action: str) -> "Semiring":
+        return self.action_semiring.get(action, self.semiring)
     notes: list[str] = field(default_factory=list)
 
     def size(self, scope) -> int:
@@ -125,7 +149,9 @@ class BellmanIR:
         masks = [f.id for f in self.factors if f.kind == "mask"]
         disc = [f.id for f in self.factors if f.kind == "discount"]
         lines += ["", "  equation", f"    V[{', '.join(self.states)}] ="]
-        red = "max" if self.semiring.name == "max" else "lse"
+        red = "max" if all(self.semiring_of(a).name == "max" for a in self.actions) else (
+            "lse" if all(self.semiring_of(a).name != "max" for a in self.actions)
+            else "lse·max")
         lines.append(f"      {red}_{{{', '.join(self.actions)}}} [{' & '.join(masks)}] ( "
                      + " + ".join(terms))
         for r, draws in self.blocks.items():

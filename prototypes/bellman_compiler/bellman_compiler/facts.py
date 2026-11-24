@@ -213,9 +213,11 @@ def _eval(jaxpr, in_avs: list[AV], report: dict, *, top: bool) -> list[AV]:
                     for ov, av in zip(eqn.outvars, _eval(sub, ins, report, top=False),
                                       strict=True)]
         else:
-            if p not in WHITELIST:
-                report.setdefault("unsupported", set()).add(p)
-                outs = [_merged(*ins, ref=(eqn.outvars[0] if top else None))]
+            if p not in WHITELIST or len(eqn.outvars) != 1:
+                # dependence only: every output depends on every input
+                if p not in WHITELIST:
+                    report.setdefault("unsupported", set()).add(p)
+                outs = [_merged(*ins, ref=(ov if top else None)) for ov in eqn.outvars]
             else:
                 outs = [_transfer(p, ins, eqn.outvars[0] if top else None)]
         for var, av in zip(eqn.outvars, outs, strict=True):
