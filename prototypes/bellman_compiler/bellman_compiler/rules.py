@@ -16,6 +16,9 @@ model's and admission's business (`planner.py`).
 |                    |              | distributivity), in an order the cost model picks         |
 | stay_switch_split  | plan         | max_e [g(e,l) + [e != l] d] = max(g(l,l),                 |
 |                    |              | max_{e != l} g(e,l) + d): the switch cost leaves the max  |
+| shared_draws       | factor graph | target regimes' draws over equal grids share one name     |
+|                    |              | (renaming a summation variable), and factors that trace   |
+|                    |              | to the same jaxpr get one key, so one table serves both   |
 
 Each rule returns `Decision`s, which the plan prints.
 """
@@ -26,7 +29,7 @@ from .facts import piece_function
 from .ir import BellmanIR, Factor
 
 ALL_RULES = ("scopes", "additive_split", "split_reads", "early_expectation",
-             "elimination_order", "stay_switch_split")
+             "elimination_order", "stay_switch_split", "shared_draws")
 
 
 @dataclass(frozen=True)
@@ -212,3 +215,130 @@ def check_order(ir: BellmanIR, order: tuple[str, ...]) -> tuple[tuple, tuple]:
                    "max over the discrete ones, and the two do not commute")
             raise IllegalOverride(msg)
     return tuple(v for v in order if v in draws), a_order
+
+
+# --------------------------------------------------------------------------- shared draws
+
+
+def apply_shared_draws(ir: BellmanIR, enabled: bool, flat) -> list[Decision]:
+    """Share draws across target regimes, then key the factors that are now equal.
+
+    Every block sums its own draws, so `sum_{d2} f(d2) = sum_{d1} f(d1)`: renaming a
+    draw of one block to the name of an equal-gridded draw of another is an identity.
+    It is paired by law and grid, so the factors two targets build from the same law
+    (same object or same code, the same constants and runtime keys) become identical
+    and the planner builds and sums them once. Keys come from the traced jaxprs, with
+    the runtime parameters read recorded: equal keys are equal tables for any params.
+    """
+    if not enabled:
+        return [Decision("shared_draws", "disabled", "every target builds its own tables")]
+    import numpy as np  # noqa: PLC0415
+
+    blocks = list(ir.blocks)
+    rename: dict[str, str] = {}
+    for i, b in enumerate(blocks[1:], 1):
+        taken: set = set()
+        for d2 in ir.blocks[b]:
+            v2 = ir.vars[d2]
+            for a in blocks[:i]:
+                d1 = next((d for d in ir.blocks[a] if d not in taken and d not in rename
+                           and ir.vars[d].law == v2.law and ir.vars[d].size == v2.size
+                           and np.array_equal(np.asarray(ir.vars[d].values),
+                                              np.asarray(v2.values))), None)
+                if d1 is not None and d1 not in ir.blocks[b]:
+                    rename[d2] = d1
+                    taken.add(d1)
+                    break
+    if not rename:
+        return [Decision("shared_draws", "not used", "no draws over equal grids")]
+    _rename_draws(ir, rename)
+    keyed = _key_factors(ir, flat)
+    shared = sorted({f"{d2} = {d1}" for d2, d1 in rename.items()})
+    return [Decision("shared_draws", "applied",
+                     f"{len(rename)} draws renamed ({'; '.join(shared[:4])}"
+                     f"{' …' if len(shared) > 4 else ''}); tables shared: "
+                     + (", ".join(keyed) if keyed else "none"))]
+
+
+def _rename_draws(ir: BellmanIR, rename: dict) -> None:
+    r = lambda names: tuple(dict.fromkeys(rename.get(n, n) for n in names))  # noqa: E731
+    for f in ir.factors:
+        local = {d2: d1 for d2, d1 in rename.items() if ir.vars[d2].target == f.block}
+        if f.block is None:
+            continue
+        f.scope = r(f.scope)
+        f.out_var = rename.get(f.out_var, f.out_var)
+        f.read_axes = tuple(rename.get(a, a) for a in f.read_axes)
+        f.coords = tuple((c[0], _injecting(c[1], local), r(c[2]), *c[3:]) for c in f.coords)
+        if f.fn is not None and local:
+            f.fn = _injecting(f.fn, local)
+        if f.id in ir.exact_scopes:
+            ir.exact_scopes[f.id] = r(ir.exact_scopes[f.id])
+    ir.blocks = {b: r(ds) for b, ds in ir.blocks.items()}
+    for d2 in rename:
+        del ir.vars[d2]
+
+
+def _injecting(fn, local: dict):
+    """`fn` reading its own draw names, fed from the shared ones."""
+    if not local:
+        return fn
+
+    def g(values, period):
+        return fn({**values, **{d2: values[d1] for d2, d1 in local.items() if d1 in values}},
+                  period)
+
+    return g
+
+
+class _Recording:
+    def __init__(self, flat, seen, prefix=()):
+        self.flat, self.seen, self.prefix = flat, seen, prefix
+
+    def __getitem__(self, k):
+        v = self.flat[k]
+        if hasattr(v, "keys") and not hasattr(v, "shape"):
+            return _Recording(v, self.seen, (*self.prefix, k))
+        self.seen.add((*self.prefix, k))
+        return v
+
+
+def _key_factors(ir: BellmanIR, flat) -> list[str]:
+    import jax  # noqa: PLC0415
+    import jax.numpy as jnp  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
+
+    from . import params as P  # noqa: PLC0415
+
+    def key(f):
+        if f.fn is None or f.table is not None or f.coords or f.kind == "read":
+            return None
+        # sorted, so the jaxpr's inputs come in the same order for both targets
+        scope = tuple(sorted(a for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ()))
+                             if a != f.out_var))
+        seen: set = set()
+        xs = [jnp.asarray(np.asarray(ir.vars[v].values)[0]) for v in scope]
+        try:
+            with P.runtime(_Recording(flat, seen)):
+                closed = jax.make_jaxpr(
+                    lambda period, *xs: f.fn(dict(zip(scope, xs, strict=True)), period))(
+                        jnp.asarray(0, jnp.int32), *xs)
+        except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
+            return None
+        consts = tuple((np.shape(c), str(np.asarray(c).dtype), np.asarray(c).tobytes())
+                       for c in closed.consts)
+        return (f.kind, f.interp, f.pinned, f.out_var, tuple(sorted(scope)),
+                str(closed.jaxpr), consts, frozenset(seen))
+
+    first: dict = {}
+    shared = []
+    for f in ir.factors:
+        if f.block is None:
+            continue
+        f.key = key(f)
+        if f.key is None:
+            continue
+        if f.key in first and first[f.key].block != f.block:
+            shared.append(f"{f.id}={first[f.key].id}")
+        first.setdefault(f.key, f)
+    return shared

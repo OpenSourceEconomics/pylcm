@@ -123,7 +123,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | iskhakov_et_al_2017 | matches (max rel diff 0.0e+00) | dead, retirement, working_life | - |
 | precautionary_savings | matches (max rel diff 3.2e-16) | alive, dead | - |
 | precautionary_savings_health | matches (max rel diff 4.2e-11) | retirement, working_life | - |
-| stochastic_volatility | matches (max rel diff 2.8e-16) | alive, dead | - |
+| stochastic_volatility | matches (max rel diff 3.7e-16) | alive, dead | - |
 | mahler_yum_2024 | matches (max rel diff 2.4e-15) | dead, retirement, working | - |
 | epstein_zin (PowerMean) | matches (max rel diff 0.0e+00) | dead | alive |
 | epstein_zin (expected utility) | matches (max rel diff 0.0e+00) | dead | alive |
@@ -165,6 +165,6 @@ Every model is solved either way (native or fallback), except models with unsupp
 | processes, two regimes (tauchen) | matches (max rel diff 1.5e-10; each period from GridSearch's V' agrees to 2.9e-16, the difference compounds over periods (far extrapolation)) | dead, retire, work | - |
 | processes (rouwenhorst) | matches (max rel diff 2.8e-16; split reads differ by 1.1e-09, joint reads match) | alive, dead | - |
 | processes, two regimes (rouwenhorst) | matches (max rel diff 4.5e-14; split reads differ by 1.1e-09, joint reads match) | dead, retire, work | - |
-| stochastic (tests) | matches (max rel diff 2.7e-16) | dead, retirement, working_life | - |
+| stochastic (tests) | matches (max rel diff 4.1e-16) | dead, retirement, working_life | - |
 | independent_types (tests) | matches (max rel diff 0.0e+00) | terminal, working | - |
 | many_actions (tests) | matches (max rel diff 3.3e-16) | dead, working | - |

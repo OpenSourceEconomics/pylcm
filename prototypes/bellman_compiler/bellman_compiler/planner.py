@@ -78,6 +78,8 @@ class BellmanPlan:
             return n * 11
         if step.kind == "build" and step.extra["factor"].kind == "mask":
             return n
+        if step.kind == "build" and step.extra["factor"].interp:
+            return n // self.ir.vars[step.extra["factor"].out_var].size * 8  # the coordinate
         return n * (9 if step.kind in ("max", "stay_switch", "final") else 8)
 
     def placement(self) -> dict[str, int]:
@@ -304,10 +306,22 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
     new_id = lambda: f"t{next(counter)}"  # noqa: E731
     decisions = list(decisions)
 
+    built_keys: dict = {}
+
     def build(f: Factor) -> str:
+        if f.key is not None and "shared_draws" in enabled:
+            # an equal table of another target (shared_draws): build it once
+            # (only across blocks: two equal factors of one block are a product, w * w)
+            prev = built_keys.get(f.key)
+            if prev is not None and prev[1] != f.block:
+                return prev[0]
+            built_keys.setdefault(f.key, (f.id, f.block))
         if not any(s.id == f.id for s in steps):
             axes = f.read_axes if f.kind == "read" and not f.coords else ir.order(f.full_scope)
             work = ir.size(axes) * (2 ** sum(not c[3] for c in f.coords) if f.coords else 1)
+            if f.kind == "weight" and f.interp:
+                # a split read stores the coordinate, not dense weights over the read axis
+                work //= ir.vars[f.out_var].size
             steps.append(Step(f.id, "build", (), tuple(axes), work=work,
                               extra={"factor": f}))
         return f.id
@@ -342,7 +356,11 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
                 sid = new_id()
                 acts = [a for a in out if a in ir.actions]
                 read = [t for t in used if t in by_factor and by_factor[t].interp]
-                if read and len(used) == 2:
+                same = next((s for s in steps if s.kind == "sum" and s.reduces == (d,)
+                             and set(s.inputs) == set(used) and s.axes == out), None)
+                if same is not None and "shared_draws" in enabled:
+                    sid = same.id  # the same sum in another target's block: reuse it
+                elif read and len(used) == 2:
                     steps.append(Step(sid, "sum", tuple(used), out, (d,), 2 * ir.size(out),
                                       note="split read: map_coordinates along one axis"))
                 else:

@@ -53,6 +53,7 @@ class Factor:
     interp: bool = False  # split read along out_var: fn returns the coordinate
     pinned: bool = False  # split read on a discrete grid (one node, no interpolation)
     coords: tuple = ()  # joint read: (V' axis, coordinate fn, scope, pinned, law name)
+    key: Any = None  # shared_draws: equal keys mean equal tables (one build serves both)
 
     @property
     def full_scope(self) -> tuple[str, ...]:

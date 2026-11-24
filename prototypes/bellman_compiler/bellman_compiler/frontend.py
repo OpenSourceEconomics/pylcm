@@ -271,6 +271,9 @@ def unsupported(user) -> str | None:
             return f"declares {what} ({shown}); the IR has no factor for it yet" if (
                 name in linear) else f"declares {what}; the IR has no factor for it yet"
     for name, grid in {**user.states, **user.actions}.items():
+        if type(grid).__name__ == "Phased" and callable(grid.solve):
+            continue  # a carried state: a derived function in the solve, no grid axis
+        grid = _unphased(grid)  # the solve uses the solve-phase grid
         if type(grid).__name__ in ("AgeSpecializedGrid", "PeriodSpecializedGrid"):
             continue  # built per period group; the built grid must be a native type
         if type(grid).__name__ not in _NATIVE_GRIDS:
@@ -317,7 +320,9 @@ def _bind(fn, *, fname: str, regime: RegimeContext, ctx, dag_names: set) -> obje
         if found is not None:
             runtime[a] = found
         elif fixed_key is not None:
-            consts[a] = jnp.asarray(regime.fixed[fixed_key])
+            value = regime.fixed[fixed_key]
+            # structured fixed params (MappingLeaf, e.g. tax brackets) pass through as is
+            consts[a] = value if type(value).__name__ == "MappingLeaf" else jnp.asarray(value)
         else:
             msg = f"{regime.name}: no parameter value for argument {a!r} of {fname!r}"
             raise NotRepresentable(msg)
@@ -591,8 +596,10 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
             elif is_state:
                 sscope = ()
 
-                def value(values, period, _g=jnp.asarray(tgrids[ts]), _d=d):
-                    return _g[values[_d]]
+                # the draw's grid is the target grid, so the program feeds it the node
+                # value itself (on a discrete grid the code, which is also the index)
+                def value(values, period, _d=d):
+                    return values[_d]
             else:
                 raise NotRepresentable(f"{regime_name}: lottery {law!r} toward {target} "
                                        "has no support function")
