@@ -74,15 +74,35 @@ def emit(plan: BellmanPlan):
             (x,) = [x for x in ins if isinstance(x, T.ETable)]
             out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
             return T.contract(ws, x, out_axes)
+        if s.kind == "mix":
+            # target_mixing: sum_r P_r x_r, each x_r scaled by all its block's weights
+            xs = []
+            for x_id, p_ids in s.extra["parts"]:
+                x = env[x_id]
+                for p in p_ids:
+                    x = T.scale(x, env[p], order)
+                xs.append(x)
+            return T.esum(xs, order)
         if s.kind == "combine":
-            parts, probs = [], []
+            parts, probs, prescaled = [], [], []
+            mixed = s.extra.get("mixed", {})
             for e_id, p_ids in s.extra["blocks"]:
                 e = env[e_id]
+                if e_id in mixed:
+                    # already P-weighted; a NaN from a zero-mass draw counts only where
+                    # some mixed target has positive probability, as in separate blocks
+                    ws = [env[ps[0]] for ps in mixed[e_id]]
+                    e = T.mask_nan(e, ws, order)
+                    parts.append(e)
+                    probs.extend(ws)
+                    prescaled.append(len(ws))
+                    continue
                 for p in p_ids[1:]:
                     e = T.scale(e, env[p], order)
                 parts.append(e)
                 probs.append(env[p_ids[0]])
-            mix = T.regime_mixture(parts, probs, order)
+                prescaled.append(0)
+            mix = T.regime_mixture(parts, probs, order, prescaled)
             for d in s.extra["disc"]:
                 w = env[d]
                 axes = T.union(order, mix.axes, w.axes)

@@ -127,6 +127,15 @@ def main():
                         note = (f"; each period from GridSearch's V' agrees to {step:.1e}, "
                                 "the difference compounds over periods (far extrapolation)")
                         sol, ok, worst = joint, True, worst_j
+            if ok and any(len(g.targets) >= 2 for g in sol.groups):
+                # target_mixing is a cost-model choice; verify it where it can apply
+                forced = solve(model, params, FactoredGridSearch(force_rules=("target_mixing",)))
+                if any(d.rule == "target_mixing" and d.status == "applied"
+                       for g in forced.groups for d in g.plan.decisions):
+                    ok_m, worst_m = _compare(forced, gs)
+                    note += (f"; target_mixing forced: {'matches' if ok_m else 'DIFFERS'} "
+                             f"({worst_m:.1e})")
+                    ok = ok and ok_m
         except Exception as e:  # noqa: BLE001
             rows.append((name, f"ERROR {type(e).__name__}: {str(e)[:160]}", "", ""))
             traceback.print_exc()

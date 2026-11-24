@@ -19,6 +19,9 @@ model's and admission's business (`planner.py`).
 | shared_draws       | factor graph | target regimes' draws over equal grids share one name     |
 |                    |              | (renaming a summation variable), and factors that trace   |
 |                    |              | to the same jaxpr get one key, so one table serves both   |
+| target_mixing      | plan         | P_a E[x_a] + P_b E[x_b] = E[P_a x_a + P_b x_b] for targets |
+|                    |              | whose expectations share every table but their own: the   |
+|                    |              | shared expectation runs once, on the mixed table          |
 
 Each rule returns `Decision`s, which the plan prints.
 """
@@ -29,7 +32,7 @@ from .facts import piece_function
 from .ir import BellmanIR, Factor
 
 ALL_RULES = ("scopes", "additive_split", "split_reads", "early_expectation",
-             "elimination_order", "stay_switch_split", "shared_draws")
+             "elimination_order", "stay_switch_split", "shared_draws", "target_mixing")
 
 
 @dataclass(frozen=True)

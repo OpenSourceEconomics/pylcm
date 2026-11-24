@@ -51,7 +51,7 @@ for regime in ctx.regimes:
             if not ir2.actions:
                 print("terminal"); break
             dec = R.apply_shared_draws(ir2, "shared_draws" in enabled, ctx.flat) + R.apply_scopes(ir2, True) + R.apply_additive_split(ir2, True)
-            print([d for d in dec if d.rule == 'shared_draws'])
+            pass
             plans += candidate_plans(ir2, enabled, dec)
         except NotRepresentable as e:
             print(f"not lowered -> fallback ({e})"); break

@@ -38,6 +38,7 @@ class FactoredGridSearch:
     elimination_order: dict | None = None  # regime -> order (actions, optionally draws)
     store: tuple[str, ...] = ()  # step ids forced out of every loop
     disable_rules: tuple[str, ...] = ()
+    force_rules: tuple[str, ...] = ()  # optional rules applied even when not cheaper (tests)
     opaque: tuple[str, ...] = ()  # functions whose bodies are not used for facts
     schedule: dict | None = None  # regime -> Schedule override
     semiring: Semiring = MAX_PLUS
@@ -105,7 +106,8 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
         order = (opts.elimination_order or {}).get(regime)
         if order is not None:
             draw_order, action_order = R.check_order(ir, tuple(order))
-        plans += candidate_plans(ir, enabled, decisions, action_order=action_order,
+        plans += candidate_plans(ir, enabled, decisions, force=set(opts.force_rules),
+                                 action_order=action_order,
                                  draw_order=draw_order)
         if split and not reads:
             break

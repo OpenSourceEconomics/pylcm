@@ -276,9 +276,23 @@ def esum(xs: list[ETable], order) -> ETable:
 MAX_REGIME_MASS_DEVIATION = 1e-3  # pylcm's tolerance for a regime mixture
 
 
-def regime_mixture(parts: list[ETable], probs: list[Weight], order) -> Table:
-    """sum_r P_r E_r / sum_r P_r; NaN unless the P_r form a distribution (as GridSearch)."""
-    e = finalize(esum([scale(x, p, order) for x, p in zip(parts, probs, strict=True)], order))
+def regime_mixture(parts: list[ETable], probs: list[Weight], order,
+                   prescaled: list[int] | None = None) -> Table:
+    """sum_r P_r E_r / sum_r P_r; NaN unless the P_r form a distribution (as GridSearch).
+
+    `prescaled[i] = k > 0`: part i is already weighted (target_mixing) and stands for the
+    next k entries of `probs`, which then only enter the mass.
+    """
+    prescaled = prescaled or [0] * len(parts)
+    scaled, k = [], 0
+    for x, n in zip(parts, prescaled, strict=True):
+        if n:
+            scaled.append(x)
+            k += n
+        else:
+            scaled.append(scale(x, probs[k], order))
+            k += 1
+    e = finalize(esum(scaled, order))
     axes = union(order, e.axes, *(p.axes for p in probs))
     mass = sum(expand(p.w, p.axes, axes) for p in probs)
     negative = jnp.any(jnp.stack(jnp.broadcast_arrays(
@@ -286,6 +300,16 @@ def regime_mixture(parts: list[ETable], probs: list[Weight], order) -> Table:
     bad = negative | ~(jnp.abs(mass - 1.0) <= MAX_REGIME_MASS_DEVIATION)
     v = expand(e.value, e.axes, axes) / jnp.where(bad, 1.0, mass)
     return Table(jnp.where(bad, jnp.nan, v), axes, None)
+
+
+def mask_nan(x: ETable, probs: list[Weight], order) -> ETable:
+    """Keep x's NaN flag only where some of `probs` is positive."""
+    axes = union(order, x.axes, *(p.axes for p in probs))
+    pos = jnp.any(jnp.stack(jnp.broadcast_arrays(
+        *(expand(p.w, p.axes, axes) > 0 for p in probs))), axis=0)
+    shape = jnp.broadcast_shapes(pos.shape, expand(x.val, x.axes, axes).shape)
+    b = lambda a: jnp.broadcast_to(expand(a, x.axes, axes), shape)  # noqa: E731
+    return ETable(b(x.val), axes, b(x.ninf), b(x.pinf), b(x.nan) & pos)
 
 
 def finalize(x: ETable) -> Table:

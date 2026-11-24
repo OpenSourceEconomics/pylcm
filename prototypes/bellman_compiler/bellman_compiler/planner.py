@@ -217,9 +217,15 @@ class BellmanPlan:
                     w, x = s.inputs
                     return f"{out} = map_coordinates({x}, {ax(s.reduces)} at {w})   # split read"
                 return f"{out} = einsum({ins}) summing {ax(s.reduces)}   # support-tracked"
+            if s.kind == "mix":
+                parts = " + ".join("*".join((x, *ps)) for x, ps in s.extra["parts"])
+                return f"{out} = {parts}   # targets mixed before their shared expectation"
             if s.kind == "combine":
-                blocks = " + ".join("*".join((e, *ps)) for e, ps in s.extra["blocks"])
-                mass = " + ".join(ps[0] for _, ps in s.extra["blocks"])
+                mixed = s.extra.get("mixed", {})
+                blocks = " + ".join(e if e in mixed else "*".join((e, *ps))
+                                    for e, ps in s.extra["blocks"])
+                mass = " + ".join(" + ".join(p[0] for p in mixed[e]) if e in mixed else ps[0]
+                                  for e, ps in s.extra["blocks"])
                 disc = "*".join(s.extra["disc"])
                 return f"{out} = {disc} * finalize({blocks}) / ({mass})   # NaN unless a distribution"
             masks = [i for i in s.inputs if i.startswith("c")]
@@ -336,39 +342,83 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
     block_tables = []
     early = "early_expectation" in enabled
     notes_early = []
-    for r, draws in ir.blocks.items():
+    def eliminate(tables, draws):
+        """Sum the draws out of `tables` one at a time (the cheapest next); one table back."""
+        left = [d for d in (draw_order or ()) if d in draws] or None
+        todo = list(draws)
+        while todo:
+            if left:
+                d = left.pop(0)
+            else:
+                d = min(todo, key=lambda d: ir.size(set(union(
+                    [t for t in tables if d in axes_of(t)])) - {d}))
+            todo.remove(d)
+            used = [t for t in tables if d in axes_of(t)]
+            u = union(used)
+            out = tuple(a for a in u if a != d)
+            sid = new_id()
+            acts = [a for a in out if a in ir.actions]
+            read = [t for t in used if t in by_factor and by_factor[t].interp]
+            same = next((s for s in steps if s.kind == "sum" and s.reduces == (d,)
+                         and set(s.inputs) == set(used) and s.axes == out), None)
+            if same is not None and "shared_draws" in enabled:
+                sid = same.id  # the same sum in another target's block: reuse it
+            elif read and len(used) == 2:
+                steps.append(Step(sid, "sum", tuple(used), out, (d,), 2 * ir.size(out),
+                                  note="split read: map_coordinates along one axis"))
+            else:
+                steps.append(Step(sid, "sum", tuple(used), out, (d,), ir.size(u)))
+            notes_early.append(f"{d}" + (f" (keeps {','.join(acts)})" if acts else ""))
+            tables = [t for t in tables if t not in used] + [sid]
+        assert len(tables) == 1, tables
+        return tables[0]
+
+    def block_inputs(r):
         tables = [build(f) for f in ir.factors if f.block == r and f.kind in ("weight", "read")]
+        p = [build(f) for f in ir.factors if f.block == r and f.kind == "regime_weight"]
+        return tables, tuple(p)
+
+    groups = _mixing_groups(ir, enabled, block_inputs) if early else {}
+    mixed: dict = {}
+    done: set = set()
+    for r, draws in ir.blocks.items():
+        if r in done:
+            continue
+        tables, p = block_inputs(r)
+        group = groups.get(r)
+        if group is not None:
+            # target_mixing: collapse each target's own tables (its V' and the weights
+            # only it has) over the draws only they carry, weight it by P_target and
+            # add; the shared rest of the expectation, linear in V', then runs once
+            common, parts = group
+            xs = []
+            for b, own, only in parts:
+                if only:
+                    u = union(own)
+                    out = tuple(a for a in u if a not in only)
+                    sid = new_id()
+                    steps.append(Step(sid, "sum", tuple(own), out, tuple(only), ir.size(u),
+                                      note=f"{b}'s own tables, before the targets are mixed"))
+                    notes_early.append(",".join(only))
+                    xs.append((sid, block_inputs(b)[1]))
+                else:
+                    xs.append((own[0], block_inputs(b)[1]))
+            ids = [i for x, ps in xs for i in (x, *ps)]
+            u = union(ids)
+            mid = new_id()
+            steps.append(Step(mid, "mix", tuple(ids), u, (), ir.size(u) * len(xs),
+                              note="sum_r P_r x_r over targets with the same draws",
+                              extra={"parts": tuple(xs)}))
+            rest = tuple(d for d in draws if d in union([mid, *common]))
+            e = eliminate([mid, *common], rest) if rest else mid
+            mixed[e] = tuple(ps for _, ps in xs)
+            block_tables.append((e, tuple(i for _, ps in xs for i in ps)))
+            done.update(b for b, _, _ in parts)
+            continue
         if not draws:
             e = tables[-1]
         elif early:
-            left = [d for d in (draw_order or ()) if d in draws] or None
-            todo = list(draws)
-            while todo:
-                if left:
-                    d = left.pop(0)
-                else:
-                    d = min(todo, key=lambda d: ir.size(set(union(
-                        [t for t in tables if d in axes_of(t)])) - {d}))
-                todo.remove(d)
-                used = [t for t in tables if d in axes_of(t)]
-                u = union(used)
-                out = tuple(a for a in u if a != d)
-                sid = new_id()
-                acts = [a for a in out if a in ir.actions]
-                read = [t for t in used if t in by_factor and by_factor[t].interp]
-                same = next((s for s in steps if s.kind == "sum" and s.reduces == (d,)
-                             and set(s.inputs) == set(used) and s.axes == out), None)
-                if same is not None and "shared_draws" in enabled:
-                    sid = same.id  # the same sum in another target's block: reuse it
-                elif read and len(used) == 2:
-                    steps.append(Step(sid, "sum", tuple(used), out, (d,), 2 * ir.size(out),
-                                      note="split read: map_coordinates along one axis"))
-                else:
-                    steps.append(Step(sid, "sum", tuple(used), out, (d,), ir.size(u)))
-                notes_early.append(f"{d}" + (f" (keeps {','.join(acts)})" if acts else ""))
-                tables = [t for t in tables if t not in used] + [sid]
-            e = tables[0] if len(tables) == 1 else None
-            assert e is not None, tables
+            e = eliminate(tables, draws)
         else:
             u = union(tables)
             out = tuple(a for a in u if a not in draws)
@@ -376,8 +426,14 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
             steps.append(Step(sid, "sum", tuple(tables), out, tuple(draws), ir.size(u),
                               note="all draws of the block in one contraction"))
             e = sid
-        p = [build(f) for f in ir.factors if f.block == r and f.kind == "regime_weight"]
-        block_tables.append((e, tuple(p)))
+        block_tables.append((e, p))
+    if groups:
+        decisions.append(R.Decision("target_mixing", "applied", "; ".join(
+            f"{', '.join(b for b, _, _ in parts)} mixed before their shared expectation"
+            for r, (common, parts) in groups.items() if r == parts[0][0])))
+    else:
+        decisions.append(R.Decision("target_mixing", "not used",
+            "targets kept separate (none share their expectation, or separate is cheaper)"))
     if ir.blocks:
         decisions.append(R.Decision("early_expectation", "applied" if early else "disabled",
                                     ("draws summed one at a time, inside every max: "
@@ -389,7 +445,8 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
         cont = new_id()
         steps.append(Step(cont, "combine", tuple(flat), u, (), ir.size(u) * len(ir.blocks),
                           note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
-                          extra={"blocks": tuple(block_tables), "disc": tuple(disc)}))
+                          extra={"blocks": tuple(block_tables), "disc": tuple(disc),
+                                 "mixed": mixed}))
         terms = [cont]
     else:
         terms = []
@@ -490,7 +547,7 @@ def _signed(fn, sign):
 # --------------------------------------------------------------------------- candidates
 
 
-def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *,
+def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *, force=frozenset(),
                     action_order=None, draw_order=None) -> list[BellmanPlan]:
     """Every legal elimination order, cheapest work first."""
     first = set(ir.eliminate_first)
@@ -499,8 +556,12 @@ def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *,
     else:
         orders = [o for o in itertools.permutations(ir.actions)
                   if not first or all(a in first for a in o[:len(first)])] or [()]
-    plans = [build_plan(ir, enabled, decisions=decisions, action_order=o,
-                        draw_order=draw_order) for o in orders]
+    # target_mixing is a choice: mixing many targets whose regime probabilities depend
+    # on different states can make the shared expectation larger than the separate ones
+    variants = ([enabled, enabled - {"target_mixing"}]
+                if "target_mixing" in enabled and "target_mixing" not in force else [enabled])
+    plans = [build_plan(ir, en, decisions=decisions, action_order=o, draw_order=draw_order)
+             for en in variants for o in orders]
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))
     return plans
 
@@ -592,3 +653,55 @@ def _short_names(names) -> dict[str, str]:
         base, prime = parts(n)
         out[n] = initials[n] if counts[initials[n]] == 1 else base[:3] + prime
     return out
+
+
+def _mixing_groups(ir: BellmanIR, enabled: set, block_inputs) -> dict:
+    """Targets whose expectations differ only in tables they alone carry.
+
+    Two targets qualify when they sum the same draws and, after collapsing the tables
+    only they have (their V', their own weights) over the draws only those tables carry,
+    each is left with exactly one table besides the shared ones (the same builds, by
+    shared_draws). The rest of the expectation is linear in that table and reduces only
+    draws, never the states and actions the regime probabilities depend on, so
+    P_a E[x_a] + P_b E[x_b] = E[P_a x_a + P_b x_b].
+    Returns {block: (common table ids, ((block, own ids, only draws), ...))}.
+    """
+    if "target_mixing" not in enabled or "shared_draws" not in enabled:
+        return {}
+    by_draws: dict = {}
+    for r, draws in ir.blocks.items():
+        if draws:
+            by_draws.setdefault(frozenset(draws), []).append(r)
+    out = {}
+    for draws, blocks in by_draws.items():
+        if len(blocks) < 2:
+            continue
+        lists = {b: block_inputs(b)[0] for b in blocks}
+        common = [t for t in lists[blocks[0]] if all(t in lists[b] for b in blocks)]
+        if not common:
+            continue
+        axes = {s_id: None for s_id in common}
+        parts = []
+        ok = True
+        for b in blocks:
+            own = [t for t in lists[b] if t not in common]
+            if not own:
+                ok = False
+                break
+            shared_axes = set().union(*(_axes(ir, t) for t in common))
+            only = tuple(d for d in ir.blocks[b] if d not in shared_axes
+                         and any(d in _axes(ir, t) for t in own))
+            if len(own) > 1 and not only:
+                ok = False
+                break
+            parts.append((b, tuple(own), only))
+        del axes
+        if ok:
+            for b in blocks:
+                out[b] = (tuple(common), tuple(parts))
+    return out
+
+
+def _axes(ir: BellmanIR, factor_id: str) -> tuple:
+    f = next(f for f in ir.factors if f.id == factor_id)
+    return tuple(f.read_axes) if f.kind == "read" and not f.coords else tuple(f.full_scope)
