@@ -1,0 +1,50 @@
+def period_nongroup_nomc_choose_canwork(period, V_next):   # periods 11..12
+    # axes: lhp=lagged_hcc_persistent, si=spousal_income, pt=pref_type, h=health, lfwr=log_ft_wage_res, lls=lagged_labor_supply, cla=claimed_ss, ass=assets, aim=aime, cla=claim_ss, ls=labor_supply, bp=buy_private, cd=consumption_dollars, nlhp'=next_lagged_hcc_persistent'@dead, nlht'=next_lagged_hcc_transitory'@dead, ass'=assets'@dead, si'=spousal_income'@nongroup_dimc_choose_canwork, h'=health'@nongroup_dimc_choose_canwork, lhp'=lagged_hcc_persistent'@nongroup_dimc_choose_canwork, lfwr'=log_ft_wage_res'@nongroup_dimc_choose_canwork, lls'=lagged_labor_supply'@nongroup_dimc_choose_canwork, cs'=claimed_ss'@nongroup_dimc_choose_canwork, aim'=aime'@nongroup_dimc_choose_canwork
+    w3[nlht'] = vmap(weight_nongroup_dimc_choose_canwork__next_lagged_hcc_transitory -> next_lagged_hcc_transitory'@nongroup_dimc_choose_canwork) over ()   # probabilities
+    w4[lhp,lhp'] = vmap(weight_nongroup_dimc_choose_canwork__next_lagged_hcc_persistent -> lagged_hcc_persistent'@nongroup_dimc_choose_canwork) over (lhp)   # probabilities
+    w5[si,si'] = vmap(weight_nongroup_dimc_choose_canwork__next_spousal_income -> spousal_income'@nongroup_dimc_choose_canwork) over (si)   # probabilities
+    w6[h'] = vmap(weight_nongroup_dimc_choose_canwork__next_health -> health'@nongroup_dimc_choose_canwork) over ()   # probabilities
+    w7[lfwr,lfwr'] = vmap(weight_nongroup_dimc_choose_canwork__next_log_ft_wage_res -> log_ft_wage_res'@nongroup_dimc_choose_canwork) over (lfwr)   # probabilities
+    w8[ls,lls'] = vmap(next_lagged_labor_supply -> lagged_labor_supply'@nongroup_dimc_choose_canwork (node)) over (ls)   # read coordinate
+    w9[cla,cla,cs'] = vmap(next_claimed_ss -> claimed_ss'@nongroup_dimc_choose_canwork (node)) over (cla,cla)   # read coordinate
+    v1[lhp',si',pt,h',lfwr',lls',cs',ass',aim'] = input V'[nongroup_dimc_choose_canwork]
+    p1[h,ls] = vmap(P[nongroup_dimc_choose_canwork]) over (h,ls)
+    w15[h,ls,h'] = vmap(weight_nongroup_nomc_choose_canwork__next_health -> health'@nongroup_nomc_choose_canwork) over (h,ls)   # probabilities
+    v2[lhp',si',pt,h',lfwr',lls',cs',ass',aim'] = input V'[nongroup_nomc_choose_canwork]
+    p2[h,ls] = vmap(P[nongroup_nomc_choose_canwork]) over (h,ls)
+    w0[lhp,nlhp'] = vmap(weight_dead__next_lagged_hcc_persistent -> next_lagged_hcc_persistent'@dead) over (lhp)   # probabilities
+    v0[pt,ass'] = input V'[dead]
+    p0[h,ls] = vmap(P[dead]) over (h,ls)
+    t3[pt,ass',si',lhp',lfwr',lls',cs',aim'] = einsum(w6, v1) summing h'   # support-tracked
+    t4[pt,h,ls,ass',si',lhp',lfwr',lls',cs',aim'] = einsum(w15, v2) summing h'   # support-tracked
+    t5[pt,h,ls,ass',si',lhp',lfwr',lls',cs',aim'] = t3*p1 + t4*p2   # targets mixed before their shared expectation
+    t6[pt,h,ls,ass',si',lhp',lfwr',cs',aim'] = map_coordinates(w8, lls' at t5)   # split read
+    t7[si,pt,h,ls,ass',lhp',lfwr',cs',aim'] = einsum(w5, t6) summing si'   # support-tracked
+    t8[si,pt,h,lfwr,ls,ass',lhp',cs',aim'] = einsum(w7, t7) summing lfwr'   # support-tracked
+    t9[si,pt,h,lfwr,cla,cla,ls,ass',lhp',aim'] = map_coordinates(t8, cs' at w9)   # split read
+    b0[pt] = vmap(discount_factor) over (pt)
+    u0[si,pt,h,lls,ls,cd] = vmap(utility) over (si,pt,h,lls,ls,cd)
+    c2[si,cd] = vmap(consumption_floor_constraint) over (si,cd)   # mask
+    for aim in 38 blocks of 1:   # lax.map, results concatenated
+        for cla in 2 blocks of 1:   # lax.map, results concatenated
+            w10[lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlht',ass',lhp'] = vmap(next_assets -> assets'@nongroup_dimc_choose_canwork (linear interpolation)) over (lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlht',lhp')   # read coordinate
+            w11[si,h,lfwr,cla,ass,aim,cla,ls,aim'] = vmap(next_aime -> aime'@nongroup_dimc_choose_canwork (linear interpolation)) over (si,h,lfwr,cla,ass,aim,cla,ls)   # read coordinate
+            w2[lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlhp',nlht',ass'] = vmap(next_assets -> assets'@dead (linear interpolation)) over (lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlhp',nlht')   # read coordinate
+            t0[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlhp',nlht'] = map_coordinates(v0, ass' at w2)   # split read
+            t1[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlhp'] = einsum(w3, t0) summing nlht'   # support-tracked
+            t2[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd] = einsum(w0, t1) summing nlhp'   # support-tracked
+            t10[si,pt,h,lfwr,cla,ass,aim,cla,ls,ass',lhp'] = map_coordinates(t9, aim' at w11)   # split read
+            t11[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd,nlht',lhp'] = map_coordinates(t10, ass' at w10)   # split read
+            t12[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd,lhp'] = einsum(w3, t11) summing nlht'   # support-tracked
+            t13[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd] = einsum(w4, t12) summing lhp'   # support-tracked
+            t14[lhp,si,pt,h,lfwr,cla,ass,aim,cla,ls,bp,cd] = b0 * finalize(t2*p0 + t13) / (p0 + p1 + p2)   # NaN unless a distribution
+            c0[lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp,cd] = vmap(borrowing_constraint) over (lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp,cd)   # mask
+            c1[lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp] = vmap(private_cover_paid_in_full) over (lhp,si,h,lfwr,cla,ass,aim,cla,ls,bp)   # mask
+            t15[lhp,si,pt,h,lfwr,cla,ass,aim,ls,bp,cd] = max_{cla} where(c0 & c1, t14, -inf)
+            t16[lhp,si,pt,h,lfwr,cla,ass,aim,ls,cd] = max_{bp} t15
+            t17[lhp,si,pt,h,lfwr,lls,cla,ass,aim,ls] = max_{cd} where(c2, u0 + t16, -inf)
+            t18[lhp,si,pt,h,lfwr,lls,cla,ass,aim] = max_{ls} t17
+            V[lhp,si,pt,h,lfwr,lls,cla,ass,aim] = t18
+    return V
+
+# estimated peak 5.22 GiB, 76 iterations, work 1.16e+11/period

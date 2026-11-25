@@ -27,6 +27,14 @@ from .ir import BellmanIR, Factor
 
 EVAL_CHUNK = 2**18  # codegen evaluates larger builds in blocks of this many points
 
+# seconds per period = work / throughput + bytes moved / bandwidth
+#     + executions * per_execution + iterations * per_iteration. Fitted by
+# calibrate_time.py on Mahler-Yum (RTX 3050, 20 schedules): the bytes and execution
+# terms fit to zero, median error 19%, max 46%, and the ranking is wrong (XLA's
+# per-shape fusion and layout dominate), so the scheduler does not rank by it yet.
+TIME_MODEL = {"throughput": 3.33e9, "bandwidth": float("inf"), "per_execution": 0.0,
+              "per_iteration": 1.12e-4}
+
 
 @dataclass
 class Step:
@@ -224,6 +232,47 @@ class BellmanPlan:
             frees.setdefault(last[s.id], []).append(b)
             live -= sum(frees.pop(k, []))
         return peak
+
+    def time_terms(self) -> tuple[float, float, float, float]:
+        """(work, step executions, loop iterations, bytes moved) per period.
+
+        A step inside the loops runs once per iteration of the loops around it, on its
+        block: its work is the same in total, but it pays a fixed cost per execution and
+        moves its inputs as the block sees them. An input stored outside the loop that
+        lacks a loop's axis is not sliced by it, so every iteration reads it again.
+        """
+        depth = self.placement()
+        by_id = {s.id: s for s in self.steps}
+        loops = self.schedule.loops
+        work = execs = moved = 0.0
+        for s in self.steps:
+            d = depth[s.id]
+            n = 1
+            for a, w in loops[:d]:
+                n *= self.ir.vars[a].size // w
+            work += s.work
+            execs += n
+            b = self.block_bytes(s, d) if not (s.kind == "build"
+                                               and s.extra["factor"].kind == "read") else 0
+            for i in s.inputs:
+                src = by_id.get(i)
+                if src is None:
+                    continue
+                ib = self.bytes(src)
+                for a, w in loops[:d]:
+                    if a in src.axes:
+                        ib = ib * w // self.ir.vars[a].size
+                b += ib
+            moved += n * b
+        return work, execs, float(self.iterations()), moved
+
+    def time_estimate(self) -> float:
+        """Estimated seconds per period: work / throughput + bytes moved / bandwidth +
+        executions x per-execution cost + iterations x loop overhead (`TIME_MODEL`,
+        fitted to measured runs by calibrate_time.py)."""
+        w, e, i, m = self.time_terms()
+        return (w / TIME_MODEL["throughput"] + m / TIME_MODEL["bandwidth"]
+                + e * TIME_MODEL["per_execution"] + i * TIME_MODEL["per_iteration"])
 
     def iterations(self) -> int:
         return math.prod(self.ir.vars[a].size // w for a, w in self.schedule.loops)
