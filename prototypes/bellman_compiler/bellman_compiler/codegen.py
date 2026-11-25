@@ -12,6 +12,8 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
   stream over the action it reduces (`lax.fori_loop` with a running max).
 """
 
+import math
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -21,13 +23,36 @@ from . import tables as T
 from .planner import BellmanPlan, Step
 
 
+from .planner import EVAL_CHUNK  # points per block when a factor is evaluated over a large product
+
+
 def _evaluate(fn, scope, grids, period):
+    """`fn` at every point of the product of `scope`'s grids.
+
+    Up to `EVAL_CHUNK` points: one vmap over a meshgrid. Beyond it, blocks of
+    `EVAL_CHUNK` points in a `lax.map`, each point's inputs read from the grids at its
+    unravelled flat index: no meshgrid of the inputs and no full-size intermediate of
+    `fn`'s body is materialized, only the output (which the planner charges).
+    """
     if not scope:
         return jnp.asarray(fn({}, period))
-    mesh = jnp.meshgrid(*[grids[v] for v in scope], indexing="ij")
-    flat = [m.ravel() for m in mesh]
-    out = jax.vmap(lambda *xs: fn(dict(zip(scope, xs, strict=True)), period))(*flat)
-    return out.reshape(mesh[0].shape + out.shape[1:])
+    f = jax.vmap(lambda *xs: fn(dict(zip(scope, xs, strict=True)), period))
+    sizes = tuple(int(grids[v].shape[0]) for v in scope)
+    n = math.prod(sizes)
+    if n <= EVAL_CHUNK:
+        mesh = jnp.meshgrid(*[grids[v] for v in scope], indexing="ij")
+        out = f(*[m.ravel() for m in mesh])
+        return out.reshape(sizes + out.shape[1:])
+    n_blocks = -(-n // EVAL_CHUNK)
+
+    def block(b):
+        ids = jnp.minimum(b * EVAL_CHUNK + jnp.arange(EVAL_CHUNK), n - 1)
+        idx = jnp.unravel_index(ids, sizes)
+        return f(*[jnp.asarray(grids[v])[i] for v, i in zip(scope, idx, strict=True)])
+
+    out = jax.lax.map(block, jnp.arange(n_blocks))
+    out = out.reshape((n_blocks * EVAL_CHUNK,) + out.shape[2:])[:n]
+    return out.reshape(sizes + out.shape[1:])
 
 
 def _slice(arr, axes, blocks):
@@ -71,7 +96,11 @@ def emit(plan: BellmanPlan):
         ins = [env[i] for i in s.inputs]
         if s.kind == "sum":
             ws = [x for x in ins if isinstance(x, T.Weight)]
-            (x,) = [x for x in ins if isinstance(x, T.ETable)]
+            ets = [x for x in ins if isinstance(x, T.ETable)]
+            if not ets:  # a draw summed out of weights only (before V' is read)
+                out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
+                return T.mix_weights(ws, out_axes)
+            (x,) = ets
             out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
             return T.contract(ws, x, out_axes)
         if s.kind == "mix":
@@ -147,7 +176,7 @@ def emit(plan: BellmanPlan):
             # joint read of every interpolated axis, as GridSearch: one map_coordinates
             coords = {i: (_evaluate(fn, sc, grids, period), sc) for i, fn, sc, _, _ in f.coords}
             pinned = [c[0] for c in f.coords if c[3]]
-            out = T.read_values(arr, f.read_axes, coords, s.axes, pinned)
+            out = T.read_linear(arr, f.read_axes, coords, s.axes, pinned)
             return T.etable(out, s.axes)
         if f.kind == "weight" and f.table is not None:
             axes = f.full_scope
@@ -288,3 +317,50 @@ def v_specs(ctx, targets) -> dict:
         out[t] = jax.ShapeDtypeStruct(tuple(np.shape(r.grids[s])[0] for s in r.state_names),
                                       jnp.float64)
     return out
+
+
+_WORKSPACE: dict = {}
+
+
+def attach_chunk_workspace(plan: BellmanPlan, ctx, regime: str, period: int) -> None:
+    """Measure, with XLA, the memory of one chunk of every build evaluated in chunks.
+
+    A chunked build (`_evaluate`, more than `EVAL_CHUNK` points) holds one chunk of its
+    body's intermediates at a time; how many XLA keeps alive depends on the body (what
+    fuses), so it is measured rather than guessed: one small compile per build, cached.
+    The planner reads the result from `ir.hooks["chunk_ws"]`.
+    """
+    ir = plan.ir
+    ws = ir.hooks.setdefault("chunk_ws", {})
+    args = arguments(ctx, regime, period, {})
+    full = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
+    for s in plan.steps:
+        if s.kind != "build" or s.id in ws:
+            continue
+        f = s.extra["factor"]
+        if f.fn is None or f.table is not None or f.coords or f.kind == "read":
+            continue
+        scope = tuple(a for a in s.axes if a != f.out_var)
+        sizes = tuple(ir.vars[a].size for a in scope)
+        n = math.prod(sizes)
+        if n <= EVAL_CHUNK:
+            continue
+        key = (regime, period, f.source, f.interp, scope)
+        if key not in _WORKSPACE:
+            def chunk(flat_params, grids, period, _f=f, _scope=scope, _sizes=sizes, _n=n):
+                with P.runtime(flat_params):
+                    g = {**full, **grids}
+                    ids = jnp.minimum(jnp.arange(EVAL_CHUNK), _n - 1)
+                    idx = jnp.unravel_index(ids, _sizes)
+                    xs = [jnp.asarray(g[v])[i] for v, i in zip(_scope, idx, strict=True)]
+                    return jax.vmap(lambda *x: _f.fn(dict(zip(_scope, x, strict=True)),
+                                                     period))(*xs)
+
+            spec = lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype)  # noqa: E731
+            grids = {k: args[k] for k in ir.states + ir.actions if k in args}
+            compiled = jax.jit(chunk).lower(jax.tree.map(spec, args["flat_params"]),
+                                            jax.tree.map(spec, grids),
+                                            spec(args["period"])).compile()
+            m = compiled.memory_analysis()
+            _WORKSPACE[key] = int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
+        ws[s.id] = _WORKSPACE[key]

@@ -506,7 +506,10 @@ def _lower(ctx: ModelContext, regime_name: str, periods: tuple[int, ...],
                 elif block is not None and a in feeds.get(block, {}):
                     kw[a] = feeds[block][a][1](values, period)  # the block draw's node
                 else:
-                    kw[a] = values.get(a, vars_[a].values[0] if a in vars_ else 0)
+                    # an argument outside the factor's exact scope does not change its
+                    # value; any node serves, as a JAX array (pylcm type-checks arguments)
+                    kw[a] = values[a] if a in values else jnp.asarray(
+                        vars_[a].values[0] if a in vars_ else 0)
             return c(**kw)
 
         return fn

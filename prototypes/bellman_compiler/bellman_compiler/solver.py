@@ -119,30 +119,65 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
     dropped: list[str] = list(_dropped or [])
     compiles = 0
     for plan in plans:
-        scheds = [override] if override is not None else auto_schedules(
-            plan, opts.memory_budget, opts.store)
-        for sched in scheds:
-            plan = _with_schedule(plan, sched)
-            order_s = " -> ".join(a if isinstance(a, str) else "+".join(a) for a in plan.order[1])
+        codegen.attach_chunk_workspace(plan, ctx, regime, periods[0])
+        scheds = [override] if override is not None else list(auto_schedules(
+            plan, opts.memory_budget, opts.store))
+        # XLA reorders independent steps, so the planner's absolute peak is off by a
+        # factor that depends on the plan but barely on its schedule: the first compile
+        # of a plan calibrates the estimates of its other schedules. Schedules run from
+        # loose to tight; after calibrating, a looser one skipped by the raw estimate
+        # that now fits is tried first.
+        ratio = None
+        skipped: list = []
+        pending = list(scheds)
+        best_fit = None
+        while pending:
+            sched = pending.pop(0)
+            p_s = _with_schedule(plan, sched)
+            order_s = " -> ".join(a if isinstance(a, str) else "+".join(a) for a in p_s.order[1])
             label = f"order {order_s or '-'}, {sched.describe()}"
-            est = plan.peak_bytes()
+            est = p_s.peak_bytes() * (ratio or 1.0)
             if est > opts.memory_budget:
                 dropped.append(f"{label}: estimated {est / 2**20:.0f} MiB > budget "
-                               f"{opts.memory_budget / 2**20:.0f} MiB")
+                               f"{opts.memory_budget / 2**20:.0f} MiB"
+                               + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else ""))
+                if ratio is None:
+                    skipped.append(sched)
                 continue
             if compiles >= opts.max_compiles:
                 break
             compiles += 1
             compiled, need = codegen.compile_and_measure(
-                codegen.emit(plan), ir, specs, codegen.arguments(ctx, regime, periods[0], {}))
+                codegen.emit(p_s), ir, specs, codegen.arguments(ctx, regime, periods[0], {}))
+            first = ratio is None
+            if need and p_s.peak_bytes():
+                ratio = need / p_s.peak_bytes()
             if need > opts.memory_budget:
                 dropped.append(f"{label}: XLA needs {need / 2**20:.0f} MiB > budget "
                                f"{opts.memory_budget / 2**20:.0f} MiB")
                 continue
-            plan.dropped = dropped
-            plan.admission = (f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
-                              f"(budget {opts.memory_budget / 2**20:.0f} MiB)")
-            return CompiledGroup(regime, tuple(periods), tuple(targets), plan, compiled,
+            if first and ratio is not None and best_fit is None:
+                looser = [s for s in skipped if _with_schedule(plan, s).peak_bytes() * ratio
+                          <= opts.memory_budget]
+                if looser:
+                    # the raw estimate was too high: try the loosest schedule that fits now
+                    best_fit = (p_s, compiled, need)
+                    pending = looser[:1]
+                    continue
+            p_s.dropped = dropped
+            p_s.admission = (f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
+                             f"(budget {opts.memory_budget / 2**20:.0f} MiB, "
+                             f"estimate x{need / max(p_s.peak_bytes(), 1):.2f})")
+            return CompiledGroup(regime, tuple(periods), tuple(targets), p_s, compiled,
+                                 time.perf_counter() - t0)
+        if best_fit is not None:
+            # the looser schedule did not fit after all: keep the one that did
+            p_s, compiled, need = best_fit
+            p_s.dropped = dropped
+            p_s.admission = (f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
+                             f"(budget {opts.memory_budget / 2**20:.0f} MiB, "
+                             f"estimate x{need / max(p_s.peak_bytes(), 1):.2f})")
+            return CompiledGroup(regime, tuple(periods), tuple(targets), p_s, compiled,
                                  time.perf_counter() - t0)
     if enabled:
         # last resort: the brute-force plan

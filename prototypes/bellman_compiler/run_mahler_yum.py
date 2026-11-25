@@ -245,6 +245,7 @@ def section_admission(model, params, gs):
     nxt = {t: jnp.asarray(gs[p + 1][t]) for t in targets}
     print(f"  {'budget':>8s}  {'schedule':44s} {'estimate':>9s} {'XLA':>9s} {'ms/period':>9s}  "
           "candidates dropped  check")
+    last = None
     for mib in (512, 128, 64, 32, 24, 16):
         try:
             g = compile_group(ctx, "working", periods, targets,
@@ -267,11 +268,11 @@ def section_admission(model, params, gs):
               f"{g.plan.peak_bytes() / 2**20:7.1f}Mi {xla:>9s} {ms:9.1f}  "
               f"{len([d for d in g.plan.dropped if 'falling' not in d]):18d}  "
               f"rel diff {rel:.1e} vs GridSearch")
-        if mib == 24:
-            last = g
-    print("\n  the 24 MiB search, as the plan records it:")
-    for d in last.plan.dropped[-6:]:
-        print(f"    dropped {d}")
+        last = (mib, g)  # the tightest budget that admitted a plan
+    if last is not None:
+        print(f"\n  the {last[0]} MiB search, as the plan records it:")
+        for d in last[1].plan.dropped[-6:]:
+            print(f"    dropped {d}")
     print("\n  full solve at a 32 MiB budget")
     sol = solve(model, params, FactoredGridSearch(memory_budget=32 * 2**20, max_compiles=12))
     for g in sol.groups:

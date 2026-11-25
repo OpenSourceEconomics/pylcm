@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from . import rules as R
 from .ir import BellmanIR, Factor
 
+EVAL_CHUNK = 2**18  # codegen evaluates larger builds in blocks of this many points
+
 
 @dataclass
 class Step:
@@ -113,6 +115,81 @@ class BellmanPlan:
         depth = self.placement()
         return sorted(self.steps, key=lambda s: depth[s.id])  # stable
 
+    def temp_bytes(self, step: Step, depth: int, place: dict | None = None) -> int:
+        """Bytes a step needs while it runs, beyond its inputs and output (freed after).
+
+        Modelled on what `codegen` and `tables` materialize, per kind:
+        - build: a chunked evaluation keeps its padded output while slicing it, and a
+          chunk of the body's intermediates (measured by XLA, see codegen);
+        - sum, split read: the finalized input and one int32 linear index per entry;
+        - sum, contraction: the input's three support flags as float64 and each
+          weight's support, and the four float64 einsum results before the flags;
+        - mix, combine, max, stay_switch: one more copy of the result (XLA fuses the
+          elementwise parts and the add into the reduction);
+        - inside a loop: the block slice of every input stored outside the loop.
+        """
+        ir = self.ir
+        by_id = {s.id: s for s in self.steps}
+        out = self.ir.size(step.axes)
+        k = step.kind
+
+        def size(i):
+            """Entries a step's table really holds (a read coordinate has no read axis)."""
+            if i not in by_id:
+                return 0
+            s = by_id[i]
+            n = ir.size(s.axes)
+            f = s.extra.get("factor") if s.kind == "build" else None
+            if f is not None and f.interp:
+                n //= ir.vars[f.out_var].size
+            return n
+
+        if k == "build":
+            f = step.extra["factor"]
+            if f.kind == "read" and not f.coords:
+                b = 0
+            else:
+                n = out // (ir.vars[f.out_var].size if f.interp else 1)
+                # a chunked build keeps its padded output and one chunk of its body's
+                # intermediates: measured by XLA when codegen.attach_chunk_workspace ran,
+                # otherwise 16 values per point of a chunk
+                ws = ir.hooks.get("chunk_ws", {}).get(step.id)
+                if n > EVAL_CHUNK:
+                    b = n * 8 + (ws if ws is not None else EVAL_CHUNK * 8 * 16)
+                else:
+                    b = n * 8 * 2
+                if f.coords:
+                    # a joint read: per point and corner an int32 linear index and a value
+                    b += out * (4 + 8) * 2 ** sum(not c[3] for c in f.coords)
+        elif k == "sum" and "split read" in step.note:
+            # the finalized input, and per point and corner a linear index and a value
+            x = max((size(i) for i in step.inputs
+                     if not (by_id[i].kind == "build" and by_id[i].extra["factor"].interp)),
+                    default=0)
+            b = x * 8 + out * 4  # XLA fuses the corner values into the weighted sum
+        elif k == "sum":
+            xs = [size(i) for i in step.inputs]
+            b = max(xs, default=0) * 8 + out * 16  # XLA fuses the flag casts into the einsums
+        elif k in ("mix", "combine", "max", "stay_switch"):
+            # elementwise, or an add fused into its reduction: XLA materializes the
+            # result only (once more while it is finalized)
+            b = out * 8
+        else:
+            b = out * 8
+        b = b * self._block_fraction(depth)
+        # inputs stored outside the loop are sliced into each block
+        place = place if place is not None else self.placement()
+        for i in step.inputs:
+            if i in by_id and place[i] < depth:
+                b += self.block_bytes(by_id[i], depth)
+        return int(b)
+
+    def _block_fraction(self, depth: int) -> float:
+        fr = 1.0
+        for a, w in self.schedule.loops[:depth]:
+            fr *= w / self.ir.vars[a].size
+        return fr
+
     def block_bytes(self, step: Step, depth: int) -> int:
         b = self.bytes(step)
         for a, w in self.schedule.loops[:depth]:
@@ -143,7 +220,7 @@ class BellmanPlan:
             else:
                 b = self.block_bytes(s, depth[s.id])
             live += b
-            peak = max(peak, live)
+            peak = max(peak, live + self.temp_bytes(s, depth[s.id], depth))
             frees.setdefault(last[s.id], []).append(b)
             live -= sum(frees.pop(k, []))
         return peak

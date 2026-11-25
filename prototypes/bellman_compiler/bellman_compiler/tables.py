@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from _lcm.logsum import logsum_and_softmax
 from _lcm.regime_building.ndimage import map_coordinates
@@ -202,6 +203,58 @@ def contract(weights: list[Weight], x: ETable, out_axes: tuple[str, ...]) -> ETa
     return ETable(val, out_axes, *flags)
 
 
+def mix_weights(weights: list[Weight], out_axes: tuple[str, ...]) -> Weight:
+    """sum over the axes not in `out_axes` of prod(weights): read weights mixed over a draw.
+
+    The probability weights are normalized over the summed draws (the mass the later
+    contraction would divide by), so the result is a read weight (interp, not
+    renormalized again): sum_d p(d) tent(c(d)) / sum_d p(d).
+    """
+    reads = [w for w in weights if w.coord is not None]
+    if len(reads) == 1 and reads[0].axes[-1] in out_axes:
+        # one read weight: build the mixture node by node of the read axis, so its
+        # dense weights (coordinate x nodes) are never materialized
+        r = reads[0]
+        k_axis = r.axes[-1]
+        rest = tuple(a for a in out_axes if a != k_axis)
+        others = [Weight(w.dense(), w.axes, w.interp) for w in weights if w is not r]
+        letters = {}
+        for a in (*r.axes, *(a for w in others for a in w.axes)):
+            letters.setdefault(a, string.ascii_letters[len(letters)])
+        spec = lambda axes: "".join(letters[a] for a in axes)  # noqa: E731
+        c_axes = r.axes[:-1]
+        eq = ",".join([spec(c_axes), *(spec(w.axes) for w in others)]) + "->" + spec(rest)
+        c = r.coord
+        lo = jnp.clip(jnp.floor(c), 0, r.n - 2)
+        up = c - lo
+
+        def node(k):
+            tent = (jnp.round(c) == k).astype(c.dtype) if r.pinned else (
+                jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0))
+            return jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
+
+        val = jax.lax.map(node, jnp.arange(r.n, dtype=c.dtype))  # (k, *rest)
+        val = jnp.moveaxis(val, 0, out_axes.index(k_axis))
+        weights = others
+    else:
+        weights = [Weight(w.dense(), w.axes, w.interp) for w in weights]
+        letters = {}
+        for w in weights:
+            for a in w.axes:
+                letters.setdefault(a, string.ascii_letters[len(letters)])
+        spec = lambda axes: "".join(letters[a] for a in axes)  # noqa: E731
+        eq = ",".join(spec(w.axes) for w in weights) + "->" + spec(out_axes)
+        val = jnp.einsum(eq, *(w.w for w in weights), precision=HIGHEST)
+    probs = [w for w in weights if not w.interp]
+    if probs:
+        m_axes = tuple(a for a in out_axes if any(a in w.axes for w in probs))
+        m_eq = ",".join(spec(w.axes) for w in probs) + "->" + spec(m_axes)
+        mass = expand(jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST),
+                      m_axes, out_axes)
+        val = val / jnp.where(mass == 0, 1.0, mass)
+    return Weight(val, out_axes, True)
+
+
 def read_values(values, axes, coords: dict, out_axes, pinned) -> jax.Array:
     """Read `values` (named `axes`) at coordinates with pylcm's `map_coordinates`.
 
@@ -247,10 +300,70 @@ def read_along(wt: Weight, x: ETable, out_axes) -> ETable:
     """A split read: interpolate one axis of an expectation table at a coordinate."""
     k = wt.axes[-1]
     v = finalize(x).value
-    i = x.axes.index(k)
-    out = read_values(v, x.axes, {i: (wt.coord, wt.axes[:-1])}, out_axes,
-                      [i] if wt.pinned else [])
+    out = read_one_axis(v, x.axes, k, wt.coord, wt.axes[:-1], out_axes, wt.pinned)
     return etable(out, out_axes)
+
+
+def read_one_axis(values, axes, k, coord, c_axes, out_axes, pinned) -> jax.Array:
+    """`map_coordinates` along one axis (see `read_linear`)."""
+    return read_linear(values, axes, {axes.index(k): (coord, c_axes)}, out_axes,
+                       [axes.index(k)] if pinned else [])
+
+
+def read_linear(values, axes, coords: dict, out_axes, pinned) -> jax.Array:
+    """pylcm's `map_coordinates` with one linear int32 index per point and corner.
+
+    The arithmetic of `map_coordinates`: its index and weight helpers per axis, the
+    corners in `itertools.product` order, each corner's weight the product over the
+    axes in order, zero-safe corner terms summed in that order, and -inf where a
+    nonzero weight meets -inf. Each corner is one 1-D gather from the flattened values
+    at `sum_axis index * stride`, so no per-point index tuple over every axis (which a
+    vmapped or `take_along_axis` gather materializes) is built. `coords` maps the
+    position of each interpolated axis to (coordinate, its axes); every other axis of
+    `values` must be in `out_axes`.
+    """
+    import itertools  # noqa: PLC0415
+
+    from _lcm.probability import is_represented_zero  # noqa: PLC0415
+    from _lcm.regime_building.ndimage import (  # noqa: PLC0415
+        _compute_indices_and_weights,
+        _compute_pinned_index_and_weight,
+    )
+    from _lcm.zero_safe import zero_safe_weighted_term  # noqa: PLC0415
+
+    tgt = tuple(out_axes)
+    strides = [int(np.prod(values.shape[i + 1:])) for i in range(len(axes))]
+    base = jnp.zeros((), jnp.int32)
+    for i, a in enumerate(axes):
+        if i in coords:
+            continue
+        base = base + expand(jnp.arange(values.shape[i], dtype=jnp.int32) * strides[i], (a,), tgt)
+    data = []
+    for i in sorted(coords):
+        c, c_axes = coords[i]
+        helper = _compute_pinned_index_and_weight if i in pinned else _compute_indices_and_weights
+        data.append([(expand(idx, c_axes, tgt) * strides[i], expand(w, c_axes, tgt))
+                     for idx, w in helper(coordinate=c, input_size=values.shape[i])])
+    flat = values.reshape(-1)
+    total = touches = None
+    for corner in itertools.product(*data):
+        lin = base
+        for off, _ in corner:
+            lin = lin + off
+        w = corner[0][1]
+        for _, wi in corner[1:]:
+            w = w * wi
+        shape = jnp.broadcast_shapes(jnp.shape(lin), jnp.shape(w))
+        contrib = jnp.take(flat, jnp.broadcast_to(lin, shape), mode="clip")
+        term = zero_safe_weighted_term(weight=w, value=contrib, subnormal_is_accounted_for=True)
+        hit = jnp.isneginf(contrib) & ~is_represented_zero(w)
+        total = term if total is None else total + term
+        touches = hit if touches is None else touches | hit
+    out = jnp.where(touches, jnp.asarray(-jnp.inf, total.dtype), total)
+    sizes = {a: values.shape[i] for i, a in enumerate(axes) if i not in coords}
+    for c, c_axes in coords.values():
+        sizes.update({a: c.shape[j] for j, a in enumerate(c_axes)})
+    return jnp.broadcast_to(out, tuple(sizes[a] for a in tgt))
 
 
 def scale(x: ETable, w: Weight, order) -> ETable:
