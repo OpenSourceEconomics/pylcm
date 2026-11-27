@@ -78,7 +78,8 @@ class Solution:
 
 
 def compile_group(ctx: ModelContext, regime: str, periods, targets,
-                  opts: FactoredGridSearch, _dropped: list | None = None) -> CompiledGroup:
+                  opts: FactoredGridSearch, _dropped: list | None = None,
+                  log=None) -> CompiledGroup:
     t0 = time.perf_counter()
     enabled = opts.enabled
     # the rules that change the factor graph give IR variants; the cost model picks
@@ -147,8 +148,13 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
             if compiles >= opts.max_compiles:
                 break
             compiles += 1
+            tc = time.perf_counter()
             compiled, need = codegen.compile_and_measure(
                 codegen.emit(p_s), ir, specs, codegen.arguments(ctx, regime, periods[0], {}))
+            if log:
+                log(f"    XLA compile {compiles}: {label[:70]}: needs {need / 2**20:.0f} MiB "
+                    f"(estimate {p_s.peak_bytes() / 2**20:.0f} MiB), "
+                    f"{time.perf_counter() - tc:.1f} s")
             first = ratio is None
             if need and p_s.peak_bytes():
                 ratio = need / p_s.peak_bytes()
@@ -183,8 +189,11 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
         # last resort: the brute-force plan
         brute = FactoredGridSearch(disable_rules=R.ALL_RULES, memory_budget=opts.memory_budget,
                                    semiring=opts.semiring, max_compiles=opts.max_compiles)
+        if log:
+            log("    no factored plan fits: trying the brute-force plan")
         return compile_group(ctx, regime, periods, targets, brute,
-                             _dropped=dropped + ["-> falling back to the brute-force plan"])
+                             _dropped=dropped + ["-> falling back to the brute-force plan"],
+                             log=log)
     msg = f"{regime}: no plan fits the memory budget\n  " + "\n  ".join(dropped)
     raise MemoryError(msg)
 
@@ -197,6 +206,18 @@ def _with_schedule(plan: BellmanPlan, sched: Schedule) -> BellmanPlan:
 # parameters have the same shapes: (id(model), regime, ...) -> (model, compiled)
 _CACHE: dict = {}
 
+_T0 = time.perf_counter()
+
+
+def _log(msg: str) -> None:
+    """A progress line with elapsed time and the process's current host RAM."""
+    try:
+        with open("/proc/self/statm") as f:
+            rss = int(f.read().split()[1]) * 4096 / 2**20
+    except OSError:
+        rss = float("nan")
+    print(f"[{time.perf_counter() - _T0:7.1f}s {rss:7.0f} MiB] {msg}", flush=True)
+
 
 def solve(model, params, opts: FactoredGridSearch | None = None, *,
           regimes: tuple[str, ...] | None = None, verbose: bool = False) -> Solution:
@@ -207,10 +228,17 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
     shapes = str(jax.tree.map(lambda x: (np.shape(x), str(np.asarray(x).dtype)), ctx.flat))
     sol = Solution(values={})
     runners: dict = {}  # period -> [(regime, targets, run)]
+    log = _log if verbose else None
+    todo = [(r, pg) for r in (regimes or tuple(ctx.regimes)) for pg in ctx.period_groups(r)]
+    n_groups, i_group = len(todo), 0
     for r in regimes or tuple(ctx.regimes):
         opaque_regime = None
         for periods, targets in ctx.period_groups(r):
+            i_group += 1
             reason = None
+            tg = time.perf_counter()
+            if log:
+                log(f"group {i_group}/{n_groups}: {r} periods {periods[0]}..{periods[-1]}")
             if r in opts.force_fallback:
                 reason = "forced by force_fallback"
             else:
@@ -218,7 +246,7 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                 try:
                     hit = _CACHE.get(key)
                     g = hit[1] if hit is not None and hit[0] is model else compile_group(
-                        ctx, r, periods, targets, opts)
+                        ctx, r, periods, targets, opts, log=log)
                     _CACHE[key] = (model, g)
                 except NotRepresentable as e:
                     if not opts.fallback:
@@ -232,8 +260,9 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                 sol.groups.append(g)
                 for p in periods:
                     runners.setdefault(p, []).append((r, g.targets, g))
-                if verbose:
-                    print(f"compiled {r} periods {periods[0]}..{periods[-1]}", flush=True)
+                if log:
+                    log(f"  compiled in {time.perf_counter() - tg:.1f} s: "
+                        f"{g.plan.schedule.describe()}, {g.plan.admission}")
                 continue
             if opaque_regime is None:
                 okey = (id(model), r, repr(opts), shapes)
@@ -250,15 +279,18 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                     p, codegen.v_specs(ctx, targets_p))
                 sol.fallbacks.append(op)
                 runners.setdefault(p, []).append((r, None, opaque_regime))
-            if verbose:
-                print(f"fallback {r} periods {periods[0]}..{periods[-1]}: {reason}", flush=True)
+            if log:
+                log(f"  fallback in {time.perf_counter() - tg:.1f} s: {reason[:120]}")
     sol.compile_seconds = time.perf_counter() - t0
     t0 = time.perf_counter()
     V: dict = {}
     C: dict = {}  # continuation payloads published by fallback kernels, rolled like pylcm
+    if log:
+        log(f"compiled all {n_groups} groups in {sol.compile_seconds:.1f} s; solving")
     for p in sorted(runners, reverse=True):
         V[p] = {}
         published = {}
+        tp = time.perf_counter()
         for r, targets, runner in _same_period_order(ctx, runners[p]):
             if isinstance(runner, OpaqueRegime):
                 V[p][r], payload = runner.run(p, dict(V.get(p + 1, {})), dict(C), V[p])
@@ -267,6 +299,9 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
             else:
                 V[p][r] = runner.compiled(codegen.arguments(
                     ctx, r, p, {t: V[p + 1][t] for t in targets}))
+        if log:
+            jax.block_until_ready(V[p])
+            log(f"period {p}: {len(V[p])} regimes in {time.perf_counter() - tp:.2f} s")
         for r, internal in ctx.model._regimes.items():
             spec = internal.solution.continuation_spec
             if spec is None:

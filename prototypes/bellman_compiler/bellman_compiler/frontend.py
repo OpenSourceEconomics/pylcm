@@ -314,9 +314,14 @@ def _bind(fn, *, fname: str, regime: RegimeContext, ctx, dag_names: set) -> obje
         # finalized functions use qualified keys; a function built from a specialized
         # factory names its parameters as the user wrote them
         keys = (a, f"{fname}__{a}", f"{regime.name}__{fname}__{a}")
-        found = next(((r, k) for k in keys for r in (regime.name, *ctx.regimes)
-                      if k in ctx.regimes[r].params), None)
+        # the regime's own runtime params, then its own fixed params, and only then
+        # another regime's runtime params: a key that is fixed here can be a runtime
+        # param of another regime with a different value (ACA's plan premium)
+        found = next(((regime.name, k) for k in keys if k in regime.params), None)
         fixed_key = next((k for k in keys if k in regime.fixed), None)
+        if found is None and fixed_key is None:
+            found = next(((r, k) for k in keys for r in ctx.regimes
+                          if k in ctx.regimes[r].params), None)
         if found is not None:
             runtime[a] = found
         elif fixed_key is not None:
