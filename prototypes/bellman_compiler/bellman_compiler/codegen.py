@@ -77,8 +77,11 @@ def _slice_obj(obj, blocks):
     return obj
 
 
-def emit(plan: BellmanPlan):
-    """Return `fn(period, V_next) -> V` for the plan's regime and period group."""
+def emit(plan: BellmanPlan, *, debug_env: bool = False):
+    """Return `fn(period, V_next) -> V` for the plan's regime and period group.
+
+    `debug_env`: return every step's table instead of V (unlooped plans; debugging).
+    """
     ir = plan.ir
     order = tuple(ir.vars)
     sched = plan.schedule
@@ -246,7 +249,7 @@ def emit(plan: BellmanPlan):
         g = {**full_grids, **{k: jnp.asarray(grids[k]) for k in grid_names}}
         with P.runtime(flat_params):
             env = run(0, list(plan.steps), {}, g, {}, period, next_regime_to_V_arr)
-        return env["V"].value
+        return env if debug_env else env["V"].value
 
     return fn
 

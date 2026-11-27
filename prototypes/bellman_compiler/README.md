@@ -3,8 +3,17 @@
 A small, self-contained prototype of the factored solver proposed in EP-01 (`pylcm_ideas/ep-01-bellman-compiler.md`). It compiles a pylcm regime into a
 plan of small dense steps instead of the brute-force search over states × actions × draws, and checks every result against `GridSearch`.
 
-It is a prototype: it lives outside `src/`, runs its own backward induction, and reads a few pylcm internals (resolved parameters, grids, the
-regime-transition function). Nothing in pylcm is changed.
+It is a prototype: it lives outside `src/` and changes nothing in pylcm. It runs two ways:
+
+- **As a pylcm solver**: `Regime(..., solver=FactoredGridSearch())`, solved by `model.solve()` like `GridSearch`
+  (`bellman_compiler/pylcm_solver.py`). `FactoredGridSearch` subclasses `GridSearch`, so pylcm treats it as shipped: a regime the IR
+  cannot lower gets GridSearch's own kernels, and simulation replays decisions as for GridSearch. At `Model(...)` the solver decides
+  per regime and builds one program per period group; when pylcm first lowers a program inside `model.solve()`, the program lowers the
+  IR from pylcm's build context (on a thread of its own, outside pylcm's trace), plans it, compiles its candidate schedules and admits
+  one by XLA's memory analysis. Regimes with shocks, age/period-specialized declarations, or targets whose state grid comes from the
+  parameters use GridSearch's kernels for now.
+- **Standalone**: `bellman_compiler.solver.solve(model, params, FactoredGridSearch(...))` runs its own backward induction from
+  pylcm's internals (resolved parameters, grids, the regime-transition function); the demo and the coverage report use it.
 
 ## Run it
 

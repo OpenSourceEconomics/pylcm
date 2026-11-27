@@ -23,8 +23,46 @@ def runtime(flat_params):
         _CURRENT.reset(token)
 
 
+_OVERRIDE: contextvars.ContextVar = contextvars.ContextVar("bellman_compiler_override",
+                                                         default=None)
+_RECORD: contextvars.ContextVar = contextvars.ContextVar("bellman_compiler_record",
+                                                       default=None)
+
+
+def current():
+    """The current flat parameters, or None outside `runtime`."""
+    return _CURRENT.get(None)
+
+
+@contextlib.contextmanager
+def recording():
+    """Collect the (regime, key) of every parameter read inside the block."""
+    seen: list = []
+    token = _RECORD.set(seen)
+    try:
+        yield seen
+    finally:
+        _RECORD.reset(token)
+
+
+@contextlib.contextmanager
+def overriding(values: dict):
+    """Inside the block, `get(regime, key)` returns `values[(regime, key)]` if present."""
+    token = _OVERRIDE.set(values)
+    try:
+        yield
+    finally:
+        _OVERRIDE.reset(token)
+
+
 def get(regime: str, key: str):
     """A regime's flat parameter; `regime == "edges/<name>"` reads its edge params."""
+    record = _RECORD.get()
+    if record is not None:
+        record.append((regime, key))
+    override = _OVERRIDE.get()
+    if override is not None and (regime, key) in override:
+        return override[(regime, key)]
     flat = _CURRENT.get()
     if regime.startswith("edges/"):
         return flat["edges"][regime.split("/", 1)[1]][key]

@@ -243,6 +243,7 @@ class Facts:
     origin: str | None
     unsupported: set
     opaque: bool = False
+    param_keys: tuple = ()  # (regime, key) of the jaxpr's trailing parameter inputs
 
     def describe(self) -> list[str]:
         out = []
@@ -276,9 +277,39 @@ class Facts:
         return out
 
 
-def trace(fn, signature: list, dtypes: dict) -> ClosedJaxpr:
+def trace(fn, signature: list, dtypes: dict) -> tuple[ClosedJaxpr, tuple]:
+    """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
+
+    A parameter read through `params.get` would otherwise enter the jaxpr as a constant
+    with its value at lowering, and anything evaluated from the jaxpr (additive pieces,
+    stay/switch values) would keep that value forever. So the body is traced once to
+    record which parameters it reads, and again with those as inputs. Returns the
+    closed jaxpr and the (regime, key) of each trailing input.
+    """
+    from . import params as P  # noqa: PLC0415
+
     avals = [jax.ShapeDtypeStruct((), dtypes.get(a, jnp.float64)) for a in signature]
-    return jax.make_jaxpr(lambda *xs: fn(**dict(zip(signature, xs, strict=True))))(*avals)
+
+    def call(*xs):
+        return fn(**dict(zip(signature, xs, strict=True)))
+
+    if P.current() is None:
+        return jax.make_jaxpr(call)(*avals), ()
+    with P.recording() as seen:
+        jax.make_jaxpr(call)(*avals)
+    keys, specs = [], []
+    for k in dict.fromkeys(seen):
+        v = P.get(*k)
+        if hasattr(v, "shape") and hasattr(v, "dtype"):  # arrays; structured leaves stay
+            keys.append(k)
+            specs.append(jax.ShapeDtypeStruct(np.shape(v), v.dtype))
+    n = len(signature)
+
+    def call_with_params(*args):
+        with P.overriding(dict(zip(keys, args[n:], strict=True))):
+            return call(*args[:n])
+
+    return jax.make_jaxpr(call_with_params)(*avals, *specs), tuple(keys)
 
 
 def analyze(name: str, fn, *, inputs: set, dtypes: dict, opaque: bool = False) -> Facts:
@@ -288,7 +319,7 @@ def analyze(name: str, fn, *, inputs: set, dtypes: dict, opaque: bool = False) -
     argument (parameters, `period`) is treated as a parameter.
     """
     sig = list(inspect.signature(fn).parameters)
-    closed = trace(fn, sig, dtypes)
+    closed, param_keys = trace(fn, sig, dtypes)
     avs = []
     for a in sig:
         if a in inputs:
@@ -296,20 +327,21 @@ def analyze(name: str, fn, *, inputs: set, dtypes: dict, opaque: bool = False) -
                           mono={a: 1}, origin=a))
         else:
             avs.append(AV())
+    avs += [AV() for _ in param_keys]  # runtime parameters: no grid axes
     report: dict = {}
     (out,) = _eval(closed.jaxpr, avs, report, top=True)
     # input terms reference their invars
-    inv = dict(zip(sig, closed.jaxpr.invars, strict=True))
+    inv = dict(zip(sig, closed.jaxpr.invars[:len(sig)], strict=True))
     terms = out.terms
     if terms is not None:
         terms = tuple(replace(t, ref=inv[t.origin]) if t.ref is None and t.origin else t
                       for t in terms)
     mono = None if out.mono is None else {k: v for k, v in out.mono.items() if k in out.deps}
     facts = Facts(name, sig, closed, out.deps, terms, mono, out.pred, out.select, out.lookup,
-                  out.origin, report.get("unsupported", set()))
+                  out.origin, report.get("unsupported", set()), param_keys=param_keys)
     if opaque:
         facts = Facts(name, sig, closed, out.deps, _single(out.deps, None), None, None, None,
-                      None, None, set(), opaque=True)
+                      None, None, set(), opaque=True, param_keys=param_keys)
     return facts
 
 
@@ -328,8 +360,13 @@ def piece_function(facts: Facts, out_ref, *, sign: int = 1, coefs: tuple = ()):
     sig = facts.signature
     inv_flags = [isinstance(c, tuple) for c in coefs]
 
+    from . import params as P  # noqa: PLC0415
+
+    param_keys = facts.param_keys
+
     def piece(**kwargs):
-        outs = fun(*[kwargs[a] for a in sig])
+        # the parameters current now, not at lowering (see `trace`)
+        outs = fun(*[kwargs[a] for a in sig], *[P.get(*k) for k in param_keys])
         val = outs[0]
         for flag, c in zip(inv_flags, outs[1:], strict=True):
             val = val / c if flag else val * c

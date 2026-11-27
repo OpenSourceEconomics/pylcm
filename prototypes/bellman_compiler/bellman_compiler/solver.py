@@ -31,9 +31,19 @@ from .ir import MAX_PLUS, Semiring
 from .planner import BellmanPlan, Schedule, auto_schedules, candidate_plans
 
 
-@dataclass
-class FactoredGridSearch:
-    """Options of the factored solver. All default to letting the compiler decide."""
+from lcm.solvers import GridSearch as _GridSearch
+
+
+@dataclass(frozen=True, kw_only=True)
+class FactoredGridSearch(_GridSearch):
+    """The factored solver, as a pylcm solver and as options of the standalone `solve`.
+
+    In pylcm: `Regime(..., solver=FactoredGridSearch())`, solved by `model.solve()`. A
+    subclass of `GridSearch`, so pylcm treats it as shipped: regimes the IR cannot
+    lower get GridSearch's own kernels, and simulation replays decisions as for
+    GridSearch (the values are GridSearch's to rounding). All options default to
+    letting the compiler decide.
+    """
 
     elimination_order: dict | None = None  # regime -> order (actions, optionally draws)
     store: tuple[str, ...] = ()  # step ids forced out of every loop
@@ -46,6 +56,20 @@ class FactoredGridSearch:
     max_compiles: int = 6
     fallback: bool = True  # unrepresentable regimes run GridSearch's own period core
     force_fallback: tuple[str, ...] = ()  # regimes always run as the fallback
+    verbose: bool = False  # progress lines (planning, admission) in pylcm's solve
+
+    def __hash__(self):  # dict-valued options: hash by value, as pylcm may key on solvers
+        return hash(repr(self))
+
+    def build_period_kernels(self, *, context):
+        """pylcm's hook: the factored kernels, or GridSearch's where the IR does not lower."""
+        from .pylcm_solver import build_factored_kernels  # noqa: PLC0415
+
+        if context.regime_name not in self.force_fallback:
+            kernels = build_factored_kernels(self, context)
+            if kernels is not None:
+                return kernels
+        return super().build_period_kernels(context=context)
 
     @property
     def enabled(self) -> set:
