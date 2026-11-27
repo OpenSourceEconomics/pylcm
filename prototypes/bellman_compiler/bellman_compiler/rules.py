@@ -23,7 +23,10 @@ model's and admission's business (`planner.py`).
 |                    |              | whose expectations share every table but their own: the   |
 |                    |              | shared expectation runs once, on the mixed table          |
 
-Each rule returns `Decision`s, which the plan prints.
+Each rule returns `Decision`s, which the plan prints. The planner only searches and
+costs: every condition under which a rewrite or a schedule is exact lives here, as a
+predicate the planner calls (`legal_action_orders`, `joint_action_groups`,
+`stay_switch_legal`, `may_share`, `mixing_groups`, `check_order`, `check_schedule`).
 """
 
 from dataclasses import dataclass
@@ -345,3 +348,111 @@ def _key_factors(ir: BellmanIR, flat) -> list[str]:
             shared.append(f"{f.id}={first[f.key].id}")
         first.setdefault(f.key, f)
     return shared
+
+
+# --------------------------------------------------------------------------- legality the planner queries
+
+
+def legal_action_orders(ir: BellmanIR) -> list[tuple[str, ...]]:
+    """Every order in which the actions may be maxed out one at a time.
+
+    Max-plus reductions over different actions commute, so any order is exact, except
+    that under taste shocks the continuous actions (`eliminate_first`) are maxed out
+    before the smoothed max over the discrete ones: max and log-sum-exp do not commute.
+    """
+    import itertools  # noqa: PLC0415
+
+    first = set(ir.eliminate_first)
+    return [o for o in itertools.permutations(ir.actions)
+            if not first or all(a in first for a in o[:len(first)])] or [()]
+
+
+def joint_action_groups(ir: BellmanIR) -> tuple:
+    """The reductions when actions are not eliminated one at a time.
+
+    One joint reduction over all actions, or, under taste shocks, the continuous ones
+    jointly first and then the discrete ones (see `legal_action_orders`).
+    """
+    first = tuple(a for a in ir.actions if a in ir.eliminate_first)
+    rest = tuple(a for a in ir.actions if a not in ir.eliminate_first)
+    if first:
+        return tuple(g for g in (first, rest) if g)
+    return (ir.actions,) if ir.actions else ()
+
+
+def may_share(built: Factor, factor: Factor) -> bool:
+    """Whether `factor` may reuse the table already built for `built` (shared_draws).
+
+    Equal keys are equal tables, but only across target blocks: two equal factors of
+    one block are both factors of its product (w * w), so each is built and multiplied.
+    """
+    return (built.key is not None and built.key == factor.key
+            and built.block != factor.block)
+
+
+def shared_table_id(ir: BellmanIR, factor: Factor) -> str:
+    """The id of the table `factor` reads: the first factor it may share, or its own."""
+    if factor.key is None:
+        return factor.id
+    first = next(f for f in ir.factors if f.key == factor.key)
+    return first.id if may_share(first, factor) else factor.id
+
+
+def table_axes(ir: BellmanIR, factor_id: str) -> tuple:
+    """The axes of a factor's table (a plain read: the axes of V' it reads)."""
+    f = next(f for f in ir.factors if f.id == factor_id)
+    return tuple(f.read_axes) if f.kind == "read" and not f.coords else tuple(f.full_scope)
+
+
+def mixing_groups(ir: BellmanIR, enabled: set) -> dict:
+    """Targets whose expectations differ only in tables they alone carry (target_mixing).
+
+    Two targets qualify when they sum the same draws and, after collapsing the tables
+    only they have (their V', their own weights) over the draws only those tables carry,
+    each is left with exactly one table besides the shared ones (the same tables, by
+    shared_draws). The rest of the expectation is linear in that table and reduces only
+    draws, never the states and actions the regime probabilities depend on, so
+    P_a E[x_a] + P_b E[x_b] = E[P_a x_a + P_b x_b].
+    Returns {block: (common table ids, ((block, own table ids, only draws), ...))}, with
+    table ids as `shared_table_id` gives them.
+    """
+    if "target_mixing" not in enabled or "shared_draws" not in enabled:
+        return {}
+    by_draws: dict = {}
+    for r, draws in ir.blocks.items():
+        if draws:
+            by_draws.setdefault(frozenset(draws), []).append(r)
+    out = {}
+    for blocks in by_draws.values():
+        if len(blocks) < 2:
+            continue
+        lists = {b: [shared_table_id(ir, f) for f in ir.factors
+                     if f.block == b and f.kind in ("weight", "read")] for b in blocks}
+        common = [t for t in lists[blocks[0]] if all(t in lists[b] for b in blocks)]
+        if not common:
+            continue
+        shared_axes = set().union(*(table_axes(ir, t) for t in common))
+        parts = []
+        for b in blocks:
+            own = [t for t in lists[b] if t not in common]
+            only = tuple(d for d in ir.blocks[b] if d not in shared_axes
+                         and any(d in table_axes(ir, t) for t in own))
+            if not own or (len(own) > 1 and not only):
+                break
+            parts.append((b, tuple(own), only))
+        else:
+            for b in blocks:
+                out[b] = (tuple(common), tuple(parts))
+    return out
+
+
+def check_schedule(ir: BellmanIR, sched) -> None:
+    """Raise unless a schedule override is exact: loops only over states, and widths
+    that divide the axis (a loop over an action would reduce it inside the loop)."""
+    for a, w in sched.loops:
+        if a not in ir.states:
+            msg = (f"a loop over {a!r} would reduce it inside the loop; loops over actions "
+                   "must stream the max that reduces them (Schedule.stream)")
+            raise IllegalOverride(msg)
+        if ir.vars[a].size % w:
+            raise IllegalOverride(f"width {w} does not divide the {a} grid ({ir.vars[a].size})")

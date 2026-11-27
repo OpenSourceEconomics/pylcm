@@ -114,7 +114,7 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))
     override = (opts.schedule or {}).get(regime)
     if override is not None:
-        _check_schedule(ir, override)
+        R.check_schedule(ir, override)
     specs = codegen.v_specs(ctx, targets)
     dropped: list[str] = list(_dropped or [])
     compiles = 0
@@ -191,16 +191,6 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
 
 def _with_schedule(plan: BellmanPlan, sched: Schedule) -> BellmanPlan:
     return BellmanPlan(plan.ir, plan.steps, plan.decisions, plan.order, sched)
-
-
-def _check_schedule(ir, sched: Schedule) -> None:
-    for a, w in sched.loops:
-        if a not in ir.states:
-            msg = (f"a loop over {a!r} would reduce it inside the loop; loops over actions "
-                   "must stream the max that reduces them (Schedule.stream)")
-            raise R.IllegalOverride(msg)
-        if ir.vars[a].size % w:
-            raise R.IllegalOverride(f"width {w} does not divide the {a} grid ({ir.vars[a].size})")
 
 
 # compiled groups and fallback regimes, reused by every solve of the same model whose
