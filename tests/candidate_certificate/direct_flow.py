@@ -658,7 +658,7 @@ _SOURCE_SEALS = {
     COMBINED_LOGGING_SOURCE: "c2a7abd2cdbfb4f12f2f700a0cf1cf4be84f93291f68c25cf3c3034137511e28",
     COMBINED_AUTHORITY_SOURCE: "7de23fa0421409d62ddfa45d7528596e7166107c2f1e580a7ac72c962b117785",
     COMBINED_ENTRIES_SOURCE: "0c27d42858dde4a34b5e82a3622dee9c7b240c0c9c3284a2ba4a898bbf9a6510",
-    COMBINED_STORES_SOURCE: "0a069313c447358eb38a74e3f1f5bf8323edc39e4b21b95ae4b7b8f47114a9eb",
+    COMBINED_STORES_SOURCE: "1089f32eab9e79abf1dc990b3bbf99def73b93621a9558a892b32fbcd75e5e11",
     SIMULATION_POLICY_PROGRAMS_SOURCE: "db0f053c7141b7889e1d96d99593f0b48c27f3d85a2a0ecc05898a9643e08fea",
     PUBLISHED_POLICY_SOURCE: "945b7561e8742d9a76fb744e16d816244a31d94c4c42329fb69ebdf873f9ed12",
     SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "c45e2686feaf2d69e620dc14e89c863b6b5d589666d86cce29e0b86c29eb8abb",
@@ -1929,7 +1929,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "ValueStore.__post_init__": "4f81b32757d589ced2e605619de79013a2d9450f319e7adf77094e898b8fe7bb",
             "ValueStore._initialize": "eb676e50084f21cfbdeabf93caaa3e836be93154e980650ab3196b4456592fda",
             "ValueStore._from_entries_with_copy": "3290446dc5ddebc395b60c198954da42c3b074bb80a12e43b9c9cecfdfb235e5",
-            "ValueStore._load": "b8585b2fa4689d63cc021bb35abf7e9c019265ccbc28747e84756f21a8b2eff2",
+            "ValueStore._load": "747791392764432be8e79da118928f4994b5ecf4d0e867d16642adf316e2e7c5",
             "ValueStore.materialize": "3e32297e221c4bb51cd25687ff756f6c02180bb204978d4ac169c9d0a3b08802",
             "ValueStore._materialize_with_copy": "d1fbbccc1b951394eab3aa7cfa9ebf223e7683236c067a8175098e42d681c9ea",
         },
@@ -11556,7 +11556,7 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
         "            return _copy_artifact_array_leaf(\n                leaf=cached.leaves[0],\n                label=self.label,\n                array_copier=array_copier,\n            )",
         "            return cached.leaves[0]",
     ),
-    "native_values:second_detached_copy_borrowed": (
+    "native_values:guarded_store_copy_borrowed": (
         "src/lcm/_solver_api/stores.py",
         "                else _copy_solution_value(\n                    value=value, label=label, array_copier=array_copier\n                )",
         "                else value",

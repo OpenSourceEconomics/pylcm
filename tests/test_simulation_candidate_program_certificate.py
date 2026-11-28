@@ -1444,7 +1444,7 @@ def test_supplemental_sources_complete_the_pinned_registry_coverage() -> None:
         "native_values:entry_scope_guard_bypassed",
         "native_values:upload_writer_omitted",
         "native_values:first_detached_copy_borrowed",
-        "native_values:second_detached_copy_borrowed",
+        "native_values:guarded_store_copy_borrowed",
         "native_values:store_loader_forwarding_omitted",
         "native_values:materialization_precedes_metadata_validation",
         "native_values:first_load_serialization_omitted",

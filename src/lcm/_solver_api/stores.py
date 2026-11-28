@@ -312,6 +312,12 @@ class ValueStore(Mapping[int, Mapping[RegimeName, FloatND]]):
                 value = entry._fresh(array_copier=array_copier)  # noqa: SLF001
             elif value_materializer is not None:
                 value = value_materializer(entry=entry)
+                if not isinstance(value, jax.Array):
+                    raise TypeError(
+                        "The native value materializer must return a JAX array."
+                    )
+                # The trusted loader already returned a guarded detached copy.
+                return value
             else:
                 raise ExecutionPlanningError(
                     "Budgeted foreign value materialization requires an eager "
