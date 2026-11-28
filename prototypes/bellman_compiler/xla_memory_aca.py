@@ -33,15 +33,28 @@ GiB = 2**30
 _BYTES = {"f64": 8, "f32": 4, "s32": 4, "s64": 8, "pred": 1, "u8": 1, "s8": 1}
 
 
-def build(production: bool):
+# the benchmark grids, smaller still: enough to verify results, cheap to compile
+SMALL_GRIDS = dict(aime_points_per_segment=(2, 2, 2, 2), n_hcc_persistent_gridpoints=2,
+                   n_hcc_transitory_gridpoints=2, n_wage_res_gridpoints=2)
+
+
+def build(production: bool | str):
+    """ACA: `True` production grids, `False` benchmark grids, `"small"` SMALL_GRIDS."""
+    import dataclasses
+
     from aca_model.agent.preferences import BenchmarkPrefType, PrefType
     from aca_model.benchmark import create_benchmark_model, get_benchmark_params
-    from aca_model.config import GRID_CONFIG
+    from aca_model.config import BENCHMARK_GRID_CONFIG, GRID_CONFIG
 
     from lcm import DiscreteGrid
 
-    kw = (dict(pref_type_grid=DiscreteGrid(category_class=PrefType), grid_config=GRID_CONFIG)
-          if production else dict(pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType)))
+    if production == "small":
+        kw = dict(pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType),
+                  grid_config=dataclasses.replace(BENCHMARK_GRID_CONFIG, **SMALL_GRIDS))
+    elif production:
+        kw = dict(pref_type_grid=DiscreteGrid(category_class=PrefType), grid_config=GRID_CONFIG)
+    else:
+        kw = dict(pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType))
     model = create_benchmark_model(lottery_contraction=True, **kw)
     return model, get_benchmark_params(model=model)[2]
 

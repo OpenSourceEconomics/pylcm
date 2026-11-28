@@ -253,8 +253,8 @@ BellmanPlan(regime='working', periods=0..18, semiring=max-plus)
   work per period 153M  (brute force: 490G = states x actions x draws)
 
   FactoredGridSearch vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 5.68e-13, max rel diff 2.43e-15
-  compile (all 5 groups) 0.5 s, backward induction 750 ms (first) / 757 ms (second run, 0.9 s with compile)
-  GridSearch model.solve: 37.6 s in this process (39.5 s when the cache was filled)
+  compile (all 5 groups) 0.5 s, backward induction 744 ms (first) / 711 ms (second run, 0.9 s with compile)
+  GridSearch model.solve: 37.5 s in this process (39.5 s when the cache was filled)
 
 ====================================================================================================
 3. Inspecting and overriding plans
@@ -308,9 +308,9 @@ legal override: elimination_order effort -> labor_supply -> saving
 4. Schedules: no outer state loop, loops placed per step
 ====================================================================================================
 
-  no loops: 35.5 ms/period, reference; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
+  no loops: 35.7 ms/period, reference; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
 
-  loop wealth (width 10): 32.9 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
+  loop wealth (width 10): 33.5 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
     no loop                      w0     weight_working__next_health -> health'@working       stored
     no loop                      w1     weight_working__next_productivity_shock -> productiv stored
     no loop                      w2     weight_working__next_adjustment_cost -> adjustment_c stored
@@ -333,7 +333,7 @@ legal override: elimination_order effort -> labor_supply -> saving
     loop wealth[10]              t6     max saving                                           per block
     loop wealth[10]              V      final                                                per block
 
-  loop wealth (width 10), store t4: 34.8 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
+  loop wealth (width 10), store t4: 35.6 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
     no loop                      w0     weight_working__next_health -> health'@working       stored
     no loop                      w1     weight_working__next_productivity_shock -> productiv stored
     no loop                      w2     weight_working__next_adjustment_cost -> adjustment_c stored
@@ -356,7 +356,7 @@ legal override: elimination_order effort -> labor_supply -> saving
     loop wealth[10]              t6     max saving                                           per block
     loop wealth[10]              V      final                                                per block
 
-  stream t6 (width 10): 23.4 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
+  stream t6 (width 10): 24.9 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
     no loop                      w0     weight_working__next_health -> health'@working       stored
     no loop                      w1     weight_working__next_productivity_shock -> productiv stored
     no loop                      w2     weight_working__next_adjustment_cost -> adjustment_c stored
@@ -379,7 +379,7 @@ legal override: elimination_order effort -> labor_supply -> saving
     no loop                      t6     max saving  (streams saving in blocks of 10)         stored
     no loop                      V      final                                                stored
 
-  loop lagged_effort (width 8), stream t6 (width 5): 29.4 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 114.6 MiB (budget 4096 MiB, estimate x1.61)
+  loop lagged_effort (width 8), stream t6 (width 5): 30.3 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 114.6 MiB (budget 4096 MiB, estimate x1.61)
     loop lagged_effort[8]        w0     weight_working__next_health -> health'@working       per block
     no loop                      w1     weight_working__next_productivity_shock -> productiv stored
     no loop                      w2     weight_working__next_adjustment_cost -> adjustment_c stored
@@ -402,7 +402,7 @@ legal override: elimination_order effort -> labor_supply -> saving
     loop lagged_effort[8]        t6     max saving  (streams saving in blocks of 5)          per block
     loop lagged_effort[8]        V      final                                                per block
 
-  loop wealth (width 5), loop lagged_effort (width 4): 35.1 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
+  loop wealth (width 5), loop lagged_effort (width 4): 35.8 ms/period, bit-identical to the unlooped plan; admitted: XLA temp+output 234.9 MiB (budget 4096 MiB, estimate x0.70)
     no loop                      w0     weight_working__next_health -> health'@working       stored
     no loop                      w1     weight_working__next_productivity_shock -> productiv stored
     no loop                      w2     weight_working__next_adjustment_cost -> adjustment_c stored
@@ -432,10 +432,10 @@ legal override: elimination_order effort -> labor_supply -> saving
 5. Automatic scheduling: the same plan under shrinking memory budgets
 ====================================================================================================
     budget  schedule                                      estimate       XLA ms/period  candidates dropped  check
-     512MiB  no loops                                       335.6Mi 234.9 MiB      40.9                   0  rel diff 1.0e-15 vs GridSearch
-     128MiB  loop lagged_effort (width 8)                    71.3Mi 114.6 MiB      54.3                   2  rel diff 1.0e-15 vs GridSearch
-      64MiB  loop lagged_effort (width 4)                    37.8Mi  55.8 MiB      48.3                   2  rel diff 1.0e-15 vs GridSearch
-      32MiB  loop lagged_effort (width 1)                    20.6Mi  30.4 MiB     457.2                  25  rel diff 1.0e-15 vs GridSearch
+     512MiB  no loops                                       335.6Mi 234.9 MiB      45.5                   0  rel diff 1.0e-15 vs GridSearch
+     128MiB  loop lagged_effort (width 8)                    71.3Mi 114.6 MiB      56.1                   2  rel diff 1.0e-15 vs GridSearch
+      64MiB  loop lagged_effort (width 4)                    37.8Mi  55.8 MiB      48.8                   2  rel diff 1.0e-15 vs GridSearch
+      32MiB  loop lagged_effort (width 1)                    20.6Mi  30.4 MiB     469.2                  25  rel diff 1.0e-15 vs GridSearch
       24MiB  no plan fits (41 candidates dropped; the output V alone is 13.7 MiB, and the loop's concatenation needs about another copy)
       16MiB  no plan fits (33 candidates dropped; the output V alone is 13.7 MiB, and the loop's concatenation needs about another copy)
 
@@ -454,7 +454,7 @@ legal override: elimination_order effort -> labor_supply -> saving
     retirement periods 37..37: no loops, XLA temp+output 1.2 MiB (budget 32 MiB, estimate x0.47)
     dead       periods  1..38: no loops, XLA temp+output 0.0 MiB (budget 32 MiB, estimate x0.38)
   32 MiB budget vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.25e-13, max rel diff 2.60e-15
-    backward induction 8.73 s
+    backward induction 8.92 s
 
 ====================================================================================================
 6. Rule by rule on a smaller Mahler-Yum (wealth/saving 10 points, effort 4 levels)
@@ -473,13 +473,13 @@ Each rule disabled on its own, then all of them (the brute-force plan).
   without early_expectation: working work/period 1.7M, run 0.06 s, schedule no loops
   vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.25e-13, max rel diff 2.77e-15
 
-  without additive_split: working work/period 3.6M, run 0.14 s, schedule no loops
+  without additive_split: working work/period 3.6M, run 0.15 s, schedule no loops
   vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.54e-13, max rel diff 2.81e-15
 
-  without scopes: working work/period 311.7M, run 2.27 s, schedule no loops
+  without scopes: working work/period 311.7M, run 2.44 s, schedule no loops
   vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.25e-13, max rel diff 2.77e-15
 
-  no rules (brute force): working work/period 268.9M, run 2.00 s, schedule no loops
+  no rules (brute force): working work/period 268.9M, run 2.11 s, schedule no loops
   vs GridSearch: 76 value arrays, same finite/NaN pattern, max abs diff 6.54e-13, max rel diff 2.80e-15
 
 ====================================================================================================
