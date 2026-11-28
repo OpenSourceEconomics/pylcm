@@ -649,7 +649,7 @@ _SOURCE_SEALS = {
     COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: "232a98a1c121b89b5e72b87f5b5b8cf0e7e8743b64e8e7d7c4a32128dd71c07a",
     COMBINED_CHUNK_PROFILES_SOURCE: "54b0b3229ac5d579f903ae5ca1e7ccd2d60e86344c40efccfc457525f79526ca",
     COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: "e0811986c29a2af405ddf2568a4085f6cbc5bb6b7425333ca8e92047208150ec",
-    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "33cbc16aa2e68b2af2603a82cab52ddfa8f3b6dc04fc84f160f8b04985524255",
+    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "b41871b647cad570368cf9ac19dbeca55a9c744ff6f13f7fd7fa8d3b580903e3",
     COMBINED_POPULATION_OPERATIONS_SOURCE: "aa0cd1df7f87f84743b0a1d2d29674e188a143acf48aad077dc87c126314da2e",
     COMBINED_PROGRAM_ARGUMENTS_SOURCE: "ca564da573edcd846b10a2db057dd0bd7e85804df1ee6f4014821a789045c07c",
     COMBINED_SOLUTION_COPIES_SOURCE: "fbe188d3954a523522624823c769fda4c5831e138d2cb8421fc0f1453946886d",
@@ -692,7 +692,7 @@ _SOURCE_SEALS = {
     ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
     COLLECTIVE_SOURCE: "3cab5668d6e58e85c8c69b3ad0406da1d3e141d3a1fb6d01e66c43e529bf2539",
     MAX_Q_SOURCE: "792b0205f76b67c8df940f7b2395d0a03ddd47d85f72d02cd5bde91f6fd814c2",
-    PROCESSING_SOURCE: "bb9bb494b29b8e817e8ca29c8d3141dfdeb1ac58f05631ac80b49599dc74b5ec",
+    PROCESSING_SOURCE: "23797e349a2e015e2fdb40087e53655648594a6889f41f8413a8190943ad3a28",
     GRID_SEARCH_SOURCE: "757d18e45f4324ed9007e08698b90334b2e0e0b6b9786cf6a4f348c3abc005ff",
     CORE_PROGRAM_SOURCE: "7d8197a3d2607a3380be63408ae4cf2b8d8ebbe68b043cc3aff76bf1f5c6b78a",
     OUTPUT_LAYOUT_SOURCE: "8c1c2da98d43d3a5b8155d01418899ecc3b99730aef73c274b3f959b8dced07b",
@@ -709,10 +709,10 @@ _SOURCE_SEALS = {
     PROBABILITY_SOURCE: "520eb5eaf1349a1eb40d927834168429c6830e61e17f5d2308cfe6a089f893d7",
     ENGINE_SOURCE: "16dc1508b71939dc515c1eee8f571801b04e072f3b2aa355b46bcfbc0c68788b",
     STATE_ACTION_SPACE_SOURCE: "fbde26f323f91ace90251be29911bbccdd4560e0768fa3422d23cfa5bea4418d",
-    SIMULATION_SOURCE: "5d1d3cf71cb8487d9f3d0537435788603c61ae9d971f68b1986ccda006dd87fb",
+    SIMULATION_SOURCE: "c38e1a5e881b1d2745248b86dec934dceabfba77b39bbef0a2f0341661b7b9ab",
     SIMULATION_TRANSITIONS_SOURCE: "cc34862a8c9e09db3941ff5bbce196fc598bcef8888b154edad1a8c16d7565bb",
     SIMULATION_COMPILE_SOURCE: "738e162d5118d6fa2f97ad3da0c1794875e553483cb597920d252fff10a7c1d5",
-    MODEL_SOURCE: "a18546a08208b4e3c0bfb7936de456a505b600c4251042f3e02a8b4a2e53d660",
+    MODEL_SOURCE: "fa9f848d1dde53fafe7f3ea630093e0acc4cbb74cdc13d83c5a38a8d8bb41558",
     SOLVER_API_SOURCE: "14205b48f265454dce4472f3913fb732a95930eafe5819c4d9f4149ae7ad231c",
     BACKWARD_INDUCTION_SOURCE: "dd5b687f539df0f7204ea42819535f0260602852d56a2d397e10ffd7e1cd07e6",
     PERIOD_REPLAY_SOURCE: "cd04c85f0f5cad0ababe4e9b9e3c0b6be48d873592e60262f896bfa47733dc4c",
@@ -769,7 +769,7 @@ _SOURCE_SEALS = {
     "src/_lcm/simulation/random_address.py": "be2e262bdfb0b0465ee46fe7f1b5865e7dfc911715d45d602ce95334d3bd5a23",
     "src/lcm/shocks.py": "8327be16e3a3982b283ff466d60440a0aa93fc8d5407b110aeb6c9d3389086f3",
     "src/_lcm/shock_overrides.py": "c112ef6dd96782cb354197623a43a861c65305cc362f8ca8b91360462762123a",
-    "src/_lcm/simulation/current_iid_overrides.py": "75629ab742d6619581bb890a0c18300d07c09189d1cc050bdeba4c66b69d84b7",
+    "src/_lcm/simulation/current_iid_overrides.py": "fd999d36e87c4e92c3df0b14b3cd0bc73086b9fda0f7aaafb0fc66a05d129b8b",
 }
 
 EXPECTED_DIRECT_FLOW_MUTATION_COUNT = 362
@@ -827,7 +827,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         {
             "CurrentIIDOverrides.schema": "85e28ec3820472a9ca5093f22676172b6d5f1065775a44bf3b6a913c093c5fa8",
             "split_current_iid_inputs": "2fba8863d5a348f2840d1b9461d90a83f2abd83756ee5e6389d2e940ab719f3d",
-            "resolve_current_iid_overrides": "b9e1cef6176242ad928d40523f4debe672f7c81f16ae8dc7753cafe9c9e5fdcd",
+            "resolve_current_iid_overrides": "b706c15f9b73d2a92ba6fd3cf172b5de4f393c83a5c6d445b0420ecbe9d3d67b",
             "gather_current_iid_overrides": "152538cdaaa5ebb3be16623c915326acb53a5c29f6fc50f03000e6700df47d25",
             "current_iid_override_prototype": "c03cf294622a30b929652af4b220d4b0a3bae9baf64e8fbf9398cc89688e2aff",
         },
@@ -1525,9 +1525,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: (
-        "e319e15ff4b8891cca9c68d04d70e43e4bd460e889b5b3b4f3ff4dc1c6b69a13",
+        "4345e4f69b3e8d6de7c7a6a5b95e9de7fa793d78ef4a3a21a08c947a7d109444",
         {
-            "profile_forward_unit": "9b4b918a476b176172c9164c05b3c65a08019b46a24851948baded65e39837dd",
+            "profile_forward_unit": "6bfa86353285c16f041bef15722bbd50ca126965122e99fea5a67be45ce19f68",
             "_profile_finite_decision": "1510f1042f6f33e073cd3c1d486ea775af0f45e50c091097578f008f8569c94c",
             "_abstract_policy_leaf": "2e8b56559b5be7fcc1e637bd618f659cd70daa58dff41208106ff6fe60ec8da3",
             "AbstractSimulationProfile.__post_init__": "cbd87055b30ad84f7904480cff150f5d376033767ac3e759cfb7a086d7d19123",
@@ -1562,7 +1562,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_validate_period_values": "fb5c256f0d3a9f2f213722ed08b81d544038091c1fb691cfa3e41d876417a20d",
             "_validate_simulated_value": "74897b9c1a89c761a7d7c1c667edf416ede46c06b61f72813b08ffe9d16a15fc",
             "_simulate_agent_chunk": "4117eb134ccc6354e4490329b085327c2493281563f66308115f89cd9db758f0",
-            "_agent_chunk_periods": "e3a5dfab7659e5d1e11470a4d9371c33e1af6ce3af75151bdc7786d0ff38a6d1",
+            "_agent_chunk_periods": "6d87600e397a53d9bfb4aac10a384148f1879a55deace769af85d93d0643b9e1",
             "_simulate_windows_period_by_period": "112fb34a550029c173c82829a245d889dab170c207d3b0f1acc9b0414904fb8a",
             "_finish_chunk": "4f859a7af1a6aedcf49b26e7343816d9a416be38cd08fe0a0482c0017f609772",
             "_bind_unit_executor": "a787e30bafb80053703e1f4ce0c1d84feb5ac522cd41349665c600dcf9f1eda5",
@@ -1577,13 +1577,13 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     MODEL_SOURCE: (
-        "6fb846aaa846993cf94d16f14533bd08457a1b189fbaecfbb56650542a49b4f6",
+        "a84392568e22920274b87894b484cd3e50b1d9b0abece2027cd4b97034f39767",
         {
             "_validate_sharded_state_capability": "5e0a0c03d6c1b6c6e937279144a1e6125373fb70289aca113cc2dd1941a509c5",
             "_supports_continuous_sharding_vocabulary": "1ce9646ee043fb623720d6367b531c860ab0020969a58ec62682784814843387",
             "_supports_unsharded_continuous_process": "ada180f61a2afc82613c246bc9512b1f492bc947a5a31dde3f717a8b9cfe463c",
             "Model.__init__": "429451cf952c0d82fc88282e574aaf082a1aa4fdaa3037b8b1122f5d786fc3a0",
-            "Model.simulate": "c3afa121e38fa56fe3d09bd0d22867d539c017b3e37b3e3e2607a1e14537439f",
+            "Model.simulate": "d22575f11c0f57ab32b2157f4d82ca9158e1031508df508ee1ab4496f6256f48",
             "Model._open_entry_allocations": "f04741303c8c423e4cf4a738c7385390001be4fa113ad691be00e412fe15f07e",
             "Model._check_solution_result_structure": "3f7ff0a4af058c3b2eeaa9d8b88acc92449b3daf5e2ae2061b41496cdc631f4d",
             "Model._consume_foreign_solution": "eca0efc48c96c418b5a6e2a8cfa43ee289daabcecb751986db0c4ee0448d1594",
@@ -2417,7 +2417,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     PROCESSING_SOURCE: (
-        "0ac98728e8b7e24a109b4d3619786d8444993f6d0de87dbee32cb7f7dee6bb96",
+        "3b090648cb72068db92c09a2f09dffddd513919702ea4d239b7d4006ad078e02",
         {
             "_build_per_agent_decisions_per_period": "1c24243811c369c42909755a4ab10da67d824ef38057e551607fb150ef1a399d",
             "process_regimes": "288b4375dff6c1f924dc3e646f38e3c4471887ce440c6b99f9528bf26129c67f",

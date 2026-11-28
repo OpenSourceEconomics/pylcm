@@ -16,15 +16,18 @@ from lcm import (
     AgeSpecializedFunction,
     DiscreteGrid,
     ExecutionConfig,
+    InitialNodes,
     LinSpacedGrid,
     LogNormalIIDProcess,
     Model,
     NormalIIDProcess,
+    PeriodRange,
     Phased,
     Regime,
     StochasticTransition,
     TauchenAR1Process,
     TimeVarying,
+    Transition,
     UniformIIDProcess,
     categorical,
     fixed_transition,
@@ -215,13 +218,18 @@ def _cost_shock() -> ShockGroup:
     )
 
 
-def test_post_decision_shock_uses_given_destination_period_draw() -> None:
+@pytest.mark.parametrize("staged", [False, True])
+def test_post_decision_shock_uses_given_destination_period_draw(
+    *, staged: bool
+) -> None:
     """A post-decision cost enters terminal wealth without becoming a stored state."""
     model = Model(
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
-        regime_id_class=RegimeId,
+        stages={"early": ("alive", "dead"), "late": ("idle",)} if staged else None,
+        regime_id_class=StagedRegimeId if staged else RegimeId,
         initial_nodes={20: "alive"},
         regimes={
+            **({"idle": Regime(functions={"utility": _zero})} if staged else {}),
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=0.0, stop=4.0, n_points=5)},
                 state_transitions={"wealth": _next_wealth},
@@ -246,7 +254,7 @@ def test_post_decision_shock_uses_given_destination_period_draw() -> None:
         params={"discount_factor": 1.0},
         solution=solution,
         initial_conditions=initial,
-        shock_paths={"cost": jnp.array([0.0, 0.5])},
+        shock_paths={"cost": jnp.array([0.0, jnp.nan, 0.5] if staged else [0.0, 0.5])},
         seed=0,
         log_level="off",
     ).to_dataframe(use_categorical_codes=True)
@@ -1406,3 +1414,128 @@ def test_unread_history_tail_and_row_order_leave_observations_unchanged(
         for tail in (None, 0.0, np.nan, None)
     ]
     assert observed == [_two_entry_expected_rows(names=names, path=path)] * 4
+
+
+@categorical(ordered=False)
+class StagedRegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+    idle: ScalarInt
+
+
+def _health_utility(health: DiscreteState) -> ScalarFloat:
+    return health.astype(jnp.float32)
+
+
+@pytest.fixture
+def staged_health_model() -> Model:
+    """Draw health only when the alive regime acts, once per economic period."""
+    health = DiscreteGrid(test_law_reading_a_realized_draw.Health)
+    return Model(
+        regimes={
+            "alive": Regime(
+                states={"health": health},
+                state_transitions={
+                    "health": StochasticTransition(
+                        func=test_law_reading_a_realized_draw._health_probs
+                    )
+                },
+                functions={"utility": _health_utility},
+            ),
+            "dead": Regime(
+                states={"health": health}, functions={"utility": _health_utility}
+            ),
+            "idle": Regime(functions={"utility": _zero}),
+        },
+        stages={"early": ("idle",), "late": ("alive", "dead")},
+        regime_id_class=StagedRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={
+            "alive": {
+                "alive": PeriodRange(exclusive_stop=1),
+                "dead": PeriodRange(start=1, exclusive_stop=2),
+            },
+        },
+        n_periods=3,
+        fixed_params={"discount_factor": 1.0},
+    )
+
+
+def test_staged_shock_path_reads_only_landing_columns(
+    staged_health_model: Model,
+) -> None:
+    result = staged_health_model.simulate(
+        params={},
+        initial_conditions={"period": jnp.array([0]), "regime_id": jnp.array([0])},
+        shock_paths={"health": jnp.array([7, 0, 0, 1, 1, 0])},
+        seed=7,
+        log_level="off",
+    )
+    frame = result.to_dataframe(use_categorical_codes=True)
+    np.testing.assert_array_equal(frame["health"], [0, 1, 0])
+
+
+@pytest.mark.parametrize("path", [(0, 0, 0, 1, 0, 2), (0, 0, 0, 1, 0)])
+def test_staged_shock_path_validates_later_landings(
+    *, staged_health_model: Model, path: tuple[int, ...]
+) -> None:
+    with pytest.raises(InvalidSimulationInputError, match=r"health.*period 2"):
+        staged_health_model.simulate(
+            params={},
+            initial_conditions={"period": jnp.array([0]), "regime_id": jnp.array([0])},
+            shock_paths={"health": jnp.asarray(path)},
+            seed=7,
+            log_level="off",
+        )
+
+
+def _route_by_health(health: DiscreteState) -> FloatND:
+    return jnp.stack((jnp.zeros_like(health), 1 - health, health)).astype(jnp.float32)
+
+
+@pytest.mark.parametrize("budget", [None, 100_000_000])
+def test_staged_shock_path_supplies_each_target_its_own_column(
+    *, budget: int | None
+) -> None:
+    """Two targets of one transition read different steps of the same path."""
+    health = DiscreteGrid(test_law_reading_a_realized_draw.Health)
+    terminal = Regime(states={"health": health}, functions={"utility": _health_utility})
+    model = Model(
+        regimes={
+            "alive": Regime(
+                states={"health": health},
+                state_transitions={
+                    "health": StochasticTransition(
+                        func=test_law_reading_a_realized_draw._health_probs
+                    ),
+                },
+                functions={"utility": _health_utility},
+            ),
+            "dead": terminal,
+            "idle": terminal,
+        },
+        stages={"early": ("alive",), "middle": ("dead",), "late": ("idle",)},
+        regime_id_class=StagedRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={
+            "alive": Transition(
+                targets={"dead": PeriodRange(), "idle": PeriodRange()},
+                law=StochasticTransition(func=_route_by_health),
+            ),
+        },
+        n_periods=1,
+        execution_config=ExecutionConfig(device_memory_bytes=budget),
+    )
+    frame = model.simulate(
+        params={},
+        initial_conditions={
+            "period": jnp.array([0, 0]),
+            "regime_id": jnp.array([0, 0]),
+        },
+        shock_paths={"health": jnp.array([[0, 1, 0], [1, 1, 0]])},
+        seed=7,
+        log_level="off",
+    ).to_dataframe(use_categorical_codes=True)
+    assert frame.loc[frame["regime_name"] != "alive"].set_index("regime_name")[
+        "health"
+    ].to_dict() == {"dead": 1, "idle": 0}

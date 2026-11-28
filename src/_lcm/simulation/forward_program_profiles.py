@@ -41,10 +41,13 @@ from _lcm.simulation.program_arguments import (
 from _lcm.simulation.programs import PROFILED_POLICY_ROUTES
 from _lcm.simulation.random_address import scalar_draw_axis
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.simulation.shock_paths import supplied_shock_argument_names
+from _lcm.simulation.shock_paths import (
+    parse_supplied_shock_argument,
+    supplied_shock_argument_names,
+)
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import CompilationWave, _states_for_period
-from _lcm.time import TimeAxis, step_count
+from _lcm.time import TimeAxis, landing_step, step_count
 from _lcm.typing import (
     FlatParams,
     PytreeValue,
@@ -183,7 +186,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     next_values = (
         MappingProxyType(
             {
-                target: values[period + 1][target]
+                target: values[landing_step(ages=ages, step=period, target=target)][
+                    target
+                ]
                 for target in regime.solution.reachability.targets(
                     step=period, source=name
                 )
@@ -489,8 +494,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         )
         if family == "transition":
             for argument in supplied_shock_argument_names(regime=regime, period=period):
-                if argument.startswith("supplied_shock__"):
-                    state = argument.removeprefix("supplied_shock__")
+                if (
+                    shock := parse_supplied_shock_argument(argument=argument)
+                ) is not None:
+                    state, destination = shock
                     integer = any(
                         (f"next_{state}" in plan.lotteries)
                         and (
@@ -504,6 +511,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                             )
                         )
                         for target, plan in regime.simulation.transition_plans.items()
+                        if destination is None or target == destination
                     )
                     keys[argument] = jax.ShapeDtypeStruct(
                         (n_agents,),

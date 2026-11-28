@@ -1181,6 +1181,28 @@ def test_ev1_lookup_publishes_the_acting_selfs_choice_probabilities() -> None:
     )
 
 
+def test_ev1_simulated_choices_follow_the_acting_selfs_probabilities() -> None:
+    """Simulated spend frequency at wealth one is within four standard errors."""
+    n_agents = 4_000
+    df = (
+        _ev1_model()
+        .simulate(
+            params=_ev1_params(beta_tilde=1.0),
+            initial_conditions={
+                "wealth": jnp.full(n_agents, Wealth.one),
+                "regime_id": jnp.full(n_agents, RegimeId.decide),
+                "period": jnp.zeros(n_agents, dtype=jnp.int32),
+            },
+            log_level="off",
+            seed=11,
+        )
+        .to_dataframe()
+    )
+    spend = _naive_today_probabilities()[0]
+    share = (df.loc[df["period"] == 0, "choice"] == "spend").mean()
+    assert abs(share - spend) < 4 * np.sqrt(spend * (1 - spend) / n_agents)
+
+
 @lcm.categorical(ordered=False)
 class Gate:
     blocked: ScalarInt

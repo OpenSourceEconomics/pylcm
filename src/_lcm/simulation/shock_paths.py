@@ -2,6 +2,7 @@
 
 import dataclasses
 import functools
+from collections import defaultdict
 from collections.abc import Mapping
 from types import MappingProxyType
 
@@ -23,7 +24,7 @@ from _lcm.simulation.memory import SimulationMemory, run_simulation_operation
 from _lcm.simulation.operand_placement import AgentArgumentNames
 from _lcm.simulation.program_types import _PerAgentFunction
 from _lcm.simulation.programs import _AgentTiled, _ArgumentsBoundAtDispatch
-from _lcm.time import TimeAxis, describe_step, step_count
+from _lcm.time import TimeAxis, describe_step, landing_step, stage_position, step_count
 from _lcm.typing import (
     FlatParams,
     QualifiedName,
@@ -69,9 +70,9 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
     including values outside the solve nodes, except in a regime that reads the
     process's node position `<name>_code`: there a value must be one of the
     regime's nodes. Discrete shocks accept exact codes.
-    Transition-local draws are dated at the destination period, like carried draws.
+    Transition-local and carried draws are dated at the destination step.
 
-    An agent's entry value is replaced by its starting period's column only when
+    An agent's entry value is replaced by its starting regime's step only when
     its starting regime draws the state.
 
     Returns:
@@ -84,20 +85,21 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
         # Nothing can be read without them; the entry validator reports the gap.
         return MappingProxyType({}), initial
     regime_ids = np.asarray(initial["regime_id"])
-    occupancy = _agent_occupancy(
+    occupancy, starts = _agent_occupancy(
         initial_ages=initial["age"],
         regime_ids=regime_ids,
         ages=ages,
         regimes=regimes,
         regime_names_to_ids=regime_names_to_ids,
     )
-    starts, on_grid = resolve_initial_periods(ages=ages, initial_ages=initial["age"])
-    starts = np.where(on_grid, starts, 0)
     result: dict[StateName, np.ndarray] = {}
     seeded = dict(initial)
     for name, path in paths.items():
         declarations = _shock_declarations(
-            name=name, regimes=regimes, post_decision_shocks=post_decision_shocks
+            name=name,
+            regimes=regimes,
+            post_decision_shocks=post_decision_shocks,
+            ages=ages,
         )
         if not declarations:
             raise InvalidSimulationInputError(
@@ -124,9 +126,9 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
         dtype = np.dtype(np.int32 if discrete else canonical_float_dtype())
         with np.errstate(over="ignore", under="ignore", invalid="ignore"):
             narrowed = values.astype(dtype)
-        for regime_name, grid, periods, lag in declarations:
-            for period in periods:
-                readers = occupancy[regime_name][:, period - lag]
+        for regime_name, grid, reads, held in declarations:
+            for reader_step, period in reads:
+                readers = occupancy[regime_name][:, reader_step]
                 if not readers.any():
                     continue
                 if period >= values.shape[-1]:
@@ -168,7 +170,7 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
                         f"'{regime_name}'."
                     )
                 coded = process_code_reads.get(regime_name, {}).get(name)
-                if lag == 0 and coded is not None:
+                if held and coded is not None:
                     _fail_if_off_node(
                         values=column,
                         name=name,
@@ -186,9 +188,9 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
             draws_at_entry=np.logical_or.reduce(
                 [
                     occupancy[regime_name][np.arange(len(starts)), starts]
-                    & np.isin(starts, periods)
-                    for regime_name, _, periods, lag in declarations
-                    if lag == 0
+                    & np.isin(starts, [step for step, _ in reads])
+                    for regime_name, _, reads, held in declarations
+                    if held
                 ]
                 + [np.zeros(len(starts), dtype=bool)]
             ),
@@ -341,7 +343,7 @@ def _seed_entry_values(
     draws_at_entry: np.ndarray,
     starts: np.ndarray,
 ) -> dict[StateName, np.ndarray]:
-    """Take a drawing agent's entry value from its starting period's column.
+    """Take a drawing agent's entry value from its starting regime's step.
 
     Other agents keep their supplied entry value. When none is supplied and
     some agent's starting regime does not draw the state, nothing is seeded,
@@ -361,13 +363,10 @@ def _shock_declarations(
     name: StateName,
     regimes: Mapping[RegimeName, Regime],
     post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
-) -> list[tuple[RegimeName, Grid, tuple[int, ...], int]]:
-    """List `(regime, support, periods, lag)` for every regime reading `name`.
-
-    A state is read in the regime holding it; a transition-local draw dated at
-    period `p` is read by the source regime in period `p - lag`.
-    """
-    declarations: list[tuple[RegimeName, Grid, tuple[int, ...], int]] = []
+    ages: TimeAxis,
+) -> list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]]:
+    """List each support, its (reader step, path column) pairs, and whether held."""
+    declarations: list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]] = []
     for regime_name, regime in regimes.items():
         simulation_periods = tuple(regime.simulation.feasibility_pools_by_period)
         grid = regime.simulation.grids.get(name)
@@ -376,23 +375,28 @@ def _shock_declarations(
             and simulation_periods
             and _draws_state(name=name, regime_name=regime_name, regimes=regimes)
         ):
-            declarations.append((regime_name, grid, simulation_periods, 0))
+            declarations.append(
+                (
+                    regime_name,
+                    grid,
+                    tuple((step, step) for step in simulation_periods),
+                    True,
+                )
+            )
         local_grid = post_decision_shocks.get(regime_name, {}).get(name, grid)
-        local_periods = tuple(
-            step + 1
+        local_reads = dict.fromkeys(
+            (step, landing_step(ages=ages, step=step, target=target))
             for step in simulation_periods
             if step < regime.simulation.reachability.n_steps - 1
-            and any(
-                f"next_{name}" in regime.simulation.transition_plans[target].lotteries
-                for target in regime.simulation.reachability.targets(
-                    step=step, source=regime_name
-                )
-                if target in regime.simulation.transition_plans
-                and name not in regimes[target].simulation.grids
+            for target in regime.simulation.reachability.targets(
+                step=step, source=regime_name
             )
+            if target in regime.simulation.transition_plans
+            and name not in regimes[target].simulation.grids
+            and f"next_{name}" in regime.simulation.transition_plans[target].lotteries
         )
-        if local_grid is not None and local_periods:
-            declarations.append((regime_name, local_grid, local_periods, 1))
+        if local_grid is not None and local_reads:
+            declarations.append((regime_name, local_grid, tuple(local_reads), False))
     return declarations
 
 
@@ -447,6 +451,22 @@ def _admissible(
     return valid
 
 
+def _agent_entry_steps(
+    *,
+    ages: TimeAxis,
+    initial_ages: jax.Array | np.ndarray,
+    regime_ids: np.ndarray,
+    regime_names_to_ids: RegimeNamesToIds,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Resolve entry at the starting regime's stage of the initial period."""
+    starts, on_grid = resolve_initial_periods(ages=ages, initial_ages=initial_ages)
+    starts = np.where(on_grid, starts, 0)
+    for regime_name, regime_id in regime_names_to_ids.items():
+        if offset := stage_position(ages=ages, regime=regime_name):
+            starts[on_grid & (regime_ids == regime_id)] += offset
+    return starts, on_grid
+
+
 def _agent_occupancy(
     *,
     initial_ages: jax.Array | np.ndarray,
@@ -454,15 +474,20 @@ def _agent_occupancy(
     ages: TimeAxis,
     regimes: Mapping[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
-) -> dict[RegimeName, np.ndarray]:
-    """Mark, per regime, the `(agent, period)` cells the agent may occupy it in.
+) -> tuple[dict[RegimeName, np.ndarray], np.ndarray]:
+    """Return each regime's possible agent-by-step occupancy and the entry steps.
 
     An agent occupies its starting regime in its starting period and may occupy
     every regime the simulation graph reaches from there. Agents with an
     off-grid age or an unknown regime id occupy nothing; the entry validator
     rejects them.
     """
-    starts, on_grid = resolve_initial_periods(ages=ages, initial_ages=initial_ages)
+    starts, on_grid = _agent_entry_steps(
+        ages=ages,
+        initial_ages=initial_ages,
+        regime_ids=regime_ids,
+        regime_names_to_ids=regime_names_to_ids,
+    )
     names = invert_regime_ids(regime_names_to_ids)
     n_steps = step_count(ages)
     occupancy = {
@@ -473,8 +498,13 @@ def _agent_occupancy(
         for start, regime_id in zip(starts[on_grid], regime_ids[on_grid], strict=True)
     }:
         rows = on_grid & (starts == start) & (regime_ids == regime_id)
-        current = {names[regime_id]} & set(regimes)
+        initial_regime = names.get(regime_id)
+        if initial_regime is None or initial_regime not in regimes:
+            continue
+        future: defaultdict[int, set[RegimeName]] = defaultdict(set)
+        future[start].add(initial_regime)
         for step in range(start, n_steps):
+            current = future.pop(step, set())
             for name in current:
                 occupancy[name][rows, step] = True
             if step + 1 < n_steps:
@@ -487,15 +517,17 @@ def _agent_occupancy(
                     is not None
                     for target in plan.final_actors
                 }
-                current = {
-                    target
-                    for source in actors
-                    if step in regimes[source].simulation.feasibility_pools_by_period
-                    for target in regimes[source].simulation.reachability.targets(
+                for source in actors:
+                    simulation = regimes[source].simulation
+                    if step not in simulation.feasibility_pools_by_period:
+                        continue
+                    for target in simulation.reachability.targets(
                         step=step, source=source
-                    )
-                }
-    return occupancy
+                    ):
+                        future[landing_step(ages=ages, step=step, target=target)].add(
+                            target
+                        )
+    return occupancy, starts
 
 
 def kernel_param_names(
@@ -515,6 +547,7 @@ def bind_shock_path_programs(
     *,
     regimes: MappingProxyType[RegimeName, Regime],
     supplied: frozenset[StateName],
+    targeted_supplied_states: frozenset[StateName],
     param_names: Mapping[RegimeName, frozenset[QualifiedName]],
 ) -> MappingProxyType[RegimeName, Regime]:
     """Replace realised lotteries while retaining solve and decision programs.
@@ -553,6 +586,7 @@ def bind_shock_path_programs(
                 flat_param_names=param_names[name],
                 enable_jit=False,
                 supplied_states=supplied,
+                targeted_supplied_states=targeted_supplied_states,
             )
             built_by_period.update(built.per_agent_by_period)
         transitions = {
@@ -588,21 +622,31 @@ def shock_path_values(
     *,
     paths: Mapping[StateName, np.ndarray],
     argument_names: tuple[ReferenceName, ...],
-    period: int,
+    ages: TimeAxis,
+    source_step: int,
     agent_slice: slice | AgentRows,
     n_agents: int,
 ) -> dict[ReferenceName, np.ndarray]:
     """Gather original rows, repeating the last real row for inert padding.
 
-    A period beyond the history yields zeros: `resolve_shock_paths` requires every
+    A step beyond the history yields zeros: `resolve_shock_paths` requires every
     column an agent may read, so only a regime no agent occupies can be
     dispatched there, and its agent-masked work needs an operand, not a value.
     """
     result = {}
     for argument in argument_names:
-        if not argument.startswith("supplied_shock__"):
+        shock = parse_supplied_shock_argument(argument=argument)
+        if shock is None:
             continue
-        path = paths[argument.removeprefix("supplied_shock__")]
+        state, target = shock
+        if state not in paths:
+            continue
+        path = paths[state]
+        period = (
+            source_step + 1
+            if target is None
+            else landing_step(ages=ages, step=source_step, target=target)
+        )
         if period >= path.shape[-1]:
             result[argument] = np.zeros(n_agents, dtype=path.dtype)
             continue
@@ -616,6 +660,20 @@ def shock_path_values(
             )
             result[argument] = path[np.minimum(rows, path.shape[0] - 1), period]
     return result
+
+
+def parse_supplied_shock_argument(
+    *, argument: ReferenceName
+) -> tuple[StateName, RegimeName | None] | None:
+    """Decode a path operand, with its destination when the clock has stages."""
+    if argument.startswith("supplied_shock__"):
+        return argument.removeprefix("supplied_shock__"), None
+    if argument.startswith("supplied_target_shock__"):
+        target, state = argument.removeprefix("supplied_target_shock__").rsplit(
+            "__next_", maxsplit=1
+        )
+        return state, target
+    return None
 
 
 def supplied_shock_argument_names(

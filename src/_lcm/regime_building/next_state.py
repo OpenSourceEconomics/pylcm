@@ -92,6 +92,7 @@ def get_next_state_function_for_simulation(
     all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
     transition_plans: TargetTransitionPlans,
     supplied_states: frozenset[StateName] = frozenset(),
+    targeted_supplied_states: frozenset[StateName] = frozenset(),
 ) -> NextStateSimulationFunction:
     """Get function that computes the next states during the simulation.
 
@@ -149,7 +150,12 @@ def get_next_state_function_for_simulation(
                 else "ContinuousState"
             )
             extended[next_name] = _GivenNextState(
-                argument=f"supplied_shock__{name}", annotation=annotation
+                argument=(
+                    f"supplied_target_shock__{target_regime_name}__next_{name}"
+                    if name in targeted_supplied_states
+                    else f"supplied_shock__{name}"
+                ),
+                annotation=annotation,
             )
         per_target_funcs[target_regime_name] = concatenate_functions(
             functions=dict(extended) | dict(functions) | original_weights,

@@ -1427,14 +1427,11 @@ def _agent_chunk_periods(  # noqa: PLR0915
                 original_n_agents=original_n_agents,
                 supplied_shocks=shock_path_values(
                     paths=shock_paths,
-                    argument_names=tuple(
-                        name
-                        for name in supplied_shock_argument_names(
-                            regime=regime, period=step
-                        )
-                        if name.removeprefix("supplied_shock__") in shock_paths
+                    argument_names=supplied_shock_argument_names(
+                        regime=regime, period=step
                     ),
-                    period=step + 1,
+                    ages=ages,
+                    source_step=step,
                     agent_slice=agent_slice,
                     n_agents=len(agent_regime_ids),
                 )

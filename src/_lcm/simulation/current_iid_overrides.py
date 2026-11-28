@@ -183,7 +183,7 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
             "Tagged current-IID inputs require entry time and regime_id."
         )
     count = len(initial["regime_id"])
-    starts, on_grid = resolve_initial_periods(ages=ages, initial_ages=initial["age"])
+    _, on_grid = resolve_initial_periods(ages=ages, initial_ages=initial["age"])
     if not np.all(on_grid):
         raise InvalidInitialConditionsError(
             "Current-IID entry times must be on the model clock."
@@ -210,7 +210,7 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
                     f"requires shape {shape} in original row order; got {values.shape}."
                 )
             target[name] = type(item)(values=values)
-    occupancy = _agent_occupancy(
+    occupancy, starts = _agent_occupancy(
         initial_ages=initial["age"],
         regime_ids=np.asarray(initial["regime_id"]),
         ages=ages,

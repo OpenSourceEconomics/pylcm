@@ -1163,6 +1163,7 @@ class Model:
         tuple[
             int,
             frozenset[StateName],
+            frozenset[StateName],
             str,
             frozenset[tuple[RegimeName, frozenset[QualifiedName]]],
         ],
@@ -3288,7 +3289,8 @@ class Model:
         self,
         *,
         compile_batch_size: int,
-        supplied: frozenset[StateName],
+        supplied_paths: frozenset[StateName],
+        node_axis_shocks: frozenset[StateName],
         flat_params: FlatParams,
     ) -> MappingProxyType[RegimeName, Regime]:
         """Return the runtime regimes with transitions reading the supplied shocks.
@@ -3297,19 +3299,25 @@ class Model:
         differing only in path values reuse one set of compiled programs.
         """
         regimes = self._runtime_regimes_for_shape(compile_batch_size=compile_batch_size)
+        supplied = supplied_paths | node_axis_shocks
         if not supplied:
             return regimes
         param_names = kernel_param_names(regimes=regimes, params=flat_params)
+        targeted = supplied_paths if self._time.n_stages > 1 else frozenset()
         key = (
             compile_batch_size,
             supplied,
+            targeted,
             canonical_parameter_schema(flat_params=flat_params),
             frozenset(param_names.items()),
         )
         with self._simulate_compile_lock:
             if key not in self._shock_path_runtime_regimes:
                 self._shock_path_runtime_regimes[key] = bind_shock_path_programs(
-                    regimes=regimes, supplied=supplied, param_names=param_names
+                    regimes=regimes,
+                    supplied=supplied,
+                    targeted_supplied_states=targeted,
+                    param_names=param_names,
                 )
             return self._shock_path_runtime_regimes[key]
 
@@ -4604,8 +4612,9 @@ class Model:
                 values map to codes with `grid.encode`. A value is checked against
                 every regime the agent may occupy when it is read; unread cells
                 are ignored.
-                Transition-local draws use the destination's period. Solve
-                expectations and unnamed shocks' seeded streams are unchanged.
+                Entry uses the starting regime's step. Transition draws use the
+                landing step of the selected destination. Solve expectations
+                and unnamed shocks' seeded streams are unchanged.
                 Named current-IID shocks require explicit `BaseInnovations` or
                 `PhysicalValues` records. A path's tag and cells supersede any
                 entry-only record of that name. Base coordinates use the current
@@ -5077,8 +5086,8 @@ class Model:
                 if entry_allocations is not None:
                     simulate_regimes = self._shock_path_regimes_for_shape(
                         compile_batch_size=padded_n_agents,
-                        supplied=frozenset(resolved_shock_paths)
-                        | (
+                        supplied_paths=frozenset(resolved_shock_paths),
+                        node_axis_shocks=(
                             self._node_state_names
                             if node_axis_inputs is not None
                             else frozenset()
@@ -5134,8 +5143,8 @@ class Model:
                         )
                     simulate_regimes = self._shock_path_regimes_for_shape(
                         compile_batch_size=compile_batch_size,
-                        supplied=frozenset(resolved_shock_paths)
-                        | (
+                        supplied_paths=frozenset(resolved_shock_paths),
+                        node_axis_shocks=(
                             self._node_state_names
                             if node_axis_inputs is not None
                             else frozenset()

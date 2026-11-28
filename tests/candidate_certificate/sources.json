@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "a719669c3e5ed3678990cc6c88946570d9256b8fffac992fb7dd0b03825d69fc",
+  "source_inventory_sha256": "b95445013f8095c9db2212f444f5b94aa1f103dadb767ce630e9b117358df919",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -346,7 +346,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "bb9bb494b29b8e817e8ca29c8d3141dfdeb1ac58f05631ac80b49599dc74b5ec"
+      "sha256": "23797e349a2e015e2fdb40087e53655648594a6889f41f8413a8190943ad3a28"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -410,7 +410,7 @@
     },
     {
       "path": "src/_lcm/simulation/current_iid_overrides.py",
-      "sha256": "75629ab742d6619581bb890a0c18300d07c09189d1cc050bdeba4c66b69d84b7"
+      "sha256": "fd999d36e87c4e92c3df0b14b3cd0bc73086b9fda0f7aaafb0fc66a05d129b8b"
     },
     {
       "path": "src/_lcm/simulation/diagnostic_operations.py",
@@ -430,7 +430,7 @@
     },
     {
       "path": "src/_lcm/simulation/forward_program_profiles.py",
-      "sha256": "33cbc16aa2e68b2af2603a82cab52ddfa8f3b6dc04fc84f160f8b04985524255"
+      "sha256": "b41871b647cad570368cf9ac19dbeca55a9c744ff6f13f7fd7fa8d3b580903e3"
     },
     {
       "path": "src/_lcm/simulation/gated_routing.py",
@@ -514,7 +514,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "5d1d3cf71cb8487d9f3d0537435788603c61ae9d971f68b1986ccda006dd87fb"
+      "sha256": "c38e1a5e881b1d2745248b86dec934dceabfba77b39bbef0a2f0341661b7b9ab"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -714,7 +714,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "a18546a08208b4e3c0bfb7936de456a505b600c4251042f3e02a8b4a2e53d660"
+      "sha256": "fa9f848d1dde53fafe7f3ea630093e0acc4cbb74cdc13d83c5a38a8d8bb41558"
     },
     {
       "path": "src/lcm/processes.py",
