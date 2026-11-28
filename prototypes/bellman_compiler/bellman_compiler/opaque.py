@@ -49,7 +49,9 @@ class OpaquePeriod:
         if self.need is None:
             what = f"kernel graph {tuple(self.cores)}, jitted cores"
         else:
-            w = ", ".join(f"{k.removeprefix('_lcm_')}={v}" for k, v in self.widths.items())
+            w = ", ".join(
+                f"{k.removeprefix('_lcm_')}={v}" for k, v in self.widths.items()
+            )
             what = f"GridSearch core [{w or 'no tiled axes'}], XLA {self.need / 2**20:.1f} MiB"
         return f"fallback(regime={self.regime!r}, period={self.period}): {what}; {self.reason}"
 
@@ -66,23 +68,38 @@ class OpaqueRegime:
         if self.internal.gated_edges:
             raise NotImplementedError(f"{regime}: gated edges need pylcm's edge fold")
         self.flat = ctx.flat
-        self.base = self.internal.solution.state_action_space(regime_params=ctx.flat[regime])
+        self.base = self.internal.solution.state_action_space(
+            regime_params=ctx.flat[regime]
+        )
         self.periods: dict[int, OpaquePeriod] = {}
         self._cache: dict = {}
         # a model whose kernels exchange continuation payloads is compiled lazily
-        self.payloads = any(r.solution.continuation_spec is not None
-                            for r in ctx.model._regimes.values())
+        self.payloads = any(
+            r.solution.continuation_spec is not None
+            for r in ctx.model._regimes.values()
+        )
 
     def refresh(self, ctx) -> None:
         """Reuse the compiled cores for a new solve: take its parameters and grids."""
         self.ctx = ctx
         self.flat = ctx.flat
-        self.base = self.internal.solution.state_action_space(regime_params=ctx.flat[self.name])
+        self.base = self.internal.solution.state_action_space(
+            regime_params=ctx.flat[self.name]
+        )
 
     def _space(self, period: int):
-        return dataclasses.replace(self.base, states=MappingProxyType(dict(
-            _states_for_period(regime=self.internal, state_action_space=self.base,
-                               period=period))))
+        return dataclasses.replace(
+            self.base,
+            states=MappingProxyType(
+                dict(
+                    _states_for_period(
+                        regime=self.internal,
+                        state_action_space=self.base,
+                        period=period,
+                    )
+                )
+            ),
+        )
 
     def compile(self, period: int, V_specs: dict) -> OpaquePeriod:
         kernel = self.internal.solution.period_kernels[period]
@@ -96,7 +113,8 @@ class OpaqueRegime:
                 key = (id(program.function), tuple(sorted(widths.items())))
                 if key not in self._cache:
                     self._cache[key] = jax.jit(
-                        lambda _f=program.function, _w=widths, **kw: _f(**kw, **_w))
+                        lambda _f=program.function, _w=widths, **kw: _f(**kw, **_w)
+                    )
                 cores[name] = self._cache[key]
             op = OpaquePeriod(self.name, period, cores, {}, None, self.reason)
         self.periods[period] = op
@@ -105,14 +123,25 @@ class OpaqueRegime:
     def _admit(self, period: int, program, V_specs: dict) -> OpaquePeriod:
         """Compile the single core at the widest widths XLA fits in the budget."""
         dummy = {t: jnp.zeros(s.shape, s.dtype) for t, s in V_specs.items()}
-        args = dict(program.argument_builder(CoreBuildContext(
-            state_action_space=self._space(period), next_regime_to_V_arr=dummy,
-            next_regime_to_continuation={}, flat_params=self.flat, period=period,
-            ages=self.ctx.model._time)))
-        specs = jax.tree.map(lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype),
-                             args)
-        sig = (jax.tree.structure(specs),
-               tuple((s.shape, str(s.dtype)) for s in jax.tree.leaves(specs)))
+        args = dict(
+            program.argument_builder(
+                CoreBuildContext(
+                    state_action_space=self._space(period),
+                    next_regime_to_V_arr=dummy,
+                    next_regime_to_continuation={},
+                    flat_params=self.flat,
+                    period=period,
+                    ages=self.ctx.model._time,
+                )
+            )
+        )
+        specs = jax.tree.map(
+            lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype), args
+        )
+        sig = (
+            jax.tree.structure(specs),
+            tuple((s.shape, str(s.dtype)) for s in jax.tree.leaves(specs)),
+        )
         dropped = []
         for widths in _width_candidates(program):
             key = (id(program.function), tuple(sorted(widths.items())), sig)
@@ -120,15 +149,29 @@ class OpaqueRegime:
                 fn = jax.jit(lambda a, _w=dict(widths): program.function(**a, **_w))
                 compiled = fn.lower(specs).compile()
                 mem = compiled.memory_analysis()
-                need = int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem else 0
+                need = (
+                    int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem else 0
+                )
                 self._cache[key] = (compiled, need)
             compiled, need = self._cache[key]
             if need <= self.budget:
-                return OpaquePeriod(self.name, period, {"main": lambda _c=compiled, **kw: _c(kw)},
-                                    dict(widths), need, self.reason, dropped)
-            dropped.append(f"widths {widths}: XLA needs {need / 2**20:.0f} MiB > budget "
-                           f"{self.budget / 2**20:.0f} MiB")
-        msg = f"{self.name} period {period}: no GridSearch width fits\n  " + "\n  ".join(dropped)
+                return OpaquePeriod(
+                    self.name,
+                    period,
+                    {"main": lambda _c=compiled, **kw: _c(kw)},
+                    dict(widths),
+                    need,
+                    self.reason,
+                    dropped,
+                )
+            dropped.append(
+                f"widths {widths}: XLA needs {need / 2**20:.0f} MiB > budget "
+                f"{self.budget / 2**20:.0f} MiB"
+            )
+        msg = (
+            f"{self.name} period {period}: no GridSearch width fits\n  "
+            + "\n  ".join(dropped)
+        )
         raise MemoryError(msg)
 
     def run(self, period: int, V_next: dict, C_next: dict, same_period: dict):
@@ -137,20 +180,33 @@ class OpaqueRegime:
         kw = {}
         if self.internal.same_period_ref_regimes:
             kw["same_period_regime_to_V_arr"] = MappingProxyType(
-                {r: same_period[r] for r in self.internal.same_period_ref_regimes})
-        out = kernel(compiled_cores=MappingProxyType(self.periods[period].cores),
-                     state_action_space=self._space(period),
-                     next_regime_to_V_arr=MappingProxyType(V_next),
-                     next_regime_to_continuation=MappingProxyType(C_next),
-                     flat_params=self.flat, period=period, ages=self.ctx.model._time,
-                     logger=_LOG, **kw)
+                {r: same_period[r] for r in self.internal.same_period_ref_regimes}
+            )
+        out = kernel(
+            compiled_cores=MappingProxyType(self.periods[period].cores),
+            state_action_space=self._space(period),
+            next_regime_to_V_arr=MappingProxyType(V_next),
+            next_regime_to_continuation=MappingProxyType(C_next),
+            flat_params=self.flat,
+            period=period,
+            ages=self.ctx.model._time,
+            logger=_LOG,
+            **kw,
+        )
         spec = self.internal.solution.continuation_spec
-        key = None if spec is None or (spec.templates_by_period
-                                       and period not in spec.templates_by_period) \
+        key = (
+            None
+            if spec is None
+            or (spec.templates_by_period and period not in spec.templates_by_period)
             else spec.artifact_key
-        result = consume_kernel_output(output=out, continuation_key=key,
-                                       regime_name=self.name, period=period,
-                                       artifact_authorities=self.internal.solution.artifact_authorities)
+        )
+        result = consume_kernel_output(
+            output=out,
+            continuation_key=key,
+            regime_name=self.name,
+            period=period,
+            artifact_authorities=self.internal.solution.artifact_authorities,
+        )
         return result.value, result.continuation
 
 
@@ -163,11 +219,19 @@ def _width_candidates(program):
     """
     axes = []
     for a in program.requirements.axes:
-        extent = a.extent if hasattr(a, "extent") else int(np.prod(a.coordinate_extents))
+        extent = (
+            a.extent if hasattr(a, "extent") else int(np.prod(a.coordinate_extents))
+        )
         lo = max(1, getattr(a, "minimum_width", 1))
         align = max(1, getattr(a, "alignment", 1))
-        ws = sorted({w for w in range(lo, extent + 1)
-                     if extent % w == 0 and (w == extent or w % align == 0)}, reverse=True)
+        ws = sorted(
+            {
+                w
+                for w in range(lo, extent + 1)
+                if extent % w == 0 and (w == extent or w % align == 0)
+            },
+            reverse=True,
+        )
         axes.append((a.width_keyword, ws))
     if not axes:
         yield {}

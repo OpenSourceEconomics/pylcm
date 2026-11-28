@@ -16,8 +16,9 @@ Each factor keeps the bodies it came from, so the rules can read their facts.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
@@ -42,7 +43,9 @@ class Factor:
     kind: str  # term | mask | weight | regime_weight | discount | read
     source: str  # what it was built from, for printing
     scope: tuple[str, ...]
-    fn: Callable | None = None  # fn(values: dict[var, scalar], period) -> scalar or (n,) array
+    fn: Callable | None = (
+        None  # fn(values: dict[var, scalar], period) -> scalar or (n,) array
+    )
     out_var: str | None = None  # weight: the draw over which fn returns probabilities
     table: Any = None  # weight given as data (process transition matrices)
     block: str | None = None  # target regime of a weight / read / regime weight
@@ -53,7 +56,9 @@ class Factor:
     interp: bool = False  # split read along out_var: fn returns the coordinate
     pinned: bool = False  # split read on a discrete grid (one node, no interpolation)
     coords: tuple = ()  # joint read: (V' axis, coordinate fn, scope, pinned, law name)
-    key: Any = None  # shared_draws: equal keys mean equal tables (one build serves both)
+    key: Any = (
+        None  # shared_draws: equal keys mean equal tables (one build serves both)
+    )
 
     @property
     def full_scope(self) -> tuple[str, ...]:
@@ -67,12 +72,14 @@ class Semiring:
     name: str
     idempotent: bool  # max(x, x) = x: needed by stay/switch
     scale: float = 0.0  # log-sum-exp temperature
-    scale_param: tuple | None = None  # (regime, flat key): the scale is a runtime parameter
+    scale_param: tuple | None = (
+        None  # (regime, flat key): the scale is a runtime parameter
+    )
 
     def scale_value(self):
         if self.scale_param is None:
             return self.scale
-        from . import params as P  # noqa: PLC0415
+        from . import params as P
 
         return P.get(*self.scale_param)
 
@@ -106,16 +113,21 @@ class BellmanIR:
     blocks: dict[str, tuple[str, ...]]  # target regime -> its draws
     semiring: Semiring = MAX_PLUS
     bodies: dict = field(default_factory=dict)  # function name -> Facts
-    exact_scopes: dict = field(default_factory=dict)  # factor id -> scope from the facts
+    exact_scopes: dict = field(
+        default_factory=dict
+    )  # factor id -> scope from the facts
     hooks: dict = field(default_factory=dict)  # front-end callbacks the rules use
-    action_semiring: dict = field(default_factory=dict)  # action -> semiring (default above)
+    action_semiring: dict = field(
+        default_factory=dict
+    )  # action -> semiring (default above)
     # actions that must all be eliminated before the others (taste shocks: continuous
     # actions are maxed out before the smoothed max over the discrete ones)
     eliminate_first: tuple[str, ...] = ()
     outer: tuple[str, ...] = ()  # current-period draws, summed outside every action
 
-    def semiring_of(self, action: str) -> "Semiring":
+    def semiring_of(self, action: str) -> Semiring:
         return self.action_semiring.get(action, self.semiring)
+
     notes: list[str] = field(default_factory=list)
 
     def size(self, scope) -> int:
@@ -136,8 +148,12 @@ class BellmanIR:
     # ----------------------------------------------------------------- printing
 
     def pretty(self) -> str:
-        lines = [f"bellman_ir @{self.regime}  periods {_fmt_periods(self.periods)}  "
-                 f"semiring {self.semiring.describe()}", "", "  variables"]
+        lines = [
+            f"bellman_ir @{self.regime}  periods {_fmt_periods(self.periods)}  "
+            f"semiring {self.semiring.describe()}",
+            "",
+            "  variables",
+        ]
         for v in self.vars.values():
             extra = f"   {v.law}" if v.law else ""
             lines.append(f"    %{v.name:28s} {v.kind:6s} [{v.size}]{extra}")
@@ -150,17 +166,29 @@ class BellmanIR:
         masks = [f.id for f in self.factors if f.kind == "mask"]
         disc = [f.id for f in self.factors if f.kind == "discount"]
         lines += ["", "  equation", f"    V[{', '.join(self.states)}] ="]
-        red = "max" if all(self.semiring_of(a).name == "max" for a in self.actions) else (
-            "lse" if all(self.semiring_of(a).name != "max" for a in self.actions)
-            else "lse·max")
-        lines.append(f"      {red}_{{{', '.join(self.actions)}}} [{' & '.join(masks)}] ( "
-                     + " + ".join(terms))
+        red = (
+            "max"
+            if all(self.semiring_of(a).name == "max" for a in self.actions)
+            else (
+                "lse"
+                if all(self.semiring_of(a).name != "max" for a in self.actions)
+                else "lse·max"
+            )
+        )
+        lines.append(
+            f"      {red}_{{{', '.join(self.actions)}}} [{' & '.join(masks)}] ( "
+            + " + ".join(terms)
+        )
         for r, draws in self.blocks.items():
             w = [f.id for f in self.factors if f.block == r and f.kind == "weight"]
-            p = [f.id for f in self.factors if f.block == r and f.kind == "regime_weight"]
+            p = [
+                f.id for f in self.factors if f.block == r and f.kind == "regime_weight"
+            ]
             v = [f.id for f in self.factors if f.block == r and f.kind == "read"]
-            lines.append(f"        + {'*'.join(disc)} * {'*'.join(p)} * "
-                         f"sum_{{{', '.join(draws)}}} {' * '.join(w + v)}")
+            lines.append(
+                f"        + {'*'.join(disc)} * {'*'.join(p)} * "
+                f"sum_{{{', '.join(draws)}}} {' * '.join(w + v)}"
+            )
         lines[-1] += " )"
         if self.notes:
             lines += ["", "  notes"] + [f"    {n}" for n in self.notes]

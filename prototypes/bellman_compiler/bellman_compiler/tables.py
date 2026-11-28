@@ -111,7 +111,9 @@ def reduce(t: Table, axes_out: tuple[str, ...], semiring) -> Table:
 
 
 def _scale(semiring):
-    return semiring.scale_value() if hasattr(semiring, "scale_value") else semiring.scale
+    return (
+        semiring.scale_value() if hasattr(semiring, "scale_value") else semiring.scale
+    )
 
 
 def combine(a: Table, b: Table, semiring) -> Table:
@@ -119,12 +121,18 @@ def combine(a: Table, b: Table, semiring) -> Table:
     va = a.value if a.feas is None else jnp.where(a.feas, a.value, -jnp.inf)
     vb = b.value if b.feas is None else jnp.where(b.feas, b.value, -jnp.inf)
     s = None if semiring.name == "max" else _scale(semiring)
-    v = jnp.maximum(va, vb) if semiring.name == "max" else s * jnp.logaddexp(va / s, vb / s)
+    v = (
+        jnp.maximum(va, vb)
+        if semiring.name == "max"
+        else s * jnp.logaddexp(va / s, vb / s)
+    )
     feas = None if a.feas is None or b.feas is None else a.feas | b.feas
     return Table(v, a.axes, feas)
 
 
-def stay_switch(g: Table, action: str, state: str, d: Table, order, grid_a, grid_l) -> Table:
+def stay_switch(
+    g: Table, action: str, state: str, d: Table, order, grid_a, grid_l
+) -> Table:
     """max_a [g(a, l) + [a != l] d] = max(g(l, l), max_{a != l} g(a, l) + d), exactly.
 
     The diagonal a = l comes from the grid values, so a loop may slice either axis.
@@ -132,11 +140,17 @@ def stay_switch(g: Table, action: str, state: str, d: Table, order, grid_a, grid
     for ax, grid in ((action, grid_a), (state, grid_l)):  # g may not read one of them
         if ax not in g.axes:
             axes = union(order, g.axes, (ax,))
-            shape = tuple(grid.shape[0] if a == ax else g.value.shape[g.axes.index(a)]
-                          for a in axes)
-            g = Table(jnp.broadcast_to(expand(g.value, g.axes, axes), shape), axes,
-                      None if g.feas is None else jnp.broadcast_to(
-                          expand(g.feas, g.axes, axes), shape))
+            shape = tuple(
+                grid.shape[0] if a == ax else g.value.shape[g.axes.index(a)]
+                for a in axes
+            )
+            g = Table(
+                jnp.broadcast_to(expand(g.value, g.axes, axes), shape),
+                axes,
+                None
+                if g.feas is None
+                else jnp.broadcast_to(expand(g.feas, g.axes, axes), shape),
+            )
     ia = g.axes.index(action)
     eye = expand(grid_a[:, None] == grid_l[None, :], (action, state), g.axes)
     stay_v = jnp.sum(jnp.where(eye, g.value, 0.0), axis=ia)
@@ -148,9 +162,13 @@ def stay_switch(g: Table, action: str, state: str, d: Table, order, grid_a, grid
     switch = add([sw, d], order)
     stay = Table(stay_v, kept, stay_f)
     axes = switch.axes
-    stay_b = Table(jnp.broadcast_to(expand(stay.value, kept, axes), switch.value.shape), axes,
-                   None if stay_f is None else jnp.broadcast_to(expand(stay_f, kept, axes),
-                                                                switch.value.shape))
+    stay_b = Table(
+        jnp.broadcast_to(expand(stay.value, kept, axes), switch.value.shape),
+        axes,
+        None
+        if stay_f is None
+        else jnp.broadcast_to(expand(stay_f, kept, axes), switch.value.shape),
+    )
     return combine(stay_b, switch, _MAX)
 
 
@@ -170,8 +188,13 @@ def final(t: Table, order) -> jax.Array:
 
 
 def etable(v: jax.Array, axes) -> ETable:
-    return ETable(jnp.where(jnp.isfinite(v), v, 0.0), tuple(axes), jnp.isneginf(v),
-                  jnp.isposinf(v), jnp.isnan(v))
+    return ETable(
+        jnp.where(jnp.isfinite(v), v, 0.0),
+        tuple(axes),
+        jnp.isneginf(v),
+        jnp.isposinf(v),
+        jnp.isnan(v),
+    )
 
 
 def contract(weights: list[Weight], x: ETable, out_axes: tuple[str, ...]) -> ETable:
@@ -183,21 +206,28 @@ def contract(weights: list[Weight], x: ETable, out_axes: tuple[str, ...]) -> ETa
     for t in [*weights, x]:
         for a in t.axes:
             letters.setdefault(a, string.ascii_letters[len(letters)])
-    spec = lambda axes: "".join(letters[a] for a in axes)  # noqa: E731
-    eq = ",".join([*(spec(w.axes) for w in weights), spec(x.axes)]) + "->" + spec(out_axes)
+    spec = lambda axes: "".join(letters[a] for a in axes)
+    eq = (
+        ",".join([*(spec(w.axes) for w in weights), spec(x.axes)])
+        + "->"
+        + spec(out_axes)
+    )
     ws = [w.w for w in weights]
     sup = [w.support.astype(jnp.float64) for w in weights]
     val = jnp.einsum(eq, *ws, x.val, precision=HIGHEST)
-    flags = [jnp.einsum(eq, *sup, f.astype(jnp.float64), precision=HIGHEST) > 0
-             for f in (x.ninf, x.pinf, x.nan)]
+    flags = [
+        jnp.einsum(eq, *sup, f.astype(jnp.float64), precision=HIGHEST) > 0
+        for f in (x.ninf, x.pinf, x.nan)
+    ]
     # mass normalization, as GridSearch: sum(w v) / sum(w), NaN where the mass is zero
     probs = [w for w in weights if not w.interp]
     if probs:
         w_axes = union(out_axes, *(w.axes for w in probs))
         m_axes = tuple(a for a in out_axes if a in w_axes)
         m_eq = ",".join(spec(w.axes) for w in probs) + "->" + spec(m_axes)
-        mass = expand(jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST),
-                      m_axes, out_axes)
+        mass = expand(
+            jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST), m_axes, out_axes
+        )
         val = val / jnp.where(mass == 0, 1.0, mass)
         flags[2] = flags[2] | (mass == 0)
     return ETable(val, out_axes, *flags)
@@ -221,16 +251,25 @@ def mix_weights(weights: list[Weight], out_axes: tuple[str, ...]) -> Weight:
         letters = {}
         for a in (*r.axes, *(a for w in others for a in w.axes)):
             letters.setdefault(a, string.ascii_letters[len(letters)])
-        spec = lambda axes: "".join(letters[a] for a in axes)  # noqa: E731
+        spec = lambda axes: "".join(letters[a] for a in axes)
         c_axes = r.axes[:-1]
-        eq = ",".join([spec(c_axes), *(spec(w.axes) for w in others)]) + "->" + spec(rest)
+        eq = (
+            ",".join([spec(c_axes), *(spec(w.axes) for w in others)])
+            + "->"
+            + spec(rest)
+        )
         c = r.coord
         lo = jnp.clip(jnp.floor(c), 0, r.n - 2)
         up = c - lo
 
         def node(k):
-            tent = (jnp.round(c) == k).astype(c.dtype) if r.pinned else (
-                jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0))
+            tent = (
+                (jnp.round(c) == k).astype(c.dtype)
+                if r.pinned
+                else (
+                    jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0)
+                )
+            )
             return jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
 
         val = jax.lax.map(node, jnp.arange(r.n, dtype=c.dtype))  # (k, *rest)
@@ -242,15 +281,16 @@ def mix_weights(weights: list[Weight], out_axes: tuple[str, ...]) -> Weight:
         for w in weights:
             for a in w.axes:
                 letters.setdefault(a, string.ascii_letters[len(letters)])
-        spec = lambda axes: "".join(letters[a] for a in axes)  # noqa: E731
+        spec = lambda axes: "".join(letters[a] for a in axes)
         eq = ",".join(spec(w.axes) for w in weights) + "->" + spec(out_axes)
         val = jnp.einsum(eq, *(w.w for w in weights), precision=HIGHEST)
     probs = [w for w in weights if not w.interp]
     if probs:
         m_axes = tuple(a for a in out_axes if any(a in w.axes for w in probs))
         m_eq = ",".join(spec(w.axes) for w in probs) + "->" + spec(m_axes)
-        mass = expand(jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST),
-                      m_axes, out_axes)
+        mass = expand(
+            jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST), m_axes, out_axes
+        )
         val = val / jnp.where(mass == 0, 1.0, mass)
     return Weight(val, out_axes, True)
 
@@ -306,8 +346,13 @@ def read_along(wt: Weight, x: ETable, out_axes) -> ETable:
 
 def read_one_axis(values, axes, k, coord, c_axes, out_axes, pinned) -> jax.Array:
     """`map_coordinates` along one axis (see `read_linear`)."""
-    return read_linear(values, axes, {axes.index(k): (coord, c_axes)}, out_axes,
-                       [axes.index(k)] if pinned else [])
+    return read_linear(
+        values,
+        axes,
+        {axes.index(k): (coord, c_axes)},
+        out_axes,
+        [axes.index(k)] if pinned else [],
+    )
 
 
 def read_linear(values, axes, coords: dict, out_axes, pinned) -> jax.Array:
@@ -322,28 +367,38 @@ def read_linear(values, axes, coords: dict, out_axes, pinned) -> jax.Array:
     position of each interpolated axis to (coordinate, its axes); every other axis of
     `values` must be in `out_axes`.
     """
-    import itertools  # noqa: PLC0415
+    import itertools
 
-    from _lcm.probability import is_represented_zero  # noqa: PLC0415
-    from _lcm.regime_building.ndimage import (  # noqa: PLC0415
+    from _lcm.probability import is_represented_zero
+    from _lcm.regime_building.ndimage import (
         _compute_indices_and_weights,
         _compute_pinned_index_and_weight,
     )
-    from _lcm.zero_safe import zero_safe_weighted_term  # noqa: PLC0415
+    from _lcm.zero_safe import zero_safe_weighted_term
 
     tgt = tuple(out_axes)
-    strides = [int(np.prod(values.shape[i + 1:])) for i in range(len(axes))]
+    strides = [int(np.prod(values.shape[i + 1 :])) for i in range(len(axes))]
     base = jnp.zeros((), jnp.int32)
     for i, a in enumerate(axes):
         if i in coords:
             continue
-        base = base + expand(jnp.arange(values.shape[i], dtype=jnp.int32) * strides[i], (a,), tgt)
+        base = base + expand(
+            jnp.arange(values.shape[i], dtype=jnp.int32) * strides[i], (a,), tgt
+        )
     data = []
     for i in sorted(coords):
         c, c_axes = coords[i]
-        helper = _compute_pinned_index_and_weight if i in pinned else _compute_indices_and_weights
-        data.append([(expand(idx, c_axes, tgt) * strides[i], expand(w, c_axes, tgt))
-                     for idx, w in helper(coordinate=c, input_size=values.shape[i])])
+        helper = (
+            _compute_pinned_index_and_weight
+            if i in pinned
+            else _compute_indices_and_weights
+        )
+        data.append(
+            [
+                (expand(idx, c_axes, tgt) * strides[i], expand(w, c_axes, tgt))
+                for idx, w in helper(coordinate=c, input_size=values.shape[i])
+            ]
+        )
     flat = values.reshape(-1)
     total = touches = None
     for corner in itertools.product(*data):
@@ -355,7 +410,9 @@ def read_linear(values, axes, coords: dict, out_axes, pinned) -> jax.Array:
             w = w * wi
         shape = jnp.broadcast_shapes(jnp.shape(lin), jnp.shape(w))
         contrib = jnp.take(flat, jnp.broadcast_to(lin, shape), mode="clip")
-        term = zero_safe_weighted_term(weight=w, value=contrib, subnormal_is_accounted_for=True)
+        term = zero_safe_weighted_term(
+            weight=w, value=contrib, subnormal_is_accounted_for=True
+        )
         hit = jnp.isneginf(contrib) & ~is_represented_zero(w)
         total = term if total is None else total + term
         touches = hit if touches is None else touches | hit
@@ -370,27 +427,40 @@ def scale(x: ETable, w: Weight, order) -> ETable:
     axes = union(order, x.axes, w.axes)
     wv = expand(w.w, w.axes, axes)
     sup = wv > 0
+
     def b(a):
         return expand(a, x.axes, axes)
+
     return ETable(b(x.val) * wv, axes, b(x.ninf) & sup, b(x.pinf) & sup, b(x.nan) & sup)
 
 
 def esum(xs: list[ETable], order) -> ETable:
     axes = union(order, *(x.axes for x in xs))
+
     def b(a, x):
         return expand(a, x.axes, axes)
+
     val = sum(b(x.val, x) for x in xs)
-    out = ETable(val, axes, *(
-        jnp.any(jnp.stack(jnp.broadcast_arrays(*(b(getattr(x, k), x) for x in xs))), axis=0)
-        for k in ("ninf", "pinf", "nan")))
+    out = ETable(
+        val,
+        axes,
+        *(
+            jnp.any(
+                jnp.stack(jnp.broadcast_arrays(*(b(getattr(x, k), x) for x in xs))),
+                axis=0,
+            )
+            for k in ("ninf", "pinf", "nan")
+        ),
+    )
     return out
 
 
 MAX_REGIME_MASS_DEVIATION = 1e-3  # pylcm's tolerance for a regime mixture
 
 
-def regime_mixture(parts: list[ETable], probs: list[Weight], order,
-                   prescaled: list[int] | None = None) -> Table:
+def regime_mixture(
+    parts: list[ETable], probs: list[Weight], order, prescaled: list[int] | None = None
+) -> Table:
     """sum_r P_r E_r / sum_r P_r; NaN unless the P_r form a distribution (as GridSearch).
 
     `prescaled[i] = k > 0`: part i is already weighted (target_mixing) and stands for the
@@ -408,8 +478,12 @@ def regime_mixture(parts: list[ETable], probs: list[Weight], order,
     e = finalize(esum(scaled, order))
     axes = union(order, e.axes, *(p.axes for p in probs))
     mass = sum(expand(p.w, p.axes, axes) for p in probs)
-    negative = jnp.any(jnp.stack(jnp.broadcast_arrays(
-        *(expand(p.w, p.axes, axes) < 0 for p in probs))), axis=0)
+    negative = jnp.any(
+        jnp.stack(
+            jnp.broadcast_arrays(*(expand(p.w, p.axes, axes) < 0 for p in probs))
+        ),
+        axis=0,
+    )
     bad = negative | ~(jnp.abs(mass - 1.0) <= MAX_REGIME_MASS_DEVIATION)
     v = expand(e.value, e.axes, axes) / jnp.where(bad, 1.0, mass)
     return Table(jnp.where(bad, jnp.nan, v), axes, None)
@@ -418,14 +492,21 @@ def regime_mixture(parts: list[ETable], probs: list[Weight], order,
 def mask_nan(x: ETable, probs: list[Weight], order) -> ETable:
     """Keep x's NaN flag only where some of `probs` is positive."""
     axes = union(order, x.axes, *(p.axes for p in probs))
-    pos = jnp.any(jnp.stack(jnp.broadcast_arrays(
-        *(expand(p.w, p.axes, axes) > 0 for p in probs))), axis=0)
+    pos = jnp.any(
+        jnp.stack(
+            jnp.broadcast_arrays(*(expand(p.w, p.axes, axes) > 0 for p in probs))
+        ),
+        axis=0,
+    )
     shape = jnp.broadcast_shapes(pos.shape, expand(x.val, x.axes, axes).shape)
-    b = lambda a: jnp.broadcast_to(expand(a, x.axes, axes), shape)  # noqa: E731
+    b = lambda a: jnp.broadcast_to(expand(a, x.axes, axes), shape)
     return ETable(b(x.val), axes, b(x.ninf), b(x.pinf), b(x.nan) & pos)
 
 
 def finalize(x: ETable) -> Table:
-    v = jnp.where(x.nan | (x.pinf & x.ninf), jnp.nan,
-                  jnp.where(x.pinf, jnp.inf, jnp.where(x.ninf, -jnp.inf, x.val)))
+    v = jnp.where(
+        x.nan | (x.pinf & x.ninf),
+        jnp.nan,
+        jnp.where(x.pinf, jnp.inf, jnp.where(x.ninf, -jnp.inf, x.val)),
+    )
     return Table(v, x.axes, None)

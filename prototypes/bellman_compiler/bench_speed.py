@@ -14,27 +14,35 @@ from pathlib import Path
 import jax
 
 jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp  # noqa: E402
-import numpy as np  # noqa: E402
+import jax.numpy as jnp
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-import lcm_examples.mahler_yum_2024 as my  # noqa: E402
-from bellman_compiler.solver import FactoredGridSearch, solve  # noqa: E402
-from lcm.solver_api import ResultRetention  # noqa: E402
+import lcm_examples.mahler_yum_2024 as my
+from bellman_compiler.solver import FactoredGridSearch, solve
+from lcm.solver_api import ResultRetention
 
 REPS = 2
 
 
 def main():
-    print(f"devices {jax.devices()}, compilation cache dir "
-          f"{jax.config.jax_compilation_cache_dir!r}")
+    print(
+        f"devices {jax.devices()}, compilation cache dir "
+        f"{jax.config.jax_compilation_cache_dir!r}"
+    )
     model = my.create_model()
-    params, _ = my.create_inputs(seed=0, n_simulation_subjects=4, params=my.START_PARAMS)
+    params, _ = my.create_inputs(
+        seed=0, n_simulation_subjects=4, params=my.START_PARAMS
+    )
 
     rows = []
-    for label, kw in (("GridSearch model.solve (defaults)", {}),
-                      ("GridSearch model.solve (runtime_checks=False, retention=VALUES)",
-                       {"runtime_checks": False, "retention": ResultRetention.VALUES})):
+    for label, kw in (
+        ("GridSearch model.solve (defaults)", {}),
+        (
+            "GridSearch model.solve (runtime_checks=False, retention=VALUES)",
+            {"runtime_checks": False, "retention": ResultRetention.VALUES},
+        ),
+    ):
         times = []
         for _ in range(REPS):
             t0 = time.perf_counter()
@@ -50,7 +58,9 @@ def main():
         times.append(time.perf_counter() - t0)
         compiles.append(sol.compile_seconds)
         runs.append(sol.run_seconds)
-    rows.append(("FactoredGridSearch (lower + plan + compile + backward induction)", times))
+    rows.append(
+        ("FactoredGridSearch (lower + plan + compile + backward induction)", times)
+    )
     rows.append(("  of which compile (lower, rules, plan, XLA)", compiles))
     rows.append(("  of which backward induction (39 periods)", runs))
 
@@ -64,28 +74,44 @@ def main():
         t0 = time.perf_counter()
         V: dict = {}
         for p in sorted(by_period, reverse=True):
-            V[p] = {g.regime: g.compiled(jnp.asarray(p, jnp.int32),
-                                         {t: V[p + 1][t] for t in g.targets})
-                    for g in by_period[p]}
+            V[p] = {
+                g.regime: g.compiled(
+                    jnp.asarray(p, jnp.int32), {t: V[p + 1][t] for t in g.targets}
+                )
+                for g in by_period[p]
+            }
         jax.block_until_ready(V)
         warm.append(time.perf_counter() - t0)
     rows.append(("FactoredGridSearch backward induction, programs reused", warm))
 
-    worst = max(float(np.max(np.abs(np.asarray(V[p][r]) - gs[p][r])
-                          / np.maximum(1.0, np.abs(gs[p][r]))))
-                for p in gs for r in gs[p])
+    worst = max(
+        float(
+            np.max(
+                np.abs(np.asarray(V[p][r]) - gs[p][r])
+                / np.maximum(1.0, np.abs(gs[p][r]))
+            )
+        )
+        for p in gs
+        for r in gs[p]
+    )
     print(f"\nvalues agree with GridSearch: max rel diff {worst:.1e}\n")
     print(f"{'':72s} {'first':>8s} {'best':>8s}")
     for label, ts in rows:
         print(f"{label:72s} {ts[0]:7.2f}s {min(ts):7.2f}s")
     gs_best = min(rows[1][1])
-    print(f"\nspeedup, warm: GridSearch {gs_best:.2f} s / factored {min(warm):.3f} s = "
-          f"{gs_best / min(warm):.0f}x")
-    print(f"speedup, including compile (first calls): {rows[0][1][0]:.1f} s / "
-          f"{times[0]:.1f} s = {rows[0][1][0] / times[0]:.0f}x")
+    print(
+        f"\nspeedup, warm: GridSearch {gs_best:.2f} s / factored {min(warm):.3f} s = "
+        f"{gs_best / min(warm):.0f}x"
+    )
+    print(
+        f"speedup, including compile (first calls): {rows[0][1][0]:.1f} s / "
+        f"{times[0]:.1f} s = {rows[0][1][0] / times[0]:.0f}x"
+    )
     w = sol.plan("working", 0)
-    print(f"\nworking regime, per period: {w.work / 1e6:.0f}M operations vs "
-          f"{w.brute_work() / 1e9:.0f}G brute force ({w.brute_work() / w.work:.0f}x less work)")
+    print(
+        f"\nworking regime, per period: {w.work / 1e6:.0f}M operations vs "
+        f"{w.brute_work() / 1e9:.0f}G brute force ({w.brute_work() / w.work:.0f}x less work)"
+    )
 
 
 if __name__ == "__main__":

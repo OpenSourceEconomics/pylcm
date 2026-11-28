@@ -9,7 +9,6 @@ still compiles. `--budget=8` picks the planner's schedule for an 8 GiB budget
 (`--budget=none`: no loops); `--buffers` lists the largest buffers of the optimized HLO.
 """
 
-import collections
 import re
 import sys
 import time
@@ -18,24 +17,28 @@ from pathlib import Path
 import jax
 
 jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp  # noqa: E402
+import jax.numpy as jnp
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "prototypes/bellman_compiler"))
 sys.path.insert(0, str(root))
-from bellman_compiler import codegen  # noqa: E402
-from bellman_compiler import rules as R  # noqa: E402
-from bellman_compiler.frontend import lower, model_context  # noqa: E402
-from bellman_compiler.planner import BellmanPlan, auto_schedules, candidate_plans  # noqa: E402
-from bellman_compiler.solver import FactoredGridSearch  # noqa: E402
+from bellman_compiler import codegen
+from bellman_compiler import rules as R
+from bellman_compiler.frontend import lower, model_context
+from bellman_compiler.planner import BellmanPlan, auto_schedules, candidate_plans
+from bellman_compiler.solver import FactoredGridSearch
 
 GiB = 2**30
 _BYTES = {"f64": 8, "f32": 4, "s32": 4, "s64": 8, "pred": 1, "u8": 1, "s8": 1}
 
 
 # the benchmark grids, smaller still: enough to verify results, cheap to compile
-SMALL_GRIDS = dict(aime_points_per_segment=(2, 2, 2, 2), n_hcc_persistent_gridpoints=2,
-                   n_hcc_transitory_gridpoints=2, n_wage_res_gridpoints=2)
+SMALL_GRIDS = dict(
+    aime_points_per_segment=(2, 2, 2, 2),
+    n_hcc_persistent_gridpoints=2,
+    n_hcc_transitory_gridpoints=2,
+    n_wage_res_gridpoints=2,
+)
 
 
 def build(production: bool | str):
@@ -49,10 +52,15 @@ def build(production: bool | str):
     from lcm import DiscreteGrid
 
     if production == "small":
-        kw = dict(pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType),
-                  grid_config=dataclasses.replace(BENCHMARK_GRID_CONFIG, **SMALL_GRIDS))
+        kw = dict(
+            pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType),
+            grid_config=dataclasses.replace(BENCHMARK_GRID_CONFIG, **SMALL_GRIDS),
+        )
     elif production:
-        kw = dict(pref_type_grid=DiscreteGrid(category_class=PrefType), grid_config=GRID_CONFIG)
+        kw = dict(
+            pref_type_grid=DiscreteGrid(category_class=PrefType),
+            grid_config=GRID_CONFIG,
+        )
     else:
         kw = dict(pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType))
     model = create_benchmark_model(lottery_contraction=True, **kw)
@@ -65,8 +73,11 @@ def cheapest_plan(ctx, regime):
     plans = []
     for split in (True, False):
         ir = lower(ctx, regime, periods, targets, split_reads=split)
-        dec = (R.apply_shared_draws(ir, True, ctx.flat) + R.apply_scopes(ir, True)
-               + R.apply_additive_split(ir, True))
+        dec = (
+            R.apply_shared_draws(ir, True, ctx.flat)
+            + R.apply_scopes(ir, True)
+            + R.apply_additive_split(ir, True)
+        )
         plans += candidate_plans(ir, enabled, dec)
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))
     return plans[0], periods, targets
@@ -76,7 +87,10 @@ def schedule_for(plan, gib):
     if gib is None:
         return plan.schedule
     for s in auto_schedules(plan, gib * GiB):
-        if BellmanPlan(plan.ir, plan.steps, plan.decisions, plan.order, s).peak_bytes() <= gib * GiB:
+        if (
+            BellmanPlan(plan.ir, plan.steps, plan.decisions, plan.order, s).peak_bytes()
+            <= gib * GiB
+        ):
             return s
     return s
 
@@ -84,7 +98,9 @@ def schedule_for(plan, gib):
 def largest_buffers(hlo: str, k: int = 10):
     rows = {}
     for line in hlo.splitlines():
-        m = re.match(r"\s*(?:ROOT )?%?[\w.\-]+ = (f64|f32|s32|s64|pred|u8|s8)\[([0-9,]*)\]", line)
+        m = re.match(
+            r"\s*(?:ROOT )?%?[\w.\-]+ = (f64|f32|s32|s64|pred|u8|s8)\[([0-9,]*)\]", line
+        )
         if m:
             dt, dims = m.groups()
             n = 1
@@ -96,8 +112,11 @@ def largest_buffers(hlo: str, k: int = 10):
 
 def main(argv):
     production = "--production" in argv
-    budgets = [None if a.split("=")[1] == "none" else int(a.split("=")[1])
-               for a in argv if a.startswith("--budget=")] or [None]
+    budgets = [
+        None if a.split("=")[1] == "none" else int(a.split("=")[1])
+        for a in argv
+        if a.startswith("--budget=")
+    ] or [None]
     regimes = [a for a in argv if not a.startswith("--")]
     model, params = build(production)
     ctx = model_context(model, params)
@@ -113,12 +132,19 @@ def admit(ctx, regime, gib):
 
     periods, targets = ctx.period_groups(regime)[0]
     t0 = time.perf_counter()
-    g = compile_group(ctx, regime, periods, targets,
-                      FactoredGridSearch(memory_budget=gib * GiB, max_compiles=8))
+    g = compile_group(
+        ctx,
+        regime,
+        periods,
+        targets,
+        FactoredGridSearch(memory_budget=gib * GiB, max_compiles=8),
+    )
     p = g.plan
-    print(f"  admit at {gib} GiB: {p.schedule.describe()} ({p.iterations()} iterations), "
-          f"{p.admission}, {len(p.dropped)} schedules skipped, "
-          f"{time.perf_counter() - t0:.0f} s")
+    print(
+        f"  admit at {gib} GiB: {p.schedule.describe()} ({p.iterations()} iterations), "
+        f"{p.admission}, {len(p.dropped)} schedules skipped, "
+        f"{time.perf_counter() - t0:.0f} s"
+    )
     for d in p.dropped[-3:]:
         print(f"      skipped: {d[:150]}")
 
@@ -131,22 +157,31 @@ def measure(ctx, regime, budgets, production, argv):
         return
     best, periods, targets = cheapest_plan(ctx, regime)
     codegen.attach_chunk_workspace(best, ctx, regime, periods[0])
-    print(f"{regime} ({'production' if production else 'benchmark'} grids): "
-          f"work {best.work:.3g}/period, device {jax.devices()[0]}")
+    print(
+        f"{regime} ({'production' if production else 'benchmark'} grids): "
+        f"work {best.work:.3g}/period, device {jax.devices()[0]}"
+    )
     args = codegen.arguments(ctx, regime, periods[0], {})
-    specs = jax.tree.map(lambda x: jax.ShapeDtypeStruct(jnp.shape(x), jnp.asarray(x).dtype), args)
+    specs = jax.tree.map(
+        lambda x: jax.ShapeDtypeStruct(jnp.shape(x), jnp.asarray(x).dtype), args
+    )
     specs["next_regime_to_V_arr"] = dict(codegen.v_specs(ctx, targets))
     for gib in budgets:
         sched = schedule_for(best, gib)
         plan = BellmanPlan(best.ir, best.steps, best.decisions, best.order, sched)
         t0 = time.perf_counter()
-        compiled = jax.jit(lambda kw, _p=plan: codegen.emit(_p)(**kw)).lower(specs).compile()
+        compiled = (
+            jax.jit(lambda kw, _p=plan: codegen.emit(_p)(**kw)).lower(specs).compile()
+        )
         m = compiled.memory_analysis()
         label = "no loops" if gib is None else f"budget {gib} GiB"
         est, xla = plan.peak_bytes(), m.temp_size_in_bytes + m.output_size_in_bytes
-        print(f"  {label:14s} {sched.describe()[:44]:44s} planner {est / GiB:7.2f} GiB | "
-              f"XLA {xla / GiB:7.2f} GiB | planner/XLA {est / max(xla, 1):5.2f} "
-              f"(compile {time.perf_counter() - t0:.0f} s)", flush=True)
+        print(
+            f"  {label:14s} {sched.describe()[:44]:44s} planner {est / GiB:7.2f} GiB | "
+            f"XLA {xla / GiB:7.2f} GiB | planner/XLA {est / max(xla, 1):5.2f} "
+            f"(compile {time.perf_counter() - t0:.0f} s)",
+            flush=True,
+        )
         if "--buffers" in argv:
             for shape, b in largest_buffers(compiled.as_text()):
                 print(f"      {b / GiB:7.2f} GiB  {shape}")

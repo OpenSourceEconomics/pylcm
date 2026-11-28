@@ -25,7 +25,11 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     # regimes and the time axis
     "Regime": ("regime", N, "the plain regime"),
     "AgeGrid": ("regime", N, "the time axis"),
-    "ConsumptionSavingsRegime": ("regime", F, "EGM-family declaration; solved by its kernel"),
+    "ConsumptionSavingsRegime": (
+        "regime",
+        F,
+        "EGM-family declaration; solved by its kernel",
+    ),
     "NestedConsumptionSavingsRegime": ("regime", F, "EGM-family declaration"),
     "Problem": ("regime", F, "an action problem inside a regime"),
     # grids
@@ -36,11 +40,23 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "PiecewiseLinSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "PiecewiseLogSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "ConditionalAction": ("grid", F, "action grid that depends on a discrete action"),
-    "off_grid clip": ("grid", N, "clip_lookup / clip_state: the value is clipped before the "
-                      "coordinate, as GridSearch"),
+    "off_grid clip": (
+        "grid",
+        N,
+        "clip_lookup / clip_state: the value is clipped before the "
+        "coordinate, as GridSearch",
+    ),
     "off_grid raise": ("grid", F, "needs GridSearch's landing counts"),
-    "AgeSpecializedGrid": ("grid", N, "built per period group; period grids are program inputs"),
-    "PeriodSpecializedGrid": ("grid", N, "built per period group; period grids are program inputs"),
+    "AgeSpecializedGrid": (
+        "grid",
+        N,
+        "built per period group; period grids are program inputs",
+    ),
+    "PeriodSpecializedGrid": (
+        "grid",
+        N,
+        "built per period group; period grids are program inputs",
+    ),
     # processes
     "RouwenhorstAR1Process": ("process", N, "weight factor (state, state')"),
     "TauchenAR1Process": ("process", N, "weight factor (state, state')"),
@@ -50,15 +66,27 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "LogNormalIIDProcess": ("process", N, "weight factor (state')"),
     "NormalMixtureIIDProcess": ("process", N, "weight factor (state')"),
     "JointNormalIIDProcess": ("process", F, "several jointly normal states"),
-    "StateConditioned": ("process", N, "pylcm's weight function / shock realisation reads the state"),
+    "StateConditioned": (
+        "process",
+        N,
+        "pylcm's weight function / shock realisation reads the state",
+    ),
     # laws of motion
     "function law": ("law", N, "identity substitution or interpolated read"),
     "StochasticTransition": ("law", N, "weight factor over the next state"),
     "DeterministicTransition": ("law", N, "as a function law"),
     "fixed_transition": ("law", N, "identity substitution"),
-    "deterministic_transition": ("law", N, "decorator producing DeterministicTransition"),
+    "deterministic_transition": (
+        "law",
+        N,
+        "decorator producing DeterministicTransition",
+    ),
     "stochastic_transition": ("law", N, "decorator producing StochasticTransition"),
-    "AdditiveShockTransition": ("law", N, "post-decision shock: a fed draw inside the expectation"),
+    "AdditiveShockTransition": (
+        "law",
+        N,
+        "post-decision shock: a fed draw inside the expectation",
+    ),
     "JointTransition": ("law", F, "one lottery shared by several laws"),
     "Phased": ("law", N, "the solve variant, from the finalized regime"),
     "per-target laws": ("law", N, "each target block reads its own finalized laws"),
@@ -82,8 +110,16 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "QuasiArithmeticMean": ("aggregation", F, "nonlinear certainty equivalent"),
     "CertaintyEquivalent": ("aggregation", F, "user-defined certainty equivalent"),
     # shocks
-    "ExtremeValueTasteShocks": ("shock", N, "log-sum-exp semiring on the discrete actions, after the max over the continuous ones"),
-    "ShockGroup": ("shock", N, "a fed draw summed outside the actions (current) or inside the expectation (post-decision); nodes from pylcm's realise_nodes"),
+    "ExtremeValueTasteShocks": (
+        "shock",
+        N,
+        "log-sum-exp semiring on the discrete actions, after the max over the continuous ones",
+    ),
+    "ShockGroup": (
+        "shock",
+        N,
+        "a fed draw summed outside the actions (current) or inside the expectation (post-decision); nodes from pylcm's realise_nodes",
+    ),
     "Normal": ("shock", N, "shock law"),
     "LogNormal": ("shock", N, "shock law"),
     "Uniform": ("shock", N, "shock law"),
@@ -113,11 +149,23 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "DAG function": ("function", N, "traced, facts from its body"),
     "CompositeState": ("state", F, "one axis over reachable tuples"),
     "derived_categoricals": ("state", N, "read from the finalized functions"),
-    "AgeSpecializedFunction": ("function", N, "built per period group (split by its signature)"),
-    "PeriodSpecializedFunction": ("function", N, "built per period group (split by its signature)"),
+    "AgeSpecializedFunction": (
+        "function",
+        N,
+        "built per period group (split by its signature)",
+    ),
+    "PeriodSpecializedFunction": (
+        "function",
+        N,
+        "built per period group (split by its signature)",
+    ),
     "piecewise_affine": ("function", N, "traced like any function"),
     "affine_breakpoint": ("function", N, "part of piecewise_affine"),
-    "case_boundary": ("function", N, "read from pylcm's finalized functions (pieces composed)"),
+    "case_boundary": (
+        "function",
+        N,
+        "read from pylcm's finalized functions (pieces composed)",
+    ),
     "piece": ("function", N, "read from pylcm's finalized functions"),
     "smooth_helper": ("function", N, "traced like any function"),
     "TimeVarying": ("parameter", N, "resolved into flat parameters"),
@@ -161,17 +209,32 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
 }
 
 # internal class names -> registry names
-_ALIASES = {"_IdentityTransition": "fixed_transition", "function": "DAG function",
-            "partial": "DAG function"}
-_SHOCK_EXPORTS = ("ShockGroup", "Normal", "LogNormal", "Uniform", "NormalMixture", "Discrete",
-                  "GaussHermite", "EqualSpaced", "EqualSpacedUniform", "MonteCarlo",
-                  "QuasiMonteCarlo", "Product", "UserNodes")
+_ALIASES = {
+    "_IdentityTransition": "fixed_transition",
+    "function": "DAG function",
+    "partial": "DAG function",
+}
+_SHOCK_EXPORTS = (
+    "ShockGroup",
+    "Normal",
+    "LogNormal",
+    "Uniform",
+    "NormalMixture",
+    "Discrete",
+    "GaussHermite",
+    "EqualSpaced",
+    "EqualSpacedUniform",
+    "MonteCarlo",
+    "QuasiMonteCarlo",
+    "Product",
+    "UserNodes",
+)
 
 
 def check_exports() -> list[str]:
     """Names pylcm exports that the registry does not classify."""
-    import lcm  # noqa: PLC0415
-    import lcm.shocks  # noqa: PLC0415
+    import lcm
+    import lcm.shocks
 
     names = set(lcm.__all__) | {n for n in _SHOCK_EXPORTS if hasattr(lcm.shocks, n)}
     return sorted(names - set(REGISTRY))
@@ -184,8 +247,11 @@ def coverage(statuses: dict[str, str] | None = None) -> dict:
     for s in statuses.values():
         counts[s] += 1
     modelling = counts[N] + counts[F] + counts[U]
-    return {"counts": dict(counts), "modelling": modelling,
-            "native_pct": 100 * counts[N] / modelling if modelling else 0.0}
+    return {
+        "counts": dict(counts),
+        "modelling": modelling,
+        "native_pct": 100 * counts[N] / modelling if modelling else 0.0,
+    }
 
 
 # --------------------------------------------------------------------------- detection
@@ -198,15 +264,17 @@ def _walk(obj, found: set, seen: set, depth: int = 0) -> None:
     t = type(obj)
     name = _ALIASES.get(t.__name__, t.__name__)
     module = getattr(t, "__module__", "") or ""
-    if name in REGISTRY and (module.startswith(("lcm", "_lcm")) or name == "DAG function"):
+    if name in REGISTRY and (
+        module.startswith(("lcm", "_lcm")) or name == "DAG function"
+    ):
         found.add(name)
     if isinstance(obj, (types.FunctionType, str, bytes, int, float, bool, type(None))):
         return
-    if isinstance(obj, dict) or hasattr(obj, "items") and callable(obj.items):
+    if isinstance(obj, dict) or (hasattr(obj, "items") and callable(obj.items)):
         try:
             for v in obj.values():
                 _walk(v, found, seen, depth + 1)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
         return
     if isinstance(obj, (list, tuple, set, frozenset)):
@@ -226,7 +294,7 @@ def blocks_used(model) -> dict[str, set]:
         found: set = set()
         _walk(user, found, set())
         found.add(_ALIASES.get(type(user).__name__, type(user).__name__))
-        for state, law in user.state_transitions.items():
+        for law in user.state_transitions.values():
             if isinstance(law, types.FunctionType):
                 found.add("function law")
             elif isinstance(law, dict) or type(law).__name__ == "mappingproxy":
@@ -244,5 +312,7 @@ def blocks_used(model) -> dict[str, set]:
                 _walk(shock_groups[g], found, set())
         _walk(model._declared_transitions.get(name, ()), found, set())
         out[name] = {f for f in found if f in REGISTRY}
-    out["(model)"] = {"AgeGrid", "Transition"} if model._declared_transitions else {"AgeGrid"}
+    out["(model)"] = (
+        {"AgeGrid", "Transition"} if model._declared_transitions else {"AgeGrid"}
+    )
     return out

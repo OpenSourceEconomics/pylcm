@@ -20,10 +20,11 @@ import numpy as np
 
 from . import params as P
 from . import tables as T
-from .planner import BellmanPlan, Step
-
-
-from .planner import EVAL_CHUNK  # points per block when a factor is evaluated over a large product
+from .planner import (
+    EVAL_CHUNK,  # points per block when a factor is evaluated over a large product
+    BellmanPlan,
+    Step,
+)
 
 
 def _evaluate(fn, scope, grids, period):
@@ -64,15 +65,28 @@ def _slice(arr, axes, blocks):
 
 def _slice_obj(obj, blocks):
     if isinstance(obj, T.Table):
-        return T.Table(None if obj.value is None else _slice(obj.value, obj.axes, blocks),
-                       obj.axes, None if obj.feas is None else _slice(obj.feas, obj.axes, blocks))
+        return T.Table(
+            None if obj.value is None else _slice(obj.value, obj.axes, blocks),
+            obj.axes,
+            None if obj.feas is None else _slice(obj.feas, obj.axes, blocks),
+        )
     if isinstance(obj, T.ETable):
-        return T.ETable(*(_slice(getattr(obj, k), obj.axes, blocks) if k != "axes" else obj.axes
-                          for k in ("val", "axes", "ninf", "pinf", "nan")))
+        return T.ETable(
+            *(
+                _slice(getattr(obj, k), obj.axes, blocks) if k != "axes" else obj.axes
+                for k in ("val", "axes", "ninf", "pinf", "nan")
+            )
+        )
     if isinstance(obj, T.Weight):
         if obj.coord is not None:
-            return T.Weight(None, obj.axes, True, _slice(obj.coord, obj.axes[:-1], blocks),
-                            obj.pinned, obj.n)
+            return T.Weight(
+                None,
+                obj.axes,
+                True,
+                _slice(obj.coord, obj.axes[:-1], blocks),
+                obj.pinned,
+                obj.n,
+            )
         return T.Weight(_slice(obj.w, obj.axes, blocks), obj.axes, obj.interp)
     return obj
 
@@ -86,7 +100,6 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
     order = tuple(ir.vars)
     sched = plan.schedule
     depth = plan.placement()
-    by_id = {s.id: s for s in plan.steps}
     consumers: dict = {}
     for s in plan.steps:
         for i in s.inputs:
@@ -101,10 +114,14 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             ws = [x for x in ins if isinstance(x, T.Weight)]
             ets = [x for x in ins if isinstance(x, T.ETable)]
             if not ets:  # a draw summed out of weights only (before V' is read)
-                out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
+                out_axes = tuple(
+                    a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes
+                )
                 return T.mix_weights(ws, out_axes)
             (x,) = ets
-            out_axes = tuple(a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes)
+            out_axes = tuple(
+                a for a in T.union(order, *(t.axes for t in ins)) if a in s.axes
+            )
             return T.contract(ws, x, out_axes)
         if s.kind == "mix":
             # target_mixing: sum_r P_r x_r, each x_r scaled by all its block's weights
@@ -138,8 +155,11 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             for d in s.extra["disc"]:
                 w = env[d]
                 axes = T.union(order, mix.axes, w.axes)
-                mix = T.Table(T.expand(mix.value, mix.axes, axes) * T.expand(w.w, w.axes, axes),
-                              axes, None)
+                mix = T.Table(
+                    T.expand(mix.value, mix.axes, axes) * T.expand(w.w, w.axes, axes),
+                    axes,
+                    None,
+                )
             return mix
         if s.kind == "max":
             if sched.stream and sched.stream[0] == s.id:
@@ -149,8 +169,15 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
         if s.kind == "stay_switch":
             g = T.add([env[i] for i in s.extra["g"]], order)
             d = env[s.extra["d"]]
-            return T.stay_switch(g, s.reduces[0], s.extra["state"], d, order,
-                                 grids[s.reduces[0]], grids[s.extra["state"]])
+            return T.stay_switch(
+                g,
+                s.reduces[0],
+                s.extra["state"],
+                d,
+                order,
+                grids[s.reduces[0]],
+                grids[s.extra["state"]],
+            )
         if s.kind == "outer_sum":
             t = T.add([env[i] for i in s.extra["parts"]], order)
             v = T.final(t, order)  # infeasible -> -inf
@@ -160,14 +187,19 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             # a zero-weight row contributes nothing, whatever its value
             terms = jnp.where(ww == 0, 0.0, ww * vv)
             red = tuple(i for i, a in enumerate(axes) if a in s.reduces)
-            return T.Table(jnp.sum(terms, axis=red),
-                           tuple(a for a in axes if a not in s.reduces), None)
+            return T.Table(
+                jnp.sum(terms, axis=red),
+                tuple(a for a in axes if a not in s.reduces),
+                None,
+            )
         if s.kind == "final":
             t = T.add(ins, order) if ins else T.Table(jnp.zeros(()), ())
             v = T.final(t, order)
             axes = t.axes
             shape = tuple(grids[a].shape[0] for a in ir.states)
-            return T.Table(jnp.broadcast_to(T.expand(v, axes, ir.states), shape), ir.states)
+            return T.Table(
+                jnp.broadcast_to(T.expand(v, axes, ir.states), shape), ir.states
+            )
         raise NotImplementedError(s.kind)
 
     def _build(s, grids, blocks, period, V_next):
@@ -177,7 +209,10 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             if not f.coords:
                 return T.etable(arr, f.read_axes)
             # joint read of every interpolated axis, as GridSearch: one map_coordinates
-            coords = {i: (_evaluate(fn, sc, grids, period), sc) for i, fn, sc, _, _ in f.coords}
+            coords = {
+                i: (_evaluate(fn, sc, grids, period), sc)
+                for i, fn, sc, _, _ in f.coords
+            }
             pinned = [c[0] for c in f.coords if c[3]]
             out = T.read_linear(arr, f.read_axes, coords, s.axes, pinned)
             return T.etable(out, s.axes)
@@ -191,8 +226,14 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             return T.Table(None, scope, val.astype(bool))
         if f.kind in ("weight", "regime_weight", "discount", "outer_weight"):
             if f.out_var is not None and f.interp:
-                return T.Weight(None, scope + (f.out_var,), True, val, f.pinned,
-                                ir.vars[f.out_var].size)
+                return T.Weight(
+                    None,
+                    scope + (f.out_var,),
+                    True,
+                    val,
+                    f.pinned,
+                    ir.vars[f.out_var].size,
+                )
             if f.out_var is not None:
                 return T.Weight(val, scope + (f.out_var,), f.interp)
             return T.Weight(val, scope)
@@ -212,8 +253,11 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
                 msg = f"{s.id} reads a table built inside the loop over {axis}"
                 raise ValueError(msg)
             env[s.id] = run_step(s, env, grids, blocks, period, V_next)
-        needed = [s.id for s in inner
-                  if s.id == "V" or any(c not in inner_ids for c in consumers.get(s.id, []))]
+        needed = [
+            s.id
+            for s in inner
+            if s.id == "V" or any(c not in inner_ids for c in consumers.get(s.id, []))
+        ]
         n = ir.vars[axis].size // width
 
         out_axes: dict = {}
@@ -222,20 +266,31 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             start = b * width
             blk = {**blocks, axis: (start, width)}
             sub_env = {k: _slice_obj(v, {axis: (start, width)}) for k, v in env.items()}
-            sub_grids = {**grids, axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width)}
+            sub_grids = {
+                **grids,
+                axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width),
+            }
             out = run(level + 1, inner, sub_env, sub_grids, blk, period, V_next)
             res = []
             for i in needed:
                 tab = out[i]
                 out_axes[i] = (tab.axes, tab.feas is not None)
-                res.append((tab.value, tab.feas if tab.feas is not None else jnp.zeros((), bool)))
+                res.append(
+                    (
+                        tab.value,
+                        tab.feas if tab.feas is not None else jnp.zeros((), bool),
+                    )
+                )
             return res
 
         stacked = jax.lax.map(body, jnp.arange(n))
         for i, (value, feas) in zip(needed, stacked, strict=True):
             axes, has_feas = out_axes[i]
-            env[i] = T.Table(_merge(value, axes.index(axis)), axes,
-                             _merge(feas, axes.index(axis)) if has_feas else None)
+            env[i] = T.Table(
+                _merge(value, axes.index(axis)),
+                axes,
+                _merge(feas, axes.index(axis)) if has_feas else None,
+            )
         return env
 
     grid_names = ir.states + ir.actions
@@ -257,7 +312,7 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
 def _merge(x, i):
     """(n_blocks, ..., width at i, ...) -> (..., n_blocks * width at i, ...)."""
     x = jnp.moveaxis(x, 0, i)
-    return x.reshape(x.shape[:i] + (x.shape[i] * x.shape[i + 1],) + x.shape[i + 2:])
+    return x.reshape(x.shape[:i] + (x.shape[i] * x.shape[i + 1],) + x.shape[i + 2 :])
 
 
 def _streamed_max(s: Step, ins, ir, order, width):
@@ -274,7 +329,9 @@ def _streamed_max(s: Step, ins, ir, order, width):
     init = part(0)
 
     def body(b, carry):
-        acc = T.combine(T.Table(carry[0], init.axes, carry[1]), part(b), ir.semiring_of(a))
+        acc = T.combine(
+            T.Table(carry[0], init.axes, carry[1]), part(b), ir.semiring_of(a)
+        )
         return acc.value, acc.feas
 
     v, f = jax.lax.fori_loop(1, n // width, body, (init.value, init.feas))
@@ -291,12 +348,15 @@ def compile_and_measure(fn, ir, V_specs: dict, example: dict | None = None):
     (`arguments`), so it serves every parameter vector of the same shapes.
     """
     jitted = jax.jit(lambda kw: fn(**kw))
-    specs = jax.tree.map(lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype),
-                         example)
+    specs = jax.tree.map(
+        lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype), example
+    )
     specs["next_regime_to_V_arr"] = dict(V_specs)
     compiled = jitted.lower(specs).compile()
     mem = compiled.memory_analysis()
-    need = int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem is not None else 0
+    need = (
+        int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem is not None else 0
+    )
     return compiled, need
 
 
@@ -317,8 +377,9 @@ def v_specs(ctx, targets) -> dict:
     out = {}
     for t in targets:
         r = ctx.regimes[t]
-        out[t] = jax.ShapeDtypeStruct(tuple(np.shape(r.grids[s])[0] for s in r.state_names),
-                                      jnp.float64)
+        out[t] = jax.ShapeDtypeStruct(
+            tuple(np.shape(r.grids[s])[0] for s in r.state_names), jnp.float64
+        )
     return out
 
 
@@ -350,20 +411,34 @@ def attach_chunk_workspace(plan: BellmanPlan, ctx, regime: str, period: int) -> 
             continue
         key = (regime, period, f.source, f.interp, scope)
         if key not in _WORKSPACE:
-            def chunk(flat_params, grids, period, _f=f, _scope=scope, _sizes=sizes, _n=n):
+
+            def chunk(
+                flat_params, grids, period, _f=f, _scope=scope, _sizes=sizes, _n=n
+            ):
                 with P.runtime(flat_params):
                     g = {**full, **grids}
                     ids = jnp.minimum(jnp.arange(EVAL_CHUNK), _n - 1)
                     idx = jnp.unravel_index(ids, _sizes)
-                    xs = [jnp.asarray(g[v])[i] for v, i in zip(_scope, idx, strict=True)]
-                    return jax.vmap(lambda *x: _f.fn(dict(zip(_scope, x, strict=True)),
-                                                     period))(*xs)
+                    xs = [
+                        jnp.asarray(g[v])[i] for v, i in zip(_scope, idx, strict=True)
+                    ]
+                    return jax.vmap(
+                        lambda *x: _f.fn(dict(zip(_scope, x, strict=True)), period)
+                    )(*xs)
 
-            spec = lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype)  # noqa: E731
+            spec = lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype)
             grids = {k: args[k] for k in ir.states + ir.actions if k in args}
-            compiled = jax.jit(chunk).lower(jax.tree.map(spec, args["flat_params"]),
-                                            jax.tree.map(spec, grids),
-                                            spec(args["period"])).compile()
+            compiled = (
+                jax.jit(chunk)
+                .lower(
+                    jax.tree.map(spec, args["flat_params"]),
+                    jax.tree.map(spec, grids),
+                    spec(args["period"]),
+                )
+                .compile()
+            )
             m = compiled.memory_analysis()
-            _WORKSPACE[key] = int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
+            _WORKSPACE[key] = (
+                int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
+            )
         ws[s.id] = _WORKSPACE[key]

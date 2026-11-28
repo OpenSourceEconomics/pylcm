@@ -17,6 +17,19 @@ It is a prototype: it lives outside `src/` and changes nothing in pylcm. It runs
 
 ## Run it
 
+As a pylcm solver (the package is not installed, so put `prototypes/bellman_compiler` on the path):
+
+```python
+import sys
+sys.path.insert(0, "prototypes/bellman_compiler")
+from bellman_compiler.solver import FactoredGridSearch
+
+regime = Regime(..., solver=FactoredGridSearch())  # or FactoredGridSearch(memory_budget=..., verbose=True)
+model.solve(params=params)
+```
+
+The standalone demo on Mahler-Yum:
+
 ```bash
 pixi run -e tests-cuda13 python prototypes/bellman_compiler/run_mahler_yum.py
 ```
@@ -39,15 +52,41 @@ regime DAG ──lower──▶ IR ──rewrite──▶ IR' ──plan──�
 | Fallback for everything else | `opaque.py` | Unrepresentable regimes run pylcm's own period kernel (see below), bit-identical to GridSearch. |
 | Continuation reads | `frontend.py`, `tables.py` | An identity law onto the same grid is a substitution. Any other law of motion is read with pylcm's own interpolation: the grid's `get_coordinate` and `_lcm.regime_building.ndimage.map_coordinates` (linear with extrapolation, zero-safe corners, −∞ under any nonzero weight makes the read −∞), called over the interpolated axes only and vmapped over the rest. Two equivalent forms, chosen by the cost model: one joint read of all interpolated axes, as GridSearch reads (same rounding, one step agrees to 2e-16), or the `split_reads` rule, one read per axis, so the expectation sums can run first (cheaper tables, different association). |
 | Rules decide legality only | `rules.py` | `scopes`, `additive_split` (through the DAG and into bodies: `consumption_utility` splits into two pieces), `early_expectation`, `elimination_order`, `stay_switch_split`, `shared_draws` (target regimes' draws over equal grids share one name, and factors that trace to the same jaxpr, constants and runtime keys are built once: in ACA `nongroup_dimc` and `nongroup_nomc` share their asset and AIME coordinates), `target_mixing` (P_a E[x_a] + P_b E[x_b] = E[P_a x_a + P_b x_b] for targets that share every expectation table but their own; a cost-model choice, since mixing targets whose regime probabilities depend on different states can enlarge the shared chain). Each records applied / refused / disabled with a reason. |
-| Cost model, admission, fallback | `planner.py`, `solver.py` | Every legal action order is a candidate plan; each gets schedule templates. Candidates are dropped by estimated memory, then by XLA's own memory report after compiling, down to the brute-force plan. |
+| Cost model, admission, fallback | `planner.py`, `solver.py` | Every legal action order is a candidate plan; each gets schedule templates. Memory is estimated per step: the live tables plus each step's workspace while it runs (a read's linear index and finalized input, a contraction's input copy, a chunked build's padded output and chunk workspace, measured once with XLA), modelled on what codegen allocates and checked against XLA's buffer assignment. The first XLA compile of a plan calibrates its other schedules' estimates (XLA reorders independent steps, which the model does not follow); candidates are dropped by the calibrated estimate, then by XLA's own report, down to the brute-force plan. |
 | Inspect and override | `planner.py`, `solver.py` | `BellmanPlan.pretty()`; `FactoredGridSearch(elimination_order=..., store=..., disable_rules=..., opaque=..., schedule=...)`. Illegal overrides raise `IllegalOverride` naming the violated condition. |
 | Emit JAX functions, not jaxprs | `codegen.py` | Closures over the plan. Untouched factors run the user's function mapped over exactly their scope with `vmap`; split functions run the piece of their traced body. |
 | Constraints as masks | `tables.py` | Every table carries a feasibility mask; GridSearch's value contract (NaN only from a feasible candidate) holds through the rewrites. |
 | Max-plus product | `planner.py`, `codegen.py` | Detected and labelled; lowered to XLA's fused broadcast + max, or streamed over the reduced action (`Schedule.stream`). |
 | Numerical contract (float64) | `tables.py` | As GridSearch: masks with the feasible-NaN rule, zero weights ignore ±∞, mass normalization `Σw·v / Σw` (NaN at zero mass), regime mixture `Σ P·E / Σ P` (NaN unless within 1e-3 of unit mass, no negative P). Changed as proposed: support tracked apart from the weight's value (an underflowed weight still carries a −∞), no subnormal magnitude handling, so expectations are plain `einsum`s. |
 | Schedules, no outer state loop | `planner.py`, `codegen.py` | Loops over any state axis (nested), placed per step: a step is inside a loop only if it reads that axis; everything else runs once. `store=` forces a table out of the loops. `BellmanPlan.program()` prints the emitted computation with its loop nest. |
-| Automatic scheduling | `planner.auto_schedules` | Memory-driven: while the liveness-based estimate exceeds the budget, add the loop (any state axis, any width) that lowers it most, widest blocks first; then tighten further whenever XLA's report still exceeds the budget. |
+| Automatic scheduling | `planner.auto_schedules` | Memory-driven, greedy: while the estimate exceeds the budget, add the loop (any state axis, any width) that lowers it most; among the schedules that fit, take the one with the fewest iterations. A time model (`BellmanPlan.time_estimate`) exists but is not used for ranking: fitted to 20 measured Mahler-Yum schedules it misses by 19% median and ranks the fastest wrong, because XLA's per-shape fusion dominates. |
 | Generic over semirings | `ir.py`, `tables.py` | Max-plus and log-sum-exp over actions; stay/switch is refused for log-sum-exp because it needs an idempotent sum. |
+
+## Results through `model.solve()`
+
+With every regime that declares `GridSearch` switched to `FactoredGridSearch`, solved by pylcm's own `model.solve()` and compared with a
+`GridSearch` solve (RTX 3050, 8 GB, float64; cold times include compilation):
+
+| Model | Result | Time (factored / GridSearch, cold) |
+| --- | --- | --- |
+| 36 verification models (processes, shocks, taste shocks, pieces, `Phased`, `off_grid`, specialized edges, collective, Epstein–Zin, …) | all match | – |
+| Mahler-Yum, 3 regimes | max rel diff 2.4e-15 | 6.5 s / 38.3 s |
+| ACA baseline on reduced grids (`xla_memory_aca.SMALL_GRIDS`), 19 regimes, 45 periods, all 37 period groups factored | max rel diff 4.6e-14 | 100 s / 482 s; peak host RAM 9.2 GB / 12.3 GB |
+
+Regimes whose construct the pylcm path does not lower (see Limits) get GridSearch's kernels and match trivially. Fourteen verification
+models were not checked this way because their factories return cached models, which the solver switch cannot reach.
+
+## ACA
+
+Comparison scripts kept off the branch solve aca-model's baseline on reduced grids: AIME 8 points, health-cost shocks and the wage
+residual 2 points each. GridSearch's compilation of the benchmark grids does not fit 15 GB of host RAM, so the benchmark and production grids
+have not been run against GridSearch. On the reduced grids the standalone solve matches GridSearch to 4.6e-14 in all 19 regimes (119 s vs
+482 s cold, 5.7 GB vs 12.3 GB host RAM); `XLA_FLAGS=--xla_gpu_autotune_level=0` (as pylcm's benchmark) and one solver per process keep the
+reference within RAM.
+
+On the production grids the planner and XLA's memory analysis (compile only, nothing run) put the heaviest regime at 1.2e11 work per period;
+with one loop over `aime` and one over `claimed_ss` XLA admits it at 4.65 GiB, so an 8 GB GPU can hold every regime's program. Verifying
+production results needs a machine whose RAM holds GridSearch's compilation.
 
 ## Results on Mahler-Yum (RTX 3050, float64)
 
@@ -146,12 +185,17 @@ Still on the fallback: joint transitions and joint-normal processes (structured 
 ## Limits
 
 - Regimes with the fallback blocks listed above run pylcm's own kernel: correct, without the factored speed-up.
-- No runtime checks (GridSearch's `runtime_checks=True` validates transition probabilities); malformed regime mass shows up as NaN, as in GridSearch.
-- The memory estimate is 2–3× below XLA's number for looped schedules (transients, the loop's stacked output); admission catches it.
-- Continuation reads must land on the target's grid (identity laws). Interpolated reads raise `NotRepresentable`.
-- Only the default aggregator `W = utility + discount_factor · E[V']`.
-- No taste shocks, collective or gated readers, participation checks; no simulation.
-- The cost model counts work as the size of the union scope of a step and memory as the sum of stored tables; XLA's memory report is the
-  real check.
-- No custom max-plus kernel; the XLA formulations only.
+- In the pylcm path, also on GridSearch's kernels for now: regimes with shocks (pylcm does not expose their timing to solvers), regimes
+  with age/period-specialized functions or grids (pylcm hands them over resolved, which the front end does not read yet), and regimes
+  reading a target whose state grid comes from the parameters (not known when the model is built).
+- Tight memory budgets: on Mahler-Yum at 24–32 MiB the estimate's ratio to XLA drifts (fixed costs dominate) and admission lands on a slow
+  schedule or none; ordinary budgets are unaffected.
+- With the `scopes` rule disabled (and so the all-rules-off brute-force plan), codegen fails on ACA: factors keep their full scope and
+  return more axes than declared.
+- No runtime checks (GridSearch's `runtime_checks=True` validates transition probabilities); malformed regime mass shows up as NaN, as in
+  GridSearch.
+- The standalone path reads pylcm internals (`model._regimes`, `internal.solution`, `_lcm.*`); the pylcm-solver path reads only the build
+  context, apart from reusing pylcm's numerical helpers.
+- Only the default aggregator `W = utility + discount_factor · E[V']` is lowered; other aggregators and certainty equivalents use the fallback.
 - The brute-force plan is the same computation as `GridSearch`, not the same kernel, so it agrees to rounding rather than bit for bit.
+- Results, coverage and timings in this README and in `results.txt` / `coverage.md` were produced on one machine (RTX 3050 8 GB, 15 GB RAM).

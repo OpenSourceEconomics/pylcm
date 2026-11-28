@@ -32,8 +32,12 @@ EVAL_CHUNK = 2**18  # codegen evaluates larger builds in blocks of this many poi
 # calibrate_time.py on Mahler-Yum (RTX 3050, 20 schedules): the bytes and execution
 # terms fit to zero, median error 19%, max 46%, and the ranking is wrong (XLA's
 # per-shape fusion and layout dominate), so the scheduler does not rank by it yet.
-TIME_MODEL = {"throughput": 3.33e9, "bandwidth": float("inf"), "per_execution": 0.0,
-              "per_iteration": 1.12e-4}
+TIME_MODEL = {
+    "throughput": 3.33e9,
+    "bandwidth": float("inf"),
+    "per_execution": 0.0,
+    "per_iteration": 1.12e-4,
+}
 
 
 @dataclass
@@ -83,13 +87,16 @@ class BellmanPlan:
         """Bytes of a step's table: float64 values, plus a mask or the three
         support-tracking flags of an expectation table."""
         n = self.ir.size(step.axes)
-        if step.kind in ("sum",) or (step.kind == "build"
-                                     and step.extra["factor"].kind == "read"):
+        if step.kind in ("sum",) or (
+            step.kind == "build" and step.extra["factor"].kind == "read"
+        ):
             return n * 11
         if step.kind == "build" and step.extra["factor"].kind == "mask":
             return n
         if step.kind == "build" and step.extra["factor"].interp:
-            return n // self.ir.vars[step.extra["factor"].out_var].size * 8  # the coordinate
+            return (
+                n // self.ir.vars[step.extra["factor"].out_var].size * 8
+            )  # the coordinate
         return n * (9 if step.kind in ("max", "stay_switch", "final") else 8)
 
     def placement(self) -> dict[str, int]:
@@ -171,13 +178,22 @@ class BellmanPlan:
                     b += out * (4 + 8) * 2 ** sum(not c[3] for c in f.coords)
         elif k == "sum" and "split read" in step.note:
             # the finalized input, and per point and corner a linear index and a value
-            x = max((size(i) for i in step.inputs
-                     if not (by_id[i].kind == "build" and by_id[i].extra["factor"].interp)),
-                    default=0)
+            x = max(
+                (
+                    size(i)
+                    for i in step.inputs
+                    if not (
+                        by_id[i].kind == "build" and by_id[i].extra["factor"].interp
+                    )
+                ),
+                default=0,
+            )
             b = x * 8 + out * 4  # XLA fuses the corner values into the weighted sum
         elif k == "sum":
             xs = [size(i) for i in step.inputs]
-            b = max(xs, default=0) * 8 + out * 16  # XLA fuses the flag casts into the einsums
+            b = (
+                max(xs, default=0) * 8 + out * 16
+            )  # XLA fuses the flag casts into the einsums
         elif k in ("mix", "combine", "max", "stay_switch"):
             # elementwise, or an add fused into its reduction: XLA materializes the
             # result only (once more while it is finalized)
@@ -220,8 +236,11 @@ class BellmanPlan:
         live = peak = 0
         frees: dict = {}
         for k, s in enumerate(seq):
-            if s.kind == "build" and s.extra["factor"].kind == "read" and \
-                    not s.extra["factor"].coords:
+            if (
+                s.kind == "build"
+                and s.extra["factor"].kind == "read"
+                and not s.extra["factor"].coords
+            ):
                 b = 0  # the argument V' itself
             elif s.kind == "final":
                 b = self.bytes(s)
@@ -252,8 +271,11 @@ class BellmanPlan:
                 n *= self.ir.vars[a].size // w
             work += s.work
             execs += n
-            b = self.block_bytes(s, d) if not (s.kind == "build"
-                                               and s.extra["factor"].kind == "read") else 0
+            b = (
+                self.block_bytes(s, d)
+                if not (s.kind == "build" and s.extra["factor"].kind == "read")
+                else 0
+            )
             for i in s.inputs:
                 src = by_id.get(i)
                 if src is None:
@@ -271,8 +293,12 @@ class BellmanPlan:
         executions x per-execution cost + iterations x loop overhead (`TIME_MODEL`,
         fitted to measured runs by calibrate_time.py)."""
         w, e, i, m = self.time_terms()
-        return (w / TIME_MODEL["throughput"] + m / TIME_MODEL["bandwidth"]
-                + e * TIME_MODEL["per_execution"] + i * TIME_MODEL["per_iteration"])
+        return (
+            w / TIME_MODEL["throughput"]
+            + m / TIME_MODEL["bandwidth"]
+            + e * TIME_MODEL["per_execution"]
+            + i * TIME_MODEL["per_iteration"]
+        )
 
     def iterations(self) -> int:
         return math.prod(self.ir.vars[a].size // w for a, w in self.schedule.loops)
@@ -286,8 +312,11 @@ class BellmanPlan:
             k = 1
             for d in draws:
                 f = next((f for f in ir.factors if f.out_var == d), None)
-                k *= 2 if f is not None and f.interp and not f.pinned else (
-                    1 if f is not None and f.interp else ir.vars[d].size)
+                k *= (
+                    2
+                    if f is not None and f.interp and not f.pinned
+                    else (1 if f is not None and f.interp else ir.vars[d].size)
+                )
             read = next(f for f in ir.factors if f.kind == "read" and f.block == r)
             k *= 2 ** sum(not c[3] for c in read.coords)
             out += n * k
@@ -303,12 +332,20 @@ class BellmanPlan:
             if s.kind == "build" and s.extra["factor"].kind == "read":
                 continue
             loops = self.schedule.loops[: depth[s.id]]
-            where = "no loop" if not loops else "loop " + " > ".join(
-                f"{a}[{w}]" for a, w in loops)
-            what = s.extra["factor"].source if s.kind == "build" else (
-                f"{s.kind} {','.join(s.reduces)}".strip())
+            where = (
+                "no loop"
+                if not loops
+                else "loop " + " > ".join(f"{a}[{w}]" for a, w in loops)
+            )
+            what = (
+                s.extra["factor"].source
+                if s.kind == "build"
+                else (f"{s.kind} {','.join(s.reduces)}".strip())
+            )
             if self.schedule.stream and self.schedule.stream[0] == s.id:
-                what += f"  (streams {s.reduces[0]} in blocks of {self.schedule.stream[1]})"
+                what += (
+                    f"  (streams {s.reduces[0]} in blocks of {self.schedule.stream[1]})"
+                )
             kept = "stored" if not loops else "per block"
             out.append(f"{where:28s} {s.id:6s} {what[:52]:52s} {kept}")
         return out
@@ -317,7 +354,7 @@ class BellmanPlan:
         """The emitted computation as pseudo-code, in the order and loop nest it runs."""
         ir = self.ir
         short = _short_names(tuple(ir.vars))
-        ax = lambda axes: ",".join(short[a] for a in axes)  # noqa: E731
+        ax = lambda axes: ",".join(short[a] for a in axes)
         depth = self.placement()
         sched = self.schedule
 
@@ -326,32 +363,47 @@ class BellmanPlan:
             if s.kind == "build":
                 f = s.extra["factor"]
                 if f.kind == "read" and f.coords:
-                    at = ", ".join(f"{short.get(f.read_axes[i].split('=@')[0], f.read_axes[i].split('=@')[0])}"
-                                   f"={law}({ax(sc)})" for i, _, sc, _, law in f.coords)
+                    at = ", ".join(
+                        f"{short.get(f.read_axes[i].split('=@')[0], f.read_axes[i].split('=@')[0])}"
+                        f"={law}({ax(sc)})"
+                        for i, _, sc, _, law in f.coords
+                    )
                     return f"{out} = map_coordinates({f.source.split()[0]}, at {at})   # joint read"
                 if f.kind == "read":
                     return f"{out} = input {f.source.split()[0]}"
                 if f.table is not None:
                     return f"{out} = transition matrix of {f.source.split(' ->')[0]}"
-                what = {"mask": "mask", "weight": "read coordinate" if f.interp else
-                        "probabilities"}.get(f.kind, "")
-                return (f"{out} = vmap({f.source}) over ({ax(tuple(a for a in s.axes if a != f.out_var))})"
-                        + (f"   # {what}" if what else ""))
+                what = {
+                    "mask": "mask",
+                    "weight": "read coordinate" if f.interp else "probabilities",
+                }.get(f.kind, "")
+                return (
+                    f"{out} = vmap({f.source}) over ({ax(tuple(a for a in s.axes if a != f.out_var))})"
+                    + (f"   # {what}" if what else "")
+                )
             ins = ", ".join(s.inputs)
             if s.kind == "sum":
                 if "split read" in s.note:
                     w, x = s.inputs
                     return f"{out} = map_coordinates({x}, {ax(s.reduces)} at {w})   # split read"
-                return f"{out} = einsum({ins}) summing {ax(s.reduces)}   # support-tracked"
+                return (
+                    f"{out} = einsum({ins}) summing {ax(s.reduces)}   # support-tracked"
+                )
             if s.kind == "mix":
                 parts = " + ".join("*".join((x, *ps)) for x, ps in s.extra["parts"])
-                return f"{out} = {parts}   # targets mixed before their shared expectation"
+                return (
+                    f"{out} = {parts}   # targets mixed before their shared expectation"
+                )
             if s.kind == "combine":
                 mixed = s.extra.get("mixed", {})
-                blocks = " + ".join(e if e in mixed else "*".join((e, *ps))
-                                    for e, ps in s.extra["blocks"])
-                mass = " + ".join(" + ".join(p[0] for p in mixed[e]) if e in mixed else ps[0]
-                                  for e, ps in s.extra["blocks"])
+                blocks = " + ".join(
+                    e if e in mixed else "*".join((e, *ps))
+                    for e, ps in s.extra["blocks"]
+                )
+                mass = " + ".join(
+                    " + ".join(p[0] for p in mixed[e]) if e in mixed else ps[0]
+                    for e, ps in s.extra["blocks"]
+                )
                 disc = "*".join(s.extra["disc"])
                 return f"{out} = {disc} * finalize({blocks}) / ({mass})   # NaN unless a distribution"
             masks = [i for i in s.inputs if i.startswith("c")]
@@ -360,26 +412,36 @@ class BellmanPlan:
             if s.kind == "max":
                 red = "max" if ir.semiring_of(s.reduces[0]).name == "max" else "lse"
                 inner = f"where({' & '.join(masks)}, {body}, -inf)" if masks else body
-                stream = (f"   # streamed over {short[s.reduces[0]]} in blocks of {sched.stream[1]}"
-                          if sched.stream and sched.stream[0] == s.id else "")
+                stream = (
+                    f"   # streamed over {short[s.reduces[0]]} in blocks of {sched.stream[1]}"
+                    if sched.stream and sched.stream[0] == s.id
+                    else ""
+                )
                 note = f"   # {s.note}" if s.note and not stream else stream
                 return f"{out} = {red}_{{{ax(s.reduces)}}} {inner}{note}"
             if s.kind == "stay_switch":
                 a, l_ = short[s.reduces[0]], short[s.extra["state"]]
                 g = " + ".join(i for i in s.extra["g"])
-                return (f"{out} = max( g[{a}={l_}],  max_{{{a}!={l_}}} g + {s.extra['d']} )"
-                        f"   with g = {g}")
+                return (
+                    f"{out} = max( g[{a}={l_}],  max_{{{a}!={l_}}} g + {s.extra['d']} )"
+                    f"   with g = {g}"
+                )
             if s.kind == "outer_sum":
                 parts = " + ".join(s.extra["parts"])
-                return (f"{out} = sum_{{{ax(s.reduces)}}} {s.extra['weight']} * ({parts})"
-                        "   # current shocks, outside the actions")
+                return (
+                    f"{out} = sum_{{{ax(s.reduces)}}} {s.extra['weight']} * ({parts})"
+                    "   # current shocks, outside the actions"
+                )
             if s.kind == "final":
-                return f"V[{ax(s.axes)}] = " + (f"where({' & '.join(masks)}, {body}, -inf)"
-                                                if masks else body)
+                return f"V[{ax(s.axes)}] = " + (
+                    f"where({' & '.join(masks)}, {body}, -inf)" if masks else body
+                )
             return f"{out} = {s.kind}({ins})"
 
-        lines = [f"def period_{ir.regime}(period, V_next):   # periods {_fmt(ir.periods)}",
-                 "    # axes: " + ", ".join(f"{v}={k}" for k, v in short.items())]
+        lines = [
+            f"def period_{ir.regime}(period, V_next):   # periods {_fmt(ir.periods)}",
+            "    # axes: " + ", ".join(f"{v}={k}" for k, v in short.items()),
+        ]
 
         def emit(level, steps, indent):
             if level == len(sched.loops):
@@ -388,8 +450,10 @@ class BellmanPlan:
             a, w = sched.loops[level]
             lines.extend(indent + line(s) for s in steps if depth[s.id] == level)
             inner = [s for s in steps if depth[s.id] > level]
-            lines.append(f"{indent}for {short[a]} in {ir.vars[a].size // w} blocks of {w}:"
-                         "   # lax.map, results concatenated")
+            lines.append(
+                f"{indent}for {short[a]} in {ir.vars[a].size // w} blocks of {w}:"
+                "   # lax.map, results concatenated"
+            )
             emit(level + 1, inner, indent + "    ")
 
         emit(0, self.steps, "    ")
@@ -398,8 +462,11 @@ class BellmanPlan:
 
     def pretty(self) -> str:
         ir = self.ir
-        lines = [f"BellmanPlan(regime={ir.regime!r}, periods={_fmt(ir.periods)}, "
-                 f"semiring={ir.semiring.describe()})", "  rules"]
+        lines = [
+            f"BellmanPlan(regime={ir.regime!r}, periods={_fmt(ir.periods)}, "
+            f"semiring={ir.semiring.describe()})",
+            "  rules",
+        ]
         for d in self.decisions:
             lines.append(f"    {d.rule:20s} {d.status:9s} {d.detail}")
         lines.append("  steps")
@@ -408,34 +475,48 @@ class BellmanPlan:
         for s in self.steps:
             if s.kind == "build":
                 continue
-            where = "no loop" if depth[s.id] == 0 else "loop " + ",".join(
-                a for a, _ in loops[: depth[s.id]])
+            where = (
+                "no loop"
+                if depth[s.id] == 0
+                else "loop " + ",".join(a for a, _ in loops[: depth[s.id]])
+            )
             stored = "stored" if depth[s.id] == 0 else "per block"
             red = f" {','.join(s.reduces)}" if s.reduces else ""
             lines.append(f"    {s.id:4s} = {s.kind}{red}({', '.join(s.inputs)})")
-            lines.append(f"           [{_fmt_axes(s.axes)}]  {_n(ir.size(s.axes))} entries "
-                         f"{_mib(self.bytes(s))}  work {_n(s.work)}  {where}, {stored}"
-                         + (f"\n           {s.note}" if s.note else ""))
+            lines.append(
+                f"           [{_fmt_axes(s.axes)}]  {_n(ir.size(s.axes))} entries "
+                f"{_mib(self.bytes(s))}  work {_n(s.work)}  {where}, {stored}"
+                + (f"\n           {s.note}" if s.note else "")
+            )
         lines.append(f"  schedule   {self.schedule.describe()}")
-        lines.append(f"  memory     estimated peak {_mib(self.peak_bytes())}"
-                     + (f", {self.admission}" if self.admission else ""))
+        lines.append(
+            f"  memory     estimated peak {_mib(self.peak_bytes())}"
+            + (f", {self.admission}" if self.admission else "")
+        )
         for d in self.dropped:
             lines.append(f"  dropped    {d}")
-        lines.append(f"  work per period {_n(self.work)}  (brute force: {_n(self.brute_work())} "
-                     f"= states x actions x draws)")
+        lines.append(
+            f"  work per period {_n(self.work)}  (brute force: {_n(self.brute_work())} "
+            f"= states x actions x draws)"
+        )
         return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- elimination
 
 
-def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
-               action_order: tuple | None = None, draw_order: tuple | None = None) -> BellmanPlan:
+def build_plan(
+    ir: BellmanIR,
+    enabled: set,
+    *,
+    decisions: list,
+    action_order: tuple | None = None,
+    draw_order: tuple | None = None,
+) -> BellmanPlan:
     steps: list[Step] = []
-    order = tuple(ir.vars)
     by_factor = {f.id: f for f in ir.factors}
     counter = itertools.count()
-    new_id = lambda: f"t{next(counter)}"  # noqa: E731
+    new_id = lambda: f"t{next(counter)}"
     decisions = list(decisions)
 
     def build(f: Factor) -> str:
@@ -445,13 +526,20 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
             if shared != f.id:
                 return build(by_factor[shared])
         if not any(s.id == f.id for s in steps):
-            axes = f.read_axes if f.kind == "read" and not f.coords else ir.order(f.full_scope)
-            work = ir.size(axes) * (2 ** sum(not c[3] for c in f.coords) if f.coords else 1)
+            axes = (
+                f.read_axes
+                if f.kind == "read" and not f.coords
+                else ir.order(f.full_scope)
+            )
+            work = ir.size(axes) * (
+                2 ** sum(not c[3] for c in f.coords) if f.coords else 1
+            )
             if f.kind == "weight" and f.interp:
                 # a split read stores the coordinate, not dense weights over the read axis
                 work //= ir.vars[f.out_var].size
-            steps.append(Step(f.id, "build", (), tuple(axes), work=work,
-                              extra={"factor": f}))
+            steps.append(
+                Step(f.id, "build", (), tuple(axes), work=work, extra={"factor": f})
+            )
         return f.id
 
     def axes_of(i):
@@ -464,6 +552,7 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
     block_tables = []
     early = "early_expectation" in enabled
     notes_early = []
+
     def eliminate(tables, draws):
         """Sum the draws out of `tables` one at a time (the cheapest next); one table back."""
         left = [d for d in (draw_order or ()) if d in draws] or None
@@ -472,8 +561,12 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
             if left:
                 d = left.pop(0)
             else:
-                d = min(todo, key=lambda d: ir.size(set(union(
-                    [t for t in tables if d in axes_of(t)])) - {d}))
+                d = min(
+                    todo,
+                    key=lambda d: ir.size(
+                        set(union([t for t in tables if d in axes_of(t)])) - {d}
+                    ),
+                )
             todo.remove(d)
             used = [t for t in tables if d in axes_of(t)]
             u = union(used)
@@ -481,13 +574,31 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
             sid = new_id()
             acts = [a for a in out if a in ir.actions]
             read = [t for t in used if t in by_factor and by_factor[t].interp]
-            same = next((s for s in steps if s.kind == "sum" and s.reduces == (d,)
-                         and set(s.inputs) == set(used) and s.axes == out), None)
+            same = next(
+                (
+                    s
+                    for s in steps
+                    if s.kind == "sum"
+                    and s.reduces == (d,)
+                    and set(s.inputs) == set(used)
+                    and s.axes == out
+                ),
+                None,
+            )
             if same is not None and "shared_draws" in enabled:
                 sid = same.id  # the same sum in another target's block: reuse it
             elif read and len(used) == 2:
-                steps.append(Step(sid, "sum", tuple(used), out, (d,), 2 * ir.size(out),
-                                  note="split read: map_coordinates along one axis"))
+                steps.append(
+                    Step(
+                        sid,
+                        "sum",
+                        tuple(used),
+                        out,
+                        (d,),
+                        2 * ir.size(out),
+                        note="split read: map_coordinates along one axis",
+                    )
+                )
             else:
                 steps.append(Step(sid, "sum", tuple(used), out, (d,), ir.size(u)))
             notes_early.append(f"{d}" + (f" (keeps {','.join(acts)})" if acts else ""))
@@ -496,7 +607,11 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
         return tables[0]
 
     def block_inputs(r):
-        tables = [build(f) for f in ir.factors if f.block == r and f.kind in ("weight", "read")]
+        tables = [
+            build(f)
+            for f in ir.factors
+            if f.block == r and f.kind in ("weight", "read")
+        ]
         p = [build(f) for f in ir.factors if f.block == r and f.kind == "regime_weight"]
         return tables, tuple(p)
 
@@ -521,8 +636,17 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
                     u = union(own)
                     out = tuple(a for a in u if a not in only)
                     sid = new_id()
-                    steps.append(Step(sid, "sum", tuple(own), out, tuple(only), ir.size(u),
-                                      note=f"{b}'s own tables, before the targets are mixed"))
+                    steps.append(
+                        Step(
+                            sid,
+                            "sum",
+                            tuple(own),
+                            out,
+                            tuple(only),
+                            ir.size(u),
+                            note=f"{b}'s own tables, before the targets are mixed",
+                        )
+                    )
                     notes_early.append(",".join(only))
                     xs.append((sid, block_inputs(b)[1]))
                 else:
@@ -530,9 +654,18 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
             ids = [i for x, ps in xs for i in (x, *ps)]
             u = union(ids)
             mid = new_id()
-            steps.append(Step(mid, "mix", tuple(ids), u, (), ir.size(u) * len(xs),
-                              note="sum_r P_r x_r over targets with the same draws",
-                              extra={"parts": tuple(xs)}))
+            steps.append(
+                Step(
+                    mid,
+                    "mix",
+                    tuple(ids),
+                    u,
+                    (),
+                    ir.size(u) * len(xs),
+                    note="sum_r P_r x_r over targets with the same draws",
+                    extra={"parts": tuple(xs)},
+                )
+            )
             rest = tuple(d for d in draws if d in union([mid, *common]))
             e = eliminate([mid, *common], rest) if rest else mid
             mixed[e] = tuple(ps for _, ps in xs)
@@ -547,30 +680,72 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
             u = union(tables)
             out = tuple(a for a in u if a not in draws)
             sid = new_id()
-            steps.append(Step(sid, "sum", tuple(tables), out, tuple(draws), ir.size(u),
-                              note="all draws of the block in one contraction"))
+            steps.append(
+                Step(
+                    sid,
+                    "sum",
+                    tuple(tables),
+                    out,
+                    tuple(draws),
+                    ir.size(u),
+                    note="all draws of the block in one contraction",
+                )
+            )
             e = sid
         block_tables.append((e, p))
     if groups:
-        decisions.append(R.Decision("target_mixing", "applied", "; ".join(
-            f"{', '.join(b for b, _, _ in parts)} mixed before their shared expectation"
-            for r, (common, parts) in groups.items() if r == parts[0][0])))
+        decisions.append(
+            R.Decision(
+                "target_mixing",
+                "applied",
+                "; ".join(
+                    f"{', '.join(b for b, _, _ in parts)} mixed before their shared expectation"
+                    for r, (common, parts) in groups.items()
+                    if r == parts[0][0]
+                ),
+            )
+        )
     else:
-        decisions.append(R.Decision("target_mixing", "not used",
-            "targets kept separate (none share their expectation, or separate is cheaper)"))
+        decisions.append(
+            R.Decision(
+                "target_mixing",
+                "not used",
+                "targets kept separate (none share their expectation, or separate is cheaper)",
+            )
+        )
     if ir.blocks:
-        decisions.append(R.Decision("early_expectation", "applied" if early else "disabled",
-                                    ("draws summed one at a time, inside every max: "
-                                     + "; ".join(notes_early)) if early else
-                                    "each block sums all its draws in one contraction"))
+        decisions.append(
+            R.Decision(
+                "early_expectation",
+                "applied" if early else "disabled",
+                (
+                    "draws summed one at a time, inside every max: "
+                    + "; ".join(notes_early)
+                )
+                if early
+                else "each block sums all its draws in one contraction",
+            )
+        )
         disc = [build(f) for f in ir.factors if f.kind == "discount"]
         flat = [i for e, ps in block_tables for i in (e, *ps)] + disc
         u = union(flat)
         cont = new_id()
-        steps.append(Step(cont, "combine", tuple(flat), u, (), ir.size(u) * len(ir.blocks),
-                          note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
-                          extra={"blocks": tuple(block_tables), "disc": tuple(disc),
-                                 "mixed": mixed}))
+        steps.append(
+            Step(
+                cont,
+                "combine",
+                tuple(flat),
+                u,
+                (),
+                ir.size(u) * len(ir.blocks),
+                note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
+                extra={
+                    "blocks": tuple(block_tables),
+                    "disc": tuple(disc),
+                    "mixed": mixed,
+                },
+            )
+        )
         terms = [cont]
     else:
         terms = []
@@ -580,14 +755,23 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
     masks = [build(f) for f in ir.factors if f.kind == "mask"]
     if "elimination_order" in enabled:
         a_order = action_order or ir.actions
-        decisions.append(R.Decision("elimination_order", "applied",
-                                    "actions maxed out one at a time: " + " -> ".join(a_order)))
+        decisions.append(
+            R.Decision(
+                "elimination_order",
+                "applied",
+                "actions maxed out one at a time: " + " -> ".join(a_order),
+            )
+        )
     else:
         a_order = R.joint_action_groups(ir)
-        decisions.append(R.Decision("elimination_order", "disabled",
-                                    "one reduction over all actions jointly" + (
-                                        " (continuous first, then discrete)"
-                                        if ir.eliminate_first else "")))
+        decisions.append(
+            R.Decision(
+                "elimination_order",
+                "disabled",
+                "one reduction over all actions jointly"
+                + (" (continuous first, then discrete)" if ir.eliminate_first else ""),
+            )
+        )
     ss_done = []
     ss_refused = []
     for acts in a_order:
@@ -606,24 +790,41 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
                     ss_done.append(why)
                     break
                 if why != "not this action":
-                    ss_refused.append(f"{t} over {acts[0]}: {why}" if not ok else
-                                      f"{t} over {acts[0]}: disabled")
+                    ss_refused.append(
+                        f"{t} over {acts[0]}: {why}"
+                        if not ok
+                        else f"{t} over {acts[0]}: disabled"
+                    )
         sid = new_id()
         if sel is not None:
             a, b, _v, vscope, sign = sel.select
             state = b if acts[0] == a else a
-            dfac = Factor(f"{sel.id}.d", "term", f"switch cost of {sel.id}", tuple(vscope),
-                          fn=_signed(_v, sign))
+            dfac = Factor(
+                f"{sel.id}.d",
+                "term",
+                f"switch cost of {sel.id}",
+                tuple(vscope),
+                fn=_signed(_v, sign),
+            )
             did = build(dfac)
             g_in = [t for t in used_t if t != sel.id] + used_m
             ug = union(g_in + [did]) if not g_in else union(g_in)
             ug = ir.order(set(ug) | {state})
             out = ir.order((set(ug) - set(acts)) | set(vscope))
             work = ir.size(ug) + ir.size(out)
-            steps.append(Step(sid, "stay_switch", tuple(g_in + [did]), out, acts, work,
-                              note=f"stay/switch on {sel.id}: {', '.join(vscope)} leaves the "
-                                   f"inner max", extra={"g": tuple(g_in), "d": did,
-                                                        "state": state}))
+            steps.append(
+                Step(
+                    sid,
+                    "stay_switch",
+                    tuple(g_in + [did]),
+                    out,
+                    acts,
+                    work,
+                    note=f"stay/switch on {sel.id}: {', '.join(vscope)} leaves the "
+                    f"inner max",
+                    extra={"g": tuple(g_in), "d": did, "state": state},
+                )
+            )
         else:
             u = union(used_t + used_m)
             out = tuple(a for a in u if a not in acts)
@@ -632,30 +833,54 @@ def build_plan(ir: BellmanIR, enabled: set, *, decisions: list,
                 pa, pb = set(axes_of(used_t[0])), set(axes_of(used_t[1]))
                 if (pa - pb - set(acts)) and (pb - pa - set(acts)):
                     note = f"max-plus product over {acts[0]}"
-            steps.append(Step(sid, "max", tuple(used_t + used_m), out, acts, ir.size(u), note))
+            steps.append(
+                Step(sid, "max", tuple(used_t + used_m), out, acts, ir.size(u), note)
+            )
         terms = [t for t in terms if t not in used_t] + [sid]
         masks = [m for m in masks if m not in used_m]
     if any(f.select is not None for f in ir.factors):
         if ss_done:
-            decisions.append(R.Decision("stay_switch_split", "applied", "; ".join(ss_done)))
+            decisions.append(
+                R.Decision("stay_switch_split", "applied", "; ".join(ss_done))
+            )
         elif "stay_switch_split" not in enabled:
             decisions.append(R.Decision("stay_switch_split", "disabled", "by override"))
         else:
-            decisions.append(R.Decision("stay_switch_split", "refused",
-                                        "; ".join(ss_refused) or "no applicable max"))
+            decisions.append(
+                R.Decision(
+                    "stay_switch_split",
+                    "refused",
+                    "; ".join(ss_refused) or "no applicable max",
+                )
+            )
     else:
-        decisions.append(R.Decision("stay_switch_split", "refused",
-                                    "no term has a select fact (where(a != l, d, 0))"))
+        decisions.append(
+            R.Decision(
+                "stay_switch_split",
+                "refused",
+                "no term has a select fact (where(a != l, d, 0))",
+            )
+        )
     if ir.outer:
         # current shocks are realised before the choice: sum them outside every action
         ow = [build(f) for f in ir.factors if f.kind == "outer_weight"]
         sid = new_id()
-        steps.append(Step(sid, "outer_sum", tuple(terms + masks + ow), ir.states, ir.outer,
-                          ir.size(ir.states + ir.outer),
-                          note="sum over the current shocks' rows, outside the actions",
-                          extra={"weight": ow[0], "parts": tuple(terms + masks)}))
+        steps.append(
+            Step(
+                sid,
+                "outer_sum",
+                tuple(terms + masks + ow),
+                ir.states,
+                ir.outer,
+                ir.size(ir.states + ir.outer),
+                note="sum over the current shocks' rows, outside the actions",
+                extra={"weight": ow[0], "parts": tuple(terms + masks)},
+            )
+        )
         terms, masks = [sid], []
-    steps.append(Step("V", "final", tuple(terms + masks), ir.states, (), ir.size(ir.states)))
+    steps.append(
+        Step("V", "final", tuple(terms + masks), ir.states, (), ir.size(ir.states))
+    )
     return BellmanPlan(ir, steps, decisions, (draw_order or (), a_order))
 
 
@@ -663,14 +888,22 @@ def _signed(fn, sign):
     def d(values, period):
         v = fn(values, period)
         return v if sign > 0 else -v
+
     return d
 
 
 # --------------------------------------------------------------------------- candidates
 
 
-def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *, force=frozenset(),
-                    action_order=None, draw_order=None) -> list[BellmanPlan]:
+def candidate_plans(
+    ir: BellmanIR,
+    enabled: set,
+    decisions: list,
+    *,
+    force=frozenset(),
+    action_order=None,
+    draw_order=None,
+) -> list[BellmanPlan]:
     """Every legal elimination order, cheapest work first."""
     if action_order is not None or "elimination_order" not in enabled:
         orders = [action_order]
@@ -678,15 +911,23 @@ def candidate_plans(ir: BellmanIR, enabled: set, decisions: list, *, force=froze
         orders = R.legal_action_orders(ir)
     # target_mixing is a choice: mixing many targets whose regime probabilities depend
     # on different states can make the shared expectation larger than the separate ones
-    variants = ([enabled, enabled - {"target_mixing"}]
-                if "target_mixing" in enabled and "target_mixing" not in force else [enabled])
-    plans = [build_plan(ir, en, decisions=decisions, action_order=o, draw_order=draw_order)
-             for en in variants for o in orders]
+    variants = (
+        [enabled, enabled - {"target_mixing"}]
+        if "target_mixing" in enabled and "target_mixing" not in force
+        else [enabled]
+    )
+    plans = [
+        build_plan(ir, en, decisions=decisions, action_order=o, draw_order=draw_order)
+        for en in variants
+        for o in orders
+    ]
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))
     return plans
 
 
-def auto_schedules(plan: BellmanPlan, budget: int, store=frozenset(), max_loops: int = 3):
+def auto_schedules(
+    plan: BellmanPlan, budget: int, store=frozenset(), max_loops: int = 3
+):
     """Memory-driven schedules, from no loops to ever tighter loop nests.
 
     While the estimated peak exceeds the budget, take the loop that lowers it the most
@@ -714,12 +955,18 @@ def auto_schedules(plan: BellmanPlan, budget: int, store=frozenset(), max_loops:
                 n = ir.vars[a].size
                 if a in looped or n == 1:
                     continue
-                cands += [Schedule(loops=(*cur.loops, (a, w)), store=store)
-                          for w in _divisors(n) if w < n]
+                cands += [
+                    Schedule(loops=(*cur.loops, (a, w)), store=store)
+                    for w in _divisors(n)
+                    if w < n
+                ]
         if cur.loops:
             a, w = cur.loops[-1]
-            cands += [Schedule(loops=(*cur.loops[:-1], (a, v)), store=store)
-                      for v in _divisors(ir.vars[a].size) if v < w]
+            cands += [
+                Schedule(loops=(*cur.loops[:-1], (a, v)), store=store)
+                for v in _divisors(ir.vars[a].size)
+                if v < w
+            ]
         here = est(cur)
         cands = [(s, est(s)) for s in cands]
         cands = [(s, e) for s, e in cands if e < here]
@@ -743,8 +990,11 @@ def _fmt(periods):
 
 
 def _fmt_axes(axes):
-    return ", ".join(axes) if len(axes) <= 6 else f"{len(axes)} axes: " + ", ".join(
-        a.split("@")[0] for a in axes)
+    return (
+        ", ".join(axes)
+        if len(axes) <= 6
+        else f"{len(axes)} axes: " + ", ".join(a.split("@")[0] for a in axes)
+    )
 
 
 def _n(n):
@@ -761,10 +1011,14 @@ def _mib(b):
 def _short_names(names) -> dict[str, str]:
     """health_type -> ht, adjustment_cost'@working -> ac'; colliding initials use the
     first three letters (education -> edu, effort -> eff)."""
+
     def parts(n):
         base, prime = n.split("@")[0].rstrip("'"), "'" if "'" in n else ""
         return base, prime
-    initials = {n: "".join(w[0] for w in parts(n)[0].split("_")) + parts(n)[1] for n in names}
+
+    initials = {
+        n: "".join(w[0] for w in parts(n)[0].split("_")) + parts(n)[1] for n in names
+    }
     counts: dict = {}
     for s in initials.values():
         counts[s] = counts.get(s, 0) + 1

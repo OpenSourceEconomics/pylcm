@@ -34,8 +34,16 @@ from dataclasses import dataclass
 from .facts import piece_function
 from .ir import BellmanIR, Factor
 
-ALL_RULES = ("scopes", "additive_split", "split_reads", "early_expectation",
-             "elimination_order", "stay_switch_split", "shared_draws", "target_mixing")
+ALL_RULES = (
+    "scopes",
+    "additive_split",
+    "split_reads",
+    "early_expectation",
+    "elimination_order",
+    "stay_switch_split",
+    "shared_draws",
+    "target_mixing",
+)
 
 
 @dataclass(frozen=True)
@@ -54,12 +62,22 @@ class IllegalOverride(Exception):
 
 def apply_scopes(ir: BellmanIR, enabled: bool) -> list[Decision]:
     if not enabled:
-        return [Decision("scopes", "disabled", "every term and mask spans all states and actions")]
+        return [
+            Decision(
+                "scopes", "disabled", "every term and mask spans all states and actions"
+            )
+        ]
     for f in ir.factors:
         if f.id in ir.exact_scopes:
             f.scope = ir.order(ir.exact_scopes[f.id])
-    narrowed = [f"{f.id}({len(f.scope)})" for f in ir.factors if f.id in ir.exact_scopes]
-    return [Decision("scopes", "applied", "exact scopes from the bodies: " + ", ".join(narrowed))]
+    narrowed = [
+        f"{f.id}({len(f.scope)})" for f in ir.factors if f.id in ir.exact_scopes
+    ]
+    return [
+        Decision(
+            "scopes", "applied", "exact scopes from the bodies: " + ", ".join(narrowed)
+        )
+    ]
 
 
 # --------------------------------------------------------------------------- additive split
@@ -87,15 +105,24 @@ def _expand(ir: BellmanIR, name: str, sign: int) -> list[_Piece]:
 
 
 def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
-    util = ir.factor("u0")
+    ir.factor("u0")  # the utility term must exist
     if not enabled:
         return [Decision("additive_split", "disabled", "utility stays one term")]
     fa = ir.bodies["utility"]
     if fa.opaque:
-        return [Decision("additive_split", "refused", "utility is opaque: no additive facts")]
+        return [
+            Decision(
+                "additive_split", "refused", "utility is opaque: no additive facts"
+            )
+        ]
     if fa.terms is None or len(fa.terms) <= 1:
-        return [Decision("additive_split", "refused",
-                         "utility's body is not a sum of terms with parameter coefficients")]
+        return [
+            Decision(
+                "additive_split",
+                "refused",
+                "utility's body is not a sum of terms with parameter coefficients",
+            )
+        ]
     pieces = _expand(ir, "utility", 1)
     compose, scope_of = ir.hooks["compose"], ir.hooks["scope"]
     variables = ir.hooks["variables"]
@@ -125,7 +152,9 @@ def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
             else:
                 k = counts[p.function] = counts.get(p.function, -1) + 1
                 label = f"{p.function}[{k}]"
-                piece = piece_function(ir.bodies[p.function], p.term.ref, coefs=p.term.coefs)
+                piece = piece_function(
+                    ir.bodies[p.function], p.term.ref, coefs=p.term.coefs
+                )
                 fn = compose(label, {label: piece})
             fns.append((fn, p.sign))
             names.append(("- " if fns[-1][1] < 0 else "+ ") + label)
@@ -145,14 +174,28 @@ def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
             facts = fa_p.describe()
             if fa_p.select is not None:
                 select = _select_candidate(ir, ps[0], fa_p)
-        new_factors.append(Factor(fid, "term", " ".join(names).lstrip("+ "), ir.order(sc),
-                                  fn=term_fn, facts=tuple(facts), select=select,
-                                  bodies=tuple(p.function for p in ps)))
+        new_factors.append(
+            Factor(
+                fid,
+                "term",
+                " ".join(names).lstrip("+ "),
+                ir.order(sc),
+                fn=term_fn,
+                facts=tuple(facts),
+                select=select,
+                bodies=tuple(p.function for p in ps),
+            )
+        )
         ir.exact_scopes[fid] = tuple(sc)
     ir.factors[:] = new_factors + [f for f in ir.factors if f.id != "u0"]
     expr = " ".join(labels).lstrip("+ ")
-    return [Decision("additive_split", "applied",
-                     f"utility = {expr}  ->  {len(new_factors)} terms")]
+    return [
+        Decision(
+            "additive_split",
+            "applied",
+            f"utility = {expr}  ->  {len(new_factors)} terms",
+        )
+    ]
 
 
 def _select_candidate(ir: BellmanIR, piece: _Piece, fa) -> tuple | None:
@@ -181,16 +224,22 @@ def stay_switch_legal(ir: BellmanIR, factor: Factor, action: str) -> tuple[bool,
         return False, "not this action"
     other = b if action == a else a
     if not ir.semiring_of(action).idempotent:
-        return False, (f"{ir.semiring_of(action).describe()} is not idempotent, so "
-                       f"max(g(l,l), max_e g - d) has no analogue")
+        return False, (
+            f"{ir.semiring_of(action).describe()} is not idempotent, so "
+            f"max(g(l,l), max_e g - d) has no analogue"
+        )
     if ir.vars[other].kind != "state":
         return False, f"{other} is not a state"
     if not (ir.vars[other].discrete and ir.vars[action].discrete) or (
-            list(ir.vars[other].values) != list(ir.vars[action].values)):
+        list(ir.vars[other].values) != list(ir.vars[action].values)
+    ):
         return False, f"{action} and {other} are not on the same discrete grid"
     if action in vscope or other in vscope:
         return False, f"the switch cost reads {action} or {other}"
-    return True, f"{factor.id}: [{action} != {other}] * d({', '.join(vscope)}) leaves the max"
+    return (
+        True,
+        f"{factor.id}: [{action} != {other}] * d({', '.join(vscope)}) leaves the max",
+    )
 
 
 def check_order(ir: BellmanIR, order: tuple[str, ...]) -> tuple[tuple, tuple]:
@@ -202,23 +251,29 @@ def check_order(ir: BellmanIR, order: tuple[str, ...]) -> tuple[tuple, tuple]:
         raise IllegalOverride(f"elimination_order names unknown variables {unknown}")
     a_order = tuple(v for v in order if v in acts)
     if set(a_order) != acts:
-        raise IllegalOverride(f"elimination_order must contain every action {sorted(acts)}")
+        raise IllegalOverride(
+            f"elimination_order must contain every action {sorted(acts)}"
+        )
     seen_action = None
     for v in order:
         if v in acts:
             seen_action = seen_action or v
         elif seen_action is not None:
-            msg = (f"elimination_order moves the expectation over {v!r} outside the max "
-                   f"over {seen_action!r}: E[max] != max E[], an expectation must stay "
-                   "inside every max")
+            msg = (
+                f"elimination_order moves the expectation over {v!r} outside the max "
+                f"over {seen_action!r}: E[max] != max E[], an expectation must stay "
+                "inside every max"
+            )
             raise IllegalOverride(msg)
     first = set(ir.eliminate_first)
     if first:
         later = [a for a in a_order if a not in first]
-        if later and any(a in first for a in a_order[a_order.index(later[0]):]):
-            msg = (f"elimination_order reduces {later[0]!r} before {sorted(first)}: under "
-                   "taste shocks the continuous actions are maxed out before the smoothed "
-                   "max over the discrete ones, and the two do not commute")
+        if later and any(a in first for a in a_order[a_order.index(later[0]) :]):
+            msg = (
+                f"elimination_order reduces {later[0]!r} before {sorted(first)}: under "
+                "taste shocks the continuous actions are maxed out before the smoothed "
+                "max over the discrete ones, and the two do not commute"
+            )
             raise IllegalOverride(msg)
     return tuple(v for v in order if v in draws), a_order
 
@@ -237,8 +292,10 @@ def apply_shared_draws(ir: BellmanIR, enabled: bool, flat) -> list[Decision]:
     the runtime parameters read recorded: equal keys are equal tables for any params.
     """
     if not enabled:
-        return [Decision("shared_draws", "disabled", "every target builds its own tables")]
-    import numpy as np  # noqa: PLC0415
+        return [
+            Decision("shared_draws", "disabled", "every target builds its own tables")
+        ]
+    import numpy as np
 
     blocks = list(ir.blocks)
     rename: dict[str, str] = {}
@@ -247,10 +304,20 @@ def apply_shared_draws(ir: BellmanIR, enabled: bool, flat) -> list[Decision]:
         for d2 in ir.blocks[b]:
             v2 = ir.vars[d2]
             for a in blocks[:i]:
-                d1 = next((d for d in ir.blocks[a] if d not in taken and d not in rename
-                           and ir.vars[d].law == v2.law and ir.vars[d].size == v2.size
-                           and np.array_equal(np.asarray(ir.vars[d].values),
-                                              np.asarray(v2.values))), None)
+                d1 = next(
+                    (
+                        d
+                        for d in ir.blocks[a]
+                        if d not in taken
+                        and d not in rename
+                        and ir.vars[d].law == v2.law
+                        and ir.vars[d].size == v2.size
+                        and np.array_equal(
+                            np.asarray(ir.vars[d].values), np.asarray(v2.values)
+                        )
+                    ),
+                    None,
+                )
                 if d1 is not None and d1 not in ir.blocks[b]:
                     rename[d2] = d1
                     taken.add(d1)
@@ -260,14 +327,19 @@ def apply_shared_draws(ir: BellmanIR, enabled: bool, flat) -> list[Decision]:
     _rename_draws(ir, rename)
     keyed = _key_factors(ir, flat)
     shared = sorted({f"{d2} = {d1}" for d2, d1 in rename.items()})
-    return [Decision("shared_draws", "applied",
-                     f"{len(rename)} draws renamed ({'; '.join(shared[:4])}"
-                     f"{' …' if len(shared) > 4 else ''}); tables shared: "
-                     + (", ".join(keyed) if keyed else "none"))]
+    return [
+        Decision(
+            "shared_draws",
+            "applied",
+            f"{len(rename)} draws renamed ({'; '.join(shared[:4])}"
+            f"{' …' if len(shared) > 4 else ''}); tables shared: "
+            + (", ".join(keyed) if keyed else "none"),
+        )
+    ]
 
 
 def _rename_draws(ir: BellmanIR, rename: dict) -> None:
-    r = lambda names: tuple(dict.fromkeys(rename.get(n, n) for n in names))  # noqa: E731
+    r = lambda names: tuple(dict.fromkeys(rename.get(n, n) for n in names))
     for f in ir.factors:
         local = {d2: d1 for d2, d1 in rename.items() if ir.vars[d2].target == f.block}
         if f.block is None:
@@ -275,7 +347,9 @@ def _rename_draws(ir: BellmanIR, rename: dict) -> None:
         f.scope = r(f.scope)
         f.out_var = rename.get(f.out_var, f.out_var)
         f.read_axes = tuple(rename.get(a, a) for a in f.read_axes)
-        f.coords = tuple((c[0], _injecting(c[1], local), r(c[2]), *c[3:]) for c in f.coords)
+        f.coords = tuple(
+            (c[0], _injecting(c[1], local), r(c[2]), *c[3:]) for c in f.coords
+        )
         if f.fn is not None and local:
             f.fn = _injecting(f.fn, local)
         if f.id in ir.exact_scopes:
@@ -291,8 +365,10 @@ def _injecting(fn, local: dict):
         return fn
 
     def g(values, period):
-        return fn({**values, **{d2: values[d1] for d2, d1 in local.items() if d1 in values}},
-                  period)
+        return fn(
+            {**values, **{d2: values[d1] for d2, d1 in local.items() if d1 in values}},
+            period,
+        )
 
     return g
 
@@ -310,31 +386,46 @@ class _Recording:
 
 
 def _key_factors(ir: BellmanIR, flat) -> list[str]:
-    import jax  # noqa: PLC0415
-    import jax.numpy as jnp  # noqa: PLC0415
-    import numpy as np  # noqa: PLC0415
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
 
-    from . import params as P  # noqa: PLC0415
+    from . import params as P
 
     def key(f):
         if f.fn is None or f.table is not None or f.coords or f.kind == "read":
             return None
         # sorted, so the jaxpr's inputs come in the same order for both targets
-        scope = tuple(sorted(a for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ()))
-                             if a != f.out_var))
+        scope = tuple(
+            sorted(
+                a
+                for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ()))
+                if a != f.out_var
+            )
+        )
         seen: set = set()
         xs = [jnp.asarray(np.asarray(ir.vars[v].values)[0]) for v in scope]
         try:
             with P.runtime(_Recording(flat, seen)):
                 closed = jax.make_jaxpr(
-                    lambda period, *xs: f.fn(dict(zip(scope, xs, strict=True)), period))(
-                        jnp.asarray(0, jnp.int32), *xs)
-        except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
+                    lambda period, *xs: f.fn(dict(zip(scope, xs, strict=True)), period)
+                )(jnp.asarray(0, jnp.int32), *xs)
+        except Exception:
             return None
-        consts = tuple((np.shape(c), str(np.asarray(c).dtype), np.asarray(c).tobytes())
-                       for c in closed.consts)
-        return (f.kind, f.interp, f.pinned, f.out_var, tuple(sorted(scope)),
-                str(closed.jaxpr), consts, frozenset(seen))
+        consts = tuple(
+            (np.shape(c), str(np.asarray(c).dtype), np.asarray(c).tobytes())
+            for c in closed.consts
+        )
+        return (
+            f.kind,
+            f.interp,
+            f.pinned,
+            f.out_var,
+            tuple(sorted(scope)),
+            str(closed.jaxpr),
+            consts,
+            frozenset(seen),
+        )
 
     first: dict = {}
     shared = []
@@ -360,11 +451,14 @@ def legal_action_orders(ir: BellmanIR) -> list[tuple[str, ...]]:
     that under taste shocks the continuous actions (`eliminate_first`) are maxed out
     before the smoothed max over the discrete ones: max and log-sum-exp do not commute.
     """
-    import itertools  # noqa: PLC0415
+    import itertools
 
     first = set(ir.eliminate_first)
-    return [o for o in itertools.permutations(ir.actions)
-            if not first or all(a in first for a in o[:len(first)])] or [()]
+    return [
+        o
+        for o in itertools.permutations(ir.actions)
+        if not first or all(a in first for a in o[: len(first)])
+    ] or [()]
 
 
 def joint_action_groups(ir: BellmanIR) -> tuple:
@@ -386,8 +480,11 @@ def may_share(built: Factor, factor: Factor) -> bool:
     Equal keys are equal tables, but only across target blocks: two equal factors of
     one block are both factors of its product (w * w), so each is built and multiplied.
     """
-    return (built.key is not None and built.key == factor.key
-            and built.block != factor.block)
+    return (
+        built.key is not None
+        and built.key == factor.key
+        and built.block != factor.block
+    )
 
 
 def shared_table_id(ir: BellmanIR, factor: Factor) -> str:
@@ -401,7 +498,9 @@ def shared_table_id(ir: BellmanIR, factor: Factor) -> str:
 def table_axes(ir: BellmanIR, factor_id: str) -> tuple:
     """The axes of a factor's table (a plain read: the axes of V' it reads)."""
     f = next(f for f in ir.factors if f.id == factor_id)
-    return tuple(f.read_axes) if f.kind == "read" and not f.coords else tuple(f.full_scope)
+    return (
+        tuple(f.read_axes) if f.kind == "read" and not f.coords else tuple(f.full_scope)
+    )
 
 
 def mixing_groups(ir: BellmanIR, enabled: set) -> dict:
@@ -426,8 +525,14 @@ def mixing_groups(ir: BellmanIR, enabled: set) -> dict:
     for blocks in by_draws.values():
         if len(blocks) < 2:
             continue
-        lists = {b: [shared_table_id(ir, f) for f in ir.factors
-                     if f.block == b and f.kind in ("weight", "read")] for b in blocks}
+        lists = {
+            b: [
+                shared_table_id(ir, f)
+                for f in ir.factors
+                if f.block == b and f.kind in ("weight", "read")
+            ]
+            for b in blocks
+        }
         common = [t for t in lists[blocks[0]] if all(t in lists[b] for b in blocks)]
         if not common:
             continue
@@ -435,8 +540,11 @@ def mixing_groups(ir: BellmanIR, enabled: set) -> dict:
         parts = []
         for b in blocks:
             own = [t for t in lists[b] if t not in common]
-            only = tuple(d for d in ir.blocks[b] if d not in shared_axes
-                         and any(d in table_axes(ir, t) for t in own))
+            only = tuple(
+                d
+                for d in ir.blocks[b]
+                if d not in shared_axes and any(d in table_axes(ir, t) for t in own)
+            )
             if not own or (len(own) > 1 and not only):
                 break
             parts.append((b, tuple(own), only))
@@ -451,8 +559,12 @@ def check_schedule(ir: BellmanIR, sched) -> None:
     that divide the axis (a loop over an action would reduce it inside the loop)."""
     for a, w in sched.loops:
         if a not in ir.states:
-            msg = (f"a loop over {a!r} would reduce it inside the loop; loops over actions "
-                   "must stream the max that reduces them (Schedule.stream)")
+            msg = (
+                f"a loop over {a!r} would reduce it inside the loop; loops over actions "
+                "must stream the max that reduces them (Schedule.stream)"
+            )
             raise IllegalOverride(msg)
         if ir.vars[a].size % w:
-            raise IllegalOverride(f"width {w} does not divide the {a} grid ({ir.vars[a].size})")
+            raise IllegalOverride(
+                f"width {w} does not divide the {a} grid ({ir.vars[a].size})"
+            )

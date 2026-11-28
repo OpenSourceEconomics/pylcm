@@ -29,17 +29,57 @@ import numpy as np
 from jax.extend.core import ClosedJaxpr, Literal
 
 WHITELIST = {
-    "add", "sub", "neg", "mul", "div", "max", "min", "eq", "ne", "lt", "le", "gt",
-    "ge", "not", "and", "or", "select_n", "convert_element_type", "squeeze",
-    "dynamic_slice", "gather", "integer_pow", "pow", "exp", "log", "sqrt", "log1p",
-    "jit", "pjit", "closed_call", "custom_jvp_call", "broadcast_in_dim", "reshape",
-    "concatenate", "logistic", "expand_dims", "copy", "copy_p",
+    "add",
+    "sub",
+    "neg",
+    "mul",
+    "div",
+    "max",
+    "min",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "not",
+    "and",
+    "or",
+    "select_n",
+    "convert_element_type",
+    "squeeze",
+    "dynamic_slice",
+    "gather",
+    "integer_pow",
+    "pow",
+    "exp",
+    "log",
+    "sqrt",
+    "log1p",
+    "jit",
+    "pjit",
+    "closed_call",
+    "custom_jvp_call",
+    "broadcast_in_dim",
+    "reshape",
+    "concatenate",
+    "logistic",
+    "expand_dims",
+    "copy",
+    "copy_p",
 }
 INCREASING = {"exp", "log", "sqrt", "log1p", "logistic"}
 CMP = {"eq", "ne", "lt", "le", "gt", "ge"}
 FLIP = {"eq": "ne", "ne": "eq", "lt": "ge", "ge": "lt", "le": "gt", "gt": "le"}
-SHAPE_ONLY = {"convert_element_type", "squeeze", "broadcast_in_dim", "reshape",
-              "expand_dims", "copy", "copy_p"}
+SHAPE_ONLY = {
+    "convert_element_type",
+    "squeeze",
+    "broadcast_in_dim",
+    "reshape",
+    "expand_dims",
+    "copy",
+    "copy_p",
+}
 
 
 @dataclass(frozen=True)
@@ -98,7 +138,7 @@ def _scale(v: AV, coef: AV, *, divide: bool = False, ref=None) -> AV:
     if coef.sign in (1, -1) and v.mono is not None:
         mono = {k: (None if s is None else s * coef.sign) for k, s in v.mono.items()}
     else:
-        mono = {k: None for k in v.deps}
+        mono = dict.fromkeys(v.deps)
     c = ("inv", coef.ref) if divide else coef.ref
     if v.terms is None or coef.ref is None:
         terms = None if v.terms is None else _single(v.deps, ref)
@@ -112,19 +152,31 @@ def _merged(*vs: AV, mono=None, ref=None) -> AV:
     return AV(deps=deps, terms=_single(deps, ref), mono=mono, ref=ref)
 
 
-def _transfer(p: str, ins: list[AV], ref) -> AV:  # noqa: C901, PLR0911, PLR0912
+def _transfer(p: str, ins: list[AV], ref) -> AV:
     if p in ("add", "sub"):
         a, b = ins
         bt = b.terms
         if p == "sub" and bt is not None:
             bt = tuple(replace(t, sign=-t.sign) for t in bt)
         terms = None if a.terms is None or bt is None else a.terms + bt
-        return AV(deps=a.deps | b.deps, terms=terms, mono=_combine_mono(a, b, p == "sub"),
-                  ref=ref)
+        return AV(
+            deps=a.deps | b.deps,
+            terms=terms,
+            mono=_combine_mono(a, b, p == "sub"),
+            ref=ref,
+        )
     if p == "neg":
         a = ins[0]
-        terms = None if a.terms is None else tuple(replace(t, sign=-t.sign) for t in a.terms)
-        mono = None if a.mono is None else {k: (None if s is None else -s) for k, s in a.mono.items()}
+        terms = (
+            None
+            if a.terms is None
+            else tuple(replace(t, sign=-t.sign) for t in a.terms)
+        )
+        mono = (
+            None
+            if a.mono is None
+            else {k: (None if s is None else -s) for k, s in a.mono.items()}
+        )
         return AV(deps=a.deps, terms=terms, mono=mono, ref=ref)
     if p in ("mul", "div"):
         a, b = ins
@@ -143,8 +195,10 @@ def _transfer(p: str, ins: list[AV], ref) -> AV:  # noqa: C901, PLR0911, PLR0912
     if p in CMP:
         a, b = ins
         deps = a.deps | b.deps
-        side = lambda v: v.origin or tuple(sorted(v.deps))  # noqa: E731
-        return AV(deps=deps, terms=_single(deps, ref), pred=(p, side(a), side(b)), ref=ref)
+        side = lambda v: v.origin or tuple(sorted(v.deps))
+        return AV(
+            deps=deps, terms=_single(deps, ref), pred=(p, side(a), side(b)), ref=ref
+        )
     if p == "not":
         a = ins[0]
         pred = (FLIP[a.pred[0]], *a.pred[1:]) if a.pred and a.pred[0] in FLIP else None
@@ -169,7 +223,9 @@ def _transfer(p: str, ins: list[AV], ref) -> AV:  # noqa: C901, PLR0911, PLR0912
         return replace(ins[0], ref=ref if ins[0].ref is None else ins[0].ref)
     if p in ("dynamic_slice", "gather"):
         deps = frozenset().union(*(v.deps for v in ins))
-        return AV(deps=deps, terms=_single(deps, ref), lookup=(tuple(sorted(deps)),), ref=ref)
+        return AV(
+            deps=deps, terms=_single(deps, ref), lookup=(tuple(sorted(deps)),), ref=ref
+        )
     if p in INCREASING:
         a = ins[0]
         return AV(deps=a.deps, terms=_single(a.deps, ref), mono=a.mono, ref=ref)
@@ -186,7 +242,9 @@ def _lift(av: AV, ref) -> AV:
     if terms is not None and any(t.ref is None for t in terms):
         terms = (Term(av.deps, ref),) if av.deps else ()
     select = av.select if (av.select is None or av.select[1] is not None) else None
-    return replace(av, terms=terms, select=select, ref=ref if ref is not None else av.ref)
+    return replace(
+        av, terms=terms, select=select, ref=ref if ref is not None else av.ref
+    )
 
 
 def _eval(jaxpr, in_avs: list[AV], report: dict, *, top: bool) -> list[AV]:
@@ -197,8 +255,11 @@ def _eval(jaxpr, in_avs: list[AV], report: dict, *, top: bool) -> list[AV]:
 
     for var, av in zip(jaxpr.invars, in_avs, strict=True):
         if top:
-            terms = av.terms if av.terms is None else tuple(
-                replace(t, ref=var) for t in av.terms)
+            terms = (
+                av.terms
+                if av.terms is None
+                else tuple(replace(t, ref=var) for t in av.terms)
+            )
             av = replace(av, ref=var, terms=terms)
         env[var] = av
     for var in jaxpr.constvars:
@@ -209,17 +270,19 @@ def _eval(jaxpr, in_avs: list[AV], report: dict, *, top: bool) -> list[AV]:
         sub = eqn.params.get("jaxpr") or eqn.params.get("call_jaxpr")
         if sub is not None:
             sub = getattr(sub, "jaxpr", sub)
-            outs = [_lift(av, ov if top else None)
-                    for ov, av in zip(eqn.outvars, _eval(sub, ins, report, top=False),
-                                      strict=True)]
+            outs = [
+                _lift(av, ov if top else None)
+                for ov, av in zip(
+                    eqn.outvars, _eval(sub, ins, report, top=False), strict=True
+                )
+            ]
+        elif p not in WHITELIST or len(eqn.outvars) != 1:
+            # dependence only: every output depends on every input
+            if p not in WHITELIST:
+                report.setdefault("unsupported", set()).add(p)
+            outs = [_merged(*ins, ref=(ov if top else None)) for ov in eqn.outvars]
         else:
-            if p not in WHITELIST or len(eqn.outvars) != 1:
-                # dependence only: every output depends on every input
-                if p not in WHITELIST:
-                    report.setdefault("unsupported", set()).add(p)
-                outs = [_merged(*ins, ref=(ov if top else None)) for ov in eqn.outvars]
-            else:
-                outs = [_transfer(p, ins, eqn.outvars[0] if top else None)]
+            outs = [_transfer(p, ins, eqn.outvars[0] if top else None)]
         for var, av in zip(eqn.outvars, outs, strict=True):
             if top and av.ref is None:
                 av = replace(av, ref=var)
@@ -250,13 +313,17 @@ class Facts:
         if self.opaque:
             out.append("opaque (user override)")
         if self.terms is not None and len(self.terms) > 1:
-            parts = [("-" if t.sign < 0 else "+") + "(" + ", ".join(sorted(t.deps)) + ")"
-                     for t in self.terms]
+            parts = [
+                ("-" if t.sign < 0 else "+") + "(" + ", ".join(sorted(t.deps)) + ")"
+                for t in self.terms
+            ]
             out.append("additive " + " ".join(parts))
         if self.select is not None:
             (op, lhs, rhs), _, vdeps = self.select
-            out.append(f"select({lhs} {'!=' if op == 'ne' else op} {rhs}, "
-                       f"value over ({', '.join(sorted(vdeps))}), else 0)")
+            out.append(
+                f"select({lhs} {'!=' if op == 'ne' else op} {rhs}, "
+                f"value over ({', '.join(sorted(vdeps))}), else 0)"
+            )
         elif self.pred is not None:
             op, lhs, rhs = self.pred
             if op in ("ge", "le", "gt", "lt"):
@@ -266,8 +333,13 @@ class Facts:
         if self.mono:
             known = {k: v for k, v in self.mono.items() if v is not None}
             if known:
-                out.append("monotone(" + ", ".join(
-                    f"{k}{'+' if v > 0 else '-'}" for k, v in sorted(known.items())) + ")")
+                out.append(
+                    "monotone("
+                    + ", ".join(
+                        f"{k}{'+' if v > 0 else '-'}" for k, v in sorted(known.items())
+                    )
+                    + ")"
+                )
         if self.lookup is not None:
             out.append("table lookup")
         if self.origin is not None:
@@ -286,7 +358,7 @@ def trace(fn, signature: list, dtypes: dict) -> tuple[ClosedJaxpr, tuple]:
     record which parameters it reads, and again with those as inputs. Returns the
     closed jaxpr and the (regime, key) of each trailing input.
     """
-    from . import params as P  # noqa: PLC0415
+    from . import params as P
 
     avals = [jax.ShapeDtypeStruct((), dtypes.get(a, jnp.float64)) for a in signature]
 
@@ -300,7 +372,9 @@ def trace(fn, signature: list, dtypes: dict) -> tuple[ClosedJaxpr, tuple]:
     keys, specs = [], []
     for k in dict.fromkeys(seen):
         v = P.get(*k)
-        if hasattr(v, "shape") and hasattr(v, "dtype"):  # arrays; structured leaves stay
+        if hasattr(v, "shape") and hasattr(
+            v, "dtype"
+        ):  # arrays; structured leaves stay
             keys.append(k)
             specs.append(jax.ShapeDtypeStruct(np.shape(v), v.dtype))
     n = len(signature)
@@ -323,25 +397,62 @@ def analyze(name: str, fn, *, inputs: set, dtypes: dict, opaque: bool = False) -
     avs = []
     for a in sig:
         if a in inputs:
-            avs.append(AV(deps=frozenset({a}), terms=(Term(frozenset({a}), None, origin=a),),
-                          mono={a: 1}, origin=a))
+            avs.append(
+                AV(
+                    deps=frozenset({a}),
+                    terms=(Term(frozenset({a}), None, origin=a),),
+                    mono={a: 1},
+                    origin=a,
+                )
+            )
         else:
             avs.append(AV())
     avs += [AV() for _ in param_keys]  # runtime parameters: no grid axes
     report: dict = {}
     (out,) = _eval(closed.jaxpr, avs, report, top=True)
     # input terms reference their invars
-    inv = dict(zip(sig, closed.jaxpr.invars[:len(sig)], strict=True))
+    inv = dict(zip(sig, closed.jaxpr.invars[: len(sig)], strict=True))
     terms = out.terms
     if terms is not None:
-        terms = tuple(replace(t, ref=inv[t.origin]) if t.ref is None and t.origin else t
-                      for t in terms)
-    mono = None if out.mono is None else {k: v for k, v in out.mono.items() if k in out.deps}
-    facts = Facts(name, sig, closed, out.deps, terms, mono, out.pred, out.select, out.lookup,
-                  out.origin, report.get("unsupported", set()), param_keys=param_keys)
+        terms = tuple(
+            replace(t, ref=inv[t.origin]) if t.ref is None and t.origin else t
+            for t in terms
+        )
+    mono = (
+        None
+        if out.mono is None
+        else {k: v for k, v in out.mono.items() if k in out.deps}
+    )
+    facts = Facts(
+        name,
+        sig,
+        closed,
+        out.deps,
+        terms,
+        mono,
+        out.pred,
+        out.select,
+        out.lookup,
+        out.origin,
+        report.get("unsupported", set()),
+        param_keys=param_keys,
+    )
     if opaque:
-        facts = Facts(name, sig, closed, out.deps, _single(out.deps, None), None, None, None,
-                      None, None, set(), opaque=True, param_keys=param_keys)
+        facts = Facts(
+            name,
+            sig,
+            closed,
+            out.deps,
+            _single(out.deps, None),
+            None,
+            None,
+            None,
+            None,
+            None,
+            set(),
+            opaque=True,
+            param_keys=param_keys,
+        )
     return facts
 
 
@@ -360,7 +471,7 @@ def piece_function(facts: Facts, out_ref, *, sign: int = 1, coefs: tuple = ()):
     sig = facts.signature
     inv_flags = [isinstance(c, tuple) for c in coefs]
 
-    from . import params as P  # noqa: PLC0415
+    from . import params as P
 
     param_keys = facts.param_keys
 
@@ -373,6 +484,7 @@ def piece_function(facts: Facts, out_ref, *, sign: int = 1, coefs: tuple = ()):
         return sign * val if sign != 1 else val
 
     piece.__signature__ = inspect.Signature(
-        [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in sig])
+        [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in sig]
+    )
     piece.__name__ = f"{facts.name}_piece"
     return piece

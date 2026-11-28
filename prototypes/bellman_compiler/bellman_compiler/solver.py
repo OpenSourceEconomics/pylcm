@@ -20,18 +20,16 @@ import time
 from dataclasses import dataclass, field
 
 import jax
-import jax.numpy as jnp
 import numpy as np
+
+from lcm.solvers import GridSearch as _GridSearch
 
 from . import codegen
 from . import rules as R
 from .frontend import ModelContext, NotRepresentable, lower, model_context
-from .opaque import OpaqueRegime
 from .ir import MAX_PLUS, Semiring
+from .opaque import OpaqueRegime
 from .planner import BellmanPlan, Schedule, auto_schedules, candidate_plans
-
-
-from lcm.solvers import GridSearch as _GridSearch
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -48,7 +46,9 @@ class FactoredGridSearch(_GridSearch):
     elimination_order: dict | None = None  # regime -> order (actions, optionally draws)
     store: tuple[str, ...] = ()  # step ids forced out of every loop
     disable_rules: tuple[str, ...] = ()
-    force_rules: tuple[str, ...] = ()  # optional rules applied even when not cheaper (tests)
+    force_rules: tuple[
+        str, ...
+    ] = ()  # optional rules applied even when not cheaper (tests)
     opaque: tuple[str, ...] = ()  # functions whose bodies are not used for facts
     schedule: dict | None = None  # regime -> Schedule override
     semiring: Semiring = MAX_PLUS
@@ -58,12 +58,14 @@ class FactoredGridSearch(_GridSearch):
     force_fallback: tuple[str, ...] = ()  # regimes always run as the fallback
     verbose: bool = False  # progress lines (planning, admission) in pylcm's solve
 
-    def __hash__(self):  # dict-valued options: hash by value, as pylcm may key on solvers
+    def __hash__(
+        self,
+    ):  # dict-valued options: hash by value, as pylcm may key on solvers
         return hash(repr(self))
 
     def build_period_kernels(self, *, context):
         """pylcm's hook: the factored kernels, or GridSearch's where the IR does not lower."""
-        from .pylcm_solver import build_factored_kernels  # noqa: PLC0415
+        from .pylcm_solver import build_factored_kernels
 
         if context.regime_name not in self.force_fallback:
             kernels = build_factored_kernels(self, context)
@@ -98,20 +100,35 @@ class Solution:
     run_seconds: float = 0.0
 
     def plan(self, regime: str, period: int) -> BellmanPlan:
-        return next(g.plan for g in self.groups if g.regime == regime and period in g.periods)
+        return next(
+            g.plan for g in self.groups if g.regime == regime and period in g.periods
+        )
 
 
-def compile_group(ctx: ModelContext, regime: str, periods, targets,
-                  opts: FactoredGridSearch, _dropped: list | None = None,
-                  log=None) -> CompiledGroup:
+def compile_group(
+    ctx: ModelContext,
+    regime: str,
+    periods,
+    targets,
+    opts: FactoredGridSearch,
+    _dropped: list | None = None,
+    log=None,
+) -> CompiledGroup:
     t0 = time.perf_counter()
     enabled = opts.enabled
     # the rules that change the factor graph give IR variants; the cost model picks
     plans = []
     variants = [True, False] if "split_reads" in enabled else [False]
     for split in variants:
-        ir = lower(ctx, regime, periods, targets, opaque=opts.opaque, semiring=opts.semiring,
-                   split_reads=split)
+        ir = lower(
+            ctx,
+            regime,
+            periods,
+            targets,
+            opaque=opts.opaque,
+            semiring=opts.semiring,
+            split_reads=split,
+        )
         reads = [f for f in ir.factors if f.interp or f.coords]
         if split and not reads:
             variants = [True]  # nothing to split: one variant is enough
@@ -119,21 +136,36 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
         decisions += R.apply_scopes(ir, "scopes" in enabled)
         decisions += R.apply_additive_split(ir, "additive_split" in enabled)
         if reads:
-            laws = sorted({b for f in reads for b in (f.bodies or ())} |
-                          {c[4] for f in reads for c in f.coords})
-            decisions.append(R.Decision(
-                "split_reads", "applied" if split else
-                ("disabled" if "split_reads" not in enabled else "not used"),
-                ("interpolated axes read one at a time, after the sums that precede them: "
-                 if split else "one joint read of all interpolated axes, as GridSearch: ")
-                + ", ".join(laws)))
+            laws = sorted(
+                {b for f in reads for b in (f.bodies or ())}
+                | {c[4] for f in reads for c in f.coords}
+            )
+            decisions.append(
+                R.Decision(
+                    "split_reads",
+                    "applied"
+                    if split
+                    else ("disabled" if "split_reads" not in enabled else "not used"),
+                    (
+                        "interpolated axes read one at a time, after the sums that precede them: "
+                        if split
+                        else "one joint read of all interpolated axes, as GridSearch: "
+                    )
+                    + ", ".join(laws),
+                )
+            )
         draw_order = action_order = None
         order = (opts.elimination_order or {}).get(regime)
         if order is not None:
             draw_order, action_order = R.check_order(ir, tuple(order))
-        plans += candidate_plans(ir, enabled, decisions, force=set(opts.force_rules),
-                                 action_order=action_order,
-                                 draw_order=draw_order)
+        plans += candidate_plans(
+            ir,
+            enabled,
+            decisions,
+            force=set(opts.force_rules),
+            action_order=action_order,
+            draw_order=draw_order,
+        )
         if split and not reads:
             break
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))
@@ -145,8 +177,11 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
     compiles = 0
     for plan in plans:
         codegen.attach_chunk_workspace(plan, ctx, regime, periods[0])
-        scheds = [override] if override is not None else list(auto_schedules(
-            plan, opts.memory_budget, opts.store))
+        scheds = (
+            [override]
+            if override is not None
+            else list(auto_schedules(plan, opts.memory_budget, opts.store))
+        )
         # XLA reorders independent steps, so the planner's absolute peak is off by a
         # factor that depends on the plan but barely on its schedule: the first compile
         # of a plan calibrates the estimates of its other schedules. Schedules run from
@@ -159,13 +194,17 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
         while pending:
             sched = pending.pop(0)
             p_s = _with_schedule(plan, sched)
-            order_s = " -> ".join(a if isinstance(a, str) else "+".join(a) for a in p_s.order[1])
+            order_s = " -> ".join(
+                a if isinstance(a, str) else "+".join(a) for a in p_s.order[1]
+            )
             label = f"order {order_s or '-'}, {sched.describe()}"
             est = p_s.peak_bytes() * (ratio or 1.0)
             if est > opts.memory_budget:
-                dropped.append(f"{label}: estimated {est / 2**20:.0f} MiB > budget "
-                               f"{opts.memory_budget / 2**20:.0f} MiB"
-                               + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else ""))
+                dropped.append(
+                    f"{label}: estimated {est / 2**20:.0f} MiB > budget "
+                    f"{opts.memory_budget / 2**20:.0f} MiB"
+                    + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else "")
+                )
                 if ratio is None:
                     skipped.append(sched)
                 continue
@@ -174,50 +213,88 @@ def compile_group(ctx: ModelContext, regime: str, periods, targets,
             compiles += 1
             tc = time.perf_counter()
             compiled, need = codegen.compile_and_measure(
-                codegen.emit(p_s), ir, specs, codegen.arguments(ctx, regime, periods[0], {}))
+                codegen.emit(p_s),
+                ir,
+                specs,
+                codegen.arguments(ctx, regime, periods[0], {}),
+            )
             if log:
-                log(f"    XLA compile {compiles}: {label[:70]}: needs {need / 2**20:.0f} MiB "
+                log(
+                    f"    XLA compile {compiles}: {label[:70]}: needs {need / 2**20:.0f} MiB "
                     f"(estimate {p_s.peak_bytes() / 2**20:.0f} MiB), "
-                    f"{time.perf_counter() - tc:.1f} s")
+                    f"{time.perf_counter() - tc:.1f} s"
+                )
             first = ratio is None
             if need and p_s.peak_bytes():
                 ratio = need / p_s.peak_bytes()
             if need > opts.memory_budget:
-                dropped.append(f"{label}: XLA needs {need / 2**20:.0f} MiB > budget "
-                               f"{opts.memory_budget / 2**20:.0f} MiB")
+                dropped.append(
+                    f"{label}: XLA needs {need / 2**20:.0f} MiB > budget "
+                    f"{opts.memory_budget / 2**20:.0f} MiB"
+                )
                 continue
             if first and ratio is not None and best_fit is None:
-                looser = [s for s in skipped if _with_schedule(plan, s).peak_bytes() * ratio
-                          <= opts.memory_budget]
+                looser = [
+                    s
+                    for s in skipped
+                    if _with_schedule(plan, s).peak_bytes() * ratio
+                    <= opts.memory_budget
+                ]
                 if looser:
                     # the raw estimate was too high: try the loosest schedule that fits now
                     best_fit = (p_s, compiled, need)
                     pending = looser[:1]
                     continue
             p_s.dropped = dropped
-            p_s.admission = (f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
-                             f"(budget {opts.memory_budget / 2**20:.0f} MiB, "
-                             f"estimate x{need / max(p_s.peak_bytes(), 1):.2f})")
-            return CompiledGroup(regime, tuple(periods), tuple(targets), p_s, compiled,
-                                 time.perf_counter() - t0)
+            p_s.admission = (
+                f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
+                f"(budget {opts.memory_budget / 2**20:.0f} MiB, "
+                f"estimate x{need / max(p_s.peak_bytes(), 1):.2f})"
+            )
+            return CompiledGroup(
+                regime,
+                tuple(periods),
+                tuple(targets),
+                p_s,
+                compiled,
+                time.perf_counter() - t0,
+            )
         if best_fit is not None:
             # the looser schedule did not fit after all: keep the one that did
             p_s, compiled, need = best_fit
             p_s.dropped = dropped
-            p_s.admission = (f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
-                             f"(budget {opts.memory_budget / 2**20:.0f} MiB, "
-                             f"estimate x{need / max(p_s.peak_bytes(), 1):.2f})")
-            return CompiledGroup(regime, tuple(periods), tuple(targets), p_s, compiled,
-                                 time.perf_counter() - t0)
+            p_s.admission = (
+                f"admitted: XLA temp+output {need / 2**20:.1f} MiB "
+                f"(budget {opts.memory_budget / 2**20:.0f} MiB, "
+                f"estimate x{need / max(p_s.peak_bytes(), 1):.2f})"
+            )
+            return CompiledGroup(
+                regime,
+                tuple(periods),
+                tuple(targets),
+                p_s,
+                compiled,
+                time.perf_counter() - t0,
+            )
     if enabled:
         # last resort: the brute-force plan
-        brute = FactoredGridSearch(disable_rules=R.ALL_RULES, memory_budget=opts.memory_budget,
-                                   semiring=opts.semiring, max_compiles=opts.max_compiles)
+        brute = FactoredGridSearch(
+            disable_rules=R.ALL_RULES,
+            memory_budget=opts.memory_budget,
+            semiring=opts.semiring,
+            max_compiles=opts.max_compiles,
+        )
         if log:
             log("    no factored plan fits: trying the brute-force plan")
-        return compile_group(ctx, regime, periods, targets, brute,
-                             _dropped=dropped + ["-> falling back to the brute-force plan"],
-                             log=log)
+        return compile_group(
+            ctx,
+            regime,
+            periods,
+            targets,
+            brute,
+            _dropped=dropped + ["-> falling back to the brute-force plan"],
+            log=log,
+        )
     msg = f"{regime}: no plan fits the memory budget\n  " + "\n  ".join(dropped)
     raise MemoryError(msg)
 
@@ -243,17 +320,27 @@ def _log(msg: str) -> None:
     print(f"[{time.perf_counter() - _T0:7.1f}s {rss:7.0f} MiB] {msg}", flush=True)
 
 
-def solve(model, params, opts: FactoredGridSearch | None = None, *,
-          regimes: tuple[str, ...] | None = None, verbose: bool = False) -> Solution:
+def solve(
+    model,
+    params,
+    opts: FactoredGridSearch | None = None,
+    *,
+    regimes: tuple[str, ...] | None = None,
+    verbose: bool = False,
+) -> Solution:
     """Backward induction: compiled plans where the IR applies, GridSearch's core elsewhere."""
     opts = opts or FactoredGridSearch()
     t0 = time.perf_counter()
     ctx = model_context(model, params)
-    shapes = str(jax.tree.map(lambda x: (np.shape(x), str(np.asarray(x).dtype)), ctx.flat))
+    shapes = str(
+        jax.tree.map(lambda x: (np.shape(x), str(np.asarray(x).dtype)), ctx.flat)
+    )
     sol = Solution(values={})
     runners: dict = {}  # period -> [(regime, targets, run)]
     log = _log if verbose else None
-    todo = [(r, pg) for r in (regimes or tuple(ctx.regimes)) for pg in ctx.period_groups(r)]
+    todo = [
+        (r, pg) for r in (regimes or tuple(ctx.regimes)) for pg in ctx.period_groups(r)
+    ]
     n_groups, i_group = len(todo), 0
     for r in regimes or tuple(ctx.regimes):
         opaque_regime = None
@@ -262,15 +349,20 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
             reason = None
             tg = time.perf_counter()
             if log:
-                log(f"group {i_group}/{n_groups}: {r} periods {periods[0]}..{periods[-1]}")
+                log(
+                    f"group {i_group}/{n_groups}: {r} periods {periods[0]}..{periods[-1]}"
+                )
             if r in opts.force_fallback:
                 reason = "forced by force_fallback"
             else:
                 key = (id(model), r, periods, targets, repr(opts), shapes)
                 try:
                     hit = _CACHE.get(key)
-                    g = hit[1] if hit is not None and hit[0] is model else compile_group(
-                        ctx, r, periods, targets, opts, log=log)
+                    g = (
+                        hit[1]
+                        if hit is not None and hit[0] is model
+                        else compile_group(ctx, r, periods, targets, opts, log=log)
+                    )
                     _CACHE[key] = (model, g)
                 except NotRepresentable as e:
                     if not opts.fallback:
@@ -279,14 +371,18 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                 except MemoryError as e:
                     if not opts.fallback:
                         raise
-                    reason = f"no factored plan fits the budget ({str(e).splitlines()[0]})"
+                    reason = (
+                        f"no factored plan fits the budget ({str(e).splitlines()[0]})"
+                    )
             if reason is None:
                 sol.groups.append(g)
                 for p in periods:
                     runners.setdefault(p, []).append((r, g.targets, g))
                 if log:
-                    log(f"  compiled in {time.perf_counter() - tg:.1f} s: "
-                        f"{g.plan.schedule.describe()}, {g.plan.admission}")
+                    log(
+                        f"  compiled in {time.perf_counter() - tg:.1f} s: "
+                        f"{g.plan.schedule.describe()}, {g.plan.admission}"
+                    )
                 continue
             if opaque_regime is None:
                 okey = (id(model), r, repr(opts), shapes)
@@ -300,7 +396,8 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
             for p in periods:
                 targets_p = ctx.targets(r, p)
                 op = opaque_regime.periods.get(p) or opaque_regime.compile(
-                    p, codegen.v_specs(ctx, targets_p))
+                    p, codegen.v_specs(ctx, targets_p)
+                )
                 sol.fallbacks.append(op)
                 runners.setdefault(p, []).append((r, None, opaque_regime))
             if log:
@@ -321,8 +418,9 @@ def solve(model, params, opts: FactoredGridSearch | None = None, *,
                 if payload is not None:
                     published[r] = payload
             else:
-                V[p][r] = runner.compiled(codegen.arguments(
-                    ctx, r, p, {t: V[p + 1][t] for t in targets}))
+                V[p][r] = runner.compiled(
+                    codegen.arguments(ctx, r, p, {t: V[p + 1][t] for t in targets})
+                )
         if log:
             jax.block_until_ready(V[p])
             log(f"period {p}: {len(V[p])} regimes in {time.perf_counter() - tp:.2f} s")
@@ -347,7 +445,9 @@ def _same_period_order(ctx, runs):
     done, out, todo = set(), [], list(runs)
     while todo:
         for item in todo:
-            if refs[item[0]] <= done | {item[0]} or not (refs[item[0]] & {x[0] for x in todo}):
+            if refs[item[0]] <= done | {item[0]} or not (
+                refs[item[0]] & {x[0] for x in todo}
+            ):
                 out.append(item)
                 done.add(item[0])
                 todo.remove(item)

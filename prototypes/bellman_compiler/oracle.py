@@ -6,7 +6,7 @@ from pathlib import Path
 import jax
 
 jax.config.update("jax_enable_x64", True)
-import numpy as np  # noqa: E402
+import numpy as np
 
 CACHE = Path(__file__).parent / ".cache"
 
@@ -25,8 +25,13 @@ def gridsearch_values(model, params, name: str) -> tuple[dict, float]:
     t0 = time.perf_counter()
     res = model.solve(params=params, log_level="off")
     seconds = time.perf_counter() - t0
-    values = {p: {r: np.asarray(v) for r, v in res.values[p].items()} for p in res.values}
+    values = {
+        p: {r: np.asarray(v) for r, v in res.values[p].items()} for p in res.values
+    }
     CACHE.mkdir(exist_ok=True)
-    np.savez(path, seconds=seconds,
-             **{f"{p}|{r}": v for p, vs in values.items() for r, v in vs.items()})
+    np.savez(
+        path,
+        seconds=seconds,
+        **{f"{p}|{r}": v for p, vs in values.items() for r, v in vs.items()},
+    )
     return values, seconds

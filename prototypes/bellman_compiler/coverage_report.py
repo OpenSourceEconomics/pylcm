@@ -16,14 +16,14 @@ from pathlib import Path
 import jax
 
 jax.config.update("jax_enable_x64", True)
-import numpy as np  # noqa: E402
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[2]))
-from bellman_compiler.coverage import REGISTRY, blocks_used, check_exports, coverage  # noqa: E402
-from bellman_compiler.solver import FactoredGridSearch, solve  # noqa: E402
-from lcm.solver_api import ResultRetention  # noqa: E402
-from survey_models import models as survey  # noqa: E402
+from bellman_compiler.coverage import REGISTRY, blocks_used, check_exports, coverage
+from bellman_compiler.solver import FactoredGridSearch, solve
+from lcm.solver_api import ResultRetention
+from survey_models import models as survey
 
 OUT = Path(__file__).parent / "coverage.md"
 
@@ -33,37 +33,81 @@ def verification_models():
     for name, model, params in survey():
         yield name, model, params, {}
     import verification_models as vm
+
     yield from vm.models()
     from tests.test_models import nbegm_medicaid_toy
-    yield ("medicaid toy, brute (case_boundary, piece)",
-           nbegm_medicaid_toy.build_model(variant="brute"), nbegm_medicaid_toy.build_params(),
-           {"alive": {"case_boundary", "piece"}})
+
+    yield (
+        "medicaid toy, brute (case_boundary, piece)",
+        nbegm_medicaid_toy.build_model(variant="brute"),
+        nbegm_medicaid_toy.build_params(),
+        {"alive": {"case_boundary", "piece"}},
+    )
     import tests.regime_building.test_additive_shock_transition as ad
     import tests.test_folded_derived_code_alias as dc
     import tests.test_state_conditioned_model as scm
-    yield ("additive shock transition (tests)", ad._model(additive=True), ad._params(), {})
-    yield ("derived categoricals (tests)",
-           dc._make_model(placement="regime", process_placement="regime", values=False,
-                          code_phase="both", enable_jit=True), {"discount_factor": 1.0}, {})
-    yield ("state-conditioned process (tests)",
-           scm._model_with_income(scm._income_process(sigma_low=0.1, sigma_high=0.4)),
-           scm._params(), {})
+
+    yield (
+        "additive shock transition (tests)",
+        ad._model(additive=True),
+        ad._params(),
+        {},
+    )
+    yield (
+        "derived categoricals (tests)",
+        dc._make_model(
+            placement="regime",
+            process_placement="regime",
+            values=False,
+            code_phase="both",
+            enable_jit=True,
+        ),
+        {"discount_factor": 1.0},
+        {},
+    )
+    yield (
+        "state-conditioned process (tests)",
+        scm._model_with_income(scm._income_process(sigma_low=0.1, sigma_high=0.4)),
+        scm._params(),
+        {},
+    )
     yield from _tests_models()
 
 
 def _tests_models():
     from tests.test_models import independent_types, many_actions, processes, stochastic
+
     for dist in ("uniform", "normal", "lognormal", "tauchen", "rouwenhorst"):
-        yield (f"processes ({dist})", processes.get_model(n_periods=4, distribution_type=dist),
-               processes.get_params(distribution_type=dist), {})
-        yield (f"processes, two regimes ({dist})",
-               processes.get_multi_regime_model(n_periods=6, distribution_type=dist),
-               processes.get_multi_regime_params(distribution_type=dist), {})
-    yield ("stochastic (tests)", stochastic.get_model(n_periods=4),
-           stochastic.get_params(n_periods=4), {})
-    yield ("independent_types (tests)", independent_types.get_model(),
-           independent_types.get_params(), {})
-    yield "many_actions (tests)", many_actions.get_model(), many_actions.get_params(), {}
+        yield (
+            f"processes ({dist})",
+            processes.get_model(n_periods=4, distribution_type=dist),
+            processes.get_params(distribution_type=dist),
+            {},
+        )
+        yield (
+            f"processes, two regimes ({dist})",
+            processes.get_multi_regime_model(n_periods=6, distribution_type=dist),
+            processes.get_multi_regime_params(distribution_type=dist),
+            {},
+        )
+    yield (
+        "stochastic (tests)",
+        stochastic.get_model(n_periods=4),
+        stochastic.get_params(n_periods=4),
+        {},
+    )
+    yield (
+        "independent_types (tests)",
+        independent_types.get_model(),
+        independent_types.get_params(),
+        {},
+    )
+    yield (
+        "many_actions (tests)",
+        many_actions.get_model(),
+        many_actions.get_params(),
+        {},
+    )
 
 
 def _compare(sol, gs) -> tuple[bool, float]:
@@ -74,16 +118,22 @@ def _compare(sol, gs) -> tuple[bool, float]:
             same &= np.array_equal(np.isfinite(v), np.isfinite(ref))
             fin = np.isfinite(ref)
             if fin.any():
-                worst = max(worst, float(np.max(np.abs(v[fin] - ref[fin])
-                                                / np.maximum(1, np.abs(ref[fin])))))
+                worst = max(
+                    worst,
+                    float(
+                        np.max(
+                            np.abs(v[fin] - ref[fin]) / np.maximum(1, np.abs(ref[fin]))
+                        )
+                    ),
+                )
     return bool(same and worst < 1e-10), worst
 
 
 def _one_step(sol, gs) -> float:
     """Worst one-period difference of the compiled regimes, from GridSearch's V'."""
-    import jax.numpy as jnp  # noqa: PLC0415
+    import jax.numpy as jnp
 
-    from bellman_compiler import codegen  # noqa: PLC0415
+    from bellman_compiler import codegen
 
     worst = 0.0
     for g in sol.groups:
@@ -93,8 +143,14 @@ def _one_step(sol, gs) -> float:
             ref = np.asarray(gs.values[p][g.regime])
             fin = np.isfinite(ref)
             if fin.any():
-                worst = max(worst, float(np.max(np.abs(v[fin] - ref[fin])
-                                                / np.maximum(1, np.abs(ref[fin])))))
+                worst = max(
+                    worst,
+                    float(
+                        np.max(
+                            np.abs(v[fin] - ref[fin]) / np.maximum(1, np.abs(ref[fin]))
+                        )
+                    ),
+                )
     return worst
 
 
@@ -107,15 +163,21 @@ def main():
     rows = []
     for name, model, params, exercises in verification_models():
         try:
-            gs = model.solve(params=params, log_level="off", runtime_checks=False,
-                             retention=ResultRetention.VALUES)
+            gs = model.solve(
+                params=params,
+                log_level="off",
+                runtime_checks=False,
+                retention=ResultRetention.VALUES,
+            )
             sol = solve(model, params, FactoredGridSearch())
             ok, worst = _compare(sol, gs)
             note = ""
             if not ok:
                 # split reads reassociate the interpolation; under far extrapolation that
                 # rounding is amplified. The joint read rounds as GridSearch does.
-                joint = solve(model, params, FactoredGridSearch(disable_rules=("split_reads",)))
+                joint = solve(
+                    model, params, FactoredGridSearch(disable_rules=("split_reads",))
+                )
                 ok_j, worst_j = _compare(joint, gs)
                 if ok_j:
                     note = f"; split reads differ by {worst:.1e}, joint reads match"
@@ -124,19 +186,28 @@ def main():
                     # every period on its own, started from GridSearch's V'
                     step = _one_step(joint, gs)
                     if step < 1e-12:
-                        note = (f"; each period from GridSearch's V' agrees to {step:.1e}, "
-                                "the difference compounds over periods (far extrapolation)")
+                        note = (
+                            f"; each period from GridSearch's V' agrees to {step:.1e}, "
+                            "the difference compounds over periods (far extrapolation)"
+                        )
                         sol, ok, worst = joint, True, worst_j
             if ok and any(len(g.targets) >= 2 for g in sol.groups):
                 # target_mixing is a cost-model choice; verify it where it can apply
-                forced = solve(model, params, FactoredGridSearch(force_rules=("target_mixing",)))
-                if any(d.rule == "target_mixing" and d.status == "applied"
-                       for g in forced.groups for d in g.plan.decisions):
+                forced = solve(
+                    model, params, FactoredGridSearch(force_rules=("target_mixing",))
+                )
+                if any(
+                    d.rule == "target_mixing" and d.status == "applied"
+                    for g in forced.groups
+                    for d in g.plan.decisions
+                ):
                     ok_m, worst_m = _compare(forced, gs)
-                    note += (f"; target_mixing forced: {'matches' if ok_m else 'DIFFERS'} "
-                             f"({worst_m:.1e})")
+                    note += (
+                        f"; target_mixing forced: {'matches' if ok_m else 'DIFFERS'} "
+                        f"({worst_m:.1e})"
+                    )
                     ok = ok and ok_m
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             rows.append((name, f"ERROR {type(e).__name__}: {str(e)[:160]}", "", ""))
             traceback.print_exc()
             continue
@@ -153,40 +224,67 @@ def main():
                     seen_fallback.setdefault(b, set()).add(name)
                 elif regime in compiled or regime == "(model)":
                     seen_native.setdefault(b, set()).add(name)
-        rows.append((name, f"{'matches' if ok else 'DIFFERS'} (max rel diff {worst:.1e}{note})",
-                     ", ".join(sorted(compiled)) or "-", ", ".join(sorted(fallback)) or "-"))
+        rows.append(
+            (
+                name,
+                f"{'matches' if ok else 'DIFFERS'} (max rel diff {worst:.1e}{note})",
+                ", ".join(sorted(compiled)) or "-",
+                ", ".join(sorted(fallback)) or "-",
+            )
+        )
 
     intended = coverage()
-    verified = {k: (v[1] if v[1] != "native" or k in seen_native else "native (unverified)")
-                for k, v in REGISTRY.items()}
+    verified = {
+        k: (v[1] if v[1] != "native" or k in seen_native else "native (unverified)")
+        for k, v in REGISTRY.items()
+    }
     n_native = sum(1 for s in verified.values() if s == "native")
     modelling = intended["modelling"]
-    lines = ["# Coverage of pylcm's building blocks by the IR", "",
-             f"{modelling} modelling building blocks (of {len(REGISTRY)} classified names; "
-             f"{intended['counts'].get('n/a', 0)} are tooling or helpers).", "",
-             "| | blocks | share |", "| --- | --- | --- |",
-             f"| native (lowered into the factor graph) | {intended['counts'].get('native', 0)} | "
-             f"{intended['native_pct']:.0f}% |",
-             f"| of which verified on a model | {n_native} | {100 * n_native / modelling:.0f}% |",
-             f"| fallback (pylcm's own kernel) | {intended['counts'].get('fallback', 0)} | "
-             f"{100 * intended['counts'].get('fallback', 0) / modelling:.0f}% |",
-             f"| unsupported | {intended['counts'].get('unsupported', 0)} | "
-             f"{100 * intended['counts'].get('unsupported', 0) / modelling:.0f}% |", "",
-             "Every model is solved either way (native or fallback), except models with "
-             "unsupported blocks.", "", "## By building block", "",
-             "| block | category | status | verified on | note |",
-             "| --- | --- | --- | --- | --- |"]
+    lines = [
+        "# Coverage of pylcm's building blocks by the IR",
+        "",
+        f"{modelling} modelling building blocks (of {len(REGISTRY)} classified names; "
+        f"{intended['counts'].get('n/a', 0)} are tooling or helpers).",
+        "",
+        "| | blocks | share |",
+        "| --- | --- | --- |",
+        f"| native (lowered into the factor graph) | {intended['counts'].get('native', 0)} | "
+        f"{intended['native_pct']:.0f}% |",
+        f"| of which verified on a model | {n_native} | {100 * n_native / modelling:.0f}% |",
+        f"| fallback (pylcm's own kernel) | {intended['counts'].get('fallback', 0)} | "
+        f"{100 * intended['counts'].get('fallback', 0) / modelling:.0f}% |",
+        f"| unsupported | {intended['counts'].get('unsupported', 0)} | "
+        f"{100 * intended['counts'].get('unsupported', 0) / modelling:.0f}% |",
+        "",
+        "Every model is solved either way (native or fallback), except models with "
+        "unsupported blocks.",
+        "",
+        "## By building block",
+        "",
+        "| block | category | status | verified on | note |",
+        "| --- | --- | --- | --- | --- |",
+    ]
     order = {"native": 0, "fallback": 1, "unsupported": 2, "n/a": 3}
-    for k, (cat, status, note) in sorted(REGISTRY.items(),
-                                         key=lambda kv: (order[kv[1][1]], kv[1][0], kv[0])):
+    for k, (cat, status, note) in sorted(
+        REGISTRY.items(), key=lambda kv: (order[kv[1][1]], kv[1][0], kv[0])
+    ):
         if status == "n/a":
             continue
         where = seen_native.get(k) if status == "native" else seen_fallback.get(k)
-        shown = status if status != "native" or k in seen_native else "native (unverified)"
-        lines.append(f"| `{k}` | {cat} | {shown} | "
-                     f"{', '.join(sorted(where)[:2]) + (' …' if where and len(where) > 2 else '') if where else '-'} | {note} |")
-    lines += ["", "## Verification models", "", "| model | result | compiled | fallback |",
-              "| --- | --- | --- | --- |"]
+        shown = (
+            status if status != "native" or k in seen_native else "native (unverified)"
+        )
+        lines.append(
+            f"| `{k}` | {cat} | {shown} | "
+            f"{', '.join(sorted(where)[:2]) + (' …' if where and len(where) > 2 else '') if where else '-'} | {note} |"
+        )
+    lines += [
+        "",
+        "## Verification models",
+        "",
+        "| model | result | compiled | fallback |",
+        "| --- | --- | --- | --- |",
+    ]
     lines += [f"| {a} | {b} | {c} | {d} |" for a, b, c, d in rows]
     if missing:
         lines += ["", f"Unclassified exports: {', '.join(missing)}"]

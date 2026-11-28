@@ -23,10 +23,12 @@ def runtime(flat_params):
         _CURRENT.reset(token)
 
 
-_OVERRIDE: contextvars.ContextVar = contextvars.ContextVar("bellman_compiler_override",
-                                                         default=None)
-_RECORD: contextvars.ContextVar = contextvars.ContextVar("bellman_compiler_record",
-                                                       default=None)
+_OVERRIDE: contextvars.ContextVar = contextvars.ContextVar(
+    "bellman_compiler_override", default=None
+)
+_RECORD: contextvars.ContextVar = contextvars.ContextVar(
+    "bellman_compiler_record", default=None
+)
 
 
 def current():
