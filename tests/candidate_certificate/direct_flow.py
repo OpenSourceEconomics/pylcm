@@ -778,7 +778,7 @@ EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256 = (
 )
 EXPECTED_SUPPLEMENTAL_MUTATION_COUNT = 94
 EXPECTED_SUPPLEMENTAL_MUTATION_NAMES_SHA256 = (
-    "257fae3b3e413e071e460af8ba2231bb798b6355ccb01c64a82babad56bb358a"
+    "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
 )
 EXPECTED_UNIFORM_PROCESS_MUTATION_COUNT = 37
 EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256 = (
@@ -11556,7 +11556,7 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
         "            return _copy_artifact_array_leaf(\n                leaf=cached.leaves[0],\n                label=self.label,\n                array_copier=array_copier,\n            )",
         "            return cached.leaves[0]",
     ),
-    "native_values:guarded_store_copy_borrowed": (
+    "native_values:second_detached_copy_borrowed": (
         "src/lcm/_solver_api/stores.py",
         "                else _copy_solution_value(\n                    value=value, label=label, array_copier=array_copier\n                )",
         "                else value",
