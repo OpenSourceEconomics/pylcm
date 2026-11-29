@@ -1,6 +1,7 @@
 """Native value archives retain lazy ownership under an explicit device budget."""
 
 import gc
+import hashlib
 import threading
 import weakref
 from collections.abc import Callable, Mapping
@@ -68,7 +69,7 @@ class _NativeLoaderInputs(TypedDict):
 
 @pytest.mark.parametrize("preloaded", [False, True])
 def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
-    *, tmp_path: Path, preloaded: bool
+    *, tmp_path: Path, preloaded: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The archive and the original owned result replay the same small model."""
     model, params, initial = _small_grid_search_inputs(
@@ -83,18 +84,31 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
         seed=17,
     ).to_dataframe()
     path = original.save(path=tmp_path / "values.h5")
-    loaded = load_solution(path=path)
+    digest = hashlib.sha256(path.read_bytes()).digest()
+    loaded = load_solution(path=path, verify_checksums=True)
     assert isinstance(loaded.values, ValueStore)
     coordinates = [
         (period, regime) for period in loaded.values for regime in loaded.values[period]
     ]
     assert coordinates
     assert all(
-        loaded.values.load_state(period=period, regime=regime) is LoadState.UNLOADED
+        loaded.values.load_state(step=period, regime=regime) is LoadState.UNLOADED
         for period, regime in coordinates
     )
     if preloaded:
         loaded.values.materialize()
+    pairs: list[tuple[jax.Array, jax.Array]] = []
+    original_copy = SimulationEntryAllocations.copy_solution_leaf
+
+    # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
+    def observe_copy(
+        self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
+    ) -> jax.Array:
+        detached = original_copy(self, leaf=leaf, label=label)
+        pairs.append((leaf, detached))
+        return detached
+
+    monkeypatch.setattr(SimulationEntryAllocations, "copy_solution_leaf", observe_copy)
     actual = model.simulate(
         params=params,
         initial_conditions=initial,
@@ -102,9 +116,17 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
         log_level="off",
         seed=17,
     ).to_dataframe()
-    assert_frame_equal(actual, expected)
+    assert_frame_equal(actual, expected, check_exact=True)
+    assert len(pairs) == len(coordinates)
+    cached = [
+        _native_cache(entry).leaves[0] for entry in _native_entries(loaded).values()
+    ]
+    assert {id(leaf) for leaf, _ in pairs} == {id(leaf) for leaf in cached}
+    for leaf, detached in pairs:
+        assert leaf.unsafe_buffer_pointer() != detached.unsafe_buffer_pointer()
+        np.testing.assert_array_equal(np.asarray(leaf), np.asarray(detached))
     assert all(
-        loaded.values.load_state(period=period, regime=regime) is LoadState.LOADED
+        loaded.values.load_state(step=period, regime=regime) is LoadState.LOADED
         for period, regime in coordinates
     )
     # The accepted consumed view must survive independent deletion of a fresh
@@ -119,7 +141,12 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
         log_level="off",
         seed=17,
     ).to_dataframe()
-    assert_frame_equal(repeated, expected)
+    assert_frame_equal(repeated, expected, check_exact=True)
+    for leaf, detached in pairs:
+        before = np.asarray(leaf).copy()
+        detached.delete()
+        np.testing.assert_array_equal(np.asarray(leaf), before)
+    assert hashlib.sha256(path.read_bytes()).digest() == digest
 
 
 class _UnadmittedAllocationError(AssertionError):
@@ -229,6 +256,11 @@ def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
     )
     original = model.solve(params=params, log_level="off")
     loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
+    entries = _native_entries(loaded)
+    assert len(entries) >= 2
+    # Preload the bank so the next admission is a copy of another entry.
+    assert isinstance(loaded.values, ValueStore)
+    loaded.values.materialize()
     owners = _capture_owner(monkeypatch)
     completed: list[weakref.ReferenceType[jax.Array]] = []
     requested: list[bool] = []
@@ -273,7 +305,7 @@ def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
         for entry in _native_entries(loaded).values()
         if entry.load_state is LoadState.LOADED
     ]
-    assert len(cached) == 1
+    assert len(cached) == len(entries)
     assert np.asarray(_native_cache(cached[0]).leaves[0]).size > 0
 
 
