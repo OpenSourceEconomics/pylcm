@@ -6,7 +6,8 @@ title: Periods and temporal parameters
 
 Use `Model(n_periods=...)` when periods are the natural model clock. Keep
 `Model(ages=AgeGrid(...))` when actual ages define that clock. Supply exactly one. A
-model that takes several decisions in one period declares them as `stages`.
+model with [several decisions in one period](#several-decisions-in-one-period) declares
+their order with `stages`.
 
 ## Model time
 
@@ -139,11 +140,28 @@ Source inspection cannot prove the meaning of arbitrary helpers, closures or ind
 arithmetic. Managed selection removes the time axis before the consumer sees the value;
 it is the route that prevents a consumer from confusing an age with a period position.
 
+(several-decisions-in-one-period)=
+
 ## Several decisions in one period
 
-A couple may first decide whether to stay together and then how much to consume, or two
-players may move in turn. Declare the decisions of one period as an ordered mapping from
-stage names to the regimes of each stage:
+A period is an economic unit of time. A stage is a decision opportunity within that
+period. Use stages when the order of decisions matters, for example when a couple
+decides whether to stay together before anyone chooses consumption.
+
+| When                         | Who acts and what they decide                                                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Period `t`, separation stage | The couple compares staying with each partner's outside option.                                                                                                                             |
+| Period `t`, spending stage   | A couple that stayed chooses joint spending. A member who left chooses spending as a single person, starting with their share of assets. People who began the period single can start here. |
+| Period `t + 1`               | The new period starts. Apply the model's intertemporal discounting to the continuation.                                                                                                     |
+
+In this example the separation regime uses a [composition action](collective_regimes.md)
+with a destination for each partner. It compares staying with the value of spending as a
+single in the **same period**. That comparison averages over any shocks first drawn in
+the spending stage. Both paths reach spending without discounting.
+
+The syntax below uses work and spending as two ordered stages. Each regime appears in
+one stage. If the same household makes a decision in both stages, declare one regime for
+each decision.
 
 ```python
 model = Model(
@@ -162,76 +180,61 @@ model = Model(
 )
 ```
 
-Every period has the same stages, and every regime is in exactly one of them. A regime
-that decides in two stages of one period is two declared regimes.
+### When a transition arrives
 
-- An edge lands at its target's next occurrence: the first step after the current one
-  that belongs to the target's stage. A later stage of the same period is reached
-  without discounting; crossing into the next period discounts once, however many stages
-  are skipped. An edge into a regime of the source's own stage lands in the next period.
-  Its selector names the source's period, as in a model without stages.
-- A composition action leads to a regime of its own stage or of a later stage of its
-  period. For a destination in a later stage, the value of the outside option is the
-  destination's value at its occurrence later in the period, at the landing state,
-  without discounting. The decision on the composition cannot observe a shock that the
-  destination draws in its own stage, because that shock is not drawn yet. Draw it in
-  the earlier stage and carry it as a state. A destination in a later stage is admitted
-  only as one in the source's own stage is, solved by `GridSearch` over its whole action
-  grid; one solved by an endogenous-grid solver is refused when the model is built. The
-  destination's value averages over the shocks it draws in its stage, and it needs a
-  feasible action at the landing state for every shock node with positive weight.
-- Agents start in their regime's own stage, so `initial_nodes` and initial conditions
-  may name a regime of any stage.
-- The stages of a period are linked without discounting: where a regime's edges land in
-  its period, it adds their certainty equivalent to its utility. Its edges at one age
-  all land in its period or all cross into the next one; a regime whose edges land in
-  its period at some age declares no Koopmans aggregator and uses no endogenous-grid
-  solver, and if its edges cross at other ages the model's aggregator is
-  `LinearAggregator`, which discounts at those ages only.
+Every period has the same ordered stages. An ordinary edge goes to the next occurrence
+of its target regime. In the example, `working` reaches `spending` in the same period,
+and `spending` reaches `working` in the next period. A target in the same stage as its
+source also means next period. Edge selectors such as `Periods(values=(2,))` name the
+**source period**. Initial conditions name the starting regime, which determines the
+agent's first stage.
 
-A regime with one decision per period, such as a single among couples who first decide
-whether to stay together and then how much to consume, is declared once, in the stage
-where it decides. An edge into it reads its value at its next occurrence, and an agent
-in it has no row and no transition at a step it sits out. The parameter template,
-`model.regime_names_to_ids`, `model.initial_nodes`, the solution's values, the raw
-simulation results and the simulated frame list only declared regimes, so they have no
-entry for a step the regime sits out. An edge whose target's next occurrence lies beyond
-the last period is refused.
+- **Within the same period**, the source adds the certainty equivalent of the
+  continuation to its current utility, without discounting. The source uses `GridSearch`
+  and declares no Koopmans aggregator. If that source also crosses periods at other
+  dates, the model's aggregator must be `LinearAggregator`.
+- **Into the next period**, the source applies intertemporal discounting once, even if
+  the edge skips stages.
+- **For a composition action**, the destination must be in the current stage or a later
+  stage of the same period. A later-stage destination uses `GridSearch` and must have a
+  feasible action at the projected state for each shock node with positive weight. To
+  let the earlier decision observe a shock, draw it in the earlier stage and carry it
+  into the later stage as a state.
 
-An edge into a regime that sits out a stage is a shorthand, and it has three limits: a
-source's edges at one age all stay in its period or all cross into the next one, a gated
-edge does not skip a stage, and an edge does not skip a stage of a regime with a
-continuous stochastic process among its states. Where an edge breaks one of them, the
-error names the regime and the stage in which to declare its pass-through explicitly. A
-pass-through is a regime of that stage with the same states as the regime it stands for,
-one action, no shock and zero utility, whose edge lands in that regime, so that its
-value is the regime's value handed through; let the refused edge land in the
-pass-through instead.
+A regime that acts once per period, such as a single who only chooses spending, is
+declared only in that stage. It has a simulated row only when it acts. At each source
+date, all ordinary targets must land in the same period as one another. A gated edge or
+an edge into a regime with a continuous stochastic process cannot skip a stage. If you
+need an explicit intermediate regime, give it the states it passes on, one action, zero
+utility and no shock, and point its edge to the intended destination.
 
-- `period` and `age` are the period's wherever the model reads them: in functions,
-  constraints and conditions, laws, gates, composition actions and transfers, Pareto
-  weights and shock laws. A condition that reads `period` then offers a solver no
-  structure, as one built with `Condition.from_callable` does. `TimeVarying` and other
-  time-indexed parameters are indexed by period, and the simulated frame has a `stage`
-  column next to `period`.
-- A regime decides in its own stage of every period, so a selector that names only the
-  final period is refused for a regime of the last stage, where no transition happens.
-  The regime finder does not analyse a model with stages.
+For two players who move in turn, declare a regime for each move. Include both players
+in each regime, and assign all the Pareto weight to the player making that move. The
+other player still gets their own value at the chosen action.
 
-Two players who move in turn are one regime per stage. Each regime has both players as
-members and a `ParetoObjective` that puts the whole Pareto weight on the player who
-moves. The deciding member maximizes its own value. The other member's value follows the
-deciding member's choice.
+An edge cannot land beyond the model's horizon. In the last period, an ordinary
+transition is possible only to a later stage. The regime finder does not analyze models
+with stages. A condition that reads `period` is treated as a callable condition for
+solver purposes.
 
-The engine solves one step per pair of a period and a stage. `model.n_periods` counts
-periods and `model.n_steps` counts steps. The solution's values, its accessors
-(`solution.value(step=..., regime=...)`) and the raw simulation results are keyed by
-step, `2 * period` for `work` and `2 * period + 1` for `spend` above.
-`model.step_of(period=..., regime_name=...)` gives the step of a period and regime, and
-`model.period_of_step(step=...)` and `model.stage_of_step(step=...)` give a step's
-period and stage name. `Model` methods that take `period=`, such as `lookup_policy` and
-`state_grid`, take the period and find the regime's step themselves. Without `stages`
-every period has one stage, and a step is a period.
+### Periods and steps in results
+
+Functions, laws of motion and time-varying parameters still read the economic `period`
+or `age`. In the simulated DataFrame, use `period` and `stage` together to distinguish
+decisions within a period.
+
+A **step** is the zero-based position of a period and stage in chronological order. In
+the work and spending example, period 0 has steps 0 and 1, and period 1 has steps 2 and
+3\. Use `model.step_of(period=..., regime_name=...)` to find the step for a regime. Use
+`model.period_of_step(step=...)` and `model.stage_of_step(step=...)` for the inverse
+lookups.
+
+- `model.n_periods` counts economic periods. `model.n_steps` counts all period-stage
+  pairs. In a model without stages the two counts coincide.
+- `solution.value(step=..., regime=...)`, raw simulation results and
+  [supplied shock paths](solving_and_simulating.md#given-shock-paths) use steps.
+- Model methods such as `lookup_policy(period=...)` and `state_grid(period=...)` take
+  economic periods and find the regime's step for you.
 
 ## Economic profiles
 

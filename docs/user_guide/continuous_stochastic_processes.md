@@ -438,7 +438,10 @@ only that integration: simulation draws each agent's value in each period from t
 shock's continuous law, since the draw enters only next period's state law and indexes
 no policy read. An IID process state declared with `simulated_draws="nodes"` keeps the
 node lottery; a `ShockGroup` has no such option. `shock_paths` accepts a plain array of
-physical values for the shock, on or off the nodes, dated at the destination period.
+physical values for the shock on or off the nodes. Each transition reads the column for
+its destination's step. See
+[Given shock paths](solving_and_simulating.md#given-shock-paths) for how columns are
+ordered when a model has stages.
 
 `repr(model)` lists, per regime, which shocks carry an axis and which are integrated
 out, for example

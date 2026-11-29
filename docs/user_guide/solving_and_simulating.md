@@ -673,28 +673,28 @@ result = model.simulate(
 ```
 
 Each path is a real array shaped `(steps,)` for a common history or `(agents, steps)`
-for individual histories in the original initial-condition row order. Columns are steps,
-one per period in a model without `stages`, beginning at the model's first age or
-period; an agent entering later reads its entry column. The given value overrides that
-agent's initial shock and each subsequent realised draw. Continuous processes accept
-finite values in their distribution's support, including off-node values; lognormal
-levels must be positive and uniform draws must lie inside the declared interval.
-Discrete shocks require exact category codes, also for a state declared with
-[values](grids.md#discrete-grids-with-numeric-values), whose other boundaries use the
-values: a code replays the path exactly and losslessly. `grid.values[code]` maps a code
-to its value. Persistent processes consume the supplied realised level directly, rather
-than treating it as an innovation and recursing again.
+for individual histories in the original initial-condition row order. Count columns from
+the beginning of the model. With stages, each period has one column per stage in the
+declared order. An agent entering later reads the column for its starting period and
+regime's stage. The given value overrides that agent's initial shock and each subsequent
+realised draw. Continuous processes accept finite values in their distribution's
+support, including off-node values; lognormal levels must be positive and uniform draws
+must lie inside the declared interval. Discrete shocks require exact category codes,
+also for a state declared with [values](grids.md#discrete-grids-with-numeric-values),
+whose other boundaries use the values: a code replays the path exactly and losslessly.
+`grid.values[code]` maps a code to its value. Persistent processes consume the supplied
+realised level directly, rather than treating it as an innovation and recursing again.
 
-Each value is checked against the support of every regime that may read it: the agent's
-starting regime in its entry period, and afterwards every regime the simulation can
-reach from there, since later regime membership is itself drawn. An agent's entry value
-is replaced only when its starting regime draws the shock. Cells no regime can read,
-such as those before an agent enters, are ignored and may hold `NaN`. Draws taken inside
-a transition are supported, including shocks a regime reads only as `next_<shock>`: a
-draw affecting the transition into period `p` comes from column `p`. A deterministic law
-reading `next_<shock>` sees the supplied draw before computing its own next state.
-Shocks omitted from the mapping retain the ordinary seeded stream, and solve
-expectations remain stochastic.
+Each value is checked against the support of the regimes that can read it at that step,
+beginning with the agent's starting regime. An agent's entry value is replaced only when
+its starting regime draws the shock. Cells no regime can read, such as those before an
+agent enters, are ignored and may hold `NaN`. Draws taken inside a transition are
+supported, including shocks a regime reads only as `next_<shock>`. The draw uses the
+destination's column. With stages ordered `work`, then `spend`, a transition from work
+to spending in period 0 uses column 1. A transition from spending in period 0 to work in
+period 1 uses column 2. A deterministic law reading `next_<shock>` sees the supplied
+draw before computing its own next state. Shocks omitted from the mapping retain the
+ordinary seeded stream, and solve expectations remain stochastic.
 
 A named current shock declared in a `ShockGroup` takes a tagged record instead of a bare
 array: `BaseInnovations(values=...)` for independent base coordinates, mapped through

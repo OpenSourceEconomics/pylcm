@@ -1,31 +1,26 @@
 ---
-title: Several members and the decision on the composition
+title: Collective household decisions
 ---
 
-# Several members and the decision on the composition
+# Collective household decisions
 
-An agent in a regime with one member maximizes its own value. A regime with several
-members works differently. Its members take one action together. They stay together only
-while each of them wants to. Whether a couple forms or separates depends on the value of
-each member's outside option. Three declarations cover this, and each goes in a slot an
-ordinary model already has.
+A couple may choose consumption and labor supply jointly even though each partner values
+the choices differently. Declare each partner's flow utility and, if needed, their
+Pareto weights. PyLCM chooses a common action and records each member's lifetime value
+at that action. If either partner can leave, or forming a couple requires both partners'
+consent, also declare the rule that compares being together with the outside options.
 
-| Declaration         | Goes in                          | Says                                                                       |
-| ------------------- | -------------------------------- | -------------------------------------------------------------------------- |
-| `CollectiveUtility` | `functions["utility"]`           | who the members are, and how their action values are traded off            |
-| `Gate`              | `Transition(gates=...)`          | which branch within a target, from the landing state                       |
-| `CompositionAction` | `Regime(composition_action=...)` | the decision on the composition: formation (with `Consent`) and separation |
+| Economic question                                                              | Declaration                                                                    |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| How does the household choose a shared action?                                 | `CollectiveUtility` in `functions["utility"]`, with optional `ParetoObjective` |
+| Do the partners choose to form or separate after comparing values?             | `CompositionAction` on the regime where that choice is made                    |
+| Does a transition depend on a condition such as a wealth threshold at arrival? | `Gate` on the transition, with a fallback for each member                      |
 
-`ProjectedRegimeValue` reads another regime's value in the period a gated row lands in,
-for a route's fallback. A decision that compares values is not a `Gate`. It is the
-`CompositionAction` of the regime that decides. A couple forms through the
-`CompositionAction` of a single's regime, with a `Consent` rule. A couple separates
-through its own `CompositionAction`.
-
-The complete worked model is `lcm_examples.collective_household`. This page walks
-through the pieces. The exact declaration contracts are in
-[Collective regimes](../reference/collective_regimes.md), and a staged build-up of one
-model is in the [collective example](../examples/collective_regimes.md).
+Start with the [worked collective example](../examples/collective_regimes.md) for shared
+choices and divorce on a small grid. If household composition is decided before
+spending, see
+[how to put both decisions in one period](period_time.md#several-decisions-in-one-period).
+The [collective reference](../reference/collective_regimes.md) gives the exact API.
 
 ## A regime with two members
 
@@ -48,17 +43,10 @@ couple = Regime(
 )
 ```
 
-The `CollectiveUtility` remains the raw `functions["utility"]` declaration. Pylcm
-derives the member metadata from it and gives the numerical engine a
-`decomposed_functions` view with `utility_f` and `utility_m`; it does not replace what
-the model author wrote. Each value in `utilities` can be a callable, a
-`Phased(solve=..., simulate=...)` pair, or `None`. `None` delegates that member's body
-to a `utility_<member>` function supplied at regime or model level; successful model
-finalization guarantees that every delegated body arrived.
-
-The members maximize one objective over the feasible actions. Each member's own action
-value $Q_\kappa$ is read at that common choice. Without an `objective`, the members
-carry equal Pareto weights. To weigh them differently, declare a `ParetoObjective`:
+The household maximizes the Pareto-weighted sum of members' action values. An action
+value combines current utility with the value of future choices. Each member gets their
+own value at the chosen action. The default is equal Pareto weights. To set other
+weights, declare a `ParetoObjective`.
 
 ```python
 from lcm import ParetoObjective
@@ -69,21 +57,10 @@ CollectiveUtility(
 )
 ```
 
-A Pareto weight is a constant or a function of the regime's **states** and of `period` /
-`age`, so a Pareto weight that depends on a state works. Every other argument a Pareto
-weight names becomes a free parameter under the regime's `pareto_objective` key in
-`get_params_template()`, estimated like anything else. That cuts both ways: an argument
-spelled like one of the regime's other functions does not receive that function's
-output, it becomes a parameter you have to supply. A Pareto weight may not read an
-*action*. A Pareto weight that varied with the choice would state a different objective
-per candidate, whose maximizer is a Pareto optimum of no fixed weighting.
-
-Declaring the Pareto weights rather than writing the sum as an ordinary function lets
-the engine own what a Pareto weight means: one per member, finite and non-negative, with
-a strictly positive total, normalized cell by cell, and multiplied in zero-safely. That
-last one matters. A member with a zero Pareto weight may still hold an admissible `-inf`
-of its own, and `0.0 * -inf` is `NaN`. Through the argmax, that `NaN` would let the
-wrong member decide the common choice.
+A Pareto weight can be a constant or a function of states and time. For example, it can
+depend on assets or on a bargaining weight carried as a state. Other arguments are free
+parameters under `pareto_objective`. The weights are fixed while comparing actions at a
+given state. They must be finite and nonnegative, with a positive sum.
 
 Normalization is `"pointwise"` by default. It rescales the declared Pareto weights to
 sum to one wherever the objective is evaluated, so a Pareto weight that depends on a
@@ -118,12 +95,13 @@ deciding member, every member's value is minus infinity, and a simulation that r
 that cell raises `NoFeasibleActionError`. A regime with several members and taste shocks
 may observe current-period `shocks`.
 
-## Separating in the current period: where the members compare
+(separating-in-the-current-period-where-the-members-compare)=
 
-A regime's `CompositionAction` holds the decision to stay or to separate. The members
-make it before the period's action. The `rule` says at which actions each member
-compares its value of staying with the value of its outside option (the
-[reference](../reference/model_and_regime.md#api-current-exits) has the details):
+## Separation and participation constraints
+
+A regime's `CompositionAction` determines whether the household stays together before it
+takes its ordinary action in that stage. The `rule` specifies which staying values each
+member compares with their outside option.
 
 - `PCOnActions()`, unilateral divorce with participation constraints on actions: every
   stay action is tested. The members take their best action that every member accepts.
@@ -140,14 +118,20 @@ compares its value of staying with the value of its outside option (the
 Each rule takes `tie`. A member who is exactly indifferent between staying and leaving
 stays under `tie="stay"`, the default, and leaves under `tie="leave"`.
 
-The value of a member's outside option is its destination's value without the
-composition action at the state the destination's `projection` gives. A member who
-leaves lands there. That state follows the destination grid's `off_grid` rule, as a
-realised next state does. A `"clip_state"` grid caps it to its outer nodes, both for the
-value of the outside option and for the landing. A `"raise"` grid refuses a read outside
-it, even where the members then stay. A member whose destination has no feasible action
-there has an outside option worth minus infinity. It accepts every feasible stay action,
-whatever the rule's `tie` says, also where its own value of staying is minus infinity.
+A member's outside option is valued at the state specified by the destination's
+`projection`. For instance, the projection can assign the member their share of joint
+assets. Add any one-time cost of leaving through `utility_adjustment`. In the same
+stage, each outside option uses the destination's value before applying its own choice
+to form or separate. For an outside option reached
+[later in the same period](period_time.md#several-decisions-in-one-period), use the
+destination's solved value in that stage, with no additional discounting. A member who
+leaves starts at the projected state. That state follows the destination grid's
+`off_grid` rule, as a realised next state does. A `"clip_state"` grid caps it to its
+outer nodes, both for the value of the outside option and for the landing. A `"raise"`
+grid refuses a read outside it, even where the members then stay. A member whose
+destination has no feasible action there has an outside option worth minus infinity. It
+accepts every feasible stay action, whatever the rule's `tie` says, also where its own
+value of staying is minus infinity.
 
 Under mutual consent divorce, the members compare at the optimum and can shift the
 division before they decide. `Transfer` names this division as an argument that the
@@ -214,6 +198,8 @@ the action. It may read states, parameters, the period, functions of the regime 
 shocks the regime itself draws. It is clipped to the candidates' range and need not be a
 candidate. Members who separate land where the projections put them at the selected
 transfer, and receive the utility adjustments evaluated there.
+
+(moving-the-pareto-weight-before-separating)=
 
 ## Moving the Pareto weight before separating
 
@@ -447,16 +433,17 @@ once is priced as one. The decision to stay or to separate is the couple's own
 `CompositionAction`, with `PCOnActions`, `PCOnWeight` or `MutualConsent`; see
 [Separating in the current period](#separating-in-the-current-period-where-the-members-compare).
 A destination, and the regime of a counterparty, may be a regime that agents are in,
-even one with a composition action of its own. Outside a formation by consent, the
-decision reads a destination's value without the composition action. It reads a
-counterparty's regime in the same way. No regime is needed only to be read.
+even one with a composition action of its own. For a destination or counterparty in the
+same stage, an ordinary outside option uses the value of that regime's own actions. For
+a destination in a later stage, the decision uses the value solved for that stage. These
+regimes can also be occupied by other agents in the model.
 
 ### A gate routes on states
 
 A `Gate` in `Transition(gates=...)` decides between a target and its routes' fallbacks
 from the landing state alone: its `predicate` is a **Boolean** function on the *target*
-regime's grid that reads ordinary target states and params and the target fold's
-`period` / `age`.
+regime's grid that reads ordinary target states and params and the target's `period` or
+`age`.
 
 One `Gate` per target holds at every age the target is reached and in both phases; it is
 never wrapped in `ByAge` or `Phased`. When the source's law is `Phased`, only the law
@@ -585,10 +572,10 @@ initial_conditions = {
 }
 ```
 
-The role is published as an `own_member` column beside the columns that identify a row,
-carrying the member's label and missing wherever the row occupies no role. One cohort
-can therefore hold both partners, and a model whose collective regimes use disjoint role
-vocabularies — `carer` and `ward` in one, `f` and `m` in another — is expressible.
+The `own_member` column shows whose path each simulated agent follows and is empty in
+single regimes. Household rows report a value for each member. A simulated agent follows
+one member's destination at separation, so to follow both roles supply separate agents
+in the initial conditions.
 
 ## Parameters
 

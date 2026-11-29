@@ -157,12 +157,12 @@ For an ordinary GridSearch simulation, `shock_paths` maps a named current shock 
 of these records. Its array has shape `(steps,)` for a common path, or `(agents, steps)`
 in original initial-condition row order, one step per period in a model without
 `stages`. Mapping-form `initial_conditions` can include tagged `(agents,)` entry values
-on current-shock names. An entry value applies only at that agent's actual entry period;
-subsequent periods use fresh addressed draws. A path supersedes the entry value and its
-tag for the same name. Current shocks in DataFrame inputs require the tagged mapping
-form. Untagged current-shock arrays receive an explicit migration error. Ordinary
-persistent states and transition-local state paths retain their own input
-interpretation.
+on current-shock names. An entry value applies at that agent's starting step, which
+includes the starting regime's stage. Subsequent draws use the seeded stream unless a
+path supplies them. A path supersedes the entry value and its tag for the same name.
+Current shocks in DataFrame inputs require the tagged mapping form. Untagged
+current-shock arrays receive an explicit migration error. Ordinary persistent states and
+transition-local state paths retain their own input interpretation.
 
 Shape and dtype are checked at the boundary. Law support and correlated completeness are
 enforced on the cells actually consumed; values before entry and unread tail cells do
@@ -264,9 +264,9 @@ carries a realization into the next period. Each post-decision shock lowers to o
 node set, so the group needs continuous laws with fixed parameters, independent shocks
 and a deterministic unsigned rule. A group read as a value in one regime and only as a
 draw in another is refused. A `shock_paths` entry for a post-decision shock is a plain
-array of physical values, on or off the nodes, dated at the destination period.
-`repr(model)` lists, per regime, which groups carry an axis and which are integrated
-out.
+array of physical values on or off the nodes. A transition consumes the column for its
+destination's step, which includes the destination regime's stage. `repr(model)` lists,
+per regime, which groups carry an axis and which are integrated out.
 
 Registry declarations can be inspected and persisted. Ordinary GridSearch consumers bind
 the current law inside their node decision and fresh simulation draw. A group that an

@@ -24,8 +24,10 @@ If you have not solved the tiny model yet, start with
   categories that are combinations of characteristics.
 - [Transitions](transitions.ipynb) covers deterministic, stochastic, joint, and regime
   transitions.
-- [Regimes with several members](collective_regimes.md) declares members, the
-  composition action that decides on forming or separating, and gated transitions.
+- [Collective household decisions](collective_regimes.md) covers shared choices, Pareto
+  weights, formation and separation.
+- [Several decisions in one period](period_time.md#several-decisions-in-one-period)
+  explains how to order decisions such as separation and spending.
 - [Age-specialized functions and grids](age_specialized.md) changes declarations over
   the lifecycle.
 - [Continuous stochastic processes](continuous_stochastic_processes.md) discretizes and

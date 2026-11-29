@@ -4,13 +4,11 @@ title: Collective regimes
 
 # Collective regimes
 
-Two small models of a couple. The first isolates the shared argmax: one action, two
-members who value it differently. The second adds what makes a couple more than a joint
-utility function. It declares a composition action whose rule reads the value of each
-partner's outside option in the *same* period. When the couple separates, the
-composition action sends each partner to a different destination. Both models use two-
-and three-point grids and one binary action, so every value below can be recomputed by
-hand. The grids are curated for exposition and tests, not calibrated.
+The first model shows how a couple chooses whether to work when partners value work and
+leisure differently. The second adds a divorce decision. Each partner compares staying
+with their outside option in the same period. Each has a separate destination if the
+couple divorces. Both models use a binary action and small grids chosen so you can work
+through the values by hand.
 
 [View source on GitHub](https://github.com/OpenSourceEconomics/pylcm/blob/main/src/lcm_examples/collective_regimes.py)
 
@@ -185,8 +183,8 @@ same wage nodes from the other side.
 
 ## See also
 
-- [Several members and the decision on the composition](../user_guide/collective_regimes.md)
-  — what each declaration means and what its parts may read
+- [Collective household decisions](../user_guide/collective_regimes.md) — what each
+  declaration means and what its parts may read
 - [Collective regimes](../reference/collective_regimes.md) — the exact contracts
 - [Regimes](../user_guide/regimes.ipynb) — the general model workflow
 - [Collective resource contract](../development/collective_resource_contract.md) — the

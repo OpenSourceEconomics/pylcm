@@ -4,13 +4,11 @@ title: Collective regimes
 
 # Collective regimes
 
-A collective regime carries one value function per member and takes a single shared
-action for all of them. A further capability travels with it: a transition whose branch
-depends on the target regime.
-
-Five declarations express this, and each one goes inside an argument `Regime` or `Model`
-already has — a regime slot, or a `Transition` in `Model(edges=...)` — so a collective
-model has no extra constructor arguments to learn.
+A collective regime chooses a shared action and keeps a separate value function for each
+member. A household can also change its membership. Use a
+[composition action](model_and_regime.md#api-current-exits) when that change depends on
+members' values. Use a gate for a condition on the state at arrival, such as an asset
+threshold. The declarations below specify household preferences and gated transitions.
 
 | Declaration            | Where it is declared                                           | What it expresses                                    |
 | ---------------------- | -------------------------------------------------------------- | ---------------------------------------------------- |

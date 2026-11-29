@@ -295,9 +295,10 @@ required by EGM-family solvers. See
 ## The composition action
 
 `Regime(composition_action=CompositionAction(...))` declares the members' decision on
-the composition. The members decide before the period's action. A regime has at most one
-composition action. Its parameters live under `composition_action`. Scheduled
-next-period transitions stay in `Model(edges=...)`.
+the composition. Members decide before taking their ordinary action in that stage. A
+regime has at most one composition action. Its parameters live under
+`composition_action`. Ordinary transitions, including those to a later stage, are
+declared in `Model(edges=...)`.
 
 - `CompositionAction(destinations=..., rule=..., available=None, observes=(), nodes=None)`
   names each source member's destination. A regime with one member uses the key
@@ -357,19 +358,23 @@ next-period transitions stay in `Model(edges=...)`.
 - `rule=MutualConsent(transfer=...)` declares mutual consent divorce. It compares at the
   members' unconstrained optimum and needs a transfer; see below.
 
-An agent decides on its composition at most once per period. The value of the outside
-option is therefore the destination's value without the composition action at the
-projected state. The destination's rule for leaving does not constrain that value, and
-two regimes may be each other's destinations. A formation by `Consent` is the exception:
-the formed couple applies its own rule for staying. The values of the outside options
-that this rule compares are again values without the composition action. Within one step
-(one stage of one period), a rule for staying that is read through such a value reads
-only values without the composition action; a longer chain is refused. The deciding
-member acts in the problem at which its decision was priced: the formed couple's
-Participating policy after consent, and the destination's problem otherwise. Consider a
-regime with an available composition action that needs no consent. If agents enter it in
-one period both by consent and by another composition action, they would act in two
-different problems. The model refuses this when it is built.
+For a destination in the same stage, an outside option uses the destination's ordinary
+decision problem at the projected state, without applying the destination's composition
+action. Two regimes may be each other's destinations. Formation by `Consent` uses the
+formed couple's value with its own rule for staying. Any same-stage outside options used
+by that rule are values of ordinary decision problems. A longer chain of rules within
+the same stage is refused. The deciding member acts in the problem at which its decision
+was priced: the formed couple's Participating policy after consent, and the
+destination's problem otherwise. Consider a regime with an available composition action
+that needs no consent. If agents enter it in one period both by consent and by another
+composition action, they would act in two different problems. The model refuses this
+when it is built.
+
+A later-stage destination contributes its solved value at the projected state, with
+interpolation where needed. It acts at its own stage of the same period. Its value
+already averages over its own shocks, and the composition action checks feasibility at
+every shock node with positive weight. See
+[Several decisions in one period](../user_guide/period_time.md#several-decisions-in-one-period).
 
 `PCOnWeight(state="mu")` first optimizes the Raw stay policy at every node of the
 ordered discrete state that holds the Pareto weight. It supports a regime with two
@@ -472,8 +477,8 @@ destination as a state. A group only the destination draws has its law at the la
 state: the source's decision, the destination's node and the simulated draw all evaluate
 it there, so it may read any state the projection sets.
 
-When solving, the value of an outside option is read from a table rather than evaluated
-again, where the model build can prove that the read lands on the table's nodes:
+When solving, a same-stage outside option can be read from a table if model construction
+can prove that the projection lands on the table's nodes.
 
 - the destination is solved in that period, with `GridSearch`, on a grid that is fixed
   when the model is built and not specialized to the period's age;
@@ -491,8 +496,9 @@ numerical checks fails only the reads that take it. A read the build cannot prov
 aligned, for example a projection that reads a parameter or a continuous shock, or lands
 between grid points, is evaluated at its exact point; no stored value is interpolated. A
 read of the value of the outside option at a destination solved with an endogenous-grid
-method is refused when the model is built. Simulation always evaluates the destination
-at each agent's realized state and shocks.
+method is refused when the model is built. For a same-stage destination, simulation
+evaluates the policy at each agent's realized state and shocks. A later-stage
+destination chooses its action when its own stage arrives.
 
 The cells of a query chunk and the rows of an information support run as batched lanes.
 Unless `ExecutionConfig(axis_widths={"query_cell": ...})` fixes the chunk, it holds as
