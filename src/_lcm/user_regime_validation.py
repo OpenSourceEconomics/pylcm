@@ -1486,14 +1486,19 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
                 f"`certainty_equivalent=PowerMean()` or solve the regime with "
                 f"GridSearch()."
             )
-        if not isinstance(regime.koopmans_aggregator, CESAggregator):
+        aggregator = regime.koopmans_aggregator
+        if (
+            not isinstance(aggregator, CESAggregator)
+            or type(aggregator).__call__ is not CESAggregator.__call__
+        ):
             error_messages.append(
                 f"{solver_name} with a `certainty_equivalent` requires the "
                 "regime's aggregator to be a `CESAggregator` "
-                "(`koopmans_aggregator=lcm.CESAggregator()`): the Euler "
-                "inversion and period value read its intertemporal "
-                "elasticity. With a different aggregator the kernels would "
-                "solve a recursion the regime does not declare."
+                "(`koopmans_aggregator=lcm.CESAggregator()`), got "
+                f"{type(aggregator).__name__}: the Euler inversion and period "
+                "value read its intertemporal elasticity. With a different "
+                "aggregator, a subclass with its own `__call__` included, the "
+                "kernels would solve a recursion the regime does not declare."
             )
     if regime.taste_shocks is not None:
         error_messages.append(

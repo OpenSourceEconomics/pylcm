@@ -124,6 +124,7 @@ def _build_model(
     solver: OneMarginSolver | GridSearch,
     certainty_equivalent: str,
     lost_mass: bool,
+    koopmans_aggregator: UserFunction | None = None,
 ) -> Model:
     """Build the stochastic-survival Epstein-Zin model over ages 20, 25 and 30."""
     alive_law = ByAge.until(
@@ -149,7 +150,7 @@ def _build_model(
         constraints=(
             {} if isinstance(solver, OneMarginSolver) else {"feasible": _feasible}
         ),
-        koopmans_aggregator=CESAggregator()
+        koopmans_aggregator=(koopmans_aggregator or CESAggregator())
         if certainty_equivalent == "power"
         else None,
         certainty_equivalent=(
@@ -295,6 +296,49 @@ def test_nbegm_refuses_a_linear_aggregator_subclass_with_its_own_call() -> None:
 def test_nbegm_accepts_a_linear_aggregator_subclass_without_its_own_call() -> None:
     """A `LinearAggregator` subclass that inherits `__call__` is the additive form."""
     model = _expected_utility_model(koopmans_aggregator=_RenamedLinearAggregator())
+    assert isinstance(model, Model)
+
+
+class _GeometricCES(CESAggregator):
+    """A geometric mean of utility and CE: not the aggregator it subclasses."""
+
+    def __call__(
+        self,
+        *,
+        utility: FloatND,
+        CE: FloatND,
+        discount_factor: FloatND,
+        intertemporal_elasticity_of_substitution: FloatND,
+    ) -> FloatND:
+        del intertemporal_elasticity_of_substitution
+        return utility ** (1 - discount_factor) * CE**discount_factor
+
+
+class _RenamedCESAggregator(CESAggregator):
+    """The CES form under another class name."""
+
+
+def test_nbegm_refuses_a_ces_aggregator_subclass_with_its_own_call() -> None:
+    """A `CESAggregator` subclass that redefines `__call__` is refused."""
+    with pytest.raises(
+        RegimeInitializationError, match=r"(?s)NBEGM.*_GeometricCES.*__call__"
+    ):
+        _build_model(
+            solver=NBEGM(savings_grid=_SAVINGS_GRID, envelope_arithmetic="ordinary"),
+            certainty_equivalent="power",
+            lost_mass=False,
+            koopmans_aggregator=_GeometricCES(),
+        )
+
+
+def test_nbegm_accepts_a_ces_aggregator_subclass_without_its_own_call() -> None:
+    """A `CESAggregator` subclass that inherits `__call__` is the CES form."""
+    model = _build_model(
+        solver=NBEGM(savings_grid=_SAVINGS_GRID, envelope_arithmetic="ordinary"),
+        certainty_equivalent="power",
+        lost_mass=False,
+        koopmans_aggregator=_RenamedCESAggregator(),
+    )
     assert isinstance(model, Model)
 
 

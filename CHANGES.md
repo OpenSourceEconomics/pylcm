@@ -12,8 +12,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   as `W = utility + discount_factor * CE`, without an error. Building the model raises
   instead; solve such a regime with `GridSearch()`. The same holds for the model-level
   aggregator of a staged model in which a regime's edges land in its period at some ages
-  and in the next period at others. A subclass that inherits `__call__` is accepted as
-  before.
+  and in the next period at others, and for a subclass of `lcm.CESAggregator` with its
+  own `__call__` under `NBEGM` or `NNBEGM` with a nonlinear certainty equivalent. A
+  subclass that inherits `__call__` is accepted as before.
 
 ### Every value array ends in a member axis
 
