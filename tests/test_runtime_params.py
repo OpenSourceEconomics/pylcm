@@ -111,14 +111,14 @@ def _make_model(
     )
 
 
-def test_runtime_grid_creation():
+def test_runtime_grid_creation() -> None:
     """IrregSpacedGrid without points, only n_points."""
     grid = IrregSpacedGrid(n_points=5)
     assert grid.pass_points_at_runtime
     assert grid.n_points == 5
 
 
-def test_runtime_grid_to_jax_raises_before_substitution():
+def test_runtime_grid_to_jax_raises_before_substitution() -> None:
     """`to_jax()` on a runtime grid is a bug — substitution happens at
     solve/simulate time via `regime.solution.state_action_space(regime_params=...)`.
     The error message must point the caller at that API."""
@@ -127,26 +127,26 @@ def test_runtime_grid_to_jax_raises_before_substitution():
         grid.to_jax()
 
 
-def test_fixed_grid_not_runtime():
+def test_fixed_grid_not_runtime() -> None:
     """IrregSpacedGrid with fixed points should not need runtime points."""
     grid = IrregSpacedGrid(points=np.array([1.0, 2.0, 3.0]))
     assert not grid.pass_points_at_runtime
     assert grid.n_points == 3
 
 
-def test_runtime_grid_validation():
+def test_runtime_grid_validation() -> None:
     """Grid with runtime-supplied points requires n_points >= 2."""
     with pytest.raises(Exception, match="at least 2"):
         IrregSpacedGrid(n_points=1)
 
 
-def test_runtime_grid_requires_points_or_n_points():
+def test_runtime_grid_requires_points_or_n_points() -> None:
     """Must specify either points or n_points."""
     with pytest.raises(Exception, match="Either points or n_points"):
         IrregSpacedGrid()
 
 
-def test_get_params_template_lists_each_parameter_with_its_annotation():
+def test_get_params_template_lists_each_parameter_with_its_annotation() -> None:
     """Each regime maps its functions to their parameters' annotation names.
 
     Every branch of the template is a plain `dict` a user can fill in, and filling
@@ -492,7 +492,7 @@ def test_get_params_template_notes_carried_state_function_arguments() -> None:
     )["alive"]["wealth"] == {"wealt": "FloatND  [close to state 'wealth'; typo?]"}
 
 
-def test_runtime_grid_matches_fixed():
+def test_runtime_grid_matches_fixed() -> None:
     """Runtime-supplied grid with same points should give same results as fixed.
 
     The runtime grid adds `points` to the params template and solves.
@@ -664,7 +664,7 @@ def _make_action_grid_model(*, consumption_grid: IrregSpacedGrid) -> Model:
     )
 
 
-def test_runtime_action_grid_matches_fixed():
+def test_runtime_action_grid_matches_fixed() -> None:
     """Runtime action grid with same points gives same V as a fixed action grid.
 
     The runtime action grid adds `points` to the params template and solves.
@@ -696,7 +696,7 @@ def test_runtime_action_grid_matches_fixed():
             aaae(V_fixed[period]["alive"], V_runtime[period]["alive"])
 
 
-def test_runtime_action_grid_changes_solution():
+def test_runtime_action_grid_changes_solution() -> None:
     """Different runtime action points should yield different V (sanity check)."""
     model = _make_action_grid_model(
         consumption_grid=IrregSpacedGrid(n_points=5),
