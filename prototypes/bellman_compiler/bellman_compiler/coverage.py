@@ -107,7 +107,11 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "CESAggregator": ("aggregation", N, "Epstein-Zin: W(u, CE) after the continuation"),
     "Decoupled": ("aggregation", F, "choose by one objective, store another"),
     "PowerMean": ("aggregation", N, "one lottery step over every node of every target"),
-    "QuasiArithmeticMean": ("aggregation", N, "one lottery step over every node of every target"),
+    "QuasiArithmeticMean": (
+        "aggregation",
+        N,
+        "one lottery step over every node of every target",
+    ),
     "CertaintyEquivalent": ("aggregation", N, "its own aggregate, in the lottery step"),
     # shocks
     "ExtremeValueTasteShocks": (

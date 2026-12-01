@@ -845,9 +845,7 @@ def _lower(
         if ce is not None:
             ir.lottery = {
                 "ce": ce,
-                "params": {
-                    a: (regime_name, k) for a, k in ce.flat_param_names.items()
-                },
+                "params": {a: (regime_name, k) for a, k in ce.flat_param_names.items()},
             }
         ir.notes.append(
             f"W = {type(agg).__name__}(utility, CE"

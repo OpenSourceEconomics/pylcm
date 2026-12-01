@@ -177,7 +177,9 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
 
             def aggregate(values, weights):
                 params = {a: jnp.asarray(P.get(*k)) for a, k in lot["params"].items()}
-                return lot["ce"].aggregate(values=values, weights=weights, params=params)
+                return lot["ce"].aggregate(
+                    values=values, weights=weights, params=params
+                )
 
             return T.lottery(blocks_in, s.axes, order, aggregate)
         if s.kind == "koopmans":

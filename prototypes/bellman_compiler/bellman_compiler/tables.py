@@ -530,8 +530,7 @@ def lottery(
     A zero-weight node takes a live node's value (pylcm's
     `_values_without_impossible_nodes`); NaN where the P_r are not a distribution.
     """
-    from _lcm.probability import regime_mass_is_a_distribution
-    from _lcm.probability import is_represented_zero
+    from _lcm.probability import is_represented_zero, regime_mass_is_a_distribution
 
     arms = []
     for reads, ws, _ in blocks:
@@ -543,14 +542,16 @@ def lottery(
         w = jnp.ones((), jnp.float64)
         for wt in ws:
             w = w * expand(wt.dense(), wt.axes, target)
-        arms.append((v, w, len(nodes)))
+        arms.append((v, w))
     # the output's shape: every block broadcast over the output axes
     out_shape = jnp.broadcast_shapes(
-        *(a.shape[: len(out_axes)] for v, w, k in arms for a in (v, w))
+        *(a.shape[: len(out_axes)] for v, w in arms for a in (v, w))
     )
     values, weights = [], []
-    for v, w, k in arms:
-        node_shape = jnp.broadcast_shapes(v.shape[len(out_axes) :], w.shape[len(out_axes) :])
+    for v, w in arms:
+        node_shape = jnp.broadcast_shapes(
+            v.shape[len(out_axes) :], w.shape[len(out_axes) :]
+        )
         shape = out_shape + node_shape
         values.append(jnp.broadcast_to(v, shape).reshape(out_shape + (-1,)))
         weights.append(jnp.broadcast_to(w, shape).reshape(out_shape + (-1,)))
@@ -566,7 +567,9 @@ def lottery(
     probs = [p for _, _, p in blocks if p is not None]
     mass = sum(expand(p.w, p.axes, out_axes) for p in probs)
     negative = jnp.any(
-        jnp.stack(jnp.broadcast_arrays(*(expand(p.w, p.axes, out_axes) < 0 for p in probs))),
+        jnp.stack(
+            jnp.broadcast_arrays(*(expand(p.w, p.axes, out_axes) < 0 for p in probs))
+        ),
         axis=0,
     )
     ok = regime_mass_is_a_distribution(

@@ -927,9 +927,7 @@ def _lottery_step(ir, steps, decisions, block_inputs, union, new_id) -> str:
 
 def _koopmans_step(ir, steps, build, union, new_id, terms) -> str:
     """W(utility, CE, args): the sum of the terms and the continuation meet in W."""
-    cont = [t for t in terms if not any(
-        s.id == t and s.kind == "build" for s in steps
-    )]
+    cont = [t for t in terms if not any(s.id == t and s.kind == "build" for s in steps)]
     utility = [t for t in terms if t not in cont]
     args = {
         name: build(ir.factor(ref)) if kind == "factor" else None
