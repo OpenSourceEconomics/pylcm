@@ -510,3 +510,66 @@ def finalize(x: ETable) -> Table:
         jnp.where(x.pinf, jnp.inf, jnp.where(x.ninf, -jnp.inf, x.val)),
     )
     return Table(v, x.axes, None)
+
+
+# --------------------------------------------------------------------------- lotteries
+
+
+def lottery(
+    blocks: list[tuple[list[ETable], list[Weight], Weight | None]],
+    out_axes: tuple[str, ...],
+    order,
+    aggregate,
+) -> Table:
+    """A nonlinear certainty equivalent of the joint lottery, as GridSearch.
+
+    `blocks`: per target its read, its node weights and its regime weight P_r. Every
+    axis of a block outside `out_axes` is one of its nodes: each block's nodes are
+    flattened onto one trailing axis with weight P_r * prod(node weights), the blocks
+    are laid end to end and `aggregate(values, weights)` reduces the whole lottery.
+    A zero-weight node takes a live node's value (pylcm's
+    `_values_without_impossible_nodes`); NaN where the P_r are not a distribution.
+    """
+    from _lcm.probability import regime_mass_is_a_distribution
+    from _lcm.probability import is_represented_zero
+
+    arms = []
+    for reads, ws, _ in blocks:
+        axes = union(order, *(x.axes for x in reads), *(w.axes for w in ws))
+        nodes = tuple(a for a in axes if a not in out_axes)
+        target = tuple(a for a in out_axes) + nodes
+        (x,) = reads
+        v = expand(finalize(x).value, x.axes, target)
+        w = jnp.ones((), jnp.float64)
+        for wt in ws:
+            w = w * expand(wt.dense(), wt.axes, target)
+        arms.append((v, w, len(nodes)))
+    # the output's shape: every block broadcast over the output axes
+    out_shape = jnp.broadcast_shapes(
+        *(a.shape[: len(out_axes)] for v, w, k in arms for a in (v, w))
+    )
+    values, weights = [], []
+    for v, w, k in arms:
+        node_shape = jnp.broadcast_shapes(v.shape[len(out_axes) :], w.shape[len(out_axes) :])
+        shape = out_shape + node_shape
+        values.append(jnp.broadcast_to(v, shape).reshape(out_shape + (-1,)))
+        weights.append(jnp.broadcast_to(w, shape).reshape(out_shape + (-1,)))
+    values = jnp.concatenate(values, axis=-1)
+    weights = jnp.concatenate(weights, axis=-1)
+    # pylcm's `_values_without_impossible_nodes`, batched over the output cells: a
+    # node that is zero in its bits takes the value of the cell's likeliest node
+    stand_in = jnp.take_along_axis(
+        values, jnp.argmax(weights, axis=-1)[..., None], axis=-1
+    )
+    values = jnp.where(is_represented_zero(weights), stand_in, values)
+    ce = aggregate(values, weights)
+    probs = [p for _, _, p in blocks if p is not None]
+    mass = sum(expand(p.w, p.axes, out_axes) for p in probs)
+    negative = jnp.any(
+        jnp.stack(jnp.broadcast_arrays(*(expand(p.w, p.axes, out_axes) < 0 for p in probs))),
+        axis=0,
+    )
+    ok = regime_mass_is_a_distribution(
+        probability_mass=mass, has_negative_probability=negative
+    )
+    return Table(jnp.where(ok, ce, jnp.nan), out_axes, None)

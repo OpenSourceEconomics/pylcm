@@ -5,6 +5,9 @@ registry blocks it uses that `coverage.blocks_used` cannot see from the declarat
 (decorators that return plain functions, helper functions, edge-target declarations).
 """
 
+import dataclasses
+
+import jax
 import jax.numpy as jnp
 
 import lcm
@@ -556,8 +559,58 @@ def shock_model(variant: str):
     return _model(alive, shocks={"risk": group}), {"discount_factor": 0.95}
 
 
+# --------------------------------------------------------------------------- certainty equivalents
+
+
+def _cara(value, cara):
+    return -jnp.exp(-cara * value)
+
+
+def _cara_inverse(value, cara):
+    return -jnp.log(-value) / cara
+
+
+@dataclasses.dataclass(frozen=True)
+class EntropicRisk(lcm.CertaintyEquivalent):
+    """A user's own certainty equivalent: -log(E[exp(-theta V')]) / theta."""
+
+    @property
+    def param_names(self) -> frozenset[str]:
+        return frozenset({"theta"})
+
+    def aggregate(self, *, values, weights, params):
+        theta = params["theta"]
+        lse = jax.scipy.special.logsumexp(-theta * values, b=weights, axis=-1)
+        return -(lse - jnp.log(jnp.sum(weights, axis=-1))) / theta
+
+    def aggregate_scaled(self, *, values, coefficients, shifts, params):
+        weights = jnp.ldexp(coefficients, -jnp.asarray(shifts))
+        return self.aggregate(values=values, weights=weights, params=params)
+
+
+def certainty_equivalent_model(kind: str):
+    """The Epstein-Zin example with a QuasiArithmeticMean (CARA) or a user's own CE."""
+    from lcm_examples import epstein_zin
+
+    if kind == "cara":
+        ce = lcm.QuasiArithmeticMean(transform=_cara, inverse=_cara_inverse)
+        ce_params = {"cara": 0.7}
+    else:
+        ce = EntropicRisk()
+        ce_params = {"theta": 1.5}
+    params = epstein_zin.get_params(
+        risk_aversion=None, health_cost=0.3, income=1.0, bequest_scale=0.5
+    )
+    params["alive"]["certainty_equivalent"] = ce_params
+    return epstein_zin.get_model(certainty_equivalent=ce), params
+
+
 def models():
     """(name, model, params, exercises) for every verification model."""
+    m, p = certainty_equivalent_model("cara")
+    yield "epstein_zin (QuasiArithmeticMean, CARA)", m, p, {}
+    m, p = certainty_equivalent_model("entropic")
+    yield "epstein_zin (user CertaintyEquivalent, entropic)", m, p, {}
     for kind in ("lin", "log"):
         m, p = piecewise_grid_model(kind)
         yield f"piecewise {kind} grid", m, p, {}

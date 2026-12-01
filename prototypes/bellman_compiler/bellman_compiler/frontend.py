@@ -287,6 +287,34 @@ _NATIVE_GRIDS = {
 _NOT_LOWERED = {"JointTransition"}
 
 
+def aggregation(ctx, regime_name: str):
+    """(aggregator, certainty equivalent) of a regime that is not expected utility.
+
+    (None, None): W = utility + discount_factor * E[V'], which the IR folds into the
+    max-plus sum. Otherwise the aggregator the regime runs in the solve (its own, else
+    the model's) and its certainty equivalent, None when that is the linear
+    expectation. A field the regime leaves unset takes the model's.
+    """
+    from lcm import LinearExpectation
+    from lcm.koopmans_aggregation import LinearAggregator
+
+    user = ctx.regimes[regime_name].user
+    model = ctx.model
+    agg = (
+        user.get_koopmans_aggregator(phase="solve")
+        if hasattr(user, "get_koopmans_aggregator")
+        else getattr(user, "koopmans_aggregator", None)
+    )
+    agg = agg or getattr(model, "koopmans_aggregator", None) or LinearAggregator()
+    ce = getattr(user, "certainty_equivalent", None) or getattr(
+        model, "certainty_equivalent", None
+    )
+    ce = None if ce is None or isinstance(ce, LinearExpectation) else ce
+    if type(agg) is LinearAggregator and ce is None:
+        return None, None
+    return agg, ce
+
+
 def _leaves(obj):
     """A declaration and what it wraps: per-target dicts and phase variants."""
     yield obj
@@ -306,17 +334,21 @@ def unsupported(user) -> str | None:
         return f"is a {type(user).__name__}, not a plain Regime"
     if not isinstance(user.solver, GridSearch):
         return f"uses solver {type(user.solver).__name__}"
-    from lcm import LinearExpectation
-    from lcm.koopmans_aggregation import LinearAggregator
+    from lcm import CertaintyEquivalent
+    from lcm.koopmans_aggregation import CESAggregator, LinearAggregator
 
-    # W = utility + discount_factor * E[V'] is the one aggregator the IR models
-    linear = {
-        "koopmans_aggregator": LinearAggregator,
-        "certainty_equivalent": LinearExpectation,
+    # the aggregators the IR models: W = utility + discount_factor * CE (folded into
+    # the max-plus sum) and Epstein-Zin's CES form; any certainty equivalent with an
+    # `aggregate` (the joint lottery is reduced in one piece, see `aggregation`)
+    known = {
+        "koopmans_aggregator": (LinearAggregator, CESAggregator),
+        "certainty_equivalent": (CertaintyEquivalent,),
     }
     for name, what in _DEFAULT_FIELDS.items():
         value = getattr(user, name, None)
-        if name in linear and type(value) is linear[name]:
+        if name == "koopmans_aggregator" and type(value) in known[name]:
+            continue
+        if name == "certainty_equivalent" and isinstance(value, known[name]):
             continue
         if name == "taste_shocks" and type(value).__name__ == "ExtremeValueTasteShocks":
             continue  # lowered: log-sum-exp over the discrete actions
@@ -325,10 +357,10 @@ def unsupported(user) -> str | None:
         if value not in (None, (), {}) and not (
             hasattr(value, "__len__") and len(value) == 0
         ):
-            shown = type(value).__name__ if name in linear else what
+            shown = type(value).__name__ if name in known else what
             return (
                 f"declares {what} ({shown}); the IR has no factor for it yet"
-                if (name in linear)
+                if (name in known)
                 else f"declares {what}; the IR has no factor for it yet"
             )
     for name, grid in {**user.states, **user.actions}.items():
@@ -746,6 +778,23 @@ def _lower(
         ir.declared_scopes["o0"] = ws
         ir.outer = (cur,)
 
+    agg, ce = (None, None) if regime.terminal else aggregation(ctx, regime_name)
+    if agg is not None:
+        if plan is not None or getattr(regime.user, "taste_shocks", None) is not None:
+            raise NotRepresentable(
+                f"{regime_name}: a nonlinear aggregator or certainty equivalent with "
+                "current shocks or taste shocks is not lowered yet"
+            )
+        if not targets:
+            raise NotRepresentable(
+                f"{regime_name}: a nonlinear aggregator in a period without targets"
+            )
+        if ce is not None and split_reads:
+            raise NotRepresentable(
+                f"{regime_name}: a nonlinear certainty equivalent reads V' at every "
+                "node jointly (split_reads refused)"
+            )
+
     if regime.terminal or not targets:
         if not regime.terminal:
             ir.notes.append(
@@ -754,7 +803,63 @@ def _lower(
         return ir
 
     disc = "discount_factor"
-    if disc in funcs:
+    if agg is not None:
+        # W(utility, CE, args): every argument besides utility and CE is a regime
+        # function (a factor over its scope) or a parameter, qualified under the
+        # aggregator's name as pylcm processes it (`koopmans_aggregator__<arg>`)
+        args = {}
+        names = sorted(set(inspect.signature(agg).parameters) - {"utility", "CE"})
+        for i, name in enumerate(names):
+            if name in funcs:
+                fid = f"k{i}"
+                factors.append(
+                    Factor(
+                        fid,
+                        "agg_arg",
+                        name,
+                        full,
+                        fn=composed(name),
+                        facts=tuple(bodies[name].describe()),
+                        bodies=(name,),
+                    )
+                )
+                ir.exact_scopes[fid] = scope(name)
+                ir.declared_scopes[fid] = declared(name)
+                args[name] = ("factor", fid)
+                continue
+            key = next(
+                (
+                    k
+                    for k in (name, f"koopmans_aggregator__{name}")
+                    if k in regime.params
+                ),
+                None,
+            )
+            if key is None:
+                raise NotRepresentable(
+                    f"{regime_name}: aggregator argument {name!r} is neither a "
+                    "function nor a parameter"
+                )
+            args[name] = ("param", (regime_name, key))
+        ir.aggregator = {"fn": agg, "args": args}
+        if ce is not None:
+            ir.lottery = {
+                "ce": ce,
+                "params": {
+                    a: (regime_name, k) for a, k in ce.flat_param_names.items()
+                },
+            }
+        ir.notes.append(
+            f"W = {type(agg).__name__}(utility, CE"
+            + "".join(f", {a}" for a in args)
+            + ")"
+            + (
+                f", CE = {type(ce).__name__} of the joint lottery"
+                if ce is not None
+                else ", CE = sum_r P_r E_r[V']"
+            )
+        )
+    elif disc in funcs:
         factors.append(
             Factor(
                 "b0",

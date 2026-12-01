@@ -127,6 +127,14 @@ class BellmanIR:
     # actions are maxed out before the smoothed max over the discrete ones)
     eliminate_first: tuple[str, ...] = ()
     outer: tuple[str, ...] = ()  # current-period draws, summed outside every action
+    # a nonlinear Koopmans aggregator W(utility, CE, args) (Epstein-Zin's CES form):
+    # {"fn": the aggregator, "args": {arg: ("param", (regime, flat key)) | ("factor", id)}}.
+    # None: the linear W = utility + discount * CE, folded into the max-plus sum
+    aggregator: Any = None
+    # a nonlinear certainty equivalent: {"ce": the CertaintyEquivalent, "params":
+    # {arg: (regime, flat key)}}. The whole joint lottery (every node of every target,
+    # weighted by P_target) is reduced in one piece, as GridSearch; None: expectations
+    lottery: Any = None
 
     def semiring_of(self, action: str) -> Semiring:
         return self.action_semiring.get(action, self.semiring)

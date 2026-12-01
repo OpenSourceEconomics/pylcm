@@ -311,7 +311,13 @@ def solver_model_context(
         n_periods=build.solution_reachability.n_periods,
         transitions=transitions,
         ages=jnp.asarray(np.asarray(build.ages.values)),
-        model=SimpleNamespace(_time=build.ages, _shock_timing={}),
+        model=SimpleNamespace(
+            _time=build.ages,
+            _shock_timing={},
+            # the regime's effective aggregator (the processed one wraps the user's)
+            koopmans_aggregator=getattr(build.koopmans_aggregator, "__wrapped__", None),
+            certainty_equivalent=build.certainty_equivalent,
+        ),
         flat=flat,
     )
     ctx.targets = lambda regime, period: _targets(build, period)  # pylcm's reachability

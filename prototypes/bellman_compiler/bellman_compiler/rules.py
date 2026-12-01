@@ -275,6 +275,18 @@ def _select_candidate(ir: BellmanIR, piece: _Piece, fa) -> tuple | None:
 # --------------------------------------------------------------------------- plan-level legality
 
 
+def split_reads_legal(certainty_equivalent) -> tuple[bool, str]:
+    """A split read sums each interpolated axis's corners and lets the draws before it
+    be summed first. Under a nonlinear certainty equivalent no draw may be summed before
+    the transform, which needs V' at every node: every target is read jointly."""
+    if certainty_equivalent is not None:
+        return False, (
+            f"{type(certainty_equivalent).__name__} transforms V' at every node before "
+            "any sum: each target is read jointly, as GridSearch"
+        )
+    return True, ""
+
+
 def stay_switch_legal(ir: BellmanIR, factor: Factor, action: str) -> tuple[bool, str]:
     if factor.select is None:
         return False, "no select fact"

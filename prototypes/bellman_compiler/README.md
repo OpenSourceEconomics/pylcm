@@ -177,9 +177,17 @@ functions), so case pieces, `Phased` variants and per-target laws arrive resolve
 - **per-action semirings**: EV1 taste shocks are pylcm's smoothed max over the discrete actions after the max over the continuous ones;
 - **fed draws**: a draw whose node value is passed to the functions that read it. Current-period shocks (`ShockGroup`, every law and
   node rule, state-conditioned laws) are a fed draw summed outside every action, with nodes and weights from pylcm's `realise_nodes`;
-  post-decision shocks (`AdditiveShockTransition`) and laws reading a realized next state are fed draws inside the expectation.
+  post-decision shocks (`AdditiveShockTransition`) and laws reading a realized next state are fed draws inside the expectation;
+- **nonlinear aggregation** (Epstein–Zin): a `koopmans` step `W = aggregator(utility, CE, args)` after the sum of the terms and the
+  continuation, before the masked max (`CESAggregator`, or `LinearAggregator` under a nonlinear certainty equivalent; its arguments are
+  parameters or regime functions). A nonlinear certainty equivalent (`PowerMean`, `QuasiArithmeticMean`, any `CertaintyEquivalent`) is one
+  `lottery` step: every target's read and node weights over its draws, flattened to one node axis per target with weight
+  `P_r · Π node weights`, laid end to end and reduced by the certainty equivalent's own `aggregate`, as GridSearch's joint lottery
+  (zero-weight nodes take the likeliest node's value; NaN unless the `P_r` are a distribution). Since the transform comes before any
+  sum, `split_reads`, `early_expectation` and `target_mixing` are refused there (`rules.split_reads_legal`, decisions in the plan); a
+  linear certainty equivalent under `CESAggregator` keeps every expectation rule, only β leaves the expectation for the aggregator.
 
-Still on the fallback: joint transitions and joint-normal processes (structured nodes), nonlinear aggregators and certainty equivalents,
+Still on the fallback: joint transitions and joint-normal processes (structured nodes), custom or `Phased` Koopmans aggregators,
 `Decoupled`, collective regimes, exits, participation, EGM-family regimes, `CompositeState`, `ConditionalAction` and `off_grid="raise"`.
 
 ## Limits
@@ -194,6 +202,7 @@ Still on the fallback: joint transitions and joint-normal processes (structured 
   GridSearch.
 - The standalone path reads pylcm internals (`model._regimes`, `internal.solution`, `_lcm.*`); the pylcm-solver path reads only the build
   context, apart from reusing pylcm's numerical helpers.
-- Only the default aggregator `W = utility + discount_factor · E[V']` is lowered; other aggregators and certainty equivalents use the fallback.
+- Of the aggregators, `LinearAggregator` and `CESAggregator` are lowered; custom aggregators, `Decoupled` and a nonlinear certainty
+  equivalent together with current or taste shocks use the fallback.
 - The brute-force plan is the same computation as `GridSearch`, not the same kernel, so it agrees to rounding rather than bit for bit.
 - Results, coverage and timings in this README and in `results.txt` / `coverage.md` were produced on one machine (RTX 3050 8 GB, 15 GB RAM).

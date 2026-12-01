@@ -104,11 +104,11 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     # aggregation
     "LinearAggregator": ("aggregation", N, "W = u + beta * E[V']"),
     "LinearExpectation": ("aggregation", N, "the weighted expectation"),
-    "CESAggregator": ("aggregation", F, "Epstein-Zin aggregator"),
+    "CESAggregator": ("aggregation", N, "Epstein-Zin: W(u, CE) after the continuation"),
     "Decoupled": ("aggregation", F, "choose by one objective, store another"),
-    "PowerMean": ("aggregation", F, "nonlinear certainty equivalent"),
-    "QuasiArithmeticMean": ("aggregation", F, "nonlinear certainty equivalent"),
-    "CertaintyEquivalent": ("aggregation", F, "user-defined certainty equivalent"),
+    "PowerMean": ("aggregation", N, "one lottery step over every node of every target"),
+    "QuasiArithmeticMean": ("aggregation", N, "one lottery step over every node of every target"),
+    "CertaintyEquivalent": ("aggregation", N, "its own aggregate, in the lottery step"),
     # shocks
     "ExtremeValueTasteShocks": (
         "shock",
@@ -268,6 +268,12 @@ def _walk(obj, found: set, seen: set, depth: int = 0) -> None:
         module.startswith(("lcm", "_lcm")) or name == "DAG function"
     ):
         found.add(name)
+    # a user's own subclass of an extension point counts as that extension point
+    if not module.startswith(("lcm", "_lcm")) and any(
+        b.__name__ == "CertaintyEquivalent" and b.__module__.startswith(("lcm", "_lcm"))
+        for b in t.__mro__[1:]
+    ):
+        found.add("CertaintyEquivalent")
     if isinstance(obj, (types.FunctionType, str, bytes, int, float, bool, type(None))):
         return
     if isinstance(obj, dict) or (hasattr(obj, "items") and callable(obj.items)):

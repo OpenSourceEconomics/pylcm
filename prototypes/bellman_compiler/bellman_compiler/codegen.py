@@ -161,6 +161,50 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
                     None,
                 )
             return mix
+        if s.kind == "lottery":
+            lot = ir.lottery
+            blocks_in = []
+            for tables, p_ids, _ in s.extra["blocks"]:
+                xs = [env[i] for i in tables]
+                blocks_in.append(
+                    (
+                        [x for x in xs if isinstance(x, T.ETable)],
+                        [x for x in xs if isinstance(x, T.Weight)]
+                        + [env[p] for p in p_ids],
+                        env[p_ids[0]] if p_ids else None,
+                    )
+                )
+
+            def aggregate(values, weights):
+                params = {a: jnp.asarray(P.get(*k)) for a, k in lot["params"].items()}
+                return lot["ce"].aggregate(values=values, weights=weights, params=params)
+
+            return T.lottery(blocks_in, s.axes, order, aggregate)
+        if s.kind == "koopmans":
+            u = T.add([env[i] for i in s.extra["utility"]], order)
+            ce = env[s.extra["ce"]]
+            axes = s.axes
+            kw = {}
+            for name, (kind, ref) in ir.aggregator["args"].items():
+                if kind == "param":
+                    kw[name] = jnp.asarray(P.get(*ref))
+                else:
+                    a = env[s.extra["args"][name]]
+                    kw[name] = T.expand(a.value, a.axes, axes)
+            w = ir.aggregator["fn"](
+                utility=T.expand(u.value, u.axes, axes),
+                CE=T.expand(ce.value, ce.axes, axes),
+                **kw,
+            )
+            shape = jnp.broadcast_shapes(
+                jnp.shape(w),
+                *(
+                    T.expand(env[i].value, env[i].axes, axes).shape
+                    for i in s.inputs
+                    if env[i].value is not None
+                ),
+            )
+            return T.Table(jnp.broadcast_to(w, shape), axes, None)
         if s.kind == "max":
             if sched.stream and sched.stream[0] == s.id:
                 return _streamed_max(s, ins, ir, order, sched.stream[1])

@@ -194,7 +194,11 @@ class BellmanPlan:
             b = (
                 max(xs, default=0) * 8 + out * 16
             )  # XLA fuses the flag casts into the einsums
-        elif k in ("mix", "combine", "max", "stay_switch"):
+        elif k == "lottery":
+            # the concatenated lottery: values, weights, the neutralized values and the
+            # transformed values over every node (work = the nodes over the output)
+            b = step.work * 8 * 4
+        elif k in ("mix", "combine", "max", "stay_switch", "koopmans"):
             # elementwise, or an add fused into its reduction: XLA materializes the
             # result only (once more while it is finalized)
             b = out * 8
@@ -615,143 +619,150 @@ def build_plan(
         p = [build(f) for f in ir.factors if f.block == r and f.kind == "regime_weight"]
         return tables, tuple(p)
 
-    groups = R.mixing_groups(ir, enabled) if early else {}
-    for r in groups:  # build the grouped blocks' tables first, in block order
-        block_inputs(r)
-    mixed: dict = {}
-    done: set = set()
-    for r, draws in ir.blocks.items():
-        if r in done:
-            continue
-        tables, p = block_inputs(r)
-        group = groups.get(r)
-        if group is not None:
-            # target_mixing: collapse each target's own tables (its V' and the weights
-            # only it has) over the draws only they carry, weight it by P_target and
-            # add; the shared rest of the expectation, linear in V', then runs once
-            common, parts = group
-            xs = []
-            for b, own, only in parts:
-                if only:
-                    u = union(own)
-                    out = tuple(a for a in u if a not in only)
-                    sid = new_id()
-                    steps.append(
-                        Step(
-                            sid,
-                            "sum",
-                            tuple(own),
-                            out,
-                            tuple(only),
-                            ir.size(u),
-                            note=f"{b}'s own tables, before the targets are mixed",
+    if ir.lottery is not None and ir.blocks:
+        # a nonlinear certainty equivalent: no draw is summed before its transform, so
+        # every target's nodes meet in one lottery step (no early sums, no mixing)
+        terms = [_lottery_step(ir, steps, decisions, block_inputs, union, new_id)]
+    else:
+        groups = R.mixing_groups(ir, enabled) if early else {}
+        for r in groups:  # build the grouped blocks' tables first, in block order
+            block_inputs(r)
+        mixed: dict = {}
+        done: set = set()
+        for r, draws in ir.blocks.items():
+            if r in done:
+                continue
+            tables, p = block_inputs(r)
+            group = groups.get(r)
+            if group is not None:
+                # target_mixing: collapse each target's own tables (its V' and the weights
+                # only it has) over the draws only they carry, weight it by P_target and
+                # add; the shared rest of the expectation, linear in V', then runs once
+                common, parts = group
+                xs = []
+                for b, own, only in parts:
+                    if only:
+                        u = union(own)
+                        out = tuple(a for a in u if a not in only)
+                        sid = new_id()
+                        steps.append(
+                            Step(
+                                sid,
+                                "sum",
+                                tuple(own),
+                                out,
+                                tuple(only),
+                                ir.size(u),
+                                note=f"{b}'s own tables, before the targets are mixed",
+                            )
                         )
+                        notes_early.append(",".join(only))
+                        xs.append((sid, block_inputs(b)[1]))
+                    else:
+                        xs.append((own[0], block_inputs(b)[1]))
+                ids = [i for x, ps in xs for i in (x, *ps)]
+                u = union(ids)
+                mid = new_id()
+                steps.append(
+                    Step(
+                        mid,
+                        "mix",
+                        tuple(ids),
+                        u,
+                        (),
+                        ir.size(u) * len(xs),
+                        note="sum_r P_r x_r over targets with the same draws",
+                        extra={"parts": tuple(xs)},
                     )
-                    notes_early.append(",".join(only))
-                    xs.append((sid, block_inputs(b)[1]))
-                else:
-                    xs.append((own[0], block_inputs(b)[1]))
-            ids = [i for x, ps in xs for i in (x, *ps)]
-            u = union(ids)
-            mid = new_id()
+                )
+                rest = tuple(d for d in draws if d in union([mid, *common]))
+                e = eliminate([mid, *common], rest) if rest else mid
+                mixed[e] = tuple(ps for _, ps in xs)
+                block_tables.append((e, tuple(i for _, ps in xs for i in ps)))
+                done.update(b for b, _, _ in parts)
+                continue
+            if not draws:
+                e = tables[-1]
+            elif early:
+                e = eliminate(tables, draws)
+            else:
+                u = union(tables)
+                out = tuple(a for a in u if a not in draws)
+                sid = new_id()
+                steps.append(
+                    Step(
+                        sid,
+                        "sum",
+                        tuple(tables),
+                        out,
+                        tuple(draws),
+                        ir.size(u),
+                        note="all draws of the block in one contraction",
+                    )
+                )
+                e = sid
+            block_tables.append((e, p))
+        if groups:
+            decisions.append(
+                R.Decision(
+                    "target_mixing",
+                    "applied",
+                    "; ".join(
+                        f"{', '.join(b for b, _, _ in parts)} mixed before their shared expectation"
+                        for r, (common, parts) in groups.items()
+                        if r == parts[0][0]
+                    ),
+                )
+            )
+        else:
+            decisions.append(
+                R.Decision(
+                    "target_mixing",
+                    "not used",
+                    "targets kept separate (none share their expectation, or separate is cheaper)",
+                )
+            )
+        if ir.blocks:
+            decisions.append(
+                R.Decision(
+                    "early_expectation",
+                    "applied" if early else "disabled",
+                    (
+                        "draws summed one at a time, inside every max: "
+                        + "; ".join(notes_early)
+                    )
+                    if early
+                    else "each block sums all its draws in one contraction",
+                )
+            )
+            disc = [build(f) for f in ir.factors if f.kind == "discount"]
+            flat = [i for e, ps in block_tables for i in (e, *ps)] + disc
+            u = union(flat)
+            cont = new_id()
             steps.append(
                 Step(
-                    mid,
-                    "mix",
-                    tuple(ids),
+                    cont,
+                    "combine",
+                    tuple(flat),
                     u,
                     (),
-                    ir.size(u) * len(xs),
-                    note="sum_r P_r x_r over targets with the same draws",
-                    extra={"parts": tuple(xs)},
+                    ir.size(u) * len(ir.blocks),
+                    note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
+                    extra={
+                        "blocks": tuple(block_tables),
+                        "disc": tuple(disc),
+                        "mixed": mixed,
+                    },
                 )
             )
-            rest = tuple(d for d in draws if d in union([mid, *common]))
-            e = eliminate([mid, *common], rest) if rest else mid
-            mixed[e] = tuple(ps for _, ps in xs)
-            block_tables.append((e, tuple(i for _, ps in xs for i in ps)))
-            done.update(b for b, _, _ in parts)
-            continue
-        if not draws:
-            e = tables[-1]
-        elif early:
-            e = eliminate(tables, draws)
+            terms = [cont]
         else:
-            u = union(tables)
-            out = tuple(a for a in u if a not in draws)
-            sid = new_id()
-            steps.append(
-                Step(
-                    sid,
-                    "sum",
-                    tuple(tables),
-                    out,
-                    tuple(draws),
-                    ir.size(u),
-                    note="all draws of the block in one contraction",
-                )
-            )
-            e = sid
-        block_tables.append((e, p))
-    if groups:
-        decisions.append(
-            R.Decision(
-                "target_mixing",
-                "applied",
-                "; ".join(
-                    f"{', '.join(b for b, _, _ in parts)} mixed before their shared expectation"
-                    for r, (common, parts) in groups.items()
-                    if r == parts[0][0]
-                ),
-            )
-        )
-    else:
-        decisions.append(
-            R.Decision(
-                "target_mixing",
-                "not used",
-                "targets kept separate (none share their expectation, or separate is cheaper)",
-            )
-        )
-    if ir.blocks:
-        decisions.append(
-            R.Decision(
-                "early_expectation",
-                "applied" if early else "disabled",
-                (
-                    "draws summed one at a time, inside every max: "
-                    + "; ".join(notes_early)
-                )
-                if early
-                else "each block sums all its draws in one contraction",
-            )
-        )
-        disc = [build(f) for f in ir.factors if f.kind == "discount"]
-        flat = [i for e, ps in block_tables for i in (e, *ps)] + disc
-        u = union(flat)
-        cont = new_id()
-        steps.append(
-            Step(
-                cont,
-                "combine",
-                tuple(flat),
-                u,
-                (),
-                ir.size(u) * len(ir.blocks),
-                note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
-                extra={
-                    "blocks": tuple(block_tables),
-                    "disc": tuple(disc),
-                    "mixed": mixed,
-                },
-            )
-        )
-        terms = [cont]
-    else:
-        terms = []
+            terms = []
 
     # ---- choices
     terms += [build(f) for f in ir.factors if f.kind == "term"]
+    if ir.aggregator is not None:
+        terms = [_koopmans_step(ir, steps, build, union, new_id, terms)]
     masks = [build(f) for f in ir.factors if f.kind == "mask"]
     if "elimination_order" in enabled:
         a_order = action_order or ir.actions
@@ -882,6 +893,64 @@ def build_plan(
         Step("V", "final", tuple(terms + masks), ir.states, (), ir.size(ir.states))
     )
     return BellmanPlan(ir, steps, decisions, (draw_order or (), a_order))
+
+
+def _lottery_step(ir, steps, decisions, block_inputs, union, new_id) -> str:
+    """CE over the joint lottery: every node of every target, weighted by P_target."""
+    blocks, ids, work = [], [], 0
+    for r, draws in ir.blocks.items():
+        tables, p = block_inputs(r)
+        blocks.append((tuple(tables), p, tuple(draws)))
+        ids += [*tables, *p]
+        work += ir.size(union([*tables, *p]))
+    draws = set(ir.draws)
+    out = tuple(a for a in union(ids) if a not in draws)
+    sid = new_id()
+    steps.append(
+        Step(
+            sid,
+            "lottery",
+            tuple(dict.fromkeys(ids)),
+            out,
+            tuple(sorted(draws)),
+            work,
+            note=f"{type(ir.lottery['ce']).__name__} of every target's nodes, "
+            "weighted by P_r (normalized; NaN unless the P_r are a distribution)",
+            extra={"blocks": tuple(blocks)},
+        )
+    )
+    why = f"{type(ir.lottery['ce']).__name__}: the transform comes before any sum"
+    decisions.append(R.Decision("early_expectation", "refused", why))
+    decisions.append(R.Decision("target_mixing", "refused", why))
+    return sid
+
+
+def _koopmans_step(ir, steps, build, union, new_id, terms) -> str:
+    """W(utility, CE, args): the sum of the terms and the continuation meet in W."""
+    cont = [t for t in terms if not any(
+        s.id == t and s.kind == "build" for s in steps
+    )]
+    utility = [t for t in terms if t not in cont]
+    args = {
+        name: build(ir.factor(ref)) if kind == "factor" else None
+        for name, (kind, ref) in ir.aggregator["args"].items()
+    }
+    ins = utility + cont + [i for i in args.values() if i is not None]
+    u = union(ins)
+    sid = new_id()
+    steps.append(
+        Step(
+            sid,
+            "koopmans",
+            tuple(ins),
+            u,
+            (),
+            ir.size(u),
+            note=f"W = {type(ir.aggregator['fn']).__name__}(utility, CE)",
+            extra={"utility": tuple(utility), "ce": cont[0], "args": args},
+        )
+    )
+    return sid
 
 
 def _signed(fn, sign):

@@ -26,7 +26,13 @@ from lcm.solvers import GridSearch as _GridSearch
 
 from . import codegen
 from . import rules as R
-from .frontend import ModelContext, NotRepresentable, lower, model_context
+from .frontend import (
+    ModelContext,
+    NotRepresentable,
+    aggregation,
+    lower,
+    model_context,
+)
 from .ir import MAX_PLUS, Semiring
 from .opaque import OpaqueRegime
 from .planner import BellmanPlan, Schedule, auto_schedules, candidate_plans
@@ -119,6 +125,9 @@ def compile_group(
     # the rules that change the factor graph give IR variants; the cost model picks
     plans = []
     variants = [True, False] if "split_reads" in enabled else [False]
+    split_ok, split_why = R.split_reads_legal(aggregation(ctx, regime)[1])
+    if not split_ok:
+        variants = [False]
     for split in variants:
         ir = lower(
             ctx,
@@ -147,11 +156,19 @@ def compile_group(
                     "split_reads",
                     "applied"
                     if split
-                    else ("disabled" if "split_reads" not in enabled else "not used"),
+                    else (
+                        "disabled"
+                        if "split_reads" not in enabled
+                        else ("refused" if not split_ok else "not used")
+                    ),
                     (
                         "interpolated axes read one at a time, after the sums that precede them: "
                         if split
-                        else "one joint read of all interpolated axes, as GridSearch: "
+                        else (
+                            split_why + ": "
+                            if not split_ok
+                            else "one joint read of all interpolated axes, as GridSearch: "
+                        )
                     )
                     + ", ".join(laws),
                 )
