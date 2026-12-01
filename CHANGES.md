@@ -134,7 +134,16 @@ fragments keep format version 3.
   gated edge skips no stage, and an edge skips no stage of a regime with a continuous
   stochastic process. Where one of these refuses an edge, the error names the regime
   and the stage in which to declare its pass-through explicitly: a regime with the same
-  states, one action, no shock and zero utility, which hands the value through.
+  states, no action, no utility and no shock.
+- A regime in a model with stages may be declared without `utility` when a regime linked
+  to it within its period declares one; it has no utility flow. A regime whose edges
+  stay in its period and that declares a utility is refused if a regime it reaches
+  within the period crosses into the next period under a Koopmans aggregator other than
+  `LinearAggregator`, its own or the model's. A regime without utility whose edges cross
+  into the next period under such an aggregator is refused too. Declare the period's
+  utility in the regime whose edge crosses into the next period and carry earlier
+  choices there as states. To declare an additive aggregator of your own, derive it from
+  `LinearAggregator`. A regime with several members declares every member's utility.
 - `period` and `age` are the period's in user functions, time-indexed parameters are
   indexed by period, and the simulated frame gains a `stage` column. A simulation that
   reaches a state without a feasible action names the period in its

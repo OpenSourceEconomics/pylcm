@@ -1271,12 +1271,15 @@ def _validate_completeness(
     ]
     if missing == ["utility"]:
         error_messages.append(
-            "A 'utility' function must be provided in the functions dictionary.",
+            "A 'utility' function must be provided in the functions dictionary. "
+            "A regime may omit it only in a model with stages, and only if a "
+            "regime linked to it within its period declares one.",
         )
     elif missing:
         error_messages.append(
             "A collective regime must provide a per-member utility "
-            f"function for each member. Missing: {missing}.",
+            f"function for each member. Missing: {missing}. A regime with several "
+            "members cannot omit a member's utility.",
         )
 
     error_messages.extend(
