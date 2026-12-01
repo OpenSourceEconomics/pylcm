@@ -23,6 +23,7 @@ from lcm import (
     AgeGrid,
     ByAge,
     CESAggregator,
+    LinearAggregator,
     LinearExpectation,
     LinSpacedGrid,
     Model,
@@ -39,7 +40,14 @@ from lcm.exceptions import (
     RegimeInitializationError,
 )
 from lcm.solvers import NBEGM, GridSearch, OneMarginSolver
-from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+    UserFunction,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 _FIRST_AGE = 20
@@ -257,6 +265,71 @@ def test_nbegm_refuses_a_ces_aggregator_under_expected_utility() -> None:
             ages=AgeGrid(start=_FIRST_AGE, inclusive_stop=_LAST_LIVING_AGE, step="5Y"),
             initial_nodes={_FIRST_AGE: "alive"},
         )
+
+
+class _HalvedDiscounting(LinearAggregator):
+    """`utility + 0.5 * discount_factor * CE`: not the aggregator it subclasses."""
+
+    def __call__(
+        self, *, utility: FloatND, CE: FloatND, discount_factor: FloatND
+    ) -> FloatND:
+        return utility + 0.5 * discount_factor * CE
+
+
+class _RenamedLinearAggregator(LinearAggregator):
+    """`utility + discount_factor * CE` under another class name."""
+
+
+def test_nbegm_refuses_a_linear_aggregator_subclass_with_its_own_call() -> None:
+    """A `LinearAggregator` subclass that redefines `__call__` is refused.
+
+    The error names the regime, the solver and the subclass.
+    """
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"(?s)regime 'alive'.*NBEGM.*_HalvedDiscounting.*__call__",
+    ):
+        _expected_utility_model(koopmans_aggregator=_HalvedDiscounting())
+
+
+def test_nbegm_accepts_a_linear_aggregator_subclass_without_its_own_call() -> None:
+    """A `LinearAggregator` subclass that inherits `__call__` is the additive form."""
+    model = _expected_utility_model(koopmans_aggregator=_RenamedLinearAggregator())
+    assert isinstance(model, Model)
+
+
+def _expected_utility_model(*, koopmans_aggregator: UserFunction) -> Model:
+    """Build the model whose NB-EGM living regime takes a linear expectation."""
+    alive = ConsumptionSavingsRegime(
+        states={"liquid": _LIQUID_GRID},
+        state_transitions={"liquid": {"dead": _next_liquid_certain}},
+        actions={"consumption": _CONSUMPTION_GRID},
+        functions={
+            "utility": _utility,
+            "resources": _resources,
+            "savings": _savings,
+        },
+        koopmans_aggregator=koopmans_aggregator,
+        certainty_equivalent=LinearExpectation(),
+        solver=NBEGM(savings_grid=_SAVINGS_GRID, envelope_arithmetic="ordinary"),
+        liquid=LiquidMargin(
+            state="liquid",
+            action="consumption",
+            resources="resources",
+            post_decision_state="savings",
+        ),
+    )
+    dead = Regime(
+        states={"liquid": _LIQUID_GRID},
+        functions={"utility": _bequest},
+    )
+    return Model(
+        regimes={"alive": alive, "dead": dead},
+        edges={"alive": {"dead": _FIRST_AGE}},
+        regime_id_class=_RegimeId,
+        ages=AgeGrid(start=_FIRST_AGE, inclusive_stop=_LAST_LIVING_AGE, step="5Y"),
+        initial_nodes={_FIRST_AGE: "alive"},
+    )
 
 
 def _next_liquid_certain(savings: FloatND) -> ContinuousState:

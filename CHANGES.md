@@ -5,6 +5,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Endogenous-grid solvers refuse a `LinearAggregator` subclass with its own `__call__`
+
+- A subclass of `lcm.LinearAggregator` that defines its own `__call__` was solved by
+  `EGM`, `DCEGM`, and by `NBEGM` and `NNBEGM` without a nonlinear certainty equivalent,
+  as `W = utility + discount_factor * CE`, without an error. Building the model raises
+  instead; solve such a regime with `GridSearch()`. The same holds for the model-level
+  aggregator of a staged model in which a regime's edges land in its period at some ages
+  and in the next period at others. A subclass that inherits `__call__` is accepted as
+  before.
+
 ### Every value array ends in a member axis
 
 - Every regime is solved and simulated as a regime of its members. A regime declared

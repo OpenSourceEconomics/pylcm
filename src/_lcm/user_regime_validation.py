@@ -52,7 +52,7 @@ from lcm.composition_actions import (
 from lcm.decoupled import Decoupled
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
-from lcm.koopmans_aggregation import CESAggregator, LinearAggregator
+from lcm.koopmans_aggregation import CESAggregator, _is_additive_aggregator
 from lcm.phased import Phased
 from lcm.solvers import NBEGM, NNBEGM, GridSearch
 from lcm.transition import (
@@ -1397,14 +1397,15 @@ def _expected_utility_aggregator_errors(regime: Regime) -> tuple[str, ...]:
     Without a nonlinear certainty equivalent, NBEGM and NNBEGM run the
     expected-utility kernels, which invert the Euler equation of
     `W = utility + discount_factor * CE`. Any other solve-phase aggregator would
-    be ignored rather than solved.
+    be ignored rather than solved, a subclass of `LinearAggregator` that defines
+    its own `__call__` included.
     """
     if not isinstance(regime.solver, (NBEGM, NNBEGM)) or aggregates_nonlinearly(
         regime.certainty_equivalent
     ):
         return ()
     solve_W = regime.get_koopmans_aggregator(phase="solve")
-    if solve_W is None or isinstance(solve_W, LinearAggregator):
+    if solve_W is None or _is_additive_aggregator(solve_W):
         return ()
     msg = (
         f"{type(regime.solver).__name__} without a nonlinear "
@@ -1412,7 +1413,8 @@ def _expected_utility_aggregator_errors(regime: Regime) -> tuple[str, ...]:
         "`W = utility + discount_factor * CE` only, got "
         f"{type(solve_W).__name__}. Use `koopmans_aggregator=LinearAggregator()` "
         "(or leave it unset), pair a `CESAggregator` with `PowerMean()`, or "
-        "solve the regime with GridSearch()."
+        "solve the regime with GridSearch(). A subclass of `LinearAggregator` "
+        "with its own `__call__` needs GridSearch()."
     )
     return (msg,)
 

@@ -59,7 +59,7 @@ from lcm.consumption_savings_regime import (
 from lcm.decoupled import KoopmansDeclaration
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.grids import DiscreteGrid
-from lcm.koopmans_aggregation import LinearAggregator
+from lcm.koopmans_aggregation import _is_additive_aggregator
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, StateEntry, StateTransitionEntry
 from lcm.regime import Regime as UserRegime
@@ -98,11 +98,12 @@ def _linking(
     """
     if not crossing:
         return link_stages
-    if not isinstance(koopmans_aggregator, LinearAggregator):
+    if not _is_additive_aggregator(koopmans_aggregator):
         raise ModelInitializationError(
             f"The edges of '{regime_name}' land in its period at some ages and in "
             "the next period at others; the model's Koopmans aggregator must then "
-            "be `LinearAggregator`."
+            "be `LinearAggregator`; a subclass with its own `__call__` does not "
+            "count."
         )
     periods = jnp.asarray(sorted(crossing), dtype=jnp.int32)
 
