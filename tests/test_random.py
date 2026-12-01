@@ -11,7 +11,14 @@ import pytest
 from _lcm.simulation import random as simulation_random
 from _lcm.simulation.agent_groups import AgentRows
 from _lcm.simulation.random import generate_simulation_keys
-from _lcm.simulation.random_address import RandomAddress, inverse_cdf_index
+from _lcm.simulation.random_address import (
+    KeyBank,
+    RandomAddress,
+    Word,
+    draw_window_keys,
+    encode_agent_row,
+    inverse_cdf_index,
+)
 
 
 def test_address_encoding_matches_independent_compact_utf8_json() -> None:
@@ -95,6 +102,43 @@ def test_grouped_keys_follow_original_rows_on_both_sides_of_uint32() -> None:
         jax.random.key_data(grouped["key_wage"]),
         np.asarray(jax.random.key_data(contiguous["key_wage"]))[[3, 0, 2]],
     )
+
+
+def test_window_keys_stage_one_dispatch_and_preserve_padded_addresses() -> None:
+    """Stage a dynamic period and preserve exact key data across uint32 carry."""
+    root = jax.random.key(41, impl="threefry2x32")
+    words = RandomAddress(kind="state", name="next_wealth").words()
+    start = 2**32 - 1
+    last = start + 1
+    period = 19
+    address_words = np.asarray(words, dtype=np.uint32)
+    agent_start = encode_agent_row(start)
+    last_real_agent = encode_agent_row(last)
+
+    def window(*, period: Word) -> KeyBank:
+        return draw_window_keys(
+            key=root,
+            address_words=address_words,
+            agent_start=agent_start,
+            last_real_agent=last_real_agent,
+            agent_count=4,
+            period=period,
+        )
+
+    period_word = jnp.uint32(period)
+    actual = window(period=period_word)
+    expected = []
+    for row in (start, last, last, last):
+        key = root
+        for word in (*words, row >> 32, row % (2**32), period):
+            key = jax.random.fold_in(key, np.uint32(word))
+        expected.append(jax.random.key_data(key))
+    assert actual.shape == (4,)
+    assert actual.dtype == root.dtype
+    np.testing.assert_array_equal(jax.random.key_data(actual), np.stack(expected))
+
+    equations = jax.make_jaxpr(window)(period=period_word).jaxpr.eqns
+    assert [equation.primitive.name for equation in equations] == ["jit"]
 
 
 def test_trailing_zero_category_never_acquires_rounding_residual_mass() -> None:
