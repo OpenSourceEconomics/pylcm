@@ -4,9 +4,9 @@
 
 | | blocks | share |
 | --- | --- | --- |
-| native (lowered into the factor graph) | 64 | 65% |
-| of which verified on a model | 64 | 65% |
-| fallback (pylcm's own kernel) | 32 | 33% |
+| native (lowered into the factor graph) | 68 | 69% |
+| of which verified on a model | 68 | 69% |
+| fallback (pylcm's own kernel) | 28 | 29% |
 | unsupported | 2 | 2% |
 
 Every model is solved either way (native or fallback), except models with unsupported blocks.
@@ -15,8 +15,12 @@ Every model is solved either way (native or fallback), except models with unsupp
 
 | block | category | status | verified on | note |
 | --- | --- | --- | --- | --- |
+| `CESAggregator` | aggregation | native | epstein_zin (PowerMean), epstein_zin (QuasiArithmeticMean, CARA) … | Epstein-Zin: W(u, CE) after the continuation |
+| `CertaintyEquivalent` | aggregation | native | epstein_zin (user CertaintyEquivalent, entropic) | its own aggregate, in the lottery step |
 | `LinearAggregator` | aggregation | native | Phased law, additive shock transition (tests) … | W = u + beta * E[V'] |
 | `LinearExpectation` | aggregation | native | Phased law, additive shock transition (tests) … | the weighted expectation |
+| `PowerMean` | aggregation | native | epstein_zin (PowerMean) | one lottery step over every node of every target |
+| `QuasiArithmeticMean` | aggregation | native | epstein_zin (QuasiArithmeticMean, CARA) | one lottery step over every node of every target |
 | `AgeRange` | edge | native | time-varying wage, age_range edges | edge target declaration |
 | `ByAge` | edge | native | additive shock transition (tests), mahler_yum_2024 | regime weights (pylcm's resolved transition) |
 | `ByPeriod` | edge | native | time-varying wage, by_period edges | regime weights (pylcm's resolved transition) |
@@ -50,7 +54,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `deterministic_transition` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | decorator producing DeterministicTransition |
 | `fixed_transition` | law | native | independent_types (tests), mahler_yum_2024 | identity substitution |
 | `function law` | law | native | age-specialized grid and function, current shocks (discrete) … | identity substitution or interpolated read |
-| `per-target laws` | law | native | additive shock transition (tests), medicaid toy, brute (case_boundary, piece) | each target block reads its own finalized laws |
+| `per-target laws` | law | native | additive shock transition (tests), epstein_zin (PowerMean) … | each target block reads its own finalized laws |
 | `stochastic_transition` | law | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | decorator producing StochasticTransition |
 | `TimeVarying` | parameter | native | time-varying wage, age_range edges, time-varying wage, by_period edges … | resolved into flat parameters |
 | `time_varying_params` | parameter | native | time-varying wage, age_range edges, time-varying wage, by_period edges … | resolved into flat parameters |
@@ -79,11 +83,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `Uniform` | shock | native | current shocks (two), current shocks (uniform) | shock law |
 | `UserNodes` | shock | native | current shocks (user) | node rule |
 | `derived_categoricals` | state | native | derived categoricals (tests) | read from the finalized functions |
-| `CESAggregator` | aggregation | fallback | epstein_zin (PowerMean), epstein_zin (expected utility) | Epstein-Zin aggregator |
-| `CertaintyEquivalent` | aggregation | fallback | - | user-defined certainty equivalent |
 | `Decoupled` | aggregation | fallback | - | choose by one objective, store another |
-| `PowerMean` | aggregation | fallback | epstein_zin (PowerMean) | nonlinear certainty equivalent |
-| `QuasiArithmeticMean` | aggregation | fallback | - | nonlinear certainty equivalent |
 | `CollectiveUtility` | collective | fallback | collective_household | stakeholders |
 | `Consent` | collective | fallback | - | exit consent rule |
 | `Counterparty` | collective | fallback | - | exit consent rule |
@@ -125,10 +125,12 @@ Every model is solved either way (native or fallback), except models with unsupp
 | precautionary_savings_health | matches (max rel diff 4.2e-11; target_mixing forced: matches (4.2e-11)) | retirement, working_life | - |
 | stochastic_volatility | matches (max rel diff 3.7e-16) | alive, dead | - |
 | mahler_yum_2024 | matches (max rel diff 2.4e-15) | dead, retirement, working | - |
-| epstein_zin (PowerMean) | matches (max rel diff 0.0e+00) | dead | alive |
-| epstein_zin (expected utility) | matches (max rel diff 0.0e+00) | dead | alive |
+| epstein_zin (PowerMean) | matches (max rel diff 0.0e+00) | alive, dead | - |
+| epstein_zin (expected utility) | matches (max rel diff 1.9e-16) | alive, dead | - |
 | collective_household | matches (max rel diff 0.0e+00) | single_f_terminal, single_m_terminal | couple, couple_terminal, single_f, single_m |
 | taste_shocks_toy (tests) | matches (max rel diff 1.2e-16) | alive, done | - |
+| epstein_zin (QuasiArithmeticMean, CARA) | matches (max rel diff 0.0e+00) | alive, dead | - |
+| epstein_zin (user CertaintyEquivalent, entropic) | matches (max rel diff 0.0e+00) | alive, dead | - |
 | piecewise lin grid | matches (max rel diff 0.0e+00) | alive, dead | - |
 | piecewise log grid | matches (max rel diff 0.0e+00) | alive, dead | - |
 | normal mixture (iid) | matches (max rel diff 3.6e-16) | alive, dead | - |

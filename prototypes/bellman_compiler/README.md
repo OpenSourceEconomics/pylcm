@@ -69,7 +69,7 @@ With every regime that declares `GridSearch` switched to `FactoredGridSearch`, s
 
 | Model | Result | Time (factored / GridSearch, cold) |
 | --- | --- | --- |
-| 36 verification models (processes, shocks, taste shocks, pieces, `Phased`, `off_grid`, specialized edges, collective, Epstein–Zin, …) | all match | – |
+| 38 verification models (processes, shocks, taste shocks, pieces, `Phased`, `off_grid`, specialized edges, collective, Epstein–Zin, …) | all match | – |
 | Mahler-Yum, 3 regimes | max rel diff 2.4e-15 | 6.5 s / 38.3 s |
 | ACA baseline on reduced grids (`xla_memory_aca.SMALL_GRIDS`), 19 regimes, 45 periods, all 37 period groups factored | max rel diff 4.6e-14 | 100 s / 482 s; peak host RAM 9.2 GB / 12.3 GB |
 
@@ -137,7 +137,7 @@ and compares with `GridSearch` (two runs each; warm times):
 | `precautionary_savings_health` | all compiled | 4.2e-11 | 2.5 s / 6.6 s |
 | `mahler_yum_2024` | all compiled | 3.3e-15 | 0.87 s / 30.2 s |
 | `stochastic_volatility` | fallback (current-period shocks) | 0 | 0.01 s / 0.04 s |
-| `epstein_zin` (PowerMean and expected utility) | fallback (CES aggregator) | 0 | 0.01 s / 0.03 s |
+| `epstein_zin` (PowerMean, expected utility, CARA, user certainty equivalent) | all compiled | 1.9e-16 | – |
 | `collective_household` | fallback (exit, stakeholders, per-target laws); terminal singles compiled | 0 | 0.61 s / 2.0 s |
 | `taste_shocks_toy` (tests) | fallback (EV1 taste shocks) | 0 | 0.01 s / 0.01 s |
 
@@ -167,7 +167,7 @@ weights). Over the full backward induction these one-ulp differences grow to 2.1
 
 `bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves the
 verification models (the survey, `verification_models.py` and test models) with both solvers, detects which blocks each regime uses, and
-writes `coverage.md`. Of 98 modelling blocks, 64 (65%) are lowered natively, all verified on a model that matches GridSearch; 32 (33%) run
+writes `coverage.md`. Of 98 modelling blocks, 68 (69%) are lowered natively, all verified on a model that matches GridSearch; 28 (29%) run
 on the fallback; 2 (`Gate`, `StakeholderRoute`) are unsupported.
 
 The front end reads pylcm's finalized regime (`solution.functions`, `solution.transitions[target]` and the `weight_<target>__<law>`
