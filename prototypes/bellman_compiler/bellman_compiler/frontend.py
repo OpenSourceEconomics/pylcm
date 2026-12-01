@@ -582,9 +582,16 @@ def _lower(
 
     feeds: dict = {tg: {} for tg in targets}  # block -> fed name -> (draw, value fn)
 
-    def scope(name: str, block: str | None = None) -> tuple[str, ...]:
+    def scope(
+        name: str, block: str | None = None, *, _declared=False
+    ) -> tuple[str, ...]:
+        """The variables a function reads: from its body's facts, through the DAG.
+
+        `_declared`: from the declared arguments instead (the bound function's free
+        arguments, so parameters are excluded), an upper bound of the facts' scope.
+        """
         out: set = set()
-        for d in bodies[name].scope:
+        for d in bodies[name].signature if _declared else bodies[name].scope:
             if d in fed:
                 out |= (
                     shock_scope  # a shock's value: its row and the states its law reads
@@ -595,11 +602,14 @@ def _lower(
                 continue  # read inside a block only
             else:
                 out |= (
-                    set(scope(d, block))
+                    set(scope(d, block, _declared=_declared))
                     if d in bodies and d != name
                     else ({d} & variables)
                 )
         return tuple(out)
+
+    def declared(name: str, block: str | None = None) -> tuple[str, ...]:
+        return scope(name, block, _declared=True)
 
     vars_: dict[str, Var] = {}
     grids = ctx.grids_at(regime_name, periods[0])
@@ -676,6 +686,7 @@ def _lower(
     ir.hooks = {
         "compose": composed,
         "scope": scope,
+        "declared": declared,
         "funcs": funcs,
         "variables": variables,
     }
@@ -701,6 +712,7 @@ def _lower(
         )
     )
     ir.exact_scopes = {"u0": scope(util)}
+    ir.declared_scopes = {"u0": declared(util)}
     for i, name in enumerate(n for n in funcs if n.startswith("constraint:")):
         fid = f"c{i}"
         factors.append(
@@ -715,6 +727,7 @@ def _lower(
             )
         )
         ir.exact_scopes[fid] = scope(name)
+        ir.declared_scopes[fid] = declared(name)
 
     if plan is not None:
         # the current shocks' weights: pylcm's factors, multiplied across groups
@@ -730,6 +743,7 @@ def _lower(
             )
         )
         ir.exact_scopes["o0"] = ws
+        ir.declared_scopes["o0"] = ws
         ir.outer = (cur,)
 
     if regime.terminal or not targets:
@@ -753,6 +767,7 @@ def _lower(
             )
         )
         ir.exact_scopes["b0"] = scope(disc)
+        ir.declared_scopes["b0"] = declared(disc)
     else:
         # beta as a parameter of pylcm's default (Koopmans) aggregator
         keys = [
@@ -777,6 +792,7 @@ def _lower(
             )
         )
         ir.exact_scopes["b0"] = ()
+        ir.declared_scopes["b0"] = ()
 
     n_w = 0
     for target in targets:
@@ -785,6 +801,7 @@ def _lower(
         read_axes = []
         subst_notes = []
         coords: list = []  # joint read: (V' axis, coordinate fn, its scope, pinned, law)
+        coords_declared: list = []  # declared scope of each joint-read coordinate
         tgrids = ctx.grids_at(target, periods[0] + 1)
         # every lottery's draw, and the node value it feeds to the functions reading it
         for law in lotteries[target]:
@@ -849,6 +866,7 @@ def _lower(
                 )
             )
             ir.exact_scopes[fid] = scope(wname, target)
+            ir.declared_scopes[fid] = declared(wname, target)
             n_w += 1
             draws.append(d)
         for ts in tctx.state_names:
@@ -881,6 +899,7 @@ def _lower(
                     )
                 )
                 ir.exact_scopes[fid] = scope(wname, target)
+                ir.declared_scopes[fid] = declared(wname, target)
                 n_w += 1
                 draws.append(d)
                 read_axes.append(d)
@@ -933,6 +952,7 @@ def _lower(
                             )
                         )
                         ir.exact_scopes[fid] = scope(name, target)
+                        ir.declared_scopes[fid] = declared(name, target)
                         n_w += 1
                         draws.append(d)
                         read_axes.append(d)
@@ -946,6 +966,7 @@ def _lower(
                                 f"next_{ts}",
                             )
                         )
+                        coords_declared.append(set(declared(name, target)))
                         read_axes.append(f"{ts}'=@next_{ts}")
             else:
                 raise NotRepresentable(
@@ -964,6 +985,7 @@ def _lower(
             )
         )
         ir.exact_scopes[f"p{len(ir.blocks) - 1}"] = scope(f"P[{target}]")
+        ir.declared_scopes[f"p{len(ir.blocks) - 1}"] = declared(f"P[{target}]")
         vid = f"v{len(ir.blocks) - 1}"
         plain = tuple(
             a
@@ -977,6 +999,7 @@ def _lower(
             law_scope = set().union(*(set(c[2]) for c in coords))
             rscope = ir.order(set(plain) | set(full))
             ir.exact_scopes[vid] = ir.order(set(plain) | law_scope)
+            ir.declared_scopes[vid] = ir.order(set(plain).union(*coords_declared))
         else:
             rscope = tuple(read_axes)
         factors.append(

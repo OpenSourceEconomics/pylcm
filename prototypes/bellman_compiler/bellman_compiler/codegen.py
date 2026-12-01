@@ -214,8 +214,14 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
                 for i, fn, sc, _, _ in f.coords
             }
             pinned = [c[0] for c in f.coords if c[3]]
-            out = T.read_linear(arr, f.read_axes, coords, s.axes, pinned)
-            return T.etable(out, s.axes)
+            # the axes the read depends on (V''s plain axes and the coordinates'); a
+            # declared axis beyond those (all states and actions, with `scopes` off)
+            # is broadcast by name downstream
+            carried = {a for i, a in enumerate(f.read_axes) if i not in coords}
+            carried |= {a for _, sc in coords.values() for a in sc}
+            have = tuple(a for a in s.axes if a in carried)
+            out = T.read_linear(arr, f.read_axes, coords, have, pinned)
+            return T.etable(out, have)
         if f.kind == "weight" and f.table is not None:
             axes = f.full_scope
             table = f.table() if callable(f.table) else f.table

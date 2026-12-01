@@ -133,7 +133,9 @@ def compile_group(
         if split and not reads:
             variants = [True]  # nothing to split: one variant is enough
         decisions = R.apply_shared_draws(ir, "shared_draws" in enabled, ctx.flat)
-        decisions += R.apply_scopes(ir, "scopes" in enabled)
+        decisions += R.apply_scopes(
+            ir, "scopes" in enabled, "declared_scopes" in enabled
+        )
         decisions += R.apply_additive_split(ir, "additive_split" in enabled)
         if reads:
             laws = sorted(

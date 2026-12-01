@@ -115,7 +115,10 @@ class BellmanIR:
     bodies: dict = field(default_factory=dict)  # function name -> Facts
     exact_scopes: dict = field(
         default_factory=dict
-    )  # factor id -> scope from the facts
+    )  # factor id -> scope from the facts (what the body reads)
+    declared_scopes: dict = field(
+        default_factory=dict
+    )  # factor id -> scope from the declared arguments (what the body may read)
     hooks: dict = field(default_factory=dict)  # front-end callbacks the rules use
     action_semiring: dict = field(
         default_factory=dict

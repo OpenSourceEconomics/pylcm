@@ -7,6 +7,8 @@ model's and admission's business (`planner.py`).
 | rule               | level        | rewrite                                                   |
 | ------------------ | ------------ | --------------------------------------------------------- |
 | scopes             | factor graph | every factor gets the exact scope its body depends on     |
+| declared_scopes    | factor graph | the baseline without `scopes`: the variables a factor's   |
+|                    |              | functions declare (the full state-action product if off)  |
 | additive_split     | factor graph | utility becomes one term per additive piece, through the  |
 |                    |              | DAG and into function bodies                              |
 | split_reads        | factor graph | a multilinear read of V' becomes one linear read per axis |
@@ -36,6 +38,7 @@ from .ir import BellmanIR, Factor
 
 ALL_RULES = (
     "scopes",
+    "declared_scopes",
     "additive_split",
     "split_reads",
     "early_expectation",
@@ -60,23 +63,64 @@ class IllegalOverride(Exception):
 # --------------------------------------------------------------------------- scopes
 
 
-def apply_scopes(ir: BellmanIR, enabled: bool) -> list[Decision]:
-    if not enabled:
-        return [
-            Decision(
-                "scopes", "disabled", "every term and mask spans all states and actions"
-            )
+def apply_scopes(ir: BellmanIR, enabled: bool, declared: bool = True) -> list[Decision]:
+    """Give every factor its scope: exact, declared, or the full product.
+
+    - `scopes` (exact): the variables the body reads, from its traced jaxpr;
+    - `declared_scopes` (the baseline when `scopes` is off): the variables the body
+      may read, from the declared arguments of its functions through the DAG, fed
+      draws included. Known when the model is built, and an upper bound of the exact
+      scope, so the exact scope is checked against it;
+    - both off: every state and action, as GridSearch evaluates the regime, plus the
+      draws the body is declared to read (a fed draw is not a state or action).
+    """
+    mode = "exact" if enabled else ("declared" if declared else "full")
+    ir.hooks["scope_mode"] = mode
+    if mode == "exact":
+        outside = []
+        for f in ir.factors:
+            if f.id not in ir.exact_scopes:
+                continue
+            exact = set(ir.exact_scopes[f.id])
+            if f.id in ir.declared_scopes:
+                extra = exact - set(ir.declared_scopes[f.id]) - {f.out_var}
+                if extra:
+                    # the analysis claims a read the declarations do not allow: keep
+                    # both, and say so (a fact-analysis bug)
+                    outside.append(f"{f.id} reads {sorted(extra)}")
+                    exact |= set(ir.declared_scopes[f.id])
+            f.scope = ir.order(exact)
+        narrowed = [
+            f"{f.id}({len(f.scope)})" for f in ir.factors if f.id in ir.exact_scopes
         ]
+        detail = "exact scopes from the bodies: " + ", ".join(narrowed)
+        if outside:
+            detail += "; NOT within the declared scopes: " + "; ".join(outside)
+        return [Decision("scopes", "applied", detail)]
     for f in ir.factors:
-        if f.id in ir.exact_scopes:
-            f.scope = ir.order(ir.exact_scopes[f.id])
-    narrowed = [
-        f"{f.id}({len(f.scope)})" for f in ir.factors if f.id in ir.exact_scopes
-    ]
+        if f.id not in ir.declared_scopes:
+            continue
+        if mode == "declared":
+            f.scope = ir.order(ir.declared_scopes[f.id])
+        else:
+            draws = {
+                v
+                for v in ir.declared_scopes[f.id]
+                if v in ir.vars and ir.vars[v].kind == "draw" and v != f.out_var
+            }
+            f.scope = ir.order(set(ir.states) | set(ir.actions) | draws)
+    what = (
+        "declared scopes: each factor spans the variables its functions declare"
+        if mode == "declared"
+        else "every factor spans all states and actions, plus the draws it reads"
+    )
     return [
+        Decision("scopes", "disabled", what),
         Decision(
-            "scopes", "applied", "exact scopes from the bodies: " + ", ".join(narrowed)
-        )
+            "declared_scopes",
+            "applied" if mode == "declared" else "disabled",
+            what,
+        ),
     ]
 
 
@@ -128,7 +172,21 @@ def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
     variables = ir.hooks["variables"]
     funcs = ir.hooks["funcs"]
 
+    mode = ir.hooks.get("scope_mode", "exact")
+    declared_of = ir.hooks["declared"]
+
     def piece_scope(p: _Piece) -> frozenset:
+        if mode != "exact":
+            # without the exact scopes a piece spans what its function declares (or,
+            # for the full product, every state and action plus the draws it reads)
+            dec = set(declared_of(p.function))
+            if mode == "full":
+                dec = (
+                    set(ir.states)
+                    | set(ir.actions)
+                    | {v for v in dec if v in ir.vars and ir.vars[v].kind == "draw"}
+                )
+            return frozenset(dec)
         if p.term is None:
             return frozenset(scope_of(p.function))
         out: set = set()
@@ -187,6 +245,7 @@ def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
             )
         )
         ir.exact_scopes[fid] = tuple(sc)
+        ir.declared_scopes[fid] = tuple(sc)
     ir.factors[:] = new_factors + [f for f in ir.factors if f.id != "u0"]
     expr = " ".join(labels).lstrip("+ ")
     return [
@@ -354,6 +413,8 @@ def _rename_draws(ir: BellmanIR, rename: dict) -> None:
             f.fn = _injecting(f.fn, local)
         if f.id in ir.exact_scopes:
             ir.exact_scopes[f.id] = r(ir.exact_scopes[f.id])
+        if f.id in ir.declared_scopes:
+            ir.declared_scopes[f.id] = r(ir.declared_scopes[f.id])
     ir.blocks = {b: r(ds) for b, ds in ir.blocks.items()}
     for d2 in rename:
         del ir.vars[d2]
