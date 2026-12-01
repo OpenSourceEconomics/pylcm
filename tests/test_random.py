@@ -110,12 +110,12 @@ def test_window_keys_stage_one_dispatch_and_preserve_padded_addresses() -> None:
     words = RandomAddress(kind="state", name="next_wealth").words()
     start = 2**32 - 1
     last = start + 1
-    period = 19
+    period = 2**32 - 1
     address_words = np.asarray(words, dtype=np.uint32)
     agent_start = encode_agent_row(start)
     last_real_agent = encode_agent_row(last)
 
-    def window(*, period: Word) -> KeyBank:
+    def window(*, period: int | Word) -> KeyBank:
         return draw_window_keys(
             key=root,
             address_words=address_words,
@@ -136,6 +136,9 @@ def test_window_keys_stage_one_dispatch_and_preserve_padded_addresses() -> None:
     assert actual.shape == (4,)
     assert actual.dtype == root.dtype
     np.testing.assert_array_equal(jax.random.key_data(actual), np.stack(expected))
+    np.testing.assert_array_equal(
+        jax.random.key_data(window(period=period)), jax.random.key_data(actual)
+    )
 
     equations = jax.make_jaxpr(window)(period=period_word).jaxpr.eqns
     assert [equation.primitive.name for equation in equations] == ["jit"]

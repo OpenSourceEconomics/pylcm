@@ -75,13 +75,17 @@ def draw_window_keys(
     """Address one chunk, duplicating the last real row in its padding."""
     if type(agent_count) is not int or not 0 <= agent_count < 2**64:
         raise ValueError("A random chunk requires a nonnegative uint64 row count.")
+    # Convert Python integers before JIT infers a signed, precision-dependent dtype.
+    period_word = (
+        jnp.asarray(period, dtype=jnp.uint32) if isinstance(period, int) else period
+    )
     return _draw_window_keys(
         key=key,
         address_words=address_words,
         agent_start=agent_start,
         last_real_agent=last_real_agent,
         agent_count=agent_count,
-        period=period,
+        period=period_word,
     )
 
 
@@ -93,7 +97,7 @@ def _draw_window_keys(
     agent_start: RowWords,
     last_real_agent: RowWords,
     agent_count: int,
-    period: int | Word | np.uint32,
+    period: Word | np.uint32,
 ) -> KeyBank:
     """Stage window row arithmetic and key folding as one dispatch."""
     start, last = jnp.asarray(agent_start), jnp.asarray(last_real_agent)
