@@ -65,29 +65,17 @@ def fallback_reason(build) -> str | None:
     reason = unsupported(user)
     if reason:
         return reason
-    if getattr(user, "shocks", None):
-        return "declares shocks (shock timing is not exposed to solvers yet)"
-    periodized = sorted(
-        n
-        for n, f in {**build.functions, **build.constraints}.items()
-        if type(f).__name__ == "PeriodizedEconFunction"
-    )
-    if (
-        periodized
-        or build.period_to_state_nodes is not None
-        or build.period_to_regime_v_interp is not None
-    ):
-        # pylcm resolves age/period-specialized declarations itself (one function per
-        # signature, grids per period); the front end reads the user's wrappers instead
-        return (
-            "age/period-specialized functions or grids (pylcm's resolved form is "
-            "not read yet)" + (f": {', '.join(periodized)}" if periodized else "")
-        )
+    if any(build.current_iid_plans.values()) and _post_decision_lotteries(build):
+        # the IR lowers current-period shocks and post-decision shocks, not both in one
+        # regime (pylcm's shock timing is not in the build context, so a lottery that is
+        # not a target state's law counts as a post-decision shock)
+        return "current-period and post-decision shocks together (not lowered yet)"
     if build.continuation_specs.get(build.regime_name) is not None:
         return "publishes a continuation payload"
     for period in build.regimes_to_active_periods[build.regime_name]:
+        infos = _target_infos(build, period + 1)
         for target in _targets(build, period):
-            info = build.regime_to_v_interpolation_info.get(target)
+            info = infos.get(target)
             if info is None:
                 continue
             for name, grid in {
@@ -95,10 +83,12 @@ def fallback_reason(build) -> str | None:
                 **info.continuous_states,
             }.items():
                 values = _grid_values(grid)
+                if _runtime_points_grid(grid):
+                    continue  # read with its points from the parameters, at run time
                 if values is None or not np.all(np.isfinite(values)):
                     return (
-                        f"reads {target}.{name}, whose grid points come from the "
-                        "parameters (not known when the model is built)"
+                        f"reads {target}.{name}, whose grid cannot be materialized "
+                        "when the model is built"
                     )
             if build.user_regimes[target].solver is not None and type(
                 build.user_regimes[target].solver
@@ -115,51 +105,119 @@ def _targets(build, period: int) -> tuple[str, ...]:
     )
 
 
+def _target_infos(build, period: int):
+    """The targets' value-interpolation info (state names, grid objects) in `period`.
+
+    pylcm resolves age/period-specialized grids per period; without them every period
+    shares `regime_to_v_interpolation_info`.
+    """
+    per_period = build.period_to_regime_v_interp
+    if per_period is None:
+        return build.regime_to_v_interpolation_info
+    # as pylcm's continuation_grids: a target specialized at `period` takes that
+    # period's info, every other target its representative info
+    at = per_period.get(period, MappingProxyType({}))
+    return MappingProxyType(
+        {t: at.get(t, info) for t, info in build.regime_to_v_interpolation_info.items()}
+    )
+
+
+def _post_decision_lotteries(build) -> list[str]:
+    """Weight functions of lotteries that are not a target state's law of motion."""
+    out = []
+    for target, info in build.regime_to_v_interpolation_info.items():
+        states = {f"next_{s}" for s in info.state_names}
+        prefix = f"weight_{target}__"
+        out += [
+            n
+            for n in build.functions
+            if n.startswith(prefix) and n.removeprefix(prefix) not in states
+        ]
+    return out
+
+
+def _resolved(functions, period: int):
+    """pylcm's periodized functions resolved to the function of `period`."""
+    return MappingProxyType(
+        {
+            n: f.resolve(period) if type(f).__name__ == "PeriodizedEconFunction" else f
+            for n, f in functions.items()
+        }
+    )
+
+
 def _grid_values(grid):
+    """A grid's points; NaN placeholders (of the right size) when the points come from
+    the parameters, None when the grid cannot be materialized at all."""
     try:
         return np.asarray(grid.to_jax())
     except Exception:
+        if _runtime_points_grid(grid):
+            return np.full(grid.n_points, np.nan)
         return None
+
+
+def _runtime_points_grid(grid) -> bool:
+    """An `IrregSpacedGrid(n_points=...)` whose points are supplied at run time."""
+    return type(grid).__name__ == "IrregSpacedGrid" and grid.points is None
 
 
 # --------------------------------------------------------------------------- the front end's view
 
 
-def target_grid_values(build) -> dict:
-    """Every target's state-grid values, materialized at build (outside any trace)."""
+def target_grid_values(build, period: int | None = None) -> dict:
+    """Every target's state-grid values for reads in `period` (the targets' grids in
+    `period + 1`), materialized at build, outside any trace."""
+    infos = (
+        build.regime_to_v_interpolation_info
+        if period is None
+        else _target_infos(build, period + 1)
+    )
     return {
         t: {
             k: _grid_values(g)
             for k, g in {**info.discrete_states, **info.continuous_states}.items()
         }
-        for t, info in build.regime_to_v_interpolation_info.items()
+        for t, info in infos.items()
     }
 
 
-def solver_model_context(build, flat, fixed, target_grids=None) -> ModelContext:
+def solver_model_context(
+    build, flat, fixed, target_grids=None, period: int | None = None
+) -> ModelContext:
     """The front end's `ModelContext` for one regime, from pylcm's build context.
 
     `flat`: concrete flat parameters with the traced shapes (values do not enter the
     lowering, only shapes and which keys are runtime parameters). `fixed`: the regime's
     resolved fixed parameters, from `with_fixed_params`. `target_grids`: the targets'
     grid values from `target_grid_values`, computed at build (grids cannot be
-    materialized inside pylcm's trace).
+    materialized inside pylcm's trace). `period`: the period group's first period;
+    pylcm's age/period-specialized functions and grids are resolved to it.
     """
     target_grids = (
-        target_grids if target_grids is not None else target_grid_values(build)
+        target_grids if target_grids is not None else target_grid_values(build, period)
     )
+    functions, constraints = build.functions, build.constraints
+    if period is not None:
+        functions, constraints = (
+            _resolved(functions, period),
+            _resolved(constraints, period),
+        )
     name = build.regime_name
     sas = build.state_action_space
     state_names = tuple(sas.state_names)
     action_names = tuple(sas.action_names)
+    states = dict(sas.states)
+    if period is not None and build.period_to_state_nodes is not None:
+        states.update(build.period_to_state_nodes.get(period, {}))
     grids = {
-        **{k: np.asarray(v) for k, v in sas.states.items()},
+        **{k: np.asarray(v) for k, v in states.items()},
         **{k: np.asarray(v) for k, v in sas.actions.items()},
     }
     terminal = build.koopmans_aggregator is None
     solution = SimpleNamespace(
-        functions=build.functions,
-        constraints=build.constraints,
+        functions=functions,
+        constraints=constraints,
         transitions=build.transitions,
         compute_regime_transition_probs=build.compute_regime_transition_probs,
         grids=build.grids,
@@ -189,7 +247,12 @@ def solver_model_context(build, flat, fixed, target_grids=None) -> ModelContext:
         )
     }
     # targets: what the IR reads of them (state names, grids, active periods)
-    for target, info in build.regime_to_v_interpolation_info.items():
+    infos = (
+        build.regime_to_v_interpolation_info
+        if period is None
+        else _target_infos(build, period + 1)
+    )
+    for target, info in infos.items():
         if target == name:
             continue
         objects = {**info.discrete_states, **info.continuous_states}
@@ -252,6 +315,31 @@ def solver_model_context(build, flat, fixed, target_grids=None) -> ModelContext:
         flat=flat,
     )
     ctx.targets = lambda regime, period: _targets(build, period)  # pylcm's reachability
+    if period is not None:
+        # A regime can be its own target: as the source it is read at `period`, as a
+        # target at `period + 1`, on that period's grid (age-specialized grids differ).
+        # The view's RegimeContext holds one set of grids, so answer per (regime,
+        # period): targets at `period + 1` from pylcm's info, the source at `period`.
+        objects_next = {
+            t: {**info.discrete_states, **info.continuous_states}
+            for t, info in infos.items()
+        }
+        source_grids = dict(grids)
+
+        def grids_at(regime: str, at: int) -> dict:
+            if at == period + 1 and regime in target_grids:
+                return dict(target_grids[regime])
+            if regime == name:
+                return dict(source_grids)
+            return dict(regimes[regime].grids)
+
+        def grid_object_at(regime: str, state: str, at: int):
+            if at == period + 1 and state in objects_next.get(regime, {}):
+                return objects_next[regime][state]
+            return regimes[regime].internal.solution.grids[state]
+
+        ctx.grids_at = grids_at
+        ctx.grid_object_at = grid_object_at
     return ctx
 
 
@@ -269,7 +357,8 @@ class _LazyGroupProgram:
         self.solver, self.build = solver, build
         self.periods, self.targets = tuple(periods), tuple(targets)
         self.fixed: dict = {}
-        self.target_grids = target_grid_values(build)  # at build, outside any trace
+        # the targets' grids as this group reads them, at build (outside any trace)
+        self.target_grids = target_grid_values(build, self.periods[0])
         self.group = None  # solver.CompiledGroup, after the first trace
         self.__name__ = (
             f"factored_{build.regime_name}_{self.periods[0]}_{self.periods[-1]}"
@@ -288,7 +377,9 @@ class _LazyGroupProgram:
             flat_params,
             is_leaf=lambda x: isinstance(x, jax.ShapeDtypeStruct),
         )
-        ctx = solver_model_context(self.build, flat, self.fixed, self.target_grids)
+        ctx = solver_model_context(
+            self.build, flat, self.fixed, self.target_grids, period=self.periods[0]
+        )
         log = _log if self.solver.verbose else None
         if log:
             log(
@@ -481,28 +572,35 @@ def build_factored_kernels(solver, build) -> SolutionKernels | None:
 
 
 def _period_signature(build, period: int):
-    """What must agree for two periods to share a program: specializations and grids."""
-    from .frontend import specialized_functions, specialized_grids
+    """What must agree for two periods to share a program, in pylcm's resolved form.
 
-    user = build.user_regimes[build.regime_name]
+    The signature of every age/period-specialized function, the regime's state nodes,
+    the targets' grids as this period reads them (period + 1), and the current shocks'
+    node banks (resolved per exact age).
+    """
     sig = []
-    coordinate = lambda w: (
-        period
-        if type(w).__name__.startswith("Period")
-        else build.ages.exact_values[period]
-    )
-    for name, w in specialized_functions(user).items():
-        sig.append(
-            (
-                name,
-                w.signature(coordinate(w))
-                if w.signature is not None
-                else ("period", period),
-            )
-        )
-    for name, w in specialized_grids(user).items():
-        sig.append((name, tuple(np.asarray(w.build(coordinate(w)).to_jax()).tolist())))
+    for name, f in {**build.functions, **build.constraints}.items():
+        if type(f).__name__ == "PeriodizedEconFunction":
+            sig.append((name, f.signature(period)))
+    if build.period_to_state_nodes is not None:
+        for name, nodes in sorted(build.period_to_state_nodes.get(period, {}).items()):
+            sig.append((name, np.asarray(nodes).tobytes()))
+    if build.period_to_regime_v_interp is not None:
+        for target, info in sorted(_target_infos(build, period + 1).items()):
+            for name, grid in sorted(
+                {**info.discrete_states, **info.continuous_states}.items()
+            ):
+                values = _grid_values(grid)
+                sig.append((target, name, None if values is None else values.tobytes()))
     plan = build.current_iid_plans.get(period)
     if plan is not None:
-        sig.append(("shocks", period))
+        sig.append(
+            (
+                "shocks",
+                tuple(
+                    np.asarray(leaf).tobytes()
+                    for leaf in jax.tree.leaves(plan.node_operands)
+                ),
+            )
+        )
     return tuple(sig)

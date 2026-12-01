@@ -370,6 +370,26 @@ def off_grid_model(mode: str):
     }
 
 
+def runtime_points_model():
+    """A wealth grid whose points come from the parameters (`IrregSpacedGrid(n_points)`).
+
+    The regime reads its own next-period wealth, so the continuation is interpolated on a
+    grid that is only known at solve time.
+    """
+    alive = Regime(
+        states={"wealth": lcm.IrregSpacedGrid(n_points=6)},
+        state_transitions={"wealth": _next_wealth},
+        actions={"consumption": CONSUMPTION},
+        functions={"utility": _utility},
+        constraints={"c": _constraint},
+    )
+    points = jnp.asarray([1.0, 1.5, 2.5, 3.5, 5.0, 7.0])
+    return _model(alive), {
+        "discount_factor": 0.95,
+        "alive": {"next_wealth": {"interest_rate": 0.03}, "wealth": {"points": points}},
+    }
+
+
 def _bonus_at(period: int):
     def bonus() -> FloatND:
         return jnp.asarray(0.5 * period)
@@ -562,6 +582,8 @@ def models():
     for mode in ("clip_lookup", "clip_state"):
         m, p = off_grid_model(mode)
         yield f"off_grid={mode}", m, p, {}
+    m, p = runtime_points_model()
+    yield "grid points from the parameters", m, p, {}
     for kind, fn in (
         ("age", "AgeSpecializedFunction"),
         ("period", "PeriodSpecializedFunction"),

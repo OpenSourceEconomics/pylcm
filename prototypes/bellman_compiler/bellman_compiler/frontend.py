@@ -924,6 +924,7 @@ def _lower(
                         composed(name, {name: funcs[name]}, block=target),
                         tgrid_obj,
                         np.asarray(tgrid),
+                        _runtime_points(ctx, target, ts, tgrid_obj),
                     )
                     if split_reads:
                         d = f"{ts}'@{target}"
@@ -1024,27 +1025,52 @@ def _lower(
     return ir
 
 
-def _coordinate(law, grid_obj, nodes):
+def _coordinate(law, grid_obj, nodes, runtime_points=None):
     """The generalized coordinate of `law(...)` on the target grid, as GridSearch reads.
 
     Continuous grids use the grid's own `get_coordinate` (pylcm's coordinate
     functions); a discrete grid's coordinate is the position of the code.
+    `runtime_points`: (regime, flat key) of the target grid's points when they come from
+    the parameters (`IrregSpacedGrid(n_points=...)`); the coordinate then reads them
+    when the program runs, as pylcm does, instead of baking them in.
     """
+    from _lcm.grids import coordinates as grid_coordinates
+
+    from . import params as P
+
     discrete = _is_discrete(nodes)
     codes = jnp.asarray(nodes)
 
     clip = getattr(grid_obj, "off_grid", "extrapolate") in ("clip_lookup", "clip_state")
-    points = jnp.asarray(grid_obj.to_jax()) if clip else None
+    points = jnp.asarray(grid_obj.to_jax()) if clip and runtime_points is None else None
 
     def coordinate(values, period):
         x = law(values, period)
         if discrete:
             return jnp.argmax(codes == x).astype(jnp.float64)
+        if runtime_points is not None:
+            pts = jnp.asarray(P.get(*runtime_points))
+            if clip:
+                x = _clip_grid_value(value=x, points=pts)
+            return grid_coordinates.get_irreg_coordinate(value=x, points=pts)
         if clip:  # as GridSearch: clip the value to the grid before the coordinate
             x = _clip_grid_value(value=x, points=points)
         return grid_obj.get_coordinate(x)
 
     return coordinate
+
+
+def _runtime_points(ctx, target: str, state: str, grid_obj):
+    """(regime, flat key) of a target grid's points supplied at run time, or None."""
+    if type(grid_obj).__name__ != "IrregSpacedGrid" or grid_obj.points is not None:
+        return None
+    key = f"{state}__points"
+    if key in ctx.regimes[target].params:
+        return (target, key)
+    msg = (
+        f"{target}.{state}: grid points come from the parameters, but no {key!r} found"
+    )
+    raise NotRepresentable(msg)
 
 
 CURRENT_DRAW = "shocks~"

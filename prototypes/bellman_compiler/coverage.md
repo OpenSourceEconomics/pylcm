@@ -36,7 +36,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `smooth_helper` | function | native | decorated functions, liquid_law_from_resources, decorated functions, liquid_law_from_savings | traced like any function |
 | `AgeSpecializedGrid` | grid | native | age-specialized grid and function | built per period group; period grids are program inputs |
 | `DiscreteGrid` | grid | native | additive shock transition (tests), decorated functions, liquid_law_from_resources … | codes; one-hot reads off the grid |
-| `IrregSpacedGrid` | grid | native | additive shock transition (tests), mahler_yum_2024 | get_coordinate + map_coordinates |
+| `IrregSpacedGrid` | grid | native | additive shock transition (tests), grid points from the parameters … | get_coordinate + map_coordinates |
 | `LinSpacedGrid` | grid | native | Phased law, additive shock transition (tests) … | get_coordinate + map_coordinates |
 | `LogSpacedGrid` | grid | native | tiny | get_coordinate + map_coordinates |
 | `PeriodSpecializedGrid` | grid | native | period-specialized grid and function | built per period group; period grids are program inputs |
@@ -140,6 +140,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | Phased law | matches (max rel diff 0.0e+00) | alive, dead | - |
 | off_grid=clip_lookup | matches (max rel diff 0.0e+00) | alive, dead | - |
 | off_grid=clip_state | matches (max rel diff 0.0e+00) | alive, dead | - |
+| grid points from the parameters | matches (max rel diff 0.0e+00) | alive, dead | - |
 | age-specialized grid and function | matches (max rel diff 0.0e+00) | alive, dead | - |
 | period-specialized grid and function | matches (max rel diff 0.0e+00) | alive, dead | - |
 | current shocks (lognormal) | matches (max rel diff 0.0e+00) | alive, dead | - |
