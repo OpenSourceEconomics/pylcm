@@ -12,11 +12,12 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import jax.numpy as jnp
+import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids.base import Grid
 from _lcm.utils.error_messages import format_messages
-from lcm.exceptions import GridInitializationError
+from lcm.exceptions import GridInitializationError, InvalidParamsError
 from lcm.typing import (
     Float1D,
     FloatND,
@@ -248,3 +249,35 @@ def _validate_irreg_spaced_grid(points: list[float]) -> None:
     if error_messages:
         msg = format_messages(error_messages)
         raise GridInitializationError(msg)
+
+
+def fail_if_invalid_supplied_points(
+    *, points: FloatND, n_points: int, path: str
+) -> None:
+    """Raise if points supplied through params do not form the declared grid.
+
+    Args:
+        points: The supplied points, a concrete array.
+        n_points: The number of points the grid declares.
+        path: The params path of the points, for the message.
+
+    Raises:
+        InvalidParamsError: If the points are not a one-dimensional array of
+            `n_points` finite, strictly ascending values.
+
+    """
+    values = np.asarray(points, dtype=np.float64)
+    if values.ndim != 1:
+        msg = f"{path} must be a one-dimensional array; got shape {values.shape}."
+        raise InvalidParamsError(msg)
+    if values.shape[0] != n_points:
+        msg = (
+            f"{path} supplies {values.shape[0]} points, but the grid declares "
+            f"n_points={n_points}."
+        )
+        raise InvalidParamsError(msg)
+    try:
+        _validate_irreg_spaced_grid(values.tolist())
+    except GridInitializationError as error:
+        msg = f"{path}: {error}"
+        raise InvalidParamsError(msg) from error
