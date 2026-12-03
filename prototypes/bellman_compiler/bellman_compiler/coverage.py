@@ -31,7 +31,6 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
         "EGM-family declaration; solved by its kernel",
     ),
     "NestedConsumptionSavingsRegime": ("regime", F, "EGM-family declaration"),
-    "Problem": ("regime", F, "an action problem inside a regime"),
     # grids
     "DiscreteGrid": ("grid", N, "codes; one-hot reads off the grid"),
     "LinSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
@@ -98,9 +97,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "PeriodRange": ("edge", N, "edge target declaration"),
     "Periods": ("edge", N, "edge target declaration"),
     "Gate": ("edge", U, "gated edges need pylcm's edge fold"),
-    "StakeholderRoute": ("edge", U, "part of a gated edge"),
-    "ParticipationCheck": ("edge", F, "reads a continuation payload"),
-    "ParticipationRead": ("edge", F, "reads a continuation payload"),
+    "MemberRoute": ("edge", U, "part of a gated edge"),
     # aggregation
     "LinearAggregator": ("aggregation", N, "W = u + beta * E[V']"),
     "LinearExpectation": ("aggregation", N, "the weighted expectation"),
@@ -137,18 +134,21 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "Product": ("shock", N, "node rule"),
     "UserNodes": ("shock", N, "node rule"),
     # collective regimes, exits
-    "CollectiveUtility": ("collective", F, "stakeholders"),
+    "CollectiveUtility": ("collective", F, "several members"),
+    "CompositionAction": (
+        "collective",
+        F,
+        "the members' composition decision (exit, entry)",
+    ),
+    "Destination": ("collective", F, "where a leaving member lands"),
+    "PCOnActions": ("collective", F, "divorce with participation constraints"),
+    "PCOnWeight": ("collective", F, "divorce with participation constraints"),
+    "Transfer": ("collective", F, "divorce transfer under mutual consent"),
     "ParetoObjective": ("collective", F, "Pareto scalarization"),
     "ProjectedRegimeValue": ("collective", F, "reads another regime's current value"),
-    "ValueDependentConstraint": ("collective", F, "constraint reading values"),
-    "Exit": ("collective", F, "current-period move"),
-    "ExitTarget": ("collective", F, "part of an exit"),
     "Consent": ("collective", F, "exit consent rule"),
     "Counterparty": ("collective", F, "exit consent rule"),
     "MutualConsent": ("collective", F, "exit rule"),
-    "Unilateral": ("collective", F, "exit rule"),
-    "Renegotiate": ("collective", F, "exit rule"),
-    "Settlement": ("collective", F, "exit rule"),
     # states, functions, parameters
     "DAG function": ("function", N, "traced, facts from its body"),
     "CompositeState": ("state", F, "one axis over reachable tuples"),
@@ -242,6 +242,17 @@ def check_exports() -> list[str]:
 
     names = set(lcm.__all__) | {n for n in _SHOCK_EXPORTS if hasattr(lcm.shocks, n)}
     return sorted(names - set(REGISTRY))
+
+
+def stale_entries() -> list[str]:
+    """Registry names pylcm no longer exports (descriptive entries excluded)."""
+    import lcm
+    import lcm.shocks
+
+    names = set(dir(lcm)) | set(dir(lcm.shocks))
+    return sorted(
+        n for n in REGISTRY if n[0].isupper() and " " not in n and n not in names
+    )
 
 
 def coverage(statuses: dict[str, str] | None = None) -> dict:

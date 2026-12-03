@@ -152,7 +152,8 @@ def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
     ir.factor("u0")  # the utility term must exist
     if not enabled:
         return [Decision("additive_split", "disabled", "utility stays one term")]
-    fa = ir.bodies["utility"]
+    util = ir.hooks["utility"]
+    fa = ir.bodies[util]
     if fa.opaque:
         return [
             Decision(
@@ -167,7 +168,7 @@ def apply_additive_split(ir: BellmanIR, enabled: bool) -> list[Decision]:
                 "utility's body is not a sum of terms with parameter coefficients",
             )
         ]
-    pieces = _expand(ir, "utility", 1)
+    pieces = _expand(ir, util, 1)
     compose, scope_of = ir.hooks["compose"], ir.hooks["scope"]
     variables = ir.hooks["variables"]
     funcs = ir.hooks["funcs"]

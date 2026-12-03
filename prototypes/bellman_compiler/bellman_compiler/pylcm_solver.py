@@ -70,6 +70,8 @@ def fallback_reason(build) -> str | None:
         # regime (pylcm's shock timing is not in the build context, so a lottery that is
         # not a target state's law counts as a post-decision shock)
         return "current-period and post-decision shocks together (not lowered yet)"
+    if len(_members(build)) > 1:
+        return f"several members {_members(build)} (one value per member)"
     if build.continuation_specs.get(build.regime_name) is not None:
         return "publishes a continuation payload"
     for period in build.regimes_to_active_periods[build.regime_name]:
@@ -98,11 +100,11 @@ def fallback_reason(build) -> str | None:
 
 
 def _targets(build, period: int) -> tuple[str, ...]:
-    if period == build.solution_reachability.n_periods - 1:
+    # one solve step per period in the models the IR lowers
+    reach = build.solution_reachability
+    if period == reach.n_steps - 1:
         return ()
-    return tuple(
-        build.solution_reachability.targets(period=period, source=build.regime_name)
-    )
+    return tuple(reach.targets(step=period, source=build.regime_name))
 
 
 def _target_infos(build, period: int):
@@ -308,7 +310,7 @@ def solver_model_context(
             )
     ctx = ModelContext(
         regimes=regimes,
-        n_periods=build.solution_reachability.n_periods,
+        n_periods=build.solution_reachability.n_steps,
         transitions=transitions,
         ages=jnp.asarray(np.asarray(build.ages.values)),
         model=SimpleNamespace(
@@ -401,6 +403,10 @@ class _LazyGroupProgram:
             log=log,
         )
         self.emitted = codegen.emit(self.group.plan)
+        # V' as the program reads it: the target's states, one axis each
+        self.v_rank = {
+            t: len(spec.shape) for t, spec in codegen.v_specs(ctx, self.targets).items()
+        }
         if log:
             log(
                 f"  admitted {self.group.plan.schedule.describe()}, "
@@ -422,7 +428,18 @@ class _LazyGroupProgram:
                 kwargs["flat_params"],
             )
             _run_outside_trace(self._compile, shapes)
-        return self.emitted(**kwargs)
+        V_next = {
+            t: codegen.without_members_axis(v, self.v_rank[t], t)
+            for t, v in kwargs["next_regime_to_V_arr"].items()
+        }
+        value = self.emitted(**{**kwargs, "next_regime_to_V_arr": V_next})
+        # a regime's value carries a trailing axis of its members (one, here)
+        return value[..., None]
+
+
+def _members(build) -> tuple:
+    """The regime's members: the trailing axis of every value it publishes."""
+    return tuple(build.members)
 
 
 def _run_outside_trace(fn, *args):

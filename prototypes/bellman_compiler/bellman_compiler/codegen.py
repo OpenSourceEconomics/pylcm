@@ -425,6 +425,23 @@ def arguments(ctx, regime: str, period: int, V_next: dict) -> dict:
     }
 
 
+def without_members_axis(v, rank: int, target: str):
+    """V' of one target without its trailing members axis.
+
+    pylcm stores every regime's value with a trailing axis of its members. The IR
+    reads a target's states only; a target with one member gives its value, one with
+    several cannot be read as one value.
+    """
+    ndim = len(np.shape(v))
+    if ndim == rank + 1 and np.shape(v)[-1] == 1:
+        return v[..., 0]
+    msg = (
+        f"V'[{target}] has shape {np.shape(v)}, the program reads {rank} state axes "
+        "(a target with several members is not supported)"
+    )
+    raise ValueError(msg)
+
+
 def v_specs(ctx, targets) -> dict:
     out = {}
     for t in targets:
@@ -433,6 +450,16 @@ def v_specs(ctx, targets) -> dict:
             tuple(np.shape(r.grids[s])[0] for s in r.state_names), jnp.float64
         )
     return out
+
+
+def value_specs(ctx, targets) -> dict:
+    """`v_specs` in pylcm's layout: a trailing axis of each target's members."""
+    return {
+        t: jax.ShapeDtypeStruct(
+            spec.shape + (len(ctx.regimes[t].user.members),), spec.dtype
+        )
+        for t, spec in v_specs(ctx, targets).items()
+    }
 
 
 _WORKSPACE: dict = {}

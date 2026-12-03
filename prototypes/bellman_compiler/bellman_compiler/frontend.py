@@ -14,6 +14,7 @@ target's grid (identity laws such as `next_wealth = saving` on the same grid), a
 only the default aggregator `W = utility + discount_factor * E[V']` is supported.
 """
 
+import dataclasses
 import inspect
 from dataclasses import dataclass, field
 
@@ -259,12 +260,22 @@ _DEFAULT_FIELDS = {
     "koopmans_aggregator": "a custom Koopmans aggregator",
     "certainty_equivalent": "a certainty equivalent",
     "shocks": "current-period shocks (ShockGroup)",
-    "exit": "an exit",
-    "problem": "a problem declaration",
-    "stakeholders": "stakeholders (collective regime)",
+    "composition_action": "a composition action (exit, entry)",
     "pareto_objective": "a Pareto objective",
-    "value_constraints": "value-dependent constraints",
-    "same_period_refs": "same-period references",
+}
+# Regime fields the IR reads (members: exactly one). Every field of `lcm.Regime` must
+# be here or in _DEFAULT_FIELDS: a field pylcm adds or renames is refused, not ignored.
+_LOWERED_FIELDS = {
+    "states",
+    "state_transitions",
+    "actions",
+    "functions",
+    "constraints",
+    "output_only_functions",
+    "derived_categoricals",
+    "solver",
+    "description",
+    "members",
 }
 
 
@@ -334,6 +345,18 @@ def unsupported(user) -> str | None:
         return f"is a {type(user).__name__}, not a plain Regime"
     if not isinstance(user.solver, GridSearch):
         return f"uses solver {type(user.solver).__name__}"
+    for f in dataclasses.fields(user):
+        if f.name in _LOWERED_FIELDS or f.name in _DEFAULT_FIELDS:
+            continue
+        default = (
+            f.default_factory()
+            if f.default_factory is not dataclasses.MISSING
+            else f.default
+        )
+        if getattr(user, f.name) != default:
+            return f"declares {f.name!r}, a Regime field the IR does not know"
+    if len(user.members) != 1:
+        return f"has several members {tuple(user.members)} (one value per member)"
     from lcm import CertaintyEquivalent
     from lcm.koopmans_aggregation import CESAggregator, LinearAggregator
 
@@ -345,7 +368,10 @@ def unsupported(user) -> str | None:
         "certainty_equivalent": (CertaintyEquivalent,),
     }
     for name, what in _DEFAULT_FIELDS.items():
-        value = getattr(user, name, None)
+        if not hasattr(user, name):
+            msg = f"lcm.Regime has no field {name!r}: update frontend._DEFAULT_FIELDS"
+            raise RuntimeError(msg)
+        value = getattr(user, name)
         if name == "koopmans_aggregator" and type(value) in known[name]:
             continue
         if name == "certainty_equivalent" and isinstance(value, known[name]):
@@ -730,8 +756,12 @@ def _lower(
         ir.action_semiring = dict.fromkeys(discrete, lse)
         ir.eliminate_first = tuple(a for a in regime.action_names if a not in discrete)
 
-    # utility: one term over the full product (the additive split is a rule)
-    util = "utility"
+    # utility: one term over the full product (the additive split is a rule). A regime
+    # names its member's utility `utility` (member "self") or `utility_<member>`
+    from _lcm.solution.contract import one_member_utility_name
+
+    util = one_member_utility_name(members=tuple(regime.user.members))
+    ir.hooks["utility"] = util
     factors.append(
         Factor(
             "u0",

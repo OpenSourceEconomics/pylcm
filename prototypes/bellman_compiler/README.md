@@ -138,7 +138,7 @@ and compares with `GridSearch` (two runs each; warm times):
 | `mahler_yum_2024` | all compiled | 3.3e-15 | 0.87 s / 30.2 s |
 | `stochastic_volatility` | fallback (current-period shocks) | 0 | 0.01 s / 0.04 s |
 | `epstein_zin` (PowerMean, expected utility, CARA, user certainty equivalent) | all compiled | 1.9e-16 | – |
-| `collective_household` | fallback (exit, stakeholders, per-target laws); terminal singles compiled | 0 | 0.61 s / 2.0 s |
+| `collective_household` | fallback (several members, composition actions); terminal singles compiled | 0 | 0.61 s / 2.0 s |
 | `taste_shocks_toy` (tests) | fallback (EV1 taste shocks) | 0 | 0.01 s / 0.01 s |
 
 Mixed Mahler-Yum solves also match: working compiled with retirement on the fallback 2.4e-15, the other way round 1.4e-15, everything on the
@@ -167,8 +167,14 @@ weights). Over the full backward induction these one-ulp differences grow to 2.1
 
 `bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves the
 verification models (the survey, `verification_models.py` and test models) with both solvers, detects which blocks each regime uses, and
-writes `coverage.md`. Of 98 modelling blocks, 68 (69%) are lowered natively, all verified on a model that matches GridSearch; 28 (29%) run
-on the fallback; 2 (`Gate`, `StakeholderRoute`) are unsupported.
+writes `coverage.md`. Of 94 modelling blocks, 68 (72%) are lowered natively, all verified on a model that matches GridSearch; 24 (26%) run
+on the fallback; 2 (`Gate`, `MemberRoute`) are unsupported. The report also lists exports the registry does not classify and
+registry entries pylcm no longer exports.
+
+The prototype runs on pylcm's main. `frontend.unsupported` names every `lcm.Regime` field: a field the IR does not read must hold its
+default, so a field pylcm adds or renames sends the regime to the fallback instead of being ignored. Values carry pylcm's trailing
+axis of the regime's members; the compiled programs read a target's states and the adapter strips and restores that axis (regimes
+with several members run on the fallback).
 
 The front end reads pylcm's finalized regime (`solution.functions`, `solution.transitions[target]` and the `weight_<target>__<law>`
 functions), so case pieces, `Phased` variants and per-target laws arrive resolved. On top of that the IR has:
@@ -188,7 +194,7 @@ functions), so case pieces, `Phased` variants and per-target laws arrive resolve
   linear certainty equivalent under `CESAggregator` keeps every expectation rule, only β leaves the expectation for the aggregator.
 
 Still on the fallback: joint transitions and joint-normal processes (structured nodes), custom or `Phased` Koopmans aggregators,
-`Decoupled`, collective regimes, exits, participation, EGM-family regimes, `CompositeState`, `ConditionalAction` and `off_grid="raise"`.
+`Decoupled`, regimes with several members, composition actions (exits, entries), EGM-family regimes, `CompositeState`, `ConditionalAction` and `off_grid="raise"`.
 
 ## Limits
 

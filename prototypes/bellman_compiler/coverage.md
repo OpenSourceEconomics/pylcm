@@ -1,12 +1,12 @@
 # Coverage of pylcm's building blocks by the IR
 
-98 modelling building blocks (of 125 classified names; 27 are tooling or helpers).
+94 modelling building blocks (of 121 classified names; 27 are tooling or helpers).
 
 | | blocks | share |
 | --- | --- | --- |
-| native (lowered into the factor graph) | 68 | 69% |
-| of which verified on a model | 68 | 69% |
-| fallback (pylcm's own kernel) | 28 | 29% |
+| native (lowered into the factor graph) | 68 | 72% |
+| of which verified on a model | 68 | 72% |
+| fallback (pylcm's own kernel) | 24 | 26% |
 | unsupported | 2 | 2% |
 
 Every model is solved either way (native or fallback), except models with unsupported blocks.
@@ -84,20 +84,17 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `UserNodes` | shock | native | current shocks (user) | node rule |
 | `derived_categoricals` | state | native | derived categoricals (tests) | read from the finalized functions |
 | `Decoupled` | aggregation | fallback | - | choose by one objective, store another |
-| `CollectiveUtility` | collective | fallback | collective_household | stakeholders |
-| `Consent` | collective | fallback | - | exit consent rule |
-| `Counterparty` | collective | fallback | - | exit consent rule |
-| `Exit` | collective | fallback | collective_household | current-period move |
-| `ExitTarget` | collective | fallback | collective_household | part of an exit |
+| `CollectiveUtility` | collective | fallback | collective_household | several members |
+| `CompositionAction` | collective | fallback | collective_household | the members' composition decision (exit, entry) |
+| `Consent` | collective | fallback | collective_household | exit consent rule |
+| `Counterparty` | collective | fallback | collective_household | exit consent rule |
+| `Destination` | collective | fallback | collective_household | where a leaving member lands |
 | `MutualConsent` | collective | fallback | - | exit rule |
+| `PCOnActions` | collective | fallback | collective_household | divorce with participation constraints |
+| `PCOnWeight` | collective | fallback | - | divorce with participation constraints |
 | `ParetoObjective` | collective | fallback | - | Pareto scalarization |
-| `ProjectedRegimeValue` | collective | fallback | collective_household | reads another regime's current value |
-| `Renegotiate` | collective | fallback | - | exit rule |
-| `Settlement` | collective | fallback | - | exit rule |
-| `Unilateral` | collective | fallback | collective_household | exit rule |
-| `ValueDependentConstraint` | collective | fallback | - | constraint reading values |
-| `ParticipationCheck` | edge | fallback | collective_household | reads a continuation payload |
-| `ParticipationRead` | edge | fallback | collective_household | reads a continuation payload |
+| `ProjectedRegimeValue` | collective | fallback | - | reads another regime's current value |
+| `Transfer` | collective | fallback | - | divorce transfer under mutual consent |
 | `LiquidMargin` | egm | fallback | - | part of an EGM-family regime |
 | `NetOfAdjustmentCost` | egm | fallback | - | part of an EGM-family regime |
 | `OuterContinuousMargin` | egm | fallback | - | part of an EGM-family regime |
@@ -109,10 +106,9 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `JointNormalIIDProcess` | process | fallback | - | several jointly normal states |
 | `ConsumptionSavingsRegime` | regime | fallback | - | EGM-family declaration; solved by its kernel |
 | `NestedConsumptionSavingsRegime` | regime | fallback | - | EGM-family declaration |
-| `Problem` | regime | fallback | - | an action problem inside a regime |
 | `CompositeState` | state | fallback | - | one axis over reachable tuples |
 | `Gate` | edge | unsupported | - | gated edges need pylcm's edge fold |
-| `StakeholderRoute` | edge | unsupported | collective_household | part of a gated edge |
+| `MemberRoute` | edge | unsupported | - | part of a gated edge |
 
 ## Verification models
 
@@ -122,7 +118,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | mortality | matches (max rel diff 0.0e+00) | dead, retirement, working_life | - |
 | iskhakov_et_al_2017 | matches (max rel diff 0.0e+00) | dead, retirement, working_life | - |
 | precautionary_savings | matches (max rel diff 3.2e-16) | alive, dead | - |
-| precautionary_savings_health | matches (max rel diff 4.2e-11; target_mixing forced: matches (4.2e-11)) | retirement, working_life | - |
+| precautionary_savings_health | matches (max rel diff 6.3e-16; target_mixing forced: matches (6.3e-16)) | retirement, working_life | - |
 | stochastic_volatility | matches (max rel diff 3.7e-16) | alive, dead | - |
 | mahler_yum_2024 | matches (max rel diff 2.4e-15) | dead, retirement, working | - |
 | epstein_zin (PowerMean) | matches (max rel diff 0.0e+00) | alive, dead | - |

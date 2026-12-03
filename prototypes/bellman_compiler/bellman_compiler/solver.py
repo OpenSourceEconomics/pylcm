@@ -415,7 +415,7 @@ def solve(
             for p in periods:
                 targets_p = ctx.targets(r, p)
                 op = opaque_regime.periods.get(p) or opaque_regime.compile(
-                    p, codegen.v_specs(ctx, targets_p)
+                    p, codegen.value_specs(ctx, targets_p)
                 )
                 sol.fallbacks.append(op)
                 runners.setdefault(p, []).append((r, None, opaque_regime))
@@ -431,15 +431,25 @@ def solve(
         V[p] = {}
         published = {}
         tp = time.perf_counter()
-        for r, targets, runner in _same_period_order(ctx, runners[p]):
+        for r, targets, runner in _same_period_order(runners[p], p):
             if isinstance(runner, OpaqueRegime):
                 V[p][r], payload = runner.run(p, dict(V.get(p + 1, {})), dict(C), V[p])
                 if payload is not None:
                     published[r] = payload
             else:
-                V[p][r] = runner.compiled(
-                    codegen.arguments(ctx, r, p, {t: V[p + 1][t] for t in targets})
-                )
+                # values keep pylcm's layout (a trailing axis of the regime's one
+                # member); the program reads the targets' states only
+                ranks = {
+                    t: len(spec.shape)
+                    for t, spec in codegen.v_specs(ctx, targets).items()
+                }
+                V_next = {
+                    t: codegen.without_members_axis(V[p + 1][t], ranks[t], t)
+                    for t in targets
+                }
+                V[p][r] = runner.compiled(codegen.arguments(ctx, r, p, V_next))[
+                    ..., None
+                ]
         if log:
             jax.block_until_ready(V[p])
             log(f"period {p}: {len(V[p])} regimes in {time.perf_counter() - tp:.2f} s")
@@ -458,9 +468,25 @@ def solve(
     return sol
 
 
-def _same_period_order(ctx, runs):
+def _same_period_reads(runner, period: int) -> set:
+    """Regimes whose value of this period a runner reads (pylcm's transfer plans).
+
+    Only fallback kernels read one: the IR refuses same-period references.
+    """
+    if not isinstance(runner, OpaqueRegime):
+        return set()
+    from _lcm.execution.scheduler import same_period_reads
+
+    return {
+        r
+        for core in runner.periods[period].cores.values()
+        for r in same_period_reads(plan=getattr(core, "input_transfer_plan", ()))
+    }
+
+
+def _same_period_order(runs, period: int):
     """Regimes another regime reads in the same period are solved first."""
-    refs = {r: set(ctx.model._regimes[r].same_period_ref_regimes) for r, _, _ in runs}
+    refs = {r: _same_period_reads(runner, period) for r, _, runner in runs}
     done, out, todo = set(), [], list(runs)
     while todo:
         for item in todo:

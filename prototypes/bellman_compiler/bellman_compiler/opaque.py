@@ -177,11 +177,8 @@ class OpaqueRegime:
     def run(self, period: int, V_next: dict, C_next: dict, same_period: dict):
         """Call the period kernel; return (value, continuation payload or None)."""
         kernel = self.internal.solution.period_kernels[period]
+        del same_period  # pylcm hands same-period values to cores, not the kernel
         kw = {}
-        if self.internal.same_period_ref_regimes:
-            kw["same_period_regime_to_V_arr"] = MappingProxyType(
-                {r: same_period[r] for r in self.internal.same_period_ref_regimes}
-            )
         out = kernel(
             compiled_cores=MappingProxyType(self.periods[period].cores),
             state_action_space=self._space(period),

@@ -20,7 +20,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).parents[2]))
-from bellman_compiler.coverage import REGISTRY, blocks_used, check_exports, coverage
+from bellman_compiler.coverage import (
+    REGISTRY,
+    blocks_used,
+    check_exports,
+    coverage,
+    stale_entries,
+)
 from bellman_compiler.solver import FactoredGridSearch, solve
 from lcm.solver_api import ResultRetention
 from survey_models import models as survey
@@ -115,6 +121,9 @@ def _compare(sol, gs) -> tuple[bool, float]:
     for p, vs in sol.values.items():
         for r, v in vs.items():
             ref = np.asarray(gs.values[p][r])
+            if np.shape(v) != ref.shape:
+                same = False
+                continue
             same &= np.array_equal(np.isfinite(v), np.isfinite(ref))
             fin = np.isfinite(ref)
             if fin.any():
@@ -138,8 +147,14 @@ def _one_step(sol, gs) -> float:
     worst = 0.0
     for g in sol.groups:
         for p in g.periods:
-            nxt = {t: jnp.asarray(np.asarray(gs.values[p + 1][t])) for t in g.targets}
-            v = np.asarray(g.compiled(codegen.arguments(sol.ctx, g.regime, p, nxt)))
+            # GridSearch's values carry the members axis; the program reads states
+            nxt = {
+                t: jnp.asarray(np.asarray(gs.values[p + 1][t]))[..., 0]
+                for t in g.targets
+            }
+            v = np.asarray(g.compiled(codegen.arguments(sol.ctx, g.regime, p, nxt)))[
+                ..., None
+            ]
             ref = np.asarray(gs.values[p][g.regime])
             fin = np.isfinite(ref)
             if fin.any():
@@ -158,6 +173,9 @@ def main():
     missing = check_exports()
     if missing:
         print(f"UNCLASSIFIED exports (add them to coverage.REGISTRY): {missing}")
+    stale = stale_entries()
+    if stale:
+        print(f"STALE registry entries (pylcm no longer exports them): {stale}")
     seen_native: dict[str, set] = {}
     seen_fallback: dict[str, set] = {}
     rows = []

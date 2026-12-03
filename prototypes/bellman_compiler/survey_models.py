@@ -62,9 +62,7 @@ def models():
         stochastic_volatility.get_model(),
         stochastic_volatility.get_params(),
     )
-    params, _ = my.create_inputs(
-        seed=0, n_simulation_subjects=4, params=my.START_PARAMS
-    )
+    params, _ = my.create_inputs(seed=0, n_simulation_agents=4, params=my.START_PARAMS)
     yield "mahler_yum_2024", my.create_model(), params
     from lcm import PowerMean
     from lcm_examples import collective_household, epstein_zin

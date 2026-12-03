@@ -78,7 +78,7 @@ def compare(values, reference, label, regimes=None) -> float:
 def full_model():
     model = my.create_model()
     params, _ = my.create_inputs(
-        seed=0, n_simulation_subjects=4, params=my.START_PARAMS
+        seed=0, n_simulation_agents=4, params=my.START_PARAMS
     )
     return model, params
 
@@ -131,7 +131,7 @@ def small_model(n_wealth=10, n_effort=4):
         },
     )
     params, _ = my.create_inputs(
-        seed=0, n_simulation_subjects=4, params=my.START_PARAMS
+        seed=0, n_simulation_agents=4, params=my.START_PARAMS
     )
     return model, params
 
