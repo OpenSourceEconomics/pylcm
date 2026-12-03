@@ -1806,6 +1806,97 @@ def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() ->
 
 
 @lcm.categorical(ordered=False)
+class PassThroughShockId:
+    source: ScalarInt
+    through: ScalarInt
+    dest: ScalarInt
+    final: ScalarInt
+
+
+def _dest_utility_with_shock(*, eps: FloatND) -> FloatND:
+    return 4.0 + eps
+
+
+def _zero_utility_reading_shock(*, eps: FloatND) -> FloatND:
+    return 0.0 * eps
+
+
+def _pass_through_shock_model(*, through: lcm.Regime) -> lcm.Model:
+    """The source's composition action enters `through`, whose edge leads to `dest`.
+
+    `dest` draws `eps` in the later stage `land`; the composition action observes it.
+    """
+    return lcm.Model(
+        n_periods=2,
+        stages={"decide": ("source", "through"), "land": ("dest", "final")},
+        regimes={
+            "source": lcm.Regime(
+                functions={"utility": _carried_source_utility},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "self": lcm.Destination(
+                            regime="through",
+                            projection={},
+                            utility_adjustment=_carried_payment,
+                        )
+                    },
+                    rule=lcm.PCOnActions(),
+                    available=_open_in_period_zero,
+                    observes=("eps",),
+                ),
+            ),
+            "through": through,
+            "dest": lcm.Regime(
+                functions={"utility": _dest_utility_with_shock}, shocks=("offer",)
+            ),
+            "final": lcm.Regime(functions={"utility": _carried_final_utility}),
+        },
+        regime_id_class=PassThroughShockId,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("source",)}),
+        edges={
+            "through": {"dest": lcm.PeriodRange()},
+            "dest": {"final": lcm.PeriodRange(exclusive_stop=1)},
+        },
+        shocks={
+            "offer": ShockGroup(
+                shocks={"eps": Normal(mu=0.0, sigma=1.0)},
+                nodes=Product(eps=GaussHermite(2)),
+            )
+        },
+        fixed_params={"discount_factor": _CARRIED_DISCOUNT},
+    )
+
+
+@pytest.mark.parametrize(
+    "through",
+    [lcm.Regime(functions={}), lcm.Regime(functions={}, shocks=("offer",))],
+    ids=["draws_nothing", "draws_and_ignores"],
+)
+def test_stages_refuse_a_shock_observed_through_a_pass_through(
+    *, through: lcm.Regime
+) -> None:
+    """A pass-through does not let a composition action see a later stage's draw."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"composition action of 'source' in stage 'decide' observes \['eps'\], "
+            r".*draw the shock in stage 'decide' or an earlier stage and carry it "
+            r"as a state; a pass-through does not help"
+        ),
+    ):
+        _pass_through_shock_model(through=through)
+
+
+def test_stages_accept_a_shock_that_a_destination_of_its_stage_reads() -> None:
+    """A destination in the departure's stage that draws and reads `eps` shows it."""
+    _pass_through_shock_model(
+        through=lcm.Regime(
+            functions={"utility": _zero_utility_reading_shock}, shocks=("offer",)
+        )
+    )
+
+
+@lcm.categorical(ordered=False)
 class SearchId:
     search: ScalarInt
     trainee: ScalarInt

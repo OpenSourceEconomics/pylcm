@@ -5,6 +5,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A shock observed through a pass-through is refused by name
+
+- A composition action that enters a pass-through and observes a shock drawn in a later
+  stage raised an internal `ValueError` at build; it now raises
+  `ModelInitializationError` that names the regime, the shock and the remedy.
+
 ### Documentation of a composition action into a later stage
 
 - The user guide on periods states that a composition action into a later stage carries

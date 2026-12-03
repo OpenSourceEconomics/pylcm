@@ -1,6 +1,7 @@
 """Reject ambiguous time declarations before DAG compilation or specialization."""
 
 import functools
+import inspect
 from collections.abc import Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import cast
@@ -9,7 +10,8 @@ from _lcm.model_graph import GraphEdges
 from _lcm.params.temporal import temporal_parameter_names
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.schedules import RegimeTransitionLaw
-from _lcm.regime_law import RegimeLaws
+from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.shock_registry import _iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
 from _lcm.utils.functools import is_user_function
 from lcm.composition_actions import CompositionAction, Consent
@@ -131,7 +133,8 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     endogenous-grid solver. A gated edge and its fallbacks land in the next stage, and
     an edge skips no stage of a target with continuous stochastic processes. A
     composition action enters a regime of its own stage or of a later stage of its
-    period, and observes no shock that such a regime draws.
+    period, and observes only a shock that its regime draws or that a destination of
+    its stage draws and reads.
 
     Each of the following holds age by age. A regime whose edges land in its
     period declares no utility if a regime it reaches within that period crosses
@@ -172,6 +175,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         name: regime.functions.get("utility") is not None
         for name, regime in regimes.items()
     }
+    all_shocks = {shock for group in shocks.values() for shock in group.shocks}
     for name, regime in regimes.items():
         stage = stage_of[name]
         targets = sorted(
@@ -252,6 +256,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                     + _pass_through(regime=target, stages=sat_out)
                 )
         composition_action_ = regime.composition_action
+        drawn_later: set[str] = set()
         destinations = (
             ()
             if composition_action_ is None
@@ -281,20 +286,39 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 )
             drawn = sorted(
                 set(cast("CompositionAction", composition_action_).observes)
-                & {
-                    shock
-                    for group in regimes[destination].shocks
-                    if group in shocks
-                    for shock in shocks[group].shocks
-                }
+                & _drawn(regime=regimes[destination], shocks=shocks)
             )
             if stage_of[destination] > stage and drawn:
+                drawn_later.update(drawn)
                 problems.append(
                     f"the composition action of '{name}' in stage '{names[stage]}' "
                     "observes "
                     f"{drawn} of '{destination}', drawn in its later stage "
                     f"'{names[stage_of[destination]]}'; draw the shock in stage "
                     f"'{names[stage]}' and carry it as a state"
+                )
+        if composition_action_ is not None:
+            # The departure sees a draw of the source, or of a destination of its
+            # stage that reads it; an edge out of that destination shows no later draw.
+            unseen = sorted(
+                (set(composition_action_.observes) & all_shocks)
+                - drawn_later
+                - _drawn(regime=regime, shocks=shocks)
+                - {
+                    shock
+                    for destination in destinations
+                    if stage_of[destination] == stage
+                    for shock in _drawn(regime=regimes[destination], shocks=shocks)
+                    & _reads(regime=regimes[destination], law=laws[destination])
+                }
+            )
+            if unseen:
+                problems.append(
+                    f"the composition action of '{name}' in stage '{names[stage]}' "
+                    f"observes {unseen}, which '{name}' does not draw and no "
+                    f"destination in stage '{names[stage]}' draws and reads; draw "
+                    f"the shock in stage '{names[stage]}' or an earlier stage and "
+                    "carry it as a state; a pass-through does not help"
                 )
         effective = (
             koopmans_aggregator
@@ -425,6 +449,28 @@ _OWN_ADDITIVE = (
     "`LinearAggregator`; a subclass with its own `__call__` is solved with "
     "`GridSearch`"
 )
+
+
+def _drawn(*, regime: Regime, shocks: Mapping[ShockGroupName, ShockGroup]) -> set[str]:
+    """Return the shocks of the groups `regime` draws."""
+    return {
+        shock
+        for group in regime.shocks
+        if group in shocks
+        for shock in shocks[group].shocks
+    }
+
+
+def _reads(*, regime: Regime, law: RegimeLaw) -> set[str]:
+    """Return the names the regime's declared functions and its law read or observe."""
+    declared = (regime, law.transition, law.gated_edges)
+    return {
+        name
+        for func in _iter_declared_callables(declared)
+        for name in inspect.signature(func).parameters
+    } | set(
+        () if regime.composition_action is None else regime.composition_action.observes
+    )
 
 
 def _aggregator_name(func: UserFunction) -> str:
