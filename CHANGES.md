@@ -141,6 +141,10 @@ fragments keep format version 3.
   solver is refused when the model is built.
 - A later-stage destination can use the shocks it draws in its own utility and
   constraints.
+- A later-stage destination with a composition action of its own is available wherever
+  its value at the landing is finite, also where it has no feasible action and only its
+  composition action is feasible. A member's value of the outside option was minus
+  infinity there.
 - An edge into a regime that sits out a stage is a shorthand with limits: a source's
   edges at one age either all stay in its period or all cross into the next one, a
   gated edge skips no stage, and an edge skips no stage of a regime with a continuous

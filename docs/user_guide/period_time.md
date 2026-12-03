@@ -197,9 +197,11 @@ agent's first stage.
   the edge skips stages.
 - **For a composition action**, the destination must be in the current stage or a later
   stage of the same period. A later-stage destination uses `GridSearch` and must have a
-  feasible action at the projected state for each shock node with positive weight. To
-  let the earlier decision observe a shock, draw it in the earlier stage and carry it
-  into the later stage as a state.
+  feasible action at the projected state for each shock node with positive weight. A
+  later-stage destination with a composition action of its own is also available where
+  its value at the projected state is finite, so an agent can land where only that
+  composition action is feasible. To let the earlier decision observe a shock, draw it
+  in the earlier stage and carry it into the later stage as a state.
 
 A regime in a model with stages may omit `utility` if, at every age, a regime linked to
 it within the period declares one; it then has no utility flow. Either every path from
