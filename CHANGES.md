@@ -155,7 +155,8 @@ fragments keep format version 3.
 - A regime in a model with stages may be declared without `utility` when, at every age,
   a regime linked to it within the period declares one; it has no utility flow. At an
   age at which its edges cross into the next period, that is a regime whose edges lead
-  to it within the period. A terminal regime always declares its utility. A regime
+  to it within the period, or whose composition action enters it from its own or an
+  earlier stage, at every age. A terminal regime always declares its utility. A regime
   whose edges stay in its period and that declares a utility is refused if a regime it
   reaches within that period crosses into the next period under a Koopmans aggregator
   other than `LinearAggregator`, its own or the model's. A regime without utility whose
