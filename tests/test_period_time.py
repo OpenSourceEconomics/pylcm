@@ -1607,7 +1607,8 @@ def _out_of_stage_order(case: str) -> _StagedChange:
                 r"'spending' sits out stage 'work' .* processes \['income'\] are "
                 r"not drawn there; declare the pass-through of 'spending' in stage "
                 r"'work' explicitly \(a regime with the same states, no action, no "
-                r"utility and no shock\)"
+                r"utility and no shock; if its edges cross into the next period, its "
+                r"Koopmans aggregator is `LinearAggregator`\)"
             ),
         ),
         ("beyond", r"lands in 'final' at its next occurrence, which lies beyond"),
@@ -2518,13 +2519,15 @@ def _plan_model(
     aggregator: lcm.LinearAggregator | lcm.CESAggregator,
     choosing_utility: bool = False,
     spending_aggregator: lcm.LinearAggregator | lcm.CESAggregator | None = None,
+    final_utility: bool = True,
 ) -> lcm.Model:
     """A labor choice and then a consumption choice in every period.
 
     The labor choice is carried into the consumption stage as the state `worked`,
     where the period's only utility flow reads it unless `choosing_utility` gives
     the labor stage one too. `spending_aggregator` is the consumption stage's own
-    Koopmans aggregator. Every law lands on a node of the wealth grid, so no value
+    Koopmans aggregator, and `final_utility` says whether the terminal regime
+    declares its utility. Every law lands on a node of the wealth grid, so no value
     is read between nodes.
     """
     wealth = lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)
@@ -2556,7 +2559,8 @@ def _plan_model(
                 koopmans_aggregator=spending_aggregator,
             ),
             "final": lcm.Regime(
-                states={"wealth": wealth}, functions={"utility": _wealth_utility}
+                states={"wealth": wealth},
+                functions={"utility": _wealth_utility} if final_utility else {},
             ),
         },
         regime_id_class=PlanId,
@@ -2733,13 +2737,16 @@ class DirectId:
     final: ScalarInt
 
 
-def _acting(*, utility: bool = True) -> lcm.Regime:
+def _acting(
+    *, utility: bool = True, koopmans_aggregator: lcm.CESAggregator | None = None
+) -> lcm.Regime:
     return lcm.Regime(
         states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
         actions={"consumption": lcm.LinSpacedGrid(start=0.5, stop=5.0, n_points=10)},
         state_transitions={"wealth": _wealth_after_consumption},
         functions={"utility": _spend_utility} if utility else {},
         constraints={"affordable": _affordable},
+        koopmans_aggregator=koopmans_aggregator,
     )
 
 
@@ -2863,6 +2870,134 @@ def test_a_period_without_any_utility_is_refused() -> None:
         match=r"In regime 'acting': A 'utility' function must be provided",
     ):
         _passing_through(acting_utility=False)
+
+
+@lcm.categorical(ordered=False)
+class RelayId:
+    idle: ScalarInt
+    acting: ScalarInt
+    passing: ScalarInt
+    closing: ScalarInt
+    final: ScalarInt
+
+
+def _zero_utility() -> FloatND:
+    return jnp.zeros(())
+
+
+def _keeping(*, zero_utility: bool = False) -> lcm.Regime:
+    """A regime without action that hands its wealth on."""
+    return lcm.Regime(
+        states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
+        state_transitions={"wealth": _wealth_kept},
+        functions={"utility": _zero_utility} if zero_utility else {},
+    )
+
+
+def _relaying(*, zero_utility: bool = False) -> lcm.Model:
+    """A regime without utility that stays in period 0 and crosses in period 1.
+
+    In period 0, `passing` is reached from `idle`, which has no utility either,
+    and leads to `closing`, which has one. In period 1 it is reached from `acting`,
+    which has a utility, and crosses into the next period. `zero_utility` declares
+    a utility of zero in both regimes without one.
+    """
+    return lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        stages={
+            "open": ("idle", "acting"),
+            "hand": ("passing", "final"),
+            "close": ("closing",),
+        },
+        regimes={
+            "idle": _keeping(zero_utility=zero_utility),
+            "acting": _acting(),
+            "passing": _keeping(zero_utility=zero_utility),
+            "closing": _acting(),
+            "final": _final(),
+        },
+        regime_id_class=RelayId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "idle"}),
+        edges={
+            "idle": {"passing": lcm.Periods(values=(0,))},
+            "passing": {
+                "closing": lcm.Periods(values=(0,)),
+                "final": lcm.Periods(values=(1,)),
+            },
+            "closing": {"acting": lcm.Periods(values=(0,))},
+            "acting": {"passing": lcm.Periods(values=(1,))},
+        },
+        fixed_params={"discount_factor": 0.9},
+    )
+
+
+def test_a_regime_without_utility_may_stay_in_one_period_and_cross_in_another() -> None:
+    """A regime omits its utility if every period it is in has a linked utility.
+
+    Oracle: the same model with a utility of zero declared in its place.
+    """
+    values = _relaying().solve(params={}, log_level="off").values
+    expected = _relaying(zero_utility=True).solve(params={}, log_level="off").values
+    assert set(values) == set(expected)
+    for step, regimes in expected.items():
+        assert set(values[step]) == set(regimes)
+        for name, value in regimes.items():
+            assert_agrees_to_ulp(
+                got=values[step][name], expected=value, n_ulp=4, operand_magnitude=10.0
+            )
+
+
+@lcm.categorical(ordered=False)
+class LaterId:
+    first: ScalarInt
+    relay: ScalarInt
+    last: ScalarInt
+    final: ScalarInt
+
+
+def test_a_utility_is_checked_against_the_crossings_of_its_own_period_only() -> None:
+    """A CES crossing in another period does not refuse a stage's utility.
+
+    In period 0, `first` declares a utility and leads to `relay`, which crosses
+    into period 1 under the linear aggregator. Only in period 1 does `relay` lead
+    to `last`, which crosses under a CES aggregator of its own.
+    """
+    model = lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        stages={"open": ("first", "final"), "hand": ("relay",), "close": ("last",)},
+        regimes={
+            "first": _acting(),
+            "relay": _keeping(),
+            "last": _acting(koopmans_aggregator=lcm.CESAggregator()),
+            "final": _final(),
+        },
+        regime_id_class=LaterId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "first"}),
+        edges={
+            "first": {"relay": lcm.Periods(values=(0,))},
+            "relay": {
+                "relay": lcm.Periods(values=(0,)),
+                "last": lcm.Periods(values=(1,)),
+            },
+            "last": {"final": lcm.Periods(values=(1,))},
+        },
+        fixed_params={"discount_factor": 0.9},
+    )
+    assert set(model.regime_names_to_ids) == {"first", "relay", "last", "final"}
+
+
+def test_a_terminal_regime_without_utility_is_refused() -> None:
+    """A terminal regime declares its utility, also when linked within its period."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match=r"In regime 'final': A 'utility' function must be provided in the "
+        r"functions dictionary\. A terminal regime always declares one\.",
+    ):
+        _plan_model(
+            aggregator=lcm.LinearAggregator(),
+            choosing_utility=True,
+            final_utility=False,
+        )
 
 
 # The periods the readers below were called with, filled from inside the program.

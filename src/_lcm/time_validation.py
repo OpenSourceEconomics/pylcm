@@ -1,5 +1,6 @@
 """Reject ambiguous time declarations before DAG compilation or specialization."""
 
+import functools
 from collections.abc import Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import cast
@@ -132,16 +133,22 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     composition action enters a regime of its own stage or of a later stage of its
     period, and observes no shock that such a regime draws.
 
-    A regime whose edges land in its period declares no utility if a regime it
-    reaches within the period crosses into the next period under a Koopmans
-    aggregator other than `LinearAggregator`, and a regime without utility crosses
-    into the next period only under `LinearAggregator`.
+    Each of the following holds age by age. A regime whose edges land in its
+    period declares no utility if a regime it reaches within that period crosses
+    into the next period under a Koopmans aggregator other than `LinearAggregator`,
+    and a regime without utility crosses into the next period only under
+    `LinearAggregator`.
 
     Returns:
         The regimes whose edges land in their own period at some age, each with
         the periods in which its edges cross into the next period instead, and the
-        regimes without utility that may omit it: those linked within their period
-        to a regime with utility.
+        regimes without utility that may omit it. Such a regime is not terminal
+        and, at every age at which it has an edge or an edge lands in it within
+        the period, is linked within that period to a regime with utility:
+
+        - every path from it within the period meets a regime with utility, or
+        - every path into it within the period meets one, which is the only way
+          at an age at which its edges cross into the next period.
 
     """
     if not time.stages:
@@ -150,10 +157,11 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     names = [name for name, _ in time.stages]
     problems: list[str] = []
     linked: dict[RegimeName, frozenset[int]] = {}
-    in_period: dict[RegimeName, set[RegimeName]] = {name: set() for name in regimes}
-    crosses: dict[RegimeName, bool] = {}
+    # By age: each source's targets within the period, and the sources whose edges
+    # cross into the next period.
+    in_period: dict[UserAge, dict[RegimeName, set[RegimeName]]] = {}
+    crossing_at: dict[UserAge, set[RegimeName]] = {}
     nonlinear: dict[RegimeName, list[UserFunction]] = {}
-    linked_with_utility: list[tuple[RegimeName, int]] = []
     has_utility = {
         name: regime.functions.get("utility") is not None
         for name, regime in regimes.items()
@@ -175,9 +183,11 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         within_ages = set()
         for age, at_age in sorted(by_age.items()):
             within = sorted(target for target in at_age if stage_of[target] > stage)
-            in_period[name].update(within)
             if within:
                 within_ages.add(age)
+                in_period.setdefault(age, {})[name] = set(within)
+            else:
+                crossing_at.setdefault(age, set()).add(name)
             if within and len(within) < len(at_age):
                 crossing = sorted(at_age - set(within))
                 problems.append(
@@ -276,7 +286,6 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                     f"'{names[stage_of[destination]]}'; draw the shock in stage "
                     f"'{names[stage]}' and carry it as a state"
                 )
-        crosses[name] = bool(set(by_age) - within_ages)
         effective = (
             koopmans_aggregator
             if regime.koopmans_aggregator is None
@@ -287,7 +296,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             for func in koopmans_aggregator_variants(declaration=effective)
             if not isinstance(func, LinearAggregator)
         ]
-        if crosses[name] and not has_utility[name] and nonlinear[name]:
+        if set(by_age) - within_ages and not has_utility[name] and nonlinear[name]:
             problems.append(
                 f"'{name}' in stage '{names[stage]}' has no utility and its edges "
                 "cross into the next period under the Koopmans aggregator "
@@ -315,29 +324,33 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 f"'{names[stage]}'; only a regime whose edges cross into the next "
                 "period may"
             )
-        if has_utility[name]:
-            linked_with_utility.append((name, stage))
     # A utility linked within its period is added to the later stage's value, which
-    # only a linear aggregator of each regime crossing out of the period preserves.
-    for name, stage in linked_with_utility:
-        reached: set[RegimeName] = set()
-        frontier = set(in_period[name])
-        while frontier:
-            reached |= frontier
-            frontier = {
-                target for source in frontier for target in in_period[source]
-            } - reached
-        problems.extend(
-            f"'{name}' in stage '{names[stage]}' declares a utility and its edges "
-            f"land in its period, where '{crossing}' crosses into the next period "
-            "under the Koopmans aggregator "
-            f"`{_aggregator_name(nonlinear[crossing][0])}`; under a non-additive "
-            "aggregator a period has one utility flow: declare the period's utility "
-            "in the regime whose edge crosses into the next period and carry the "
-            f"earlier choice there as a state; {_OWN_ADDITIVE}"
-            for crossing in sorted(reached)
-            if crosses[crossing] and nonlinear[crossing]
-        )
+    # only a linear aggregator of each regime crossing out of that period preserves.
+    for age, within_period in sorted(in_period.items()):
+        for name, targets in within_period.items():
+            if not has_utility[name]:
+                continue
+            reached: set[RegimeName] = set()
+            frontier = set(targets)
+            while frontier:
+                reached |= frontier
+                frontier = {
+                    target
+                    for source in frontier
+                    for target in within_period.get(source, ())
+                } - reached
+            problems.extend(
+                f"'{name}' in stage '{names[stage_of[name]]}' declares a utility "
+                f"and its edges land in its period, where '{crossing}' crosses "
+                "into the next period under the Koopmans aggregator "
+                f"`{_aggregator_name(nonlinear[crossing][0])}`; under a "
+                "non-additive aggregator a period has one utility flow: declare "
+                "the period's utility in the regime whose edge crosses into the "
+                "next period and carry the earlier choice there as a state; "
+                f"{_OWN_ADDITIVE}"
+                for crossing in sorted(reached & crossing_at.get(age, set()))
+                if nonlinear[crossing]
+            )
     if problems:
         raise ModelInitializationError(
             "The model's stages are inconsistent: "
@@ -345,35 +358,55 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             + "."
         )
 
-    def reaches_utility(name: RegimeName) -> bool:
-        """Return whether every path within the period from `name` meets a utility."""
-        return (
-            bool(in_period[name])
-            and not crosses[name]
-            and all(
-                has_utility[target] or reaches_utility(target)
-                for target in in_period[name]
-            )
+    @functools.cache
+    def reaches_utility(*, name: RegimeName, age: UserAge) -> bool:
+        """Return whether every path from `name` within the period meets a utility."""
+        targets = in_period[age].get(name, set())
+        return bool(targets) and all(
+            has_utility[target] or reaches_utility(name=target, age=age)
+            for target in targets
         )
 
-    def reached_from_utility(name: RegimeName) -> bool:
-        """Return whether every path within the period into `name` meets a utility."""
-        sources = [source for source, targets in in_period.items() if name in targets]
+    @functools.cache
+    def reached_from_utility(*, name: RegimeName, age: UserAge) -> bool:
+        """Return whether every path into `name` within the period meets a utility."""
+        sources = [
+            source for source, targets in in_period[age].items() if name in targets
+        ]
         return bool(sources) and all(
-            has_utility[source] or reached_from_utility(source) for source in sources
+            has_utility[source] or reached_from_utility(name=source, age=age)
+            for source in sources
+        )
+
+    def may_omit_utility(name: RegimeName) -> bool:
+        """Return whether `name` is linked to a utility at each age it is in."""
+        ages = {age for age, sources in crossing_at.items() if name in sources} | {
+            age
+            for age, within_period in in_period.items()
+            if name in within_period
+            or any(name in targets for targets in within_period.values())
+        }
+        return bool(ages) and all(
+            age in in_period
+            and (
+                reaches_utility(name=name, age=age)
+                or reached_from_utility(name=name, age=age)
+            )
+            for age in ages
         )
 
     without_utility = frozenset(
         name
         for name in regimes
-        if not has_utility[name]
-        and (reaches_utility(name) or reached_from_utility(name))
+        if not has_utility[name] and not laws[name].terminal and may_omit_utility(name)
     )
     return MappingProxyType(linked), without_utility
 
 
 _OWN_ADDITIVE = (
-    "to declare an additive aggregator of your own, derive it from `LinearAggregator`"
+    "to declare an additive aggregator of your own, derive it from "
+    "`LinearAggregator`; a subclass with its own `__call__` is solved with "
+    "`GridSearch`"
 )
 
 
@@ -400,6 +433,7 @@ def _pass_through(*, regime: RegimeName, stages: Sequence[str]) -> str:
     )
     return (
         f"; declare the pass-through of '{regime}' in {where} explicitly (a "
-        "regime with the same states, no action, no utility and no shock) and "
-        "let the edge land in it"
+        "regime with the same states, no action, no utility and no shock; if "
+        "its edges cross into the next period, its Koopmans aggregator is "
+        "`LinearAggregator`) and let the edge land in it"
     )

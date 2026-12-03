@@ -1272,8 +1272,14 @@ def _validate_completeness(
     if missing == ["utility"]:
         error_messages.append(
             "A 'utility' function must be provided in the functions dictionary. "
-            "A regime may omit it only in a model with stages, and only if a "
-            "regime linked to it within its period declares one.",
+            + (
+                "A terminal regime always declares one."
+                if law.terminal
+                else "A regime may omit it only in a model with stages, and only "
+                "if, at every age, a regime linked to it within the period "
+                "declares one; where its edges cross into the next period, that "
+                "is a regime whose edges lead to it."
+            ),
         )
     elif missing:
         error_messages.append(

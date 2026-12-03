@@ -97,8 +97,8 @@ Model(
   single key. `Decoupled` is declared for the household as a whole, never per member.
 - `functions` must contain a `"utility"` entry (the utility function); checked when the
   model finalizes its regimes, not at `Regime` construction. In a model with stages, a
-  regime may omit it when a regime linked to it within its period declares one (see
-  `docs/user_guide/period_time.md`)
+  regime that is not terminal may omit it when, at every age, a regime linked to it
+  within the period declares one (see `docs/user_guide/period_time.md`)
 - `state_transitions` maps state names to transition functions. Every non-process state
   in a non-terminal regime must have an entry (checked at model build).
   `fixed_transition(state_name)` marks a fixed state (identity law; its argument must
