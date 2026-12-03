@@ -80,6 +80,11 @@ from lcm.typing import (
 type FinalizedUserRegime = UserRegime
 
 
+def no_utility() -> FloatND:
+    """Return zero, the utility flow of a regime declared without one."""
+    return jnp.zeros(())
+
+
 def link_stages(*, utility: FloatND, CE: FloatND) -> FloatND:
     """Add a later stage's certainty equivalent: no time passes within a period."""
     return utility + CE
@@ -125,6 +130,7 @@ def finalize_regimes(
     value_grids_by_regime: Mapping[RegimeName, Mapping[str, AdapterGrid]] | None = None,
     adapters: AdapterMemo | None = None,
     linked: Mapping[RegimeName, frozenset[int]] = MappingProxyType({}),
+    without_utility: frozenset[RegimeName] = frozenset(),
 ) -> MappingProxyType[RegimeName, FinalizedUserRegime]:
     """Finalize every user regime for the model build.
 
@@ -152,6 +158,8 @@ def finalize_regimes(
             its edges cross into the next period instead. Each gets
             `link_stages` as its Koopmans aggregator, or a linear aggregator
             that discounts only in those periods.
+        without_utility: The regimes declared without utility that may omit
+            it. Each gets `no_utility` as its utility.
 
     Returns:
         Immutable mapping of regime names to finalized regimes.
@@ -206,6 +214,8 @@ def finalize_regimes(
             name: _authored(func)
             for name, func in user_regime.decomposed_functions.items()
         }
+        if regime_name in without_utility:
+            functions["utility"] = no_utility
         _compose_case_piece_outputs(functions=functions)
         _compose_margin_resources(
             regime_name=regime_name,
