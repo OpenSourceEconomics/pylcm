@@ -470,7 +470,6 @@ def plan_period_waves(
         for regime, programs in programs_by_regime.items()
     }
     remaining = list(units)
-    dispatched: set[RegimeName] = set()
     waves: list[tuple[DispatchUnit, ...]] = []
     while remaining:
         wave: list[DispatchUnit] = []
@@ -484,8 +483,8 @@ def plan_period_waves(
                 continue
             wave.append(units[regime])
             used_devices |= devices
-        dispatched.update(unit.regime for unit in wave)
-        remaining = [regime for regime in remaining if regime not in dispatched]
+        placed = {unit.regime for unit in wave}
+        remaining = [regime for regime in remaining if regime not in placed]
         waves.append(tuple(wave))
     return tuple(waves)
 
