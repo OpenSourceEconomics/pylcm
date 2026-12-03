@@ -4401,3 +4401,264 @@ def test_a_time_only_availability_is_proved_at_the_period_of_its_step(
     np.testing.assert_array_equal(
         np.asarray(values[step]["source"]).ravel(), [7.0 if open_ else 0.0]
     )
+
+
+@lcm.categorical(ordered=False)
+class OnwardId:
+    couple: ScalarInt
+    idle: ScalarInt
+    single_a: ScalarInt
+    single_b: ScalarInt
+    alone: ScalarInt
+
+
+@lcm.categorical(ordered=False)
+class OnwardChoice:
+    stay: ScalarInt
+    onward: ScalarInt
+
+
+_ONWARD_INSIDE_A = 5.25
+
+_ONWARD_TOPOLOGIES: dict[str, dict[str, tuple[RegimeName, ...]]] = {
+    "three_stages": {
+        "decide": ("couple", "idle"),
+        "land": ("single_a", "single_b"),
+        "late": ("alone",),
+    },
+    "same_stage": {
+        "decide": ("couple", "idle"),
+        "land": ("single_a", "single_b", "alone"),
+    },
+}
+
+
+def _onward_inside_a() -> FloatND:
+    return jnp.asarray(_ONWARD_INSIDE_A)
+
+
+def _onward_couple_may_stay(*, wealth: ContinuousState) -> BoolND:
+    return (wealth >= 1.5) & (wealth <= 5.5)
+
+
+def _wealth_less_one(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth - 1.0
+
+
+def _same_wealth(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _single_may_stay(*, wealth: ContinuousState) -> BoolND:
+    return wealth >= 2.5
+
+
+def _alone_utility(*, wealth: ContinuousState) -> FloatND:
+    return 8.5 - wealth
+
+
+def _alone_feasible(*, wealth: ContinuousState) -> BoolND:
+    return (wealth >= 0.5) & (wealth <= 5.5)
+
+
+def _single_utility_by_choice(
+    *, wealth: ContinuousState, choice: DiscreteAction
+) -> FloatND:
+    return jnp.where(choice == OnwardChoice.onward, 8.5 - wealth, wealth)
+
+
+def _single_feasible_by_choice(
+    *, wealth: ContinuousState, choice: DiscreteAction
+) -> BoolND:
+    return jnp.where(
+        choice == OnwardChoice.onward,
+        (wealth >= 0.5) & (wealth <= 5.5),
+        wealth >= 2.5,
+    )
+
+
+def _onward_wealth_grid() -> lcm.LinSpacedGrid:
+    return lcm.LinSpacedGrid(start=0.0, stop=6.0, n_points=7)
+
+
+def _onward_couple(*, topology: str, by_hand: bool) -> lcm.Model:
+    """A couple whose member a lands in a regime with its own composition action.
+
+    The couple has wealth on the nodes 1 to 6 and may stay at wealth 2 to 5, where
+    member a gets 5.25 and member b gets 7. Member b gets 1 in `single_b`. Member
+    a lands in `single_a` at wealth minus 1, a stage later. `single_a` is worth
+    its wealth where it may stay, from wealth 3 on, and its own composition action
+    leads to `alone`, worth 8.5 minus wealth at wealth 1 to 5. With `by_hand`,
+    `single_a` has a discrete action with the same payoffs and constraints
+    instead of the composition action.
+    """
+    if by_hand:
+        single_a = lcm.Regime(
+            states={"wealth": _onward_wealth_grid()},
+            actions={"choice": lcm.DiscreteGrid(OnwardChoice)},
+            functions={"utility": _single_utility_by_choice},
+            constraints={"feasible": _single_feasible_by_choice},
+        )
+    else:
+        single_a = lcm.Regime(
+            states={"wealth": _onward_wealth_grid()},
+            functions={"utility": _landed_wealth},
+            constraints={"may_stay": _single_may_stay},
+            composition_action=lcm.CompositionAction(
+                destinations={
+                    "self": lcm.Destination(
+                        regime="alone", projection={"wealth": _same_wealth}
+                    )
+                },
+                rule=lcm.PCOnActions(),
+            ),
+        )
+    return lcm.Model(
+        n_periods=1,
+        stages=_ONWARD_TOPOLOGIES[topology],
+        regimes={
+            "couple": lcm.Regime(
+                states={"wealth": _couple_wealth_grid()},
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"a": _onward_inside_a, "b": _seven}
+                    )
+                },
+                constraints={"allowed": _onward_couple_may_stay},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "a": lcm.Destination(
+                            regime="single_a",
+                            projection={"wealth": _wealth_less_one},
+                        ),
+                        "b": lcm.Destination(regime="single_b", projection={}),
+                    },
+                    rule=lcm.PCOnActions(tie="leave"),
+                ),
+            ),
+            "idle": lcm.Regime(functions={"utility": _waiting}),
+            "single_a": single_a,
+            "single_b": lcm.Regime(functions={"utility": _one}),
+            "alone": lcm.Regime(
+                states={"wealth": _onward_wealth_grid()},
+                functions={"utility": _alone_utility},
+                constraints={"feasible": _alone_feasible},
+            ),
+        },
+        regime_id_class=OnwardId,
+        initial_nodes=lcm.InitialNodes(
+            by_period={0: tuple(OnwardId.__dataclass_fields__)}
+        ),
+        edges={},
+    )
+
+
+def _hand_onward_values() -> np.ndarray:
+    """The couple's values of members a and b at wealth 1 to 6, by hand.
+
+    `single_a` at wealth 0 to 6 stays where it may and going on to `alone` is
+    not strictly better, and goes on to `alone` otherwise; it has a way forward
+    wherever either is feasible. The couple's rule is `PCOnActions(tie="leave")`.
+    """
+    wealth = np.arange(7.0)
+    alone = np.where((wealth >= 0.5) & (wealth <= 5.5), 8.5 - wealth, -np.inf)
+    may_stay = wealth >= 2.5
+    single_a = np.where(may_stay & ~(alone > wealth), wealth, alone)
+    available = may_stay | np.isfinite(alone)
+    rows = []
+    for couple_wealth in range(1, 7):
+        landing = couple_wealth - 1
+        outside = single_a[landing]
+        willing = not available[landing] or outside < _ONWARD_INSIDE_A
+        if 2 <= couple_wealth <= 5 and willing:
+            rows.append((_ONWARD_INSIDE_A, 7.0))
+        elif available[landing]:
+            rows.append((outside, 1.0))
+        else:
+            rows.append((-np.inf, -np.inf))
+    return np.asarray(rows)
+
+
+@pytest.mark.parametrize("by_hand", [False, True], ids=["composition", "by_hand"])
+@pytest.mark.parametrize("topology", ["three_stages", "same_stage"])
+def test_a_later_destination_is_available_through_its_own_composition_action(
+    *, topology: str, by_hand: bool
+) -> None:
+    """A landing is available where the destination's composition action is.
+
+    At couple wealth 2 and 3, `single_a` has no feasible ordinary action at the
+    landing, yet its own composition action gives it 7.5 and 6.5. Member a
+    prefers that to 5.25 and the members separate, as they do when `single_a`
+    declares the same choice as a discrete action. Oracle: the hand values.
+    """
+    model = _onward_couple(topology=topology, by_hand=by_hand)
+    got = np.asarray(model.solve(params={}, log_level="off").values[0]["couple"])
+    assert_agrees_to_ulp(
+        got=got,
+        expected=_hand_onward_values().astype(got.dtype),
+        n_ulp=_SKIP_ULP,
+        operand_magnitude=8.0,
+    )
+
+
+def _simulated_onward_couples(
+    *, topology: str, by_hand: bool
+) -> tuple[list[str], np.ndarray]:
+    """Each agent's last regime and own value, for couples at wealth 2 to 6.
+
+    Agents alternate between members a and b of one couple.
+    """
+    wealths = (2.0, 3.0, 4.0, 5.0, 6.0)
+    frame = (
+        _onward_couple(topology=topology, by_hand=by_hand)
+        .simulate(
+            params={},
+            initial_conditions=pd.DataFrame(
+                {
+                    "period": [0] * (2 * len(wealths)),
+                    "regime_name": ["couple"] * (2 * len(wealths)),
+                    "own_member": ["a", "b"] * len(wealths),
+                    "wealth": [wealth for wealth in wealths for _ in "ab"],
+                }
+            ),
+            seed=5,
+            log_level="off",
+        )
+        .to_dataframe()
+        .reset_index()
+        .sort_values("agent_id")
+    )
+    assert frame["agent_id"].tolist() == list(range(2 * len(wealths)))
+    own = np.where(
+        frame["own_member"] == "a", frame["value_a"], frame["value_b"]
+    ).astype(float)
+    value = np.where(frame["regime_name"] == "couple", own, frame["value"])
+    return frame["regime_name"].astype(str).tolist(), value
+
+
+@pytest.mark.parametrize("by_hand", [False, True], ids=["composition", "by_hand"])
+@pytest.mark.parametrize("topology", ["three_stages", "same_stage"])
+def test_a_member_goes_on_through_its_destinations_composition_action(
+    *, topology: str, by_hand: bool
+) -> None:
+    """A simulated member lands where only the composition action is feasible.
+
+    At couple wealth 2 to 4, member a lands in `single_a` and goes on to `alone`
+    in the same period, with the value the couple's decision compared. The
+    couple stays at wealth 5, and at wealth 6 member a stays in `single_a`.
+    """
+    regimes, value = _simulated_onward_couples(topology=topology, by_hand=by_hand)
+    onward = "single_a" if by_hand else "alone"
+    assert regimes == [
+        *(onward, "single_b") * 3,
+        "couple",
+        "couple",
+        "single_a",
+        "single_b",
+    ]
+    assert_agrees_to_ulp(
+        got=value,
+        expected=_hand_onward_values()[1:].ravel(),
+        n_ulp=_SKIP_ULP,
+        operand_magnitude=8.0,
+    )
