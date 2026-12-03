@@ -53,6 +53,7 @@ from _lcm.execution.footprint import layout_footprint
 from _lcm.execution.output_layout import OutputRoleLeaf
 from _lcm.grids import Grid
 from _lcm.grids.categorical import get_category_codes, validate_category_class
+from _lcm.grids.continuous import fail_if_invalid_supplied_points
 from _lcm.model_graph import (
     DroppedCells,
     ModelGraph,
@@ -6658,19 +6659,27 @@ class Model:
             if not regime.active_periods:
                 continue
             for phase in (regime.solution, regime.simulation):
+                params = MappingProxyType(
+                    {
+                        **regime.resolved_fixed_params,
+                        **regime_kernel_params(flat_params, regime_name=regime_name),
+                    }
+                )
                 validate_joint_normal_params(
-                    grids=phase.grids,
-                    params=MappingProxyType(
-                        {
-                            **regime.resolved_fixed_params,
-                            **regime_kernel_params(
-                                flat_params, regime_name=regime_name
-                            ),
-                        }
-                    ),
-                    regime_name=regime_name,
+                    grids=phase.grids, params=params, regime_name=regime_name
                 )
                 for state_name, grid in phase.grids.items():
+                    points = params.get(f"{state_name}__points")
+                    if (
+                        isinstance(grid, IrregSpacedGrid)
+                        and grid.pass_points_at_runtime
+                        and points is not None
+                    ):
+                        fail_if_invalid_supplied_points(
+                            points=cast("FloatND", points),
+                            n_points=grid.n_points,
+                            path=f"params.{regime_name}.{state_name}.points",
+                        )
                     if (
                         isinstance(grid, _AR1Process)
                         and "rho" in grid.params_to_pass_at_runtime
