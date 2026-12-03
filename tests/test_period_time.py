@@ -1640,6 +1640,172 @@ def test_stages_refuse_declarations_out_of_stage_order(
 
 
 @lcm.categorical(ordered=False)
+class CarriedShockId:
+    source: ScalarInt
+    dest: ScalarInt
+    final: ScalarInt
+
+
+_CARRIED_DISCOUNT = 0.8
+_CARRIED_PAYMENT = 0.5
+_CARRIED_ORDINARY = 5.0
+_CARRIED_FINAL = 2.0
+
+
+def _carried_source_utility() -> FloatND:
+    return jnp.asarray(_CARRIED_ORDINARY)
+
+
+def _carried_final_utility() -> FloatND:
+    return jnp.asarray(_CARRIED_FINAL)
+
+
+def _carried_dest_utility(*, e: ContinuousState) -> FloatND:
+    return 4.0 + e
+
+
+def _carried_payment(*, payment: FloatND) -> FloatND:
+    return -payment
+
+
+def _carry_eps(*, eps: FloatND) -> ContinuousState:
+    return eps
+
+
+def _open_in_period_zero(*, period: Period) -> BoolND:
+    return period == 0
+
+
+def _carried_shock_model(*, staged: bool) -> lcm.Model:
+    """The source draws `eps`, observes it, and projects it into `e` of `dest`."""
+    e_grid = lcm.LinSpacedGrid(start=-1.0, stop=1.0, n_points=3)
+    return lcm.Model(
+        n_periods=2,
+        stages={"decide": ("source",), "land": ("dest", "final")} if staged else None,
+        regimes={
+            "source": lcm.Regime(
+                functions={"utility": _carried_source_utility},
+                shocks=("offer",),
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "self": lcm.Destination(
+                            regime="dest",
+                            projection={"e": _carry_eps},
+                            utility_adjustment=_carried_payment,
+                        )
+                    },
+                    rule=lcm.PCOnActions(),
+                    available=_open_in_period_zero,
+                    observes=("eps",),
+                ),
+            ),
+            "dest": lcm.Regime(
+                states={"e": e_grid},
+                state_transitions={"e": lcm.fixed_transition("e")},
+                functions={"utility": _carried_dest_utility},
+            ),
+            "final": lcm.Regime(functions={"utility": _carried_final_utility}),
+        },
+        regime_id_class=CarriedShockId,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("source",)}),
+        edges={"dest": {"final": lcm.PeriodRange(exclusive_stop=1)}},
+        shocks={
+            "offer": ShockGroup(
+                shocks={"eps": Normal(mu=0.0, sigma=1.0)},
+                nodes=Product(eps=GaussHermite(2)),
+            )
+        },
+        fixed_params={"discount_factor": _CARRIED_DISCOUNT},
+    )
+
+
+_CARRIED_PARAMS = {
+    "source": {
+        "composition_action": {
+            "destinations": {
+                "self": {"utility_adjustment": {"payment": _CARRIED_PAYMENT}}
+            }
+        }
+    }
+}
+
+
+def test_stages_solve_a_shock_drawn_by_the_source_and_carried_as_a_state() -> None:
+    """A source draws the shock it observes and carries it into a later stage.
+
+    The source decides in stage `decide` on its composition action into `dest` of
+    stage `land`, after it sees `eps` at the Gauss-Hermite nodes -1 and +1. The
+    value is E max(5, -0.5 + 4 + eps + 0.8 * 2), as without stages. The values
+    without observation (5.1), without the payment (5.8) and without
+    discounting (5.75) all differ from it.
+    """
+    nodes = np.array([-1.0, 1.0])
+    landing = -_CARRIED_PAYMENT + 4.0 + nodes + _CARRIED_DISCOUNT * _CARRIED_FINAL
+    expected = np.mean(np.maximum(_CARRIED_ORDINARY, landing))
+    controls = (
+        max(_CARRIED_ORDINARY, np.mean(landing)),
+        np.mean(np.maximum(_CARRIED_ORDINARY, landing + _CARRIED_PAYMENT)),
+        np.mean(
+            np.maximum(
+                _CARRIED_ORDINARY, landing + (1 - _CARRIED_DISCOUNT) * _CARRIED_FINAL
+            )
+        ),
+    )
+    assert all(abs(control - expected) > 0.1 for control in controls)
+
+    staged = _carried_shock_model(staged=True)
+    flat = _carried_shock_model(staged=False)
+    staged_value = staged.solve(params=_CARRIED_PARAMS, log_level="off").values[
+        staged.step_of(period=0, regime_name="source")
+    ]["source"]
+    flat_value = flat.solve(params=_CARRIED_PARAMS, log_level="off").values[0]["source"]
+    np.testing.assert_array_almost_equal(
+        np.asarray(staged_value).ravel(), [expected], decimal=DECIMAL_PRECISION
+    )
+    np.testing.assert_array_almost_equal(
+        np.asarray(staged_value), np.asarray(flat_value), decimal=DECIMAL_PRECISION
+    )
+
+
+def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() -> None:
+    """An agent takes the composition action exactly where 3.6 + eps > 5.
+
+    It then lands in `dest` in the same period with `e = eps`, and in `final` in
+    the next period; otherwise it stays in `source`.
+    """
+    model = _carried_shock_model(staged=True)
+    n_agents = 8
+    frame = model.simulate(
+        params=_CARRIED_PARAMS,
+        initial_conditions={
+            "period": jnp.zeros(n_agents, dtype=jnp.int32),
+            "regime_id": jnp.full(
+                n_agents, model.regime_names_to_ids["source"], dtype=jnp.int32
+            ),
+        },
+        seed=1,
+        log_level="off",
+    ).to_dataframe()
+    first = frame[frame["period"] == 0]
+    landed = first[first["regime_name"] == "dest"]
+    stayed = first[first["regime_name"] == "source"]
+    assert len(landed) + len(stayed) == n_agents
+    assert len(landed) > 0
+    assert len(stayed) > 0
+    landing = -_CARRIED_PAYMENT + 4.0 + _CARRIED_DISCOUNT * _CARRIED_FINAL
+    assert (landed["e"] + landing > _CARRIED_ORDINARY).all()
+    assert (stayed["eps"] + landing <= _CARRIED_ORDINARY).all()
+    np.testing.assert_array_almost_equal(
+        landed["value"],
+        landed["e"] + 4.0 + _CARRIED_DISCOUNT * _CARRIED_FINAL,
+        decimal=DECIMAL_PRECISION,
+    )
+    later = frame[frame["period"] == 1]
+    assert sorted(later["agent_id"]) == sorted(landed["agent_id"])
+    assert (later["regime_name"] == "final").all()
+
+
+@lcm.categorical(ordered=False)
 class SearchId:
     search: ScalarInt
     trainee: ScalarInt
