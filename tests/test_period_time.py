@@ -4404,6 +4404,71 @@ def test_a_time_only_availability_is_proved_at_the_period_of_its_step(
 
 
 @lcm.categorical(ordered=False)
+class StayOrCrossId:
+    choose: ScalarInt
+    end: ScalarInt
+
+
+class _HalvedDiscounting(lcm.LinearAggregator):
+    """`utility + 0.5 * discount_factor * CE`: not the aggregator it subclasses."""
+
+    def __call__(
+        self, *, utility: FloatND, CE: FloatND, discount_factor: FloatND
+    ) -> FloatND:
+        return utility + 0.5 * discount_factor * CE
+
+
+class _RenamedLinearAggregator(lcm.LinearAggregator):
+    """`utility + discount_factor * CE` under another class name."""
+
+
+def _stay_or_cross_model(*, koopmans_aggregator: lcm.LinearAggregator) -> lcm.Model:
+    """`choose` crosses into the next period at age 60 and lands in `end` at 61."""
+    bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
+    return lcm.Model(
+        ages=lcm.AgeGrid(start=60, inclusive_stop=61, step="Y"),
+        stages={"stage_0": ("choose",), "stage_1": ("end",)},
+        regimes={
+            "choose": lcm.Regime(
+                states=bits,
+                actions={"labor": lcm.DiscreteGrid(Labor)},
+                state_transitions={
+                    "a": lcm.fixed_transition("a"),
+                    "b": lcm.fixed_transition("b"),
+                },
+                functions={"utility": _bits_utility},
+            ),
+            "end": lcm.Regime(states=bits, functions={"utility": _eight_and_bits}),
+        },
+        regime_id_class=StayOrCrossId,
+        initial_nodes=lcm.InitialNodes(by_age={60: ("choose",)}),
+        edges={"choose": {"choose": (60,), "end": (61,)}},
+        fixed_params={"discount_factor": 0.5},
+        koopmans_aggregator=koopmans_aggregator,
+    )
+
+
+def test_edges_crossing_at_some_ages_refuse_an_aggregator_with_its_own_call() -> None:
+    """A `LinearAggregator` subclass that redefines `__call__` is refused.
+
+    Where a regime's edges land in its period at some ages and cross at others,
+    the engine discounts as `utility + discount_factor * CE` at the crossing
+    ages, which is not what such a subclass computes.
+    """
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"(?s)edges of 'choose' land in its period at some ages.*__call__",
+    ):
+        _stay_or_cross_model(koopmans_aggregator=_HalvedDiscounting())
+
+
+def test_edges_crossing_at_some_ages_accept_an_inherited_linear_aggregator() -> None:
+    """A `LinearAggregator` subclass that inherits `__call__` builds."""
+    model = _stay_or_cross_model(koopmans_aggregator=_RenamedLinearAggregator())
+    assert isinstance(model, lcm.Model)
+
+
+@lcm.categorical(ordered=False)
 class OnwardId:
     couple: ScalarInt
     idle: ScalarInt

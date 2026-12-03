@@ -45,7 +45,10 @@ from _lcm.regime_building.value_adapter import (
 )
 from _lcm.regime_law import RegimeLaws
 from _lcm.typing import EconFunctionArg, FunctionName, RegimeName
-from _lcm.user_regime_validation import _validate_completeness
+from _lcm.user_regime_validation import (
+    _validate_completeness,
+    inherits_shipped_form,
+)
 from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
@@ -103,11 +106,14 @@ def _linking(
     """
     if not crossing:
         return link_stages
-    if not isinstance(koopmans_aggregator, LinearAggregator):
+    if not inherits_shipped_form(
+        obj=koopmans_aggregator, form=LinearAggregator, methods=("__call__",)
+    ):
         raise ModelInitializationError(
             f"The edges of '{regime_name}' land in its period at some ages and in "
             "the next period at others; the model's Koopmans aggregator must then "
-            "be `LinearAggregator`."
+            "be `LinearAggregator`; a subclass with its own `__call__` does not "
+            "count."
         )
     periods = jnp.asarray(sorted(crossing), dtype=jnp.int32)
 
