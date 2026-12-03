@@ -5,6 +5,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Endogenous-grid solvers refuse a `LinearAggregator` subclass with its own `__call__`
+
+- A subclass of `lcm.LinearAggregator` that defines its own `__call__` was solved by
+  `EGM`, `DCEGM`, and by `NBEGM` and `NNBEGM` without a nonlinear certainty equivalent,
+  as `W = utility + discount_factor * CE`, without an error. Building the model raises
+  instead; solve such a regime with `GridSearch()`. The same holds for the model-level
+  aggregator of a staged model in which a regime's edges land in its period at some ages
+  and in the next period at others, and for a subclass of `lcm.CESAggregator` with its
+  own `__call__` under `NBEGM` or `NNBEGM` with a nonlinear certainty equivalent, and for
+  a subclass of `lcm.PowerMean` with its own `aggregate` or `aggregate_scaled` there. A
+  subclass that inherits these methods is accepted as before.
+
 ### Every value array ends in a member axis
 
 - Every regime is solved and simulated as a regime of its members. A regime declared
@@ -129,12 +141,29 @@ fragments keep format version 3.
   solver is refused when the model is built.
 - A later-stage destination can use the shocks it draws in its own utility and
   constraints.
+- A later-stage destination with a composition action of its own is available wherever
+  its value at the landing is finite, also where it has no feasible action and only its
+  composition action is feasible. A member's value of the outside option was minus
+  infinity there.
 - An edge into a regime that sits out a stage is a shorthand with limits: a source's
   edges at one age either all stay in its period or all cross into the next one, a
   gated edge skips no stage, and an edge skips no stage of a regime with a continuous
   stochastic process. Where one of these refuses an edge, the error names the regime
   and the stage in which to declare its pass-through explicitly: a regime with the same
-  states, one action, no shock and zero utility, which hands the value through.
+  states, no action, no utility and no shock; if its edges cross into the next period,
+  its Koopmans aggregator is `LinearAggregator`.
+- A regime in a model with stages may be declared without `utility` when, at every age,
+  a regime linked to it within the period declares one; it has no utility flow. At an
+  age at which its edges cross into the next period, that is a regime whose edges lead
+  to it within the period. A terminal regime always declares its utility. A regime
+  whose edges stay in its period and that declares a utility is refused if a regime it
+  reaches within that period crosses into the next period under a Koopmans aggregator
+  other than `LinearAggregator`, its own or the model's. A regime without utility whose
+  edges cross into the next period under such an aggregator is refused too. Declare the
+  period's utility in the regime whose edge crosses into the next period and carry
+  earlier choices there as states. To declare an additive aggregator of your own, derive
+  it from `LinearAggregator`; a subclass with its own `__call__` is solved with
+  `GridSearch`. A regime with several members declares every member's utility.
 - `period` and `age` are the period's in user functions, time-indexed parameters are
   indexed by period, and the simulated frame gains a `stage` column. A simulation that
   reaches a state without a feasible action names the period in its
@@ -1924,6 +1953,11 @@ unchanged. The solvers keep the derivative rules they use themselves.
   extrapolation outside support.
 
 ### Fixes
+
+- Points supplied through params for `IrregSpacedGrid(n_points=...)` are checked before
+  any solve or simulate work: an array that is not one-dimensional, does not hold
+  exactly `n_points` values, or is not finite and strictly ascending raises
+  `InvalidParamsError` naming `params.<regime>.<name>.points`.
 
 - The marginal a brute (`GridSearch`) child publishes to an endogenous-grid parent is
   one-sided next to a feasibility boundary. A central difference straddling an

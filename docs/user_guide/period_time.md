@@ -197,16 +197,33 @@ agent's first stage.
   the edge skips stages.
 - **For a composition action**, the destination must be in the current stage or a later
   stage of the same period. A later-stage destination uses `GridSearch` and must have a
-  feasible action at the projected state for each shock node with positive weight. To
-  let the earlier decision observe a shock, draw it in the earlier stage and carry it
-  into the later stage as a state.
+  feasible action at the projected state for each shock node with positive weight. A
+  later-stage destination with a composition action of its own is also available where
+  its value at the projected state is finite, so an agent can land where only that
+  composition action is feasible. To let the earlier decision observe a shock, draw it
+  in the earlier stage and carry it into the later stage as a state.
+
+A regime in a model with stages may omit `utility` if, at every age, a regime linked to
+it within the period declares one; it then has no utility flow. Either every path from
+it within the period meets a regime with utility, or every path into it does. At an age
+at which its edges cross into the next period, only the second can hold. A terminal
+regime always declares its utility. Under `LinearAggregator` such a regime adds nothing
+to the value and discounts as any other. If a regime that crosses into the next period
+uses another Koopmans aggregator, its own or the model's, the period has one utility
+flow: declare it in that regime, carry earlier choices there as states, and declare no
+utility in the regimes whose edges lead to it within the period. Such a regime takes the
+certainty equivalent of the later stage's value. A regime without utility crosses into
+the next period only under `LinearAggregator`. To declare an additive aggregator of your
+own, derive it from `LinearAggregator`; a subclass with its own `__call__` is solved
+with `GridSearch`.
 
 A regime that acts once per period, such as a single who only chooses spending, is
 declared only in that stage. It has a simulated row only when it acts. At each source
 date, all ordinary targets must land in the same period as one another. A gated edge or
 an edge into a regime with a continuous stochastic process cannot skip a stage. If you
-need an explicit intermediate regime, give it the states it passes on, one action, zero
-utility and no shock, and point its edge to the intended destination.
+need an explicit intermediate regime, give it the same states, no action, no utility and
+no shock, and point its edge to the intended destination. If that edge crosses into the
+next period, the regime's Koopmans aggregator is `LinearAggregator`.
 
 For two players who move in turn, declare a regime for each move. Include both players
 in each regime, and assign all the Pareto weight to the player making that move. The

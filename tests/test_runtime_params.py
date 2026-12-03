@@ -29,10 +29,12 @@ from lcm.typing import (
     FloatND,
     FunctionName,
     ScalarInt,
+    StateOrActionName,
     UserFacingRegimeParamsTemplate,
     UserFunction,
     UserParams,
 )
+from tests.conftest import assert_agrees_to_ulp
 
 
 @categorical(ordered=False)
@@ -109,14 +111,14 @@ def _make_model(
     )
 
 
-def test_runtime_grid_creation():
+def test_runtime_grid_creation() -> None:
     """IrregSpacedGrid without points, only n_points."""
     grid = IrregSpacedGrid(n_points=5)
     assert grid.pass_points_at_runtime
     assert grid.n_points == 5
 
 
-def test_runtime_grid_to_jax_raises_before_substitution():
+def test_runtime_grid_to_jax_raises_before_substitution() -> None:
     """`to_jax()` on a runtime grid is a bug — substitution happens at
     solve/simulate time via `regime.solution.state_action_space(regime_params=...)`.
     The error message must point the caller at that API."""
@@ -125,26 +127,26 @@ def test_runtime_grid_to_jax_raises_before_substitution():
         grid.to_jax()
 
 
-def test_fixed_grid_not_runtime():
+def test_fixed_grid_not_runtime() -> None:
     """IrregSpacedGrid with fixed points should not need runtime points."""
     grid = IrregSpacedGrid(points=np.array([1.0, 2.0, 3.0]))
     assert not grid.pass_points_at_runtime
     assert grid.n_points == 3
 
 
-def test_runtime_grid_validation():
+def test_runtime_grid_validation() -> None:
     """Grid with runtime-supplied points requires n_points >= 2."""
     with pytest.raises(Exception, match="at least 2"):
         IrregSpacedGrid(n_points=1)
 
 
-def test_runtime_grid_requires_points_or_n_points():
+def test_runtime_grid_requires_points_or_n_points() -> None:
     """Must specify either points or n_points."""
     with pytest.raises(Exception, match="Either points or n_points"):
         IrregSpacedGrid()
 
 
-def test_get_params_template_lists_each_parameter_with_its_annotation():
+def test_get_params_template_lists_each_parameter_with_its_annotation() -> None:
     """Each regime maps its functions to their parameters' annotation names.
 
     Every branch of the template is a plain `dict` a user can fill in, and filling
@@ -490,7 +492,7 @@ def test_get_params_template_notes_carried_state_function_arguments() -> None:
     )["alive"]["wealth"] == {"wealt": "FloatND  [close to state 'wealth'; typo?]"}
 
 
-def test_runtime_grid_matches_fixed():
+def test_runtime_grid_matches_fixed() -> None:
     """Runtime-supplied grid with same points should give same results as fixed.
 
     The runtime grid adds `points` to the params template and solves.
@@ -525,6 +527,122 @@ def test_runtime_grid_matches_fixed():
             aaae(V_fixed[period]["alive"], V_runtime[period]["alive"])
 
 
+_RUNTIME_PARAMS = {"discount_factor": 0.95, "interest_rate": 0.05}
+
+_WEALTH_POINTS_PATH = r"params\.alive\.wealth\.points"
+
+_INVALID_SUPPLIED_POINTS = {
+    "too_many": (
+        [1.0, 2.0, 5.0, 10.0, 12.0],
+        r" supplies 5 points, but the grid declares n_points=4",
+    ),
+    "too_few": (
+        [1.0, 5.0, 10.0],
+        r" supplies 3 points, but the grid declares n_points=4",
+    ),
+    "descending": ([10.0, 5.0, 2.0, 1.0], r": .*points\[0\]=10\.0 >= points\[1\]=5\.0"),
+    "repeated": ([1.0, 2.0, 2.0, 10.0], r": .*points\[1\]=2\.0 >= points\[2\]=2\.0"),
+    "nan": ([1.0, np.nan, 5.0, 10.0], r": All elements of points must be finite"),
+    "two_dimensional": (
+        [[1.0, 2.0], [5.0, 10.0]],
+        r" must be a one-dimensional array; got shape \(2, 2\)",
+    ),
+}
+
+
+def _runtime_points_params(*, name: StateOrActionName, points: FloatND) -> UserParams:
+    return _RUNTIME_PARAMS | {"alive": {name: {"points": points}}}
+
+
+@pytest.mark.parametrize(
+    ("points", "message"),
+    list(_INVALID_SUPPLIED_POINTS.values()),
+    ids=list(_INVALID_SUPPLIED_POINTS),
+)
+def test_solve_refuses_invalid_supplied_state_points(
+    *, points: list[float], message: str
+) -> None:
+    """`solve` refuses supplied state points that do not form the declared grid."""
+    model = _make_model(wealth_grid=IrregSpacedGrid(n_points=4))
+    params = _runtime_points_params(name="wealth", points=jnp.array(points))
+    with pytest.raises(InvalidParamsError, match=_WEALTH_POINTS_PATH + message):
+        model.solve(params=params, log_level="off")
+
+
+@pytest.mark.parametrize(
+    ("points", "message"),
+    list(_INVALID_SUPPLIED_POINTS.values()),
+    ids=list(_INVALID_SUPPLIED_POINTS),
+)
+def test_simulate_refuses_invalid_supplied_state_points(
+    *, points: list[float], message: str
+) -> None:
+    """`simulate` refuses supplied state points that do not form the declared grid."""
+    model = _make_model(wealth_grid=IrregSpacedGrid(n_points=4))
+    params = _runtime_points_params(name="wealth", points=jnp.array(points))
+    initial_conditions = {
+        "regime_id": jnp.array([RegimeId.alive, RegimeId.alive]),
+        "age": jnp.array([0.0, 0.0]),
+        "wealth": jnp.array([2.0, 5.0]),
+    }
+    with pytest.raises(InvalidParamsError, match=_WEALTH_POINTS_PATH + message):
+        model.simulate(
+            params=params, initial_conditions=initial_conditions, log_level="off"
+        )
+
+
+@pytest.mark.parametrize(
+    ("points", "message"),
+    [
+        ([0.1, 0.5, 1.0, 2.0, 5.0, 6.0], r"supplies 6 points.*n_points=5"),
+        ([0.1, 1.0, 0.5, 2.0, 5.0], r"points\[1\]=1\.0 >= points\[2\]=0\.5"),
+    ],
+    ids=["too_many", "descending"],
+)
+def test_solve_refuses_invalid_supplied_action_points(
+    *, points: list[float], message: str
+) -> None:
+    """`solve` refuses supplied action points that do not form the declared grid."""
+    model = _make_action_grid_model(consumption_grid=IrregSpacedGrid(n_points=5))
+    params = _runtime_points_params(name="consumption", points=jnp.array(points))
+    with pytest.raises(
+        InvalidParamsError, match=r"params\.alive\.consumption\.points.*" + message
+    ):
+        model.solve(params=params, log_level="off")
+
+
+def test_solve_refuses_invalid_points_supplied_as_fixed_params() -> None:
+    """Points pinned through `fixed_params` must also match the declared `n_points`."""
+    model = _make_model(
+        wealth_grid=IrregSpacedGrid(n_points=4),
+        fixed_params={
+            "alive": {"wealth": {"points": jnp.array([1.0, 2.0, 5.0, 10.0, 12.0])}}
+        },
+    )
+    with pytest.raises(InvalidParamsError, match=r"supplies 5 points"):
+        model.solve(params=_RUNTIME_PARAMS, log_level="off")
+
+
+def test_supplied_points_solve_to_the_values_of_concrete_points() -> None:
+    """Points supplied at runtime give the values of the same points declared."""
+    points = np.array([1.0, 2.0, 5.0, 10.0])
+    concrete = _make_model(wealth_grid=IrregSpacedGrid(points=points)).solve(
+        params=_RUNTIME_PARAMS, log_level="off"
+    )
+    supplied = _make_model(wealth_grid=IrregSpacedGrid(n_points=4)).solve(
+        params=_runtime_points_params(name="wealth", points=jnp.asarray(points)),
+        log_level="off",
+    )
+    got = np.concatenate([np.ravel(supplied.values[p]["alive"]) for p in (0, 1)])
+    expected = np.concatenate([np.ravel(concrete.values[p]["alive"]) for p in (0, 1)])
+    assert_agrees_to_ulp(
+        got=got,
+        expected=expected,
+        n_ulp=4,
+        operand_magnitude=float(np.max(np.abs(expected))),
+    )
+
+
 def _make_action_grid_model(*, consumption_grid: IrregSpacedGrid) -> Model:
     """Create a 2-regime model where consumption is the runtime-points action grid."""
     alive = UserRegime(
@@ -546,7 +664,7 @@ def _make_action_grid_model(*, consumption_grid: IrregSpacedGrid) -> Model:
     )
 
 
-def test_runtime_action_grid_matches_fixed():
+def test_runtime_action_grid_matches_fixed() -> None:
     """Runtime action grid with same points gives same V as a fixed action grid.
 
     The runtime action grid adds `points` to the params template and solves.
@@ -578,7 +696,7 @@ def test_runtime_action_grid_matches_fixed():
             aaae(V_fixed[period]["alive"], V_runtime[period]["alive"])
 
 
-def test_runtime_action_grid_changes_solution():
+def test_runtime_action_grid_changes_solution() -> None:
     """Different runtime action points should yield different V (sanity check)."""
     model = _make_action_grid_model(
         consumption_grid=IrregSpacedGrid(n_points=5),

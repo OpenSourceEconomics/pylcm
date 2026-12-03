@@ -53,6 +53,7 @@ from _lcm.execution.footprint import layout_footprint
 from _lcm.execution.output_layout import OutputRoleLeaf
 from _lcm.grids import Grid
 from _lcm.grids.categorical import get_category_codes, validate_category_class
+from _lcm.grids.continuous import fail_if_invalid_supplied_points
 from _lcm.model_graph import (
     DroppedCells,
     ModelGraph,
@@ -1570,12 +1571,13 @@ class Model:
         validate_time_declarations(regimes=merged_regimes, laws=laws, ages=self._time)
         validate_regimes(regimes=merged_regimes, laws=laws)
         validate_composition_action_targets(regimes=merged_regimes, laws=laws)
-        linked = validate_stages(
+        linked, without_utility = validate_stages(
             regimes=merged_regimes,
             laws=laws,
             edges=graph_edges,
             time=self._time,
             shocks=shocks,
+            koopmans_aggregator=koopmans_aggregator,
         )
         # What each regime declares before demand prunes any: a declared law
         # reads these as variables at every horizon, never as parameters, and a
@@ -1721,6 +1723,7 @@ class Model:
             value_grids_by_regime=value_grids_by_regime,
             adapters=adapters,
             linked=linked,
+            without_utility=without_utility,
         )
         # The process states whose node position each regime's readers take,
         # so a supplied value off those nodes is refused before it is read.
@@ -6658,19 +6661,27 @@ class Model:
             if not regime.active_periods:
                 continue
             for phase in (regime.solution, regime.simulation):
+                params = MappingProxyType(
+                    {
+                        **regime.resolved_fixed_params,
+                        **regime_kernel_params(flat_params, regime_name=regime_name),
+                    }
+                )
                 validate_joint_normal_params(
-                    grids=phase.grids,
-                    params=MappingProxyType(
-                        {
-                            **regime.resolved_fixed_params,
-                            **regime_kernel_params(
-                                flat_params, regime_name=regime_name
-                            ),
-                        }
-                    ),
-                    regime_name=regime_name,
+                    grids=phase.grids, params=params, regime_name=regime_name
                 )
                 for state_name, grid in phase.grids.items():
+                    points = params.get(f"{state_name}__points")
+                    if (
+                        isinstance(grid, IrregSpacedGrid)
+                        and grid.pass_points_at_runtime
+                        and points is not None
+                    ):
+                        fail_if_invalid_supplied_points(
+                            points=cast("FloatND", points),
+                            n_points=grid.n_points,
+                            path=f"params.{regime_name}.{state_name}.points",
+                        )
                     if (
                         isinstance(grid, _AR1Process)
                         and "rho" in grid.params_to_pass_at_runtime

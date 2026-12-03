@@ -1606,8 +1606,9 @@ def _out_of_stage_order(case: str) -> _StagedChange:
             (
                 r"'spending' sits out stage 'work' .* processes \['income'\] are "
                 r"not drawn there; declare the pass-through of 'spending' in stage "
-                r"'work' explicitly \(a regime with the same states, one action, no "
-                r"shock, zero utility and the value handed through\)"
+                r"'work' explicitly \(a regime with the same states, no action, no "
+                r"utility and no shock; if its edges cross into the next period, its "
+                r"Koopmans aggregator is `LinearAggregator`\)"
             ),
         ),
         ("beyond", r"lands in 'final' at its next occurrence, which lies beyond"),
@@ -2480,6 +2481,525 @@ def test_a_model_whose_edges_skip_a_stage_names_only_declared_regimes(
     assert set(restored.raw_results) <= set(declared)
 
 
+@lcm.categorical(ordered=False)
+class PlanId:
+    choosing: ScalarInt
+    spending: ScalarInt
+    final: ScalarInt
+
+
+def _wealth_after_labor(
+    *, wealth: ContinuousState, labor: DiscreteAction
+) -> ContinuousState:
+    return jnp.minimum(wealth + labor, 6.0)
+
+
+def _labor_carried(*, labor: DiscreteAction) -> DiscreteState:
+    return labor
+
+
+def _labor_utility(*, labor: DiscreteAction) -> FloatND:
+    return 1.0 - 0.5 * labor
+
+
+def _plan_spend_utility(
+    *, consumption: ContinuousAction, worked: DiscreteState
+) -> FloatND:
+    return consumption + 1.0 - 0.5 * worked
+
+
+def _wealth_after_consumption(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption + 1.0
+
+
+def _plan_model(
+    *,
+    aggregator: lcm.LinearAggregator | lcm.CESAggregator,
+    choosing_utility: bool = False,
+    spending_aggregator: lcm.LinearAggregator | lcm.CESAggregator | None = None,
+    final_utility: bool = True,
+) -> lcm.Model:
+    """A labor choice and then a consumption choice in every period.
+
+    The labor choice is carried into the consumption stage as the state `worked`,
+    where the period's only utility flow reads it unless `choosing_utility` gives
+    the labor stage one too. `spending_aggregator` is the consumption stage's own
+    Koopmans aggregator, and `final_utility` says whether the terminal regime
+    declares its utility. Every law lands on a node of the wealth grid, so no value
+    is read between nodes.
+    """
+    wealth = lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)
+    last = _N_ECONOMIC_PERIODS - 1
+    return lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        stages={"pick": ("choosing",), "spend": ("spending", "final")},
+        regimes={
+            "choosing": lcm.Regime(
+                states={"wealth": wealth},
+                actions={"labor": lcm.DiscreteGrid(Labor)},
+                state_transitions={
+                    "wealth": _wealth_after_labor,
+                    "worked": {"spending": _labor_carried},
+                },
+                functions={"utility": _labor_utility} if choosing_utility else {},
+            ),
+            "spending": lcm.Regime(
+                states={"wealth": wealth, "worked": lcm.DiscreteGrid(Labor)},
+                actions={
+                    "consumption": lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+                },
+                state_transitions={
+                    "wealth": _wealth_after_consumption,
+                    "worked": lcm.fixed_transition("worked"),
+                },
+                functions={"utility": _plan_spend_utility},
+                constraints={"affordable": _affordable},
+                koopmans_aggregator=spending_aggregator,
+            ),
+            "final": lcm.Regime(
+                states={"wealth": wealth},
+                functions={"utility": _wealth_utility} if final_utility else {},
+            ),
+        },
+        regime_id_class=PlanId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "choosing"}),
+        edges={
+            "choosing": {
+                "spending": lcm.PeriodRange(exclusive_stop=last),
+                "final": lcm.PeriodRange(start=last),
+            },
+            "spending": {"choosing": lcm.PeriodRange(exclusive_stop=last)},
+        },
+        koopmans_aggregator=aggregator,
+    )
+
+
+def _hand_plan_values(
+    *, discount_factor: float, elasticity: float
+) -> dict[int, dict[RegimeName, np.ndarray]]:
+    """The plan model's values by backward induction in NumPy, by step.
+
+    The labor stage adds no utility flow: its value is the consumption stage's
+    value at the chosen labor. The consumption stage aggregates its utility and
+    the next period's value with the CES form; its value is indexed by `worked`
+    and then by wealth.
+    """
+    rho = 1.0 - 1.0 / elasticity
+    wealth = np.linspace(1.0, 6.0, 6)
+    consumption = np.linspace(1.0, 5.0, 5)
+    # The node index of the next wealth `wealth - consumption + 1` on the grid 1..6.
+    nodes = (wealth[:, None] - consumption).astype(int)
+    feasible = consumption <= wealth[:, None]
+    after_work = (np.minimum(wealth + 1.0, 6.0) - 1.0).astype(int)
+    last = _N_ECONOMIC_PERIODS - 1
+    choosing = np.minimum(wealth + 1.0, 6.0)
+    values = {2 * last + 1: {"final": wealth}, 2 * last: {"choosing": choosing}}
+    for period in reversed(range(last)):
+        continuation = choosing[np.clip(nodes, 0, 5)]
+        spending = np.stack(
+            [
+                np.where(
+                    feasible,
+                    (
+                        (1.0 - discount_factor)
+                        * (consumption + 1.0 - 0.5 * worked) ** rho
+                        + discount_factor * continuation**rho
+                    )
+                    ** (1.0 / rho),
+                    -np.inf,
+                ).max(axis=1)
+                for worked in (0, 1)
+            ]
+        )
+        choosing = np.maximum(spending[0], spending[1, after_work])
+        values[2 * period + 1] = {"spending": spending}
+        values[2 * period] = {"choosing": choosing}
+    return values
+
+
+def test_a_stage_without_utility_under_ces_has_the_value_of_the_later_stage() -> None:
+    """Under a CES aggregator the period's utility sits in its last stage.
+
+    The labor stage has no utility, so its value is the consumption stage's
+    value at the chosen labor. Oracle: backward induction in NumPy.
+    """
+    discount_factor, elasticity = 0.9, 0.5
+    params: UserParams = {
+        "discount_factor": discount_factor,
+        "intertemporal_elasticity_of_substitution": elasticity,
+    }
+    model = _plan_model(aggregator=lcm.CESAggregator())
+    values = model.solve(params=params, log_level="off").values
+    expected = _hand_plan_values(discount_factor=discount_factor, elasticity=elasticity)
+    assert set(values) == set(expected)
+    for step, regimes in expected.items():
+        for name, value in regimes.items():
+            got = np.asarray(values[step][name])[..., 0]
+            assert_agrees_to_ulp(
+                got=got,
+                expected=value.astype(got.dtype),
+                n_ulp=4,
+                operand_magnitude=float(np.abs(value).max()),
+            )
+    frame = _simulate_from(model=model, params=params, start="choosing").to_dataframe(
+        additional_targets=["utility"]
+    )
+    choosing = frame[frame["regime_name"] == "choosing"]
+    assert sorted(set(choosing["period"])) == list(range(_N_ECONOMIC_PERIODS))
+    assert (choosing["utility"] == 0.0).all()
+
+
+def _simulate_from(
+    *, model: lcm.Model, params: UserParams, start: RegimeName
+) -> lcm.SimulationResult:
+    """Simulate four agents from period 0 in `start`, at fixed wealth and seed."""
+    return model.simulate(
+        params=params,
+        initial_conditions={
+            "period": jnp.zeros(4, dtype=jnp.int32),
+            "regime_id": jnp.full(4, model.regime_names_to_ids[start], dtype=jnp.int32),
+            "wealth": jnp.array([1.0, 2.0, 4.0, 6.0]),
+        },
+        seed=11,
+        log_level="off",
+    )
+
+
+def test_a_stage_with_utility_linked_in_its_period_under_ces_is_refused() -> None:
+    """Under a CES aggregator an earlier stage of the period declares no utility."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'choosing' in stage 'pick' declares a utility and its edges land in "
+        r"its period, where 'spending' crosses into the next period under the "
+        r"Koopmans aggregator `CESAggregator`",
+    ):
+        _plan_model(aggregator=lcm.CESAggregator(), choosing_utility=True)
+
+
+def test_a_stage_with_utility_before_a_ces_crossing_is_refused() -> None:
+    """The aggregator of the regime that crosses is the one that decides.
+
+    The model's aggregator is linear, but the consumption stage, which crosses
+    into the next period, declares a CES aggregator of its own.
+    """
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'choosing' in stage 'pick' declares a utility and its edges land in "
+        r"its period, where 'spending' crosses into the next period under the "
+        r"Koopmans aggregator `CESAggregator`",
+    ):
+        _plan_model(
+            aggregator=lcm.LinearAggregator(),
+            choosing_utility=True,
+            spending_aggregator=lcm.CESAggregator(),
+        )
+
+
+def test_a_stage_with_utility_before_a_linear_crossing_is_additive() -> None:
+    """A linear crossing regime adds an earlier stage's utility under a CES model.
+
+    The model's aggregator is CES, but the consumption stage, the only regime
+    that crosses into the next period, declares `LinearAggregator`. Oracle: the
+    same model with the linear aggregator declared on the model.
+    """
+    params: UserParams = {"discount_factor": 0.9}
+    crossing_linear = _plan_model(
+        aggregator=lcm.CESAggregator(),
+        choosing_utility=True,
+        spending_aggregator=lcm.LinearAggregator(),
+    )
+    values = crossing_linear.solve(params=params, log_level="off").values
+    expected = (
+        _plan_model(aggregator=lcm.LinearAggregator(), choosing_utility=True)
+        .solve(params=params, log_level="off")
+        .values
+    )
+    assert set(values) == set(expected)
+    for step, regimes in expected.items():
+        for name, value in regimes.items():
+            assert_agrees_to_ulp(
+                got=values[step][name], expected=value, n_ulp=4, operand_magnitude=10.0
+            )
+
+
+@lcm.categorical(ordered=False)
+class PassThroughId:
+    acting: ScalarInt
+    passing: ScalarInt
+    final: ScalarInt
+
+
+@lcm.categorical(ordered=False)
+class DirectId:
+    acting: ScalarInt
+    final: ScalarInt
+
+
+def _acting(
+    *, utility: bool = True, koopmans_aggregator: lcm.CESAggregator | None = None
+) -> lcm.Regime:
+    return lcm.Regime(
+        states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
+        actions={"consumption": lcm.LinSpacedGrid(start=0.5, stop=5.0, n_points=10)},
+        state_transitions={"wealth": _wealth_after_consumption},
+        functions={"utility": _spend_utility} if utility else {},
+        constraints={"affordable": _affordable},
+        koopmans_aggregator=koopmans_aggregator,
+    )
+
+
+def _final() -> lcm.Regime:
+    return lcm.Regime(
+        states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
+        functions={"utility": _final_utility},
+    )
+
+
+def _passing_through(
+    *,
+    aggregator: lcm.CESAggregator | None = None,
+    acting_utility: bool = True,
+) -> lcm.Model:
+    """A consumption choice whose edge passes through a regime without utility."""
+    return lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        stages={"act": ("acting", "final"), "hand": ("passing",)},
+        regimes={
+            "acting": _acting(utility=acting_utility),
+            "passing": lcm.Regime(
+                states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
+                state_transitions={"wealth": _wealth_kept},
+            ),
+            "final": _final(),
+        },
+        regime_id_class=PassThroughId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "acting"}),
+        edges={
+            "acting": {"passing": lcm.PeriodRange(exclusive_stop=2)},
+            "passing": {
+                "acting": lcm.Periods(values=(0,)),
+                "final": lcm.Periods(values=(1,)),
+            },
+        },
+        koopmans_aggregator=lcm.LinearAggregator()
+        if aggregator is None
+        else aggregator,
+        fixed_params={"discount_factor": 0.9},
+    )
+
+
+def _direct(*, acting_utility: bool = True) -> lcm.Model:
+    return lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        regimes={"acting": _acting(utility=acting_utility), "final": _final()},
+        regime_id_class=DirectId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "acting"}),
+        edges={
+            "acting": {
+                "acting": lcm.Periods(values=(0,)),
+                "final": lcm.Periods(values=(1,)),
+            },
+        },
+        fixed_params={"discount_factor": 0.9},
+    )
+
+
+def test_a_pass_through_without_utility_discounts_once() -> None:
+    """A regime without utility under the linear aggregator only discounts.
+
+    Oracle: the same model without the pass-through and without stages.
+    """
+    staged_model, direct_model = _passing_through(), _direct()
+    staged = staged_model.solve(params={}, log_level="off").values
+    direct = direct_model.solve(params={}, log_level="off").values
+    for period, regimes in direct.items():
+        got = staged[2 * period]
+        for name, value in regimes.items():
+            assert_agrees_to_ulp(
+                got=got[name], expected=value, n_ulp=4, operand_magnitude=10.0
+            )
+    staged_frame = _simulate_from(
+        model=staged_model, params={}, start="acting"
+    ).to_dataframe(additional_targets=["utility"])
+    direct_frame = _simulate_from(
+        model=direct_model, params={}, start="acting"
+    ).to_dataframe()
+    passing = staged_frame[staged_frame["regime_name"] == "passing"]
+    assert sorted(set(passing["period"])) == [0, 1]
+    assert (passing["utility"] == 0.0).all()
+    common = staged_frame[staged_frame["regime_name"] != "passing"].reset_index(
+        drop=True
+    )
+    for column in ("agent_id", "period", "consumption"):
+        np.testing.assert_array_equal(
+            np.asarray(common[column]), np.asarray(direct_frame[column])
+        )
+    assert common["regime_name"].astype(str).tolist() == (
+        direct_frame["regime_name"].astype(str).tolist()
+    )
+    assert_agrees_to_ulp(got=common["wealth"], expected=direct_frame["wealth"], n_ulp=4)
+
+
+def test_a_pass_through_without_utility_under_ces_is_refused() -> None:
+    """A CES aggregator cannot discount a regime without utility."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'passing' in stage 'hand' has no utility and its edges cross into "
+        r"the next period under the Koopmans aggregator `CESAggregator`.*derive it "
+        r"from `LinearAggregator`",
+    ):
+        _passing_through(aggregator=lcm.CESAggregator())
+
+
+def test_a_model_without_stages_requires_utility_in_every_regime() -> None:
+    """Only a regime in a model with stages may omit its utility."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match=r"In regime 'acting': A 'utility' function must be provided in the "
+        r"functions dictionary\. A regime may omit it only in a model with stages",
+    ):
+        _direct(acting_utility=False)
+
+
+def test_a_period_without_any_utility_is_refused() -> None:
+    """Some regime linked within a period declares its utility."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match=r"In regime 'acting': A 'utility' function must be provided",
+    ):
+        _passing_through(acting_utility=False)
+
+
+@lcm.categorical(ordered=False)
+class RelayId:
+    idle: ScalarInt
+    acting: ScalarInt
+    passing: ScalarInt
+    closing: ScalarInt
+    final: ScalarInt
+
+
+def _zero_utility() -> FloatND:
+    return jnp.zeros(())
+
+
+def _keeping(*, zero_utility: bool = False) -> lcm.Regime:
+    """A regime without action that hands its wealth on."""
+    return lcm.Regime(
+        states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
+        state_transitions={"wealth": _wealth_kept},
+        functions={"utility": _zero_utility} if zero_utility else {},
+    )
+
+
+def _relaying(*, zero_utility: bool = False) -> lcm.Model:
+    """A regime without utility that stays in period 0 and crosses in period 1.
+
+    In period 0, `passing` is reached from `idle`, which has no utility either,
+    and leads to `closing`, which has one. In period 1 it is reached from `acting`,
+    which has a utility, and crosses into the next period. `zero_utility` declares
+    a utility of zero in both regimes without one.
+    """
+    return lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        stages={
+            "open": ("idle", "acting"),
+            "hand": ("passing", "final"),
+            "close": ("closing",),
+        },
+        regimes={
+            "idle": _keeping(zero_utility=zero_utility),
+            "acting": _acting(),
+            "passing": _keeping(zero_utility=zero_utility),
+            "closing": _acting(),
+            "final": _final(),
+        },
+        regime_id_class=RelayId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "idle"}),
+        edges={
+            "idle": {"passing": lcm.Periods(values=(0,))},
+            "passing": {
+                "closing": lcm.Periods(values=(0,)),
+                "final": lcm.Periods(values=(1,)),
+            },
+            "closing": {"acting": lcm.Periods(values=(0,))},
+            "acting": {"passing": lcm.Periods(values=(1,))},
+        },
+        fixed_params={"discount_factor": 0.9},
+    )
+
+
+def test_a_regime_without_utility_may_stay_in_one_period_and_cross_in_another() -> None:
+    """A regime omits its utility if every period it is in has a linked utility.
+
+    Oracle: the same model with a utility of zero declared in its place.
+    """
+    values = _relaying().solve(params={}, log_level="off").values
+    expected = _relaying(zero_utility=True).solve(params={}, log_level="off").values
+    assert set(values) == set(expected)
+    for step, regimes in expected.items():
+        assert set(values[step]) == set(regimes)
+        for name, value in regimes.items():
+            assert_agrees_to_ulp(
+                got=values[step][name], expected=value, n_ulp=4, operand_magnitude=10.0
+            )
+
+
+@lcm.categorical(ordered=False)
+class LaterId:
+    first: ScalarInt
+    relay: ScalarInt
+    last: ScalarInt
+    final: ScalarInt
+
+
+def test_a_utility_is_checked_against_the_crossings_of_its_own_period_only() -> None:
+    """A CES crossing in another period does not refuse a stage's utility.
+
+    In period 0, `first` declares a utility and leads to `relay`, which crosses
+    into period 1 under the linear aggregator. Only in period 1 does `relay` lead
+    to `last`, which crosses under a CES aggregator of its own.
+    """
+    model = lcm.Model(
+        n_periods=_N_ECONOMIC_PERIODS,
+        stages={"open": ("first", "final"), "hand": ("relay",), "close": ("last",)},
+        regimes={
+            "first": _acting(),
+            "relay": _keeping(),
+            "last": _acting(koopmans_aggregator=lcm.CESAggregator()),
+            "final": _final(),
+        },
+        regime_id_class=LaterId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "first"}),
+        edges={
+            "first": {"relay": lcm.Periods(values=(0,))},
+            "relay": {
+                "relay": lcm.Periods(values=(0,)),
+                "last": lcm.Periods(values=(1,)),
+            },
+            "last": {"final": lcm.Periods(values=(1,))},
+        },
+        fixed_params={"discount_factor": 0.9},
+    )
+    assert set(model.regime_names_to_ids) == {"first", "relay", "last", "final"}
+
+
+def test_a_terminal_regime_without_utility_is_refused() -> None:
+    """A terminal regime declares its utility, also when linked within its period."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match=r"In regime 'final': A 'utility' function must be provided in the "
+        r"functions dictionary\. A terminal regime always declares one\.",
+    ):
+        _plan_model(
+            aggregator=lcm.LinearAggregator(),
+            choosing_utility=True,
+            final_utility=False,
+        )
+
+
 # The periods the readers below were called with, filled from inside the program.
 _PERIODS_READ: set[int] = set()
 
@@ -2499,7 +3019,17 @@ def _affordable_reading_period(
     return consumption <= wealth
 
 
-def _aggregator_reading_period(
+class _AggregatorReadingPeriod(lcm.LinearAggregator):
+    """An additive aggregator of one's own that also reads `period`."""
+
+    def __call__(  # ty: ignore[invalid-method-override]
+        self, *, utility: FloatND, CE: FloatND, discount_factor: FloatND, period: Period
+    ) -> FloatND:
+        _read(period)
+        return utility + discount_factor * CE
+
+
+def _plain_aggregator_reading_period(
     *, utility: FloatND, CE: FloatND, discount_factor: FloatND, period: Period
 ) -> FloatND:
     _read(period)
@@ -3209,7 +3739,7 @@ def _period_reader(kind: str) -> tuple[lcm.Model, UserParams, RegimeName, set[in
                 "before_the_last": lcm.ref("period") <= float(last - 1),
             }
         },
-        "aggregator": {"koopmans_aggregator": _aggregator_reading_period},
+        "aggregator": {"koopmans_aggregator": _AggregatorReadingPeriod()},
         "composition_action": {
             "composition_action": lcm.CompositionAction(
                 destinations={
@@ -3326,6 +3856,22 @@ def test_every_reader_of_period_reads_the_period_of_its_stage(kind: str) -> None
     values = model.solve(params=params, log_level="off").values
     assert expected == _PERIODS_READ
     assert np.isfinite(values[0][start]).any()
+
+
+def test_a_hand_written_aggregator_after_a_stage_with_utility_is_refused() -> None:
+    """Only an aggregator derived from `LinearAggregator` counts as additive."""
+    regimes = _staged_regimes(clock="staged")
+    regimes["spending"] = regimes["spending"].replace(
+        koopmans_aggregator=_plain_aggregator_reading_period
+    )
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'working' in stage 'work' declares a utility and its edges land in "
+        r"its period, where 'spending' crosses into the next period under the "
+        r"Koopmans aggregator `_plain_aggregator_reading_period`.*derive it from "
+        r"`LinearAggregator`",
+    ):
+        _staged_model(clock="staged", regimes=regimes)
 
 
 def test_regime_finder_refuses_a_staged_model() -> None:
@@ -3854,4 +4400,330 @@ def test_a_time_only_availability_is_proved_at_the_period_of_its_step(
     step = model.step_of(period=period, regime_name="source")
     np.testing.assert_array_equal(
         np.asarray(values[step]["source"]).ravel(), [7.0 if open_ else 0.0]
+    )
+
+
+@lcm.categorical(ordered=False)
+class StayOrCrossId:
+    choose: ScalarInt
+    end: ScalarInt
+
+
+class _HalvedDiscounting(lcm.LinearAggregator):
+    """`utility + 0.5 * discount_factor * CE`: not the aggregator it subclasses."""
+
+    def __call__(
+        self, *, utility: FloatND, CE: FloatND, discount_factor: FloatND
+    ) -> FloatND:
+        return utility + 0.5 * discount_factor * CE
+
+
+class _RenamedLinearAggregator(lcm.LinearAggregator):
+    """`utility + discount_factor * CE` under another class name."""
+
+
+def _stay_or_cross_model(*, koopmans_aggregator: lcm.LinearAggregator) -> lcm.Model:
+    """`choose` crosses into the next period at age 60 and lands in `end` at 61."""
+    bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
+    return lcm.Model(
+        ages=lcm.AgeGrid(start=60, inclusive_stop=61, step="Y"),
+        stages={"stage_0": ("choose",), "stage_1": ("end",)},
+        regimes={
+            "choose": lcm.Regime(
+                states=bits,
+                actions={"labor": lcm.DiscreteGrid(Labor)},
+                state_transitions={
+                    "a": lcm.fixed_transition("a"),
+                    "b": lcm.fixed_transition("b"),
+                },
+                functions={"utility": _bits_utility},
+            ),
+            "end": lcm.Regime(states=bits, functions={"utility": _eight_and_bits}),
+        },
+        regime_id_class=StayOrCrossId,
+        initial_nodes=lcm.InitialNodes(by_age={60: ("choose",)}),
+        edges={"choose": {"choose": (60,), "end": (61,)}},
+        fixed_params={"discount_factor": 0.5},
+        koopmans_aggregator=koopmans_aggregator,
+    )
+
+
+def test_edges_crossing_at_some_ages_refuse_an_aggregator_with_its_own_call() -> None:
+    """A `LinearAggregator` subclass that redefines `__call__` is refused.
+
+    Where a regime's edges land in its period at some ages and cross at others,
+    the engine discounts as `utility + discount_factor * CE` at the crossing
+    ages, which is not what such a subclass computes.
+    """
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"(?s)edges of 'choose' land in its period at some ages.*__call__",
+    ):
+        _stay_or_cross_model(koopmans_aggregator=_HalvedDiscounting())
+
+
+def test_edges_crossing_at_some_ages_accept_an_inherited_linear_aggregator() -> None:
+    """A `LinearAggregator` subclass that inherits `__call__` builds."""
+    model = _stay_or_cross_model(koopmans_aggregator=_RenamedLinearAggregator())
+    assert isinstance(model, lcm.Model)
+
+
+@lcm.categorical(ordered=False)
+class OnwardId:
+    couple: ScalarInt
+    idle: ScalarInt
+    single_a: ScalarInt
+    single_b: ScalarInt
+    alone: ScalarInt
+
+
+@lcm.categorical(ordered=False)
+class OnwardChoice:
+    stay: ScalarInt
+    onward: ScalarInt
+
+
+_ONWARD_INSIDE_A = 5.25
+
+_ONWARD_TOPOLOGIES: dict[str, dict[str, tuple[RegimeName, ...]]] = {
+    "three_stages": {
+        "decide": ("couple", "idle"),
+        "land": ("single_a", "single_b"),
+        "late": ("alone",),
+    },
+    "same_stage": {
+        "decide": ("couple", "idle"),
+        "land": ("single_a", "single_b", "alone"),
+    },
+}
+
+
+def _onward_inside_a() -> FloatND:
+    return jnp.asarray(_ONWARD_INSIDE_A)
+
+
+def _onward_couple_may_stay(*, wealth: ContinuousState) -> BoolND:
+    return (wealth >= 1.5) & (wealth <= 5.5)
+
+
+def _wealth_less_one(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth - 1.0
+
+
+def _same_wealth(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _single_may_stay(*, wealth: ContinuousState) -> BoolND:
+    return wealth >= 2.5
+
+
+def _alone_utility(*, wealth: ContinuousState) -> FloatND:
+    return 8.5 - wealth
+
+
+def _alone_feasible(*, wealth: ContinuousState) -> BoolND:
+    return (wealth >= 0.5) & (wealth <= 5.5)
+
+
+def _single_utility_by_choice(
+    *, wealth: ContinuousState, choice: DiscreteAction
+) -> FloatND:
+    return jnp.where(choice == OnwardChoice.onward, 8.5 - wealth, wealth)
+
+
+def _single_feasible_by_choice(
+    *, wealth: ContinuousState, choice: DiscreteAction
+) -> BoolND:
+    return jnp.where(
+        choice == OnwardChoice.onward,
+        (wealth >= 0.5) & (wealth <= 5.5),
+        wealth >= 2.5,
+    )
+
+
+def _onward_wealth_grid() -> lcm.LinSpacedGrid:
+    return lcm.LinSpacedGrid(start=0.0, stop=6.0, n_points=7)
+
+
+def _onward_couple(*, topology: str, by_hand: bool) -> lcm.Model:
+    """A couple whose member a lands in a regime with its own composition action.
+
+    The couple has wealth on the nodes 1 to 6 and may stay at wealth 2 to 5, where
+    member a gets 5.25 and member b gets 7. Member b gets 1 in `single_b`. Member
+    a lands in `single_a` at wealth minus 1, a stage later. `single_a` is worth
+    its wealth where it may stay, from wealth 3 on, and its own composition action
+    leads to `alone`, worth 8.5 minus wealth at wealth 1 to 5. With `by_hand`,
+    `single_a` has a discrete action with the same payoffs and constraints
+    instead of the composition action.
+    """
+    if by_hand:
+        single_a = lcm.Regime(
+            states={"wealth": _onward_wealth_grid()},
+            actions={"choice": lcm.DiscreteGrid(OnwardChoice)},
+            functions={"utility": _single_utility_by_choice},
+            constraints={"feasible": _single_feasible_by_choice},
+        )
+    else:
+        single_a = lcm.Regime(
+            states={"wealth": _onward_wealth_grid()},
+            functions={"utility": _landed_wealth},
+            constraints={"may_stay": _single_may_stay},
+            composition_action=lcm.CompositionAction(
+                destinations={
+                    "self": lcm.Destination(
+                        regime="alone", projection={"wealth": _same_wealth}
+                    )
+                },
+                rule=lcm.PCOnActions(),
+            ),
+        )
+    return lcm.Model(
+        n_periods=1,
+        stages=_ONWARD_TOPOLOGIES[topology],
+        regimes={
+            "couple": lcm.Regime(
+                states={"wealth": _couple_wealth_grid()},
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"a": _onward_inside_a, "b": _seven}
+                    )
+                },
+                constraints={"allowed": _onward_couple_may_stay},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "a": lcm.Destination(
+                            regime="single_a",
+                            projection={"wealth": _wealth_less_one},
+                        ),
+                        "b": lcm.Destination(regime="single_b", projection={}),
+                    },
+                    rule=lcm.PCOnActions(tie="leave"),
+                ),
+            ),
+            "idle": lcm.Regime(functions={"utility": _waiting}),
+            "single_a": single_a,
+            "single_b": lcm.Regime(functions={"utility": _one}),
+            "alone": lcm.Regime(
+                states={"wealth": _onward_wealth_grid()},
+                functions={"utility": _alone_utility},
+                constraints={"feasible": _alone_feasible},
+            ),
+        },
+        regime_id_class=OnwardId,
+        initial_nodes=lcm.InitialNodes(
+            by_period={0: tuple(OnwardId.__dataclass_fields__)}
+        ),
+        edges={},
+    )
+
+
+def _hand_onward_values() -> np.ndarray:
+    """The couple's values of members a and b at wealth 1 to 6, by hand.
+
+    `single_a` at wealth 0 to 6 stays where it may and going on to `alone` is
+    not strictly better, and goes on to `alone` otherwise; it has a way forward
+    wherever either is feasible. The couple's rule is `PCOnActions(tie="leave")`.
+    """
+    wealth = np.arange(7.0)
+    alone = np.where((wealth >= 0.5) & (wealth <= 5.5), 8.5 - wealth, -np.inf)
+    may_stay = wealth >= 2.5
+    single_a = np.where(may_stay & ~(alone > wealth), wealth, alone)
+    available = may_stay | np.isfinite(alone)
+    rows = []
+    for couple_wealth in range(1, 7):
+        landing = couple_wealth - 1
+        outside = single_a[landing]
+        willing = not available[landing] or outside < _ONWARD_INSIDE_A
+        if 2 <= couple_wealth <= 5 and willing:
+            rows.append((_ONWARD_INSIDE_A, 7.0))
+        elif available[landing]:
+            rows.append((outside, 1.0))
+        else:
+            rows.append((-np.inf, -np.inf))
+    return np.asarray(rows)
+
+
+@pytest.mark.parametrize("by_hand", [False, True], ids=["composition", "by_hand"])
+@pytest.mark.parametrize("topology", ["three_stages", "same_stage"])
+def test_a_later_destination_is_available_through_its_own_composition_action(
+    *, topology: str, by_hand: bool
+) -> None:
+    """A landing is available where the destination's composition action is.
+
+    At couple wealth 2 and 3, `single_a` has no feasible ordinary action at the
+    landing, yet its own composition action gives it 7.5 and 6.5. Member a
+    prefers that to 5.25 and the members separate, as they do when `single_a`
+    declares the same choice as a discrete action. Oracle: the hand values.
+    """
+    model = _onward_couple(topology=topology, by_hand=by_hand)
+    got = np.asarray(model.solve(params={}, log_level="off").values[0]["couple"])
+    assert_agrees_to_ulp(
+        got=got,
+        expected=_hand_onward_values().astype(got.dtype),
+        n_ulp=_SKIP_ULP,
+        operand_magnitude=8.0,
+    )
+
+
+def _simulated_onward_couples(
+    *, topology: str, by_hand: bool
+) -> tuple[list[str], np.ndarray]:
+    """Each agent's last regime and own value, for couples at wealth 2 to 6.
+
+    Agents alternate between members a and b of one couple.
+    """
+    wealths = (2.0, 3.0, 4.0, 5.0, 6.0)
+    frame = (
+        _onward_couple(topology=topology, by_hand=by_hand)
+        .simulate(
+            params={},
+            initial_conditions=pd.DataFrame(
+                {
+                    "period": [0] * (2 * len(wealths)),
+                    "regime_name": ["couple"] * (2 * len(wealths)),
+                    "own_member": ["a", "b"] * len(wealths),
+                    "wealth": [wealth for wealth in wealths for _ in "ab"],
+                }
+            ),
+            seed=5,
+            log_level="off",
+        )
+        .to_dataframe()
+        .reset_index()
+        .sort_values("agent_id")
+    )
+    assert frame["agent_id"].tolist() == list(range(2 * len(wealths)))
+    own = np.where(
+        frame["own_member"] == "a", frame["value_a"], frame["value_b"]
+    ).astype(float)
+    value = np.where(frame["regime_name"] == "couple", own, frame["value"])
+    return frame["regime_name"].astype(str).tolist(), value
+
+
+@pytest.mark.parametrize("by_hand", [False, True], ids=["composition", "by_hand"])
+@pytest.mark.parametrize("topology", ["three_stages", "same_stage"])
+def test_a_member_goes_on_through_its_destinations_composition_action(
+    *, topology: str, by_hand: bool
+) -> None:
+    """A simulated member lands where only the composition action is feasible.
+
+    At couple wealth 2 to 4, member a lands in `single_a` and goes on to `alone`
+    in the same period, with the value the couple's decision compared. The
+    couple stays at wealth 5, and at wealth 6 member a stays in `single_a`.
+    """
+    regimes, value = _simulated_onward_couples(topology=topology, by_hand=by_hand)
+    onward = "single_a" if by_hand else "alone"
+    assert regimes == [
+        *(onward, "single_b") * 3,
+        "couple",
+        "couple",
+        "single_a",
+        "single_b",
+    ]
+    assert_agrees_to_ulp(
+        got=value,
+        expected=_hand_onward_values()[1:].ravel(),
+        n_ulp=_SKIP_ULP,
+        operand_magnitude=8.0,
     )
