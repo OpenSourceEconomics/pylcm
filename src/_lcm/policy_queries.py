@@ -282,9 +282,11 @@ class QueryNode:
     read: QueryRead
     """Mapped context and kind of this action problem.
 
-    A destination is read as Raw, the destination's problem without its own
-    composition action, because an agent decides on its composition at most once per
-    period. A consent target is read as
+    A destination of the same step is read as Raw, the destination's problem without
+    its own composition action, because an agent decides on its composition at most
+    once per step. The limit holds within the step of departure only: a destination
+    of a later stage is read at its occurrence, see `landing`. A consent target is
+    read as
     Participating: the formed couple applies its own rule for staying, and the
     targets of that rule are read as Raw.
     """

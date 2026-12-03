@@ -372,8 +372,12 @@ when it is built.
 
 A later-stage destination contributes its solved value at the projected state, with
 interpolation where needed. It acts at its own stage of the same period. Its value
-already averages over its own shocks, and the composition action checks feasibility at
-every shock node with positive weight. See
+already averages over its own shocks and includes its own composition action: an agent
+changes its composition at most once per step, a limit that holds within the step of
+departure only, so the composition action carries no commitment across the stages in
+between. The composition action checks feasibility at every shock node with positive
+weight. A later-stage destination must be solved by `GridSearch`, and the composition
+action cannot observe a shock that the destination draws. See
 [Several decisions in one period](../user_guide/period_time.md#several-decisions-in-one-period).
 
 `PCOnWeight(state="mu")` first optimizes the Raw stay policy at every node of the
@@ -498,7 +502,8 @@ between grid points, is evaluated at its exact point; no stored value is interpo
 read of the value of the outside option at a destination solved with an endogenous-grid
 method is refused when the model is built. For a same-stage destination, simulation
 evaluates the policy at each agent's realized state and shocks. A later-stage
-destination chooses its action when its own stage arrives.
+destination chooses its action when its own stage arrives, and this can include its own
+composition action.
 
 The cells of a query chunk and the rows of an information support run as batched lanes.
 Unless `ExecutionConfig(axis_widths={"query_cell": ...})` fixes the chunk, it holds as

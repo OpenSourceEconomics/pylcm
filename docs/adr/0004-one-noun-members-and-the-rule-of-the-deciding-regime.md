@@ -76,10 +76,13 @@ In the engine $S$, $V$ and $P$ are the `Raw`, `Full` and `Participating` policy 
   else.
 - It reads another regime of the same step as that regime's problem value, or, under
   `Consent`, as its staying value; never as its value $V$.
-- A subject moves at most once per period. An outside value is the destination's problem
-  value at the member's projected state under the destination grid's `off_grid` rule,
-  given the current shocks the decision observes, with hidden shocks integrated and the
-  exit's utility adjustment added.
+- An agent changes its composition at most once per step; the limit holds within the
+  step of departure only, so an agent that enters a regime of a later stage decides
+  there as any member, possibly with a new change of composition (corrected on
+  2026-12-03 from "at most once per period"). An outside value is the destination's
+  problem value at the member's projected state under the destination grid's `off_grid`
+  rule, given the current shocks the decision observes, with hidden shocks integrated
+  and the exit's utility adjustment added.
 
 ### One mechanism for value comparisons
 

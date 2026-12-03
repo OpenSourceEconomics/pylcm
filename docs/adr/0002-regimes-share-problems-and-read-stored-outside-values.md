@@ -39,7 +39,8 @@ value per member.
 - An outside value is the value of the destination's problem at the member's projected
   state, given the current shocks the decision observes, and without any exit of the
   destination. A subject moves at most once per period, so the recursion ends after one
-  step.
+  step. (Note of 2026-12-03: the limit is one change of composition per step and holds
+  within the step of departure only; see ADR 4.)
 - A move into a problem on another state space, such as a single who marries, evaluates
   the destination's action values at the mover's own cells in one step, applies the
   destination regime's rule for staying, and then the mover's rule for leaving. Exits
@@ -171,4 +172,6 @@ November 2026 and bound what this decision can deliver there.
   incoming edge. Exits do none of these.
 - **Allow several moves per period.** The general object is a graph of stages within a
   period. No model at hand needs more than one move, and a graph of depth one keeps
-  every outside value a plain problem value.
+  every outside value a plain problem value. (Note of 2026-12-03: an agent may change
+  its composition again at a later step of the same period; the limit of one change
+  holds within the step of departure only; see ADR 4.)
