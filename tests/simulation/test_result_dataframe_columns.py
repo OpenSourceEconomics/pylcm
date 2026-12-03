@@ -1,8 +1,8 @@
 """Published columns and deferred computation of simulation results.
 
 The published frame names its columns in a fixed order: the columns that
-identify a row, then a collective regime's per-stakeholder values in the order
-the regime declares its stakeholders, then states, actions, and everything else.
+identify a row, then a collective regime's per-member values in the order
+the regime declares its members, then states, actions, and everything else.
 The tests also cover exact published rows and reuse of deferred-target work
 when parameter values change regime membership within a fixed population.
 """
@@ -72,28 +72,28 @@ SOLO_PARAMS = {
 }
 
 
-def test_to_dataframe_orders_stakeholder_columns_by_declared_stakeholders():
-    """Per-stakeholder value columns follow the regime's `stakeholders` order.
+def test_to_dataframe_orders_member_columns_by_declared_members() -> None:
+    """Per-member value columns follow the regime's `members` order.
 
-    The household declares `stakeholders=("wife", "husband")`, which fixes the
+    The household declares `members=("wife", "husband")`, which fixes the
     order of its value function's trailing axis, so the frame carries
     `value_wife` before `value_husband` — the household's own order, not the
-    alphabetical order of the two names. `own_stakeholder` precedes them: it
+    alphabetical order of the two names. `own_member` precedes them: it
     says which role the row occupies, so it identifies the row rather than
     reporting a value of it.
     """
     model = _make_reverse_alphabetical_collective_model()
     result = model.simulate(
         params=COUPLE_PARAMS,
-        initial_conditions=make_couple_initial_conditions(n_subjects=2),
+        initial_conditions=make_couple_initial_conditions(n_agents=2),
         log_level="debug",
     )
     df = result.to_dataframe()
     assert list(df.columns) == [
-        "subject_id",
+        "agent_id",
         "period",
         "regime_name",
-        "own_stakeholder",
+        "own_member",
         "value_wife",
         "value_husband",
         "wage",
@@ -102,13 +102,13 @@ def test_to_dataframe_orders_stakeholder_columns_by_declared_stakeholders():
     ]
 
 
-def test_to_dataframe_places_additional_target_after_states_and_actions():
+def test_to_dataframe_places_additional_target_after_states_and_actions() -> None:
     """An additional target sits in the trailing block, whatever it is called.
 
     A computed target is not a value column: `value_of_leisure` is one of the
     regime's own functions, requested through `additional_targets`, and it
     belongs after the states and actions like any other computed column. The
-    model has a single decision maker and therefore no per-stakeholder values at
+    model has a single decision maker and therefore no per-member values at
     all, so nothing may be placed in front of `wage`.
     """
     model = _make_solo_model_with_value_prefixed_target()
@@ -123,7 +123,7 @@ def test_to_dataframe_places_additional_target_after_states_and_actions():
     )
     df = result.to_dataframe(additional_targets=["value_of_leisure"])
     assert list(df.columns) == [
-        "subject_id",
+        "agent_id",
         "period",
         "regime_name",
         "value",
@@ -134,10 +134,10 @@ def test_to_dataframe_places_additional_target_after_states_and_actions():
     ]
 
 
-def test_model_rejects_a_state_named_like_a_stakeholder_value_column():
-    """`value_<stakeholder>` is reserved for the stakeholder's published value.
+def test_model_rejects_a_state_named_like_a_member_value_column() -> None:
+    """`value_<member>` is reserved for the member's published value.
 
-    A collective regime with stakeholders `("f", "m")` publishes `value_f` and
+    A collective regime with members `("f", "m")` publishes `value_f` and
     `value_m`, so a state of either name is refused when the model is built. The
     name it collides with is in the message, because the alternative is a frame
     whose `value_f` column silently holds the wife's value instead of the state
@@ -147,32 +147,36 @@ def test_model_rejects_a_state_named_like_a_stakeholder_value_column():
         _make_collective_model_with_colliding_state()
 
 
-def test_model_rejects_a_singleton_state_named_like_another_regimes_value_column():
-    """`value_<stakeholder>` is reserved across the model, not within one regime.
+def test_model_rejects_a_singleton_state_named_like_another_regimes_value_column() -> (
+    None
+):
+    """`value_<member>` is reserved across the model, not within one regime.
 
     The published frame is a single table over every regime, so a singleton
     regime's state named `value_f` claims the column a collective regime already
     publishes for its wife. Neither regime is wrong on its own, which is why the
-    name is refused against the model's stakeholders rather than the declaring
+    name is refused against the model's members rather than the declaring
     regime's.
     """
     with pytest.raises(PyLCMError, match="value_f"):
         _make_mixed_model_with_a_singleton_state_shadowing_a_value_column()
 
 
-@pytest.mark.parametrize("missing_column", ["subject_id", "period", "regime_name"])
-def test_reorder_columns_requires_the_row_identifying_columns(missing_column):
+@pytest.mark.parametrize("missing_column", ["agent_id", "period", "regime_name"])
+def test_reorder_columns_requires_the_row_identifying_columns(
+    missing_column: str,
+) -> None:
     """Every published frame identifies its rows, so those columns are required.
 
-    `subject_id`, `period` and `regime_name` are present in every result and are
+    `agent_id`, `period` and `regime_name` are present in every result and are
     named unconditionally, so a frame that lacks one is refused rather than
     silently published one column narrower. Only the scalar `value` column is
-    optional: an all-collective result publishes `value_<stakeholder>` columns
+    optional: an all-collective result publishes `value_<member>` columns
     in its place.
     """
     frame = pd.DataFrame(
         {
-            "subject_id": [0, 1],
+            "agent_id": [0, 1],
             "period": [0, 0],
             "regime_name": ["couple", "couple"],
             "value": [1.0, 2.0],
@@ -185,12 +189,12 @@ def test_reorder_columns_requires_the_row_identifying_columns(missing_column):
 
 
 def _make_reverse_alphabetical_collective_model() -> Model:
-    """Build a two-stakeholder model whose stakeholders are not in name order.
+    """Build a two-member model whose members are not in name order.
 
     The economics are those of `tests.collective_fixtures`: a household choosing
     between work and leisure over a two-point wage grid, where the wife values
     her own leisure and the husband values household consumption. The
-    stakeholders are declared `("wife", "husband")`, so the declared order and
+    members are declared `("wife", "husband")`, so the declared order and
     the alphabetical order of the names disagree.
     """
     couple = Regime(
@@ -226,8 +230,8 @@ def _make_solo_model_with_value_prefixed_target() -> Model:
 
     `value_of_leisure` is an ordinary intermediate of the utility DAG, so it can
     be requested as an additional target. Its name shares the `value_` prefix
-    with a collective regime's published stakeholder columns, and this model
-    declares no stakeholders at all.
+    with a collective regime's published member columns, and this model
+    declares no members at all.
     """
     working = Regime(
         states={"wage": WAGE_GRID},
@@ -252,7 +256,7 @@ def _make_solo_model_with_value_prefixed_target() -> Model:
 def _make_collective_model_with_colliding_state() -> Model:
     """Build a collective model whose state is named `value_f`.
 
-    Everything else is the two-stakeholder household of
+    Everything else is the two-member household of
     `tests.collective_fixtures`: the state is the household's wage, carrying the
     name of the column the wife's published value claims.
     """
@@ -287,7 +291,7 @@ def _make_collective_model_with_colliding_state() -> Model:
 def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model:
     """Build a model pairing a collective household with an unrelated singleton.
 
-    The couple is the two-stakeholder household of `tests.collective_fixtures`
+    The couple is the two-member household of `tests.collective_fixtures`
     over its wage state; the singleton lives alongside it and calls its own state
     `value_f`. Each regime transitions only into its own terminal, so the two
     never meet — they share nothing but the published frame.
@@ -430,7 +434,7 @@ def _reported_income(
     return rates[(wealth > benefit).astype(jnp.int32)] * wealth + benefit
 
 
-def _publication_capacity_model(*, subject_capacity: int = 64) -> Model:
+def _publication_capacity_model(*, agent_capacity: int = 64) -> Model:
     float_dtype = np.float64 if jax.config.x64_enabled else np.float32
     wealth = IrregSpacedGrid(points=np.asarray([0.0, 0.5, 1.0], dtype=float_dtype))
     model = Model(
@@ -475,7 +479,7 @@ def _publication_capacity_model(*, subject_capacity: int = 64) -> Model:
             )
         },
         execution_config=ExecutionConfig(
-            axis_widths={"subject": subject_capacity}, device_memory_bytes=None
+            axis_widths={"agent": agent_capacity}, device_memory_bytes=None
         ),
     )
     assert all(
@@ -499,7 +503,7 @@ def _publication_oracle(*, benefit: float) -> pd.DataFrame:
     rates = np.where(row_wealth > benefit, float_dtype(2), float_dtype(1))
     return pd.DataFrame(
         {
-            "subject_id": np.repeat(np.arange(64, dtype=np.int32), 2),
+            "agent_id": np.repeat(np.arange(64, dtype=np.int32), 2),
             "period": periods,
             "regime_name": np.where(
                 periods == 0, "working", np.where(retired, "retired", "staying")
@@ -522,7 +526,7 @@ def test_value_only_policy_changes_reuse_publication_capacity(
 ) -> None:
     """Changing regime occupancy preserves code for one fixed input population."""
     assert not persistent_compilation_cache
-    subject_capacity = 8
+    agent_capacity = 8
     float_dtype = np.float64 if jax.config.x64_enabled else np.float32
     assert str(jnp.asarray(0.0).dtype) == np.dtype(float_dtype).name
     stage = "setup"
@@ -541,7 +545,7 @@ def test_value_only_policy_changes_reuse_publication_capacity(
     jax.monitoring.register_event_time_span_listener(record_compile)
     try:
         arm, numerators = "vary", [17, 29, 17]
-        model = _publication_capacity_model(subject_capacity=subject_capacity)
+        model = _publication_capacity_model(agent_capacity=agent_capacity)
         assert str(np.asarray(model._time.values).dtype) == "int32"
         initial = {
             "wealth": (np.arange(64, dtype=float_dtype) + float_dtype(0.5))
@@ -573,8 +577,8 @@ def test_value_only_policy_changes_reuse_publication_capacity(
                 log_level="off",
             )
             jax.effects_barrier()
-            assert result.n_subjects == 64
-            assert result._subject_batch_size == subject_capacity
+            assert result.n_agents == 64
+            assert result._agent_batch_size == agent_capacity
             stage = "plain_frame"
             plain = result.to_dataframe(use_categorical_codes=True)
             stage = "targets_frame"
@@ -585,12 +589,12 @@ def test_value_only_policy_changes_reuse_publication_capacity(
             stage = "oracle"
             expected = _publication_oracle(benefit=benefit)
             pd.testing.assert_frame_equal(
-                frame.sort_values(["subject_id", "period"]).reset_index(drop=True),
+                frame.sort_values(["agent_id", "period"]).reset_index(drop=True),
                 expected,
                 check_exact=True,
             )
             pd.testing.assert_frame_equal(
-                plain.sort_values(["subject_id", "period"]).reset_index(drop=True),
+                plain.sort_values(["agent_id", "period"]).reset_index(drop=True),
                 expected.drop(columns="reported_income"),
                 check_exact=True,
             )

@@ -121,6 +121,7 @@ type LoopIndex = int | Int[Scalar, ""]
 # String-label aliases. Runtime-equivalent to `str`; they exist purely to make
 # signatures self-documenting about which kind of name a string slot carries.
 type RegimeName = str
+type StageName = str
 type Phase = Literal["solve", "simulate"]
 type Intermediate = Literal["Q", "F", "U", "CE", "Q_objective"]
 type StateName = str
@@ -194,7 +195,7 @@ type UserParams = Mapping[str, UserParamsNode]
 # User-facing templates keep the first regime and function/target levels
 # structurally visible to type checkers; below them a branch nests as deep as its
 # declaration path does — a joint kernel's `support`/`probabilities` role, or an
-# `edges` slot's target, participation read or route — before rendered annotation
+# `edges` slot's target or route — before rendered annotation
 # leaves. The `edges` branch maps each source regime to its slots.
 type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]
 type UserFacingRegimeParamsTemplate = dict[

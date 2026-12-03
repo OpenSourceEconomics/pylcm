@@ -19,7 +19,7 @@ from dags.annotations import ensure_annotations_are_strings
 from _lcm.regime_building.age_specialization import resolve_node
 from _lcm.time import TimeAxis, specialization_coordinate_at
 from _lcm.typing import DiscreteGridValue
-from lcm.collective import CollectiveUtility, ValueDependentConstraint
+from lcm.collective import CollectiveUtility
 from lcm.grids import ConditionalAction, DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import (
@@ -224,7 +224,7 @@ def bind_specialized_annotations(
     Every concrete callable such a reader builds has the same call signature at
     every age or period. Each phase's reader is built where that phase needs it:
     a solve reader at the regime's first solved period, a simulation reader at the
-    first period subjects visit, since a simulation factory need not be defined at
+    first period agents visit, since a simulation factory need not be defined at
     a period the regime is only valued in.
 
     Args:
@@ -232,7 +232,7 @@ def bind_specialized_annotations(
         ages: The model's time axis; `None` leaves the regimes unchanged.
         active_periods_by_regime: The periods each regime is solved in; `None`
             leaves the regimes unchanged.
-        visited_periods_by_regime: The periods subjects can be in each regime;
+        visited_periods_by_regime: The periods agents can be in each regime;
             `None`, or no visited period, builds simulation readers at the first
             solved period too.
 
@@ -266,9 +266,9 @@ def bind_specialized_annotations(
         resolved = tuple(
             _resolved(
                 readers=readers,
-                coordinate=specialization_coordinate_at(ages=ages, period=periods[0]),
+                coordinate=specialization_coordinate_at(ages=ages, step=periods[0]),
                 simulated_coordinate=specialization_coordinate_at(
-                    ages=ages, period=visited[0]
+                    ages=ages, step=visited[0]
                 ),
             )
         )
@@ -430,8 +430,6 @@ def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
             yield from _callables(tuple(reader.values()))
         elif isinstance(reader, CollectiveUtility):
             yield from _callables(tuple(reader.utilities.values()))
-        elif isinstance(reader, ValueDependentConstraint):
-            yield reader.predicate
         elif callable(reader) and not isinstance(
             reader, AgeSpecializedFunction | _SignedPin
         ):

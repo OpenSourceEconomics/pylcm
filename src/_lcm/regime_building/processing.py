@@ -13,7 +13,7 @@ import inspect
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from itertools import product
 from math import prod as math_prod
@@ -38,6 +38,7 @@ from jax import numpy as jnp
 from _lcm.additive_shock_transition import AdditiveShockTransition
 from _lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
 from _lcm.coarse_transition import _CoarseTransitionCell
+from _lcm.composition_actions import CompositionActionFunctionDemand
 from _lcm.constraints.dynamic_bound import validate_declared_bounds
 from _lcm.continuation import (
     ContinuationSpec,
@@ -96,7 +97,6 @@ from _lcm.execution.placement import (
     SubmeshPlacement,
     plan_submesh_placement,
 )
-from _lcm.exits import ExitFunctionDemand
 from _lcm.grids import ContinuousGrid, Grid
 from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.identity_transition import _IdentityTransition
@@ -109,7 +109,7 @@ from _lcm.params.processing import get_flat_param_names
 from _lcm.params.regime_template import (
     EdgeVocabulary,
     _collect_all_functions_for_template,
-    _undemanded_exit_helpers,
+    _undemanded_composition_action_helpers,
     create_edge_params_template,
     create_edge_vocabulary,
     create_regime_params_template,
@@ -151,6 +151,8 @@ from _lcm.regime_building.collective import (
     ParetoWeights,
     build_pareto_weights,
     build_role_vocabulary,
+    landing_member_index,
+    member_name,
 )
 from _lcm.regime_building.decoupled import get_decoupled_Q_over_a
 from _lcm.regime_building.diagnostics import _build_compute_intermediates_per_period
@@ -160,7 +162,7 @@ from _lcm.regime_building.gated_edges import (
     EDGE_PERIOD_CONTEXT_ARGS,
     CompiledEdgeFold,
     ResolvedGatedEdge,
-    ResolvedStakeholderRoute,
+    ResolvedMemberRoute,
     build_fallback_state_projector,
     get_edge_fold,
     get_edge_simulate_gate_evaluator,
@@ -185,7 +187,7 @@ from _lcm.regime_building.phases import (
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.program_types import (
-    _PerSubjectFunction,
+    _PerAgentFunction,
     route_output_roles,
     transition_output_roles,
 )
@@ -238,9 +240,8 @@ from _lcm.regime_building.Q_and_F import (
     GatedContinuationSchedule,
     GatedContinuationSpec,
     ResolvedProjectedRegimeValue,
-    get_Q_and_F,
+    get_member_aggregator,
     get_Q_and_F_collective,
-    get_Q_and_F_terminal,
     get_Q_and_F_terminal_collective,
     has_objective_profile,
     partition_continuation_targets,
@@ -260,13 +261,20 @@ from _lcm.solution.contract import (
     SolutionKernels,
     SolverBuildContext,
     SolverModelContext,
+    one_member_utility_name,
 )
 from _lcm.solution.shipped_solvers import (
     fail_if_replay_is_undeclared,
     fail_if_solver_is_not_shipped,
 )
 from _lcm.state_action_space import create_state_action_space
-from _lcm.time import TimeAxis, coordinate_at, coordinate_kind
+from _lcm.time import (
+    TimeAxis,
+    coordinate_at,
+    coordinate_kind,
+    period_of_step,
+    step_count,
+)
 from _lcm.transition_plans import (
     InterpolationBasisInfo,
     LotteryIndexCoordinate,
@@ -321,6 +329,7 @@ from _lcm.variables import (
     get_grids,
     simulate_variables_from_regime,
 )
+from lcm.collective import ProjectedRegimeValue
 from lcm.exceptions import (
     ExecutionPlanningError,
     InvalidRegimeTransitionProbabilitiesError,
@@ -329,8 +338,8 @@ from lcm.exceptions import (
     UnsupportedOperationError,
 )
 from lcm.phased import Phased
-from lcm.regime import ProjectedRegimeValue, StateTransitionEntry
 from lcm.regime import Regime as UserRegime
+from lcm.regime import StateTransitionEntry
 from lcm.solver_api import (
     EGM_CONTINUATION,
     ArtifactKey,
@@ -386,14 +395,14 @@ class PreparedModelStructure:
     original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = MappingProxyType(
         {}
     )
-    """Physical entry cohorts, before any same-period exit routes them."""
+    """Physical entry cohorts, before any same-period composition action routes them."""
 
     query_periods_by_phase: MappingProxyType[
         str, MappingProxyType[RegimeName, tuple[int, ...]]
     ] = MappingProxyType({})
     """Canonical query Q/F periods, independent of physical source occupancy."""
 
-    exit_function_demand: ExitFunctionDemand | None = None
+    composition_action_function_demand: CompositionActionFunctionDemand | None = None
     """Exact phase callback paths demanded by Full/Participating policy contexts."""
 
     current_iid_bindings: Mapping[
@@ -482,7 +491,7 @@ def prepare_model_structure(
     query_periods_by_phase: Mapping[
         str, Mapping[RegimeName, tuple[int, ...]]
     ] = MappingProxyType({}),
-    exit_function_demand: ExitFunctionDemand | None = None,
+    composition_action_function_demand: CompositionActionFunctionDemand | None = None,
     post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
     | None = None,
     broadcast_variables: Mapping[RegimeName, frozenset[StateOrActionName]]
@@ -493,7 +502,7 @@ def prepare_model_structure(
     `active_periods_by_regime`, `support_by_phase` and `gated_source_periods`
     are the coverage, the per-period targets and the per-edge gated source
     periods resolved once from the declarations by the caller;
-    `visited_periods_by_regime` are the periods a subject can occupy, where the
+    `visited_periods_by_regime` are the periods an agent can occupy, where the
     simulate graph is active. `declared_transitions` are the `Transition`s as
     `Model(edges=...)` declares them and `declared_edge_vocabulary` the names
     each regime declares before demand prunes any. `broadcast_variables` are,
@@ -523,24 +532,25 @@ def prepare_model_structure(
     phased_specs = age_normalization.phased_specs
     try:
         reachability = build_model_reachability(
-            n_periods=ages.n_periods,
+            n_steps=step_count(ages),
             active_periods_by_regime=active_periods_by_regime,
             support_by_phase=support_by_phase,
             terminal_regimes={name for name, law in laws.items() if law.terminal},
             visited_periods_by_regime=visited_periods_by_regime,
+            ages=ages,
         )
     except ValueError as error:
         raise ModelInitializationError(str(error)) from error
     return PreparedModelStructure(
         original_periods_by_regime=MappingProxyType(dict(original_periods_by_regime)),
-        exit_function_demand=exit_function_demand,
+        composition_action_function_demand=composition_action_function_demand,
         value_periods_by_regime=None
         if value_periods_by_regime is None
         else MappingProxyType(dict(value_periods_by_regime)),
         query_periods_by_phase=MappingProxyType(
             {
-                phase: MappingProxyType(dict(periods))
-                for phase, periods in query_periods_by_phase.items()
+                phase: MappingProxyType(dict(steps))
+                for phase, steps in query_periods_by_phase.items()
             }
         ),
         representative_user_regimes=age_normalization.representative_user_regimes,
@@ -804,22 +814,8 @@ def prepare_regime_builder(
         }
     )
 
-    # Same-period reference declarations are a
-    # cross-regime contract — validate it (existence, stakeholder layout,
-    # projection coverage, co-activity) and reject reference cycles before any
-    # kernel is built.
-    _fail_if_same_period_refs_invalid(
-        user_regimes=user_regimes,
-        regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-        regimes_to_active_periods=regimes_to_active_periods,
-    )
-    _fail_if_same_period_ref_cycle(
-        user_regimes=user_regimes,
-        regimes_to_active_periods=regimes_to_active_periods,
-    )
-
     # Gated-edge declarations are a cross-regime
-    # contract — validate endpoints, stakeholder layout, and projection coverage
+    # contract — validate endpoints, member layout, and projection coverage
     # before any kernel is built.
     _fail_if_gated_edges_invalid(
         user_regimes=user_regimes,
@@ -891,14 +887,14 @@ def prepare_regime_builder(
             # post-decision shock is no state of any regime, but its draw is a
             # transition value all the same.
             regime_name: create_regime_params_template(
-                exit_helper_roots=_ordinary_query_helper_roots(
+                composition_action_helper_roots=_ordinary_query_helper_roots(
                     regime_name=regime_name,
                     user_regime=user_regime,
                     laws=laws,
                 ),
-                exit_function_paths=None
-                if prepared_structure.exit_function_demand is None
-                else prepared_structure.exit_function_demand[regime_name],
+                composition_action_function_paths=None
+                if prepared_structure.composition_action_function_demand is None
+                else prepared_structure.composition_action_function_demand[regime_name],
                 current_iid_helpers=current_iid_helpers[regime_name],
                 user_regime=user_regime,
                 law=laws[regime_name],
@@ -971,7 +967,6 @@ def prepare_regime_builder(
                     regime_name
                 ],
                 edge_params_template=regime_to_edge_params_template[regime_name],
-                participation_targets=frozenset(laws[regime_name].participation),
             )
             for regime_name in user_regimes
         }
@@ -979,16 +974,16 @@ def prepare_regime_builder(
 
     specs = MappingProxyType(
         {
-            name: _without_undemanded_exit_helpers(
+            name: _without_undemanded_composition_action_helpers(
                 spec=specs[name],
-                excluded=_undemanded_exit_helpers(
+                excluded=_undemanded_composition_action_helpers(
                     user_regime=user_regime,
                     template_functions=_collect_all_functions_for_template(
                         user_regime, law=laws[name]
                     ),
-                    exit_function_paths=None
-                    if prepared_structure.exit_function_demand is None
-                    else prepared_structure.exit_function_demand[name],
+                    composition_action_function_paths=None
+                    if prepared_structure.composition_action_function_demand is None
+                    else prepared_structure.composition_action_function_demand[name],
                     current_iid_helpers=current_iid_helpers[name],
                     ordinary_roots=_ordinary_query_helper_roots(
                         regime_name=name, user_regime=user_regime, laws=laws
@@ -1130,7 +1125,7 @@ def finish_regime_builder(
     return ensure_containers_are_immutable(canonical_regimes)
 
 
-def _without_undemanded_exit_helpers(
+def _without_undemanded_composition_action_helpers(
     *, spec: PhasedRegimeSpec, excluded: frozenset[FunctionName]
 ) -> PhasedRegimeSpec:
     """Prune the same exclusive callback closure from canonical runtime pools."""
@@ -1167,7 +1162,7 @@ def _ordinary_query_helper_roots(
                 for name, function in root_functions(
                     regime_name=regime_name, regime=user_regime, laws=laws, phase=phase
                 ).items()
-                if not name.startswith("exit__")
+                if not name.startswith("composition_action__")
             )
             for phase in ("solve", "simulate")
         }
@@ -1250,7 +1245,6 @@ class _PreparedCanonicalSolution:
     """Source metadata shared by genuine solve and simulation phase assembly."""
 
     solution: _PreparedSolutionPhase
-    value_aware_feasibility: _ValueAwareFeasibility
     invariant_bindings: tuple[StateName, ...]
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule]
 
@@ -1431,18 +1425,11 @@ class _CanonicalRegimeBuilder:
             regime_name
         ]
 
-        # Resolve the household Pareto weights once (equal weights when
-        # undeclared) and thread the stakeholder names / weights into both
-        # phase builds. Both are `None` for a singleton (non-collective)
-        # regime, which is what the downstream builds branch on.
-        stakeholders = user_regime.stakeholders
+        # Resolve the regime's Pareto weights once (equal weights when
+        # undeclared) and thread the member names / weights into both
+        # phase builds.
+        members = user_regime.members
         pareto_weights = _resolve_pareto_weights(user_regime=user_regime, spec=spec)
-        # The (deduplicated, order-preserving) regimes
-        # whose same-period V this regime reads; drives the within-period
-        # topological solve order and the kernel's same-period V threading.
-        same_period_ref_regimes = tuple(
-            dict.fromkeys(ref.regime for ref in user_regime.same_period_refs.values())
-        )
         # A gated edge's leg fallbacks are read where
         # the SOURCE lands, inside the source's own kernel — but the value
         # they name belongs to the period the source lands IN. Backward
@@ -1450,15 +1437,6 @@ class _CanonicalRegimeBuilder:
         # no ordering constraint, only their own grid params threaded to
         # the kernel beside the rolled V arrays.
         edge_reference_regimes = _edge_reference_regimes(law=self.laws[regime_name])
-        # One resolution, both phases: the value-aware feasibility mask the
-        # solved value function applied is the mask the simulated argmax
-        # chooses under, so the two phases share the object rather than each
-        # re-deriving it from the user spec.
-        value_aware_feasibility = _resolve_value_aware_feasibility(
-            user_regime=user_regime,
-            user_regimes=self.representative_user_regimes,
-            regime_params_template=regime_params_template,
-        )
         invariant_bindings = bound_state_names(
             user_regime=user_regime,
             law=self.laws[regime_name],
@@ -1538,10 +1516,8 @@ class _CanonicalRegimeBuilder:
             solver=user_regime.solver,
             continuation_demanded=regime_name in self.egm_continuation_targets,
             has_taste_shocks=user_regime.taste_shocks is not None,
-            value_aware_feasibility=value_aware_feasibility,
-            stakeholders=stakeholders,
+            members=members,
             pareto_weights=pareto_weights,
-            same_period_ref_regimes=same_period_ref_regimes,
             edge_reference_regimes=edge_reference_regimes,
             edge_target_regimes=tuple(self.laws[regime_name].gated_edges),
             invariant_bindings=invariant_bindings,
@@ -1553,7 +1529,6 @@ class _CanonicalRegimeBuilder:
         )
         return _PreparedCanonicalSolution(
             solution=solution,
-            value_aware_feasibility=value_aware_feasibility,
             invariant_bindings=invariant_bindings,
             gated_continuations=gated_continuations,
         )
@@ -1564,7 +1539,7 @@ class _CanonicalRegimeBuilder:
         regime_name: RegimeName,
         prepared: _PreparedCanonicalSolution,
         solution_build: _SolutionBuild,
-        stakeholder_names_to_ids: MappingProxyType[str, int],
+        member_names_to_ids: MappingProxyType[str, int],
     ) -> tuple[Regime, _SimulationBuild]:
         """Reuse original simulation/context assembly with the real solve phase."""
         user_regime = self.representative_user_regimes[regime_name]
@@ -1575,11 +1550,9 @@ class _CanonicalRegimeBuilder:
         granular_param_expansions = self.regime_to_granular_param_expansions[
             regime_name
         ]
-        stakeholders = user_regime.stakeholders
+        members = user_regime.members
         pareto_weights = prepared.solution.pareto_weights
-        same_period_ref_regimes = prepared.solution.context.same_period_ref_regimes
         edge_reference_regimes = prepared.solution.context.edge_reference_regimes
-        value_aware_feasibility = prepared.value_aware_feasibility
         invariant_bindings = prepared.invariant_bindings
         gated_continuations = prepared.gated_continuations
         solution = solution_build.phase
@@ -1658,8 +1631,7 @@ class _CanonicalRegimeBuilder:
             has_taste_shocks=user_regime.taste_shocks is not None,
             solver=solution_build.solver,
             certainty_equivalent=user_regime.certainty_equivalent,
-            value_aware_feasibility=value_aware_feasibility,
-            stakeholders=stakeholders,
+            members=members,
             pareto_weights=pareto_weights,
             post_decision_shocks=self.post_decision_shocks.get(
                 regime_name, MappingProxyType({})
@@ -1686,9 +1658,8 @@ class _CanonicalRegimeBuilder:
             granular_param_expansions=granular_param_expansions,
             has_taste_shocks=user_regime.taste_shocks is not None,
             certainty_equivalent=user_regime.certainty_equivalent,
-            stakeholders=stakeholders,
-            stakeholder_names_to_ids=stakeholder_names_to_ids,
-            same_period_ref_regimes=same_period_ref_regimes,
+            members=members,
+            member_names_to_ids=member_names_to_ids,
             edge_reference_regimes=edge_reference_regimes,
         )
         return regime, simulation_build
@@ -1718,9 +1689,9 @@ class _CanonicalRegimeBuilder:
         """
         # One role vocabulary for the whole model, carried on every regime so
         # a simulated row's role means the same thing wherever it goes.
-        stakeholder_names_to_ids = build_role_vocabulary(
+        member_names_to_ids = build_role_vocabulary(
             {
-                name: regime.stakeholders
+                name: regime.members
                 for name, regime in self.representative_user_regimes.items()
             }
         )
@@ -1748,7 +1719,7 @@ class _CanonicalRegimeBuilder:
                 regime_name=regime_name,
                 prepared=prepared,
                 solution_build=solution_build,
-                stakeholder_names_to_ids=stakeholder_names_to_ids,
+                member_names_to_ids=member_names_to_ids,
             )
             canonical_regimes[regime_name] = regime
             simulation_builds[regime_name] = simulation_build
@@ -1772,63 +1743,33 @@ class _CanonicalRegimeBuilder:
         solution_builds: Mapping[RegimeName, _SolutionBuild],
         simulation_builds: Mapping[RegimeName, _SimulationBuild],
     ) -> MappingProxyType[RegimeName, Regime]:
-        """Install the original identity/read/participation/exit declarations."""
+        """Install the original identity/read/composition_action declarations."""
         declared = _with_declared_continuation_reads(
             canonical_regimes=canonical_regimes, solution_builds=solution_builds
         )
         solution_contexts = {
             name: build.context for name, build in solution_builds.items()
         }
-        if any(law.participation for law in self.laws.values()):
-            from _lcm.participation_queries import (  # noqa: PLC0415 - all canonical action contexts must exist first
-                install_participation_source_queries,
-            )
-
-            solution_contexts = install_participation_source_queries(
-                canonical_regimes=declared, contexts=solution_contexts
-            )
         if not any(
-            regime.exit is not None
-            or (
-                regime.stakeholders is not None
-                and any(solution_builds[name].context.current_iid_plans.values())
-            )
-            for name, regime in self.representative_user_regimes.items()
-        ) and not any(
-            context.participation_queries for context in solution_contexts.values()
+            regime.composition_action is not None
+            for regime in self.representative_user_regimes.values()
         ):
             return declared
-        from _lcm.exit_queries import install_exit_policy_queries  # noqa: PLC0415
+        from _lcm.composition_queries import install_composition_policy_queries  # noqa: PLC0415
 
-        declared = install_exit_policy_queries(
+        declared = install_composition_policy_queries(
             canonical_regimes=declared,
             contexts=solution_contexts,
             value_periods_by_regime=self.value_periods_by_regime,
         )
-        if any(context.participation_queries for context in solution_contexts.values()):
-            from _lcm.participation_publication import (  # noqa: PLC0415 - requires complete canonical query graphs
-                install_participation_publishers,
-            )
-
-            declared = install_participation_publishers(
-                canonical_regimes=declared, contexts=solution_contexts
-            )
-        from _lcm.simulation.exits import (  # noqa: PLC0415
-            install_exit_simulation_queries,
+        from _lcm.simulation.composition_actions import (  # noqa: PLC0415
+            install_composition_simulation_queries,
         )
 
         simulation_contexts = {
             name: build.context for name, build in simulation_builds.items()
         }
-        if any(context.participation_queries for context in solution_contexts.values()):
-            from _lcm.participation_queries import (  # noqa: PLC0415 - both actual flow and pricing contexts exist
-                install_participation_replay_sources,
-            )
-
-            simulation_contexts = install_participation_replay_sources(
-                contexts=simulation_contexts, pricing_contexts=solution_contexts
-            )
-        return install_exit_simulation_queries(
+        return install_composition_simulation_queries(
             canonical_regimes=declared,
             contexts=simulation_contexts,
             original_periods_by_regime=self.original_periods_by_regime,
@@ -1887,7 +1828,7 @@ def _prepare_scalar_egm_query_models(
             interval_side_ids=(0,),
             evaluator_targets=(
                 ("resources", bound.resources_target),
-                ("utility", "utility"),
+                ("utility", one_member_utility_name(members=user_regime.members)),
                 ("koopmans_aggregator", "koopmans_aggregator"),
             ),
             functions=representative,
@@ -1906,6 +1847,7 @@ def _prepare_scalar_egm_query_models(
         models[name] = ScalarEGMQueryModel(
             authority=authority,
             functions=functions,
+            utility_name=one_member_utility_name(members=user_regime.members),
             koopmans_aggregator=aggregator,
             offsets=nodes - nodes[0],
         )
@@ -2021,7 +1963,7 @@ def _prepare_dcegm_query_models(
             interval_side_ids=(0,),
             evaluator_targets=(
                 ("resources", bound.resources_target),
-                ("utility", "utility"),
+                ("utility", one_member_utility_name(members=user_regime.members)),
                 ("koopmans_aggregator", "koopmans_aggregator"),
                 *((f"predicate:{target}", target) for target in phase.constraints),
                 *(
@@ -2087,6 +2029,7 @@ def _prepare_dcegm_query_models(
         models[name] = DCEGMQueryModel(
             authority=authority,
             functions=functions,
+            utility_name=one_member_utility_name(members=user_regime.members),
             koopmans_aggregator=aggregator,
             offsets=nodes - nodes[0],
             literal_nodes=nodes if bound.kind == "literal" else None,
@@ -2236,7 +2179,7 @@ def _prepare_nbegm_query_models(
             interval_side_ids=(0,) * len(interval_ids),
             evaluator_targets=(
                 ("resources", bound.resources_target),
-                ("utility", "utility"),
+                ("utility", one_member_utility_name(members=user_regime.members)),
                 ("koopmans_aggregator", "koopmans_aggregator"),
                 *((f"predicate:{target}", target) for target in phase.constraints),
                 *(
@@ -2266,6 +2209,7 @@ def _prepare_nbegm_query_models(
         models[name] = NBEGMQueryModel(
             authority=authority,
             functions=functions,
+            utility_name=one_member_utility_name(members=user_regime.members),
             koopmans_aggregator=aggregator,
             offsets=nodes - nodes[0],
             literal_nodes=nodes if bound.kind == "literal" else None,
@@ -2735,7 +2679,7 @@ def _gated_continuation_specs(
         edge.
     """
     target_ages = jnp.asarray(
-        [coordinate_at(ages=ages, period=period) for period in range(ages.n_periods)],
+        [coordinate_at(ages=ages, step=step) for step in range(step_count(ages))],
         dtype=float,
     )
     return MappingProxyType(
@@ -2887,7 +2831,7 @@ def _attach_gated_edge_folds(
                     target_functions=target_solution.functions,
                     target_deterministic_transitions=target_deterministic_transitions,
                     reference_v_info=v_info,
-                    target_stakeholders=user_regimes[target_name].stakeholders,
+                    target_members=user_regimes[target_name].members,
                 )
                 # Only the grid-level half is jitted here. The combiner runs
                 # inside the source's own decision kernel, which is jitted as a
@@ -2905,14 +2849,14 @@ def _attach_gated_edge_folds(
                     regime_to_v_interpolation_info=regime_to_v_interpolation_info,
                 )
                 # Never wrapped in `jax.jit` here: it is consumed only inside
-                # `route_gated_edges`'s own `jax.vmap` over subjects, which
+                # `route_gated_edges`'s own `jax.vmap` over agents, which
                 # stages it out anyway.
                 evaluators_by_group[group_key] = get_edge_simulate_gate_evaluator(
                     edge=resolved_edge,
                     target_v_info=v_info[target_name],
                     target_functions=target_solution.functions,
                     target_deterministic_transitions=target_deterministic_transitions,
-                    target_stakeholders=user_regimes[target_name].stakeholders,
+                    target_members=user_regimes[target_name].members,
                 )
             folds_by_period = expand_groups_to_periods(
                 grouped_periods=grouped_fold_periods, built_by_group=folds_by_group
@@ -2929,7 +2873,7 @@ def _attach_gated_edge_folds(
                         route=leg.route,
                         phase=None if leg.simulate_fallback is None else "simulate",
                         # A routed row lands in the fallback regime as a
-                        # SIMULATED subject, so it owes a coordinate on every
+                        # SIMULATED agent, so it owes a coordinate on every
                         # state that regime carries in simulation — the states
                         # it carries only there (no solve axis) included.
                         fallback_simulate_state_names=regimes[
@@ -3070,54 +3014,42 @@ def _resolve_gated_edge(
     """Resolve one user `GatedEdge` to its engine form.
 
     Validated already by `_fail_if_gated_edges_invalid`, so every named regime
-    and stakeholder exists. Legs are ordered by the SOURCE's stakeholder tuple
-    (a singleton source has one leg with `source_stakeholder=None`); each leg's
-    OPEN-branch target component and its fallback stakeholder become trailing-
-    axis indices.
+    and member exists. Legs are ordered by the source's members; each leg's
+    OPEN-branch target component and its fallback member become trailing-
+    axis indices on the engine regime's member axis.
     """
-    target_stakeholders = user_regimes[target_name].stakeholders
-    source_stakeholders = user_regimes[source_name].stakeholders
-
-    def _stakeholder_index(
-        *, regime_name: RegimeName, stakeholder: str | None
-    ) -> int | None:
-        regime_stakeholders = user_regimes[regime_name].stakeholders
-        if regime_stakeholders is None:
-            return None
-        return regime_stakeholders.index(cast("str", stakeholder))
+    target_members = user_regimes[target_name].members
 
     def _resolve_ref(ref: ProjectedRegimeValue) -> ResolvedProjectedRegimeValue:
         return ResolvedProjectedRegimeValue(
             regime=ref.regime,
             projection=ref.projection,
-            stakeholder_index=_stakeholder_index(
-                regime_name=ref.regime, stakeholder=ref.stakeholder
+            member_index=landing_member_index(
+                members=user_regimes[ref.regime].members,
+                role=ref.member,
             ),
-            stakeholder=ref.stakeholder,
+            member=ref.member,
         )
 
-    # A collective source's legs are iterated in its stakeholder order so
-    # `Wbar`'s trailing axis matches the source's stakeholder axis; a singleton
-    # source has exactly one leg (keyed arbitrarily), stored with source
-    # stakeholder `None`.
-    if source_stakeholders is None:
-        leg_order: list[tuple[str, str | None]] = [(next(iter(edge.legs)), None)]
-    else:
-        leg_order = [(s, s) for s in source_stakeholders]
+    # The source's legs are iterated in its member order so `Wbar`'s trailing
+    # axis matches the source's member axis. The member `"self"` follows the
+    # one leg under whatever key it was declared.
+    leg_order = [
+        (next(iter(edge.legs)) if s == "self" and s not in edge.legs else s, s)
+        for s in user_regimes[source_name].members
+    ]
 
-    legs: list[ResolvedStakeholderRoute] = []
-    for leg_key, source_stakeholder in leg_order:
+    legs: list[ResolvedMemberRoute] = []
+    for leg_key, source_member in leg_order:
         leg = edge.legs[leg_key]
         legs.append(
-            ResolvedStakeholderRoute(
+            ResolvedMemberRoute(
                 route=leg_key,
-                source_stakeholder=source_stakeholder,
-                target_component_index=(
-                    None
-                    if target_stakeholders is None
-                    else target_stakeholders.index(cast("str", leg.target_stakeholder))
+                source_member=source_member,
+                target_component_index=landing_member_index(
+                    members=target_members, role=leg.target_member
                 ),
-                target_stakeholder=leg.target_stakeholder,
+                target_member=leg.target_member,
                 fallback=_resolve_ref(leg.solve_fallback),
                 simulate_fallback=(
                     _resolve_ref(leg.simulate_fallback)
@@ -3174,25 +3106,21 @@ def _edge_reference_regimes(
 
 def _resolve_pareto_weights(
     *, user_regime: UserRegime, spec: PhasedRegimeSpec
-) -> ParetoWeights | None:
-    """Resolve a collective regime's household Pareto weight evaluator.
+) -> ParetoWeights:
+    """Resolve a regime's Pareto weight evaluator.
 
-    Returns `None` for a singleton regime (the default, and the marker the
-    downstream builds read as non-collective). A collective regime gets the
-    evaluator its kernels call at every cell — built from the declared
-    `pareto_objective`, or from equal weights when it declares none.
+    Every regime gets the evaluator its kernels call at every cell — built
+    from the declared `pareto_objective`, or from equal weights when it
+    declares none.
 
     Raises:
         ModelInitializationError: If a weight reads one of the regime's
             actions.
     """
-    stakeholders = user_regime.stakeholders
-    if stakeholders is None:
-        return None
     _fail_if_a_pareto_weight_reads_an_action(user_regime)
     return build_pareto_weights(
         objective=user_regime.pareto_objective,
-        stakeholders=stakeholders,
+        members=user_regime.members,
         state_names=frozenset(user_regime.states),
         carried_imputations=MappingProxyType(
             {
@@ -3207,7 +3135,7 @@ def _resolve_pareto_weights(
 def _fail_if_a_pareto_weight_reads_an_action(user_regime: UserRegime) -> None:
     """Reject a Pareto weight that depends on the choice it helps make.
 
-    The household solves one argmax against one weighting. A weight that varies
+    The members' argmax runs against one Pareto weighting. A weight that varies
     with the action states a different objective per candidate, and the
     maximizer of that is a Pareto optimum of no fixed weighting — so it is
     refused where it is declared rather than silently maximized.
@@ -3225,12 +3153,12 @@ def _fail_if_a_pareto_weight_reads_an_action(user_regime: UserRegime) -> None:
         read = sorted(actions & set(get_union_of_args([weight])))
         if read:
             msg = (
-                f"The Pareto weight of stakeholder {name!r} reads the "
+                f"The Pareto weight of member {name!r} reads the "
                 f"action(s) {read}. A weight that varies with the choice it "
-                "helps make states a different household objective per "
+                "helps make states a different Pareto-weighted objective per "
                 "candidate, whose maximizer is a Pareto optimum of no fixed "
                 "weighting. Read a state instead, or move the dependence into "
-                "the stakeholders' own utilities."
+                "the members' own utilities."
             )
             raise ModelInitializationError(msg)
 
@@ -3241,18 +3169,18 @@ def _fail_if_collective_regime_targets_unsupported(
     laws: RegimeLaws,
     nested_transitions_by_regime: Mapping[RegimeName, _TransitionBundles],
 ) -> None:
-    """Reject regime transitions mixing collective and mismatched stakeholders.
+    """Reject regime transitions mixing collective and mismatched members.
 
     The continuation reads each target's
-    `next_V_arr` with the SOURCE regime's stakeholder layout: a collective
-    source expects every target leaf to carry the identical trailing
-    stakeholder axis, and a singleton source expects none. Per-stakeholder
-    routing across stakeholder layouts (dissolution into `single_f`/`single_m`,
-    marriage formation) requires a declared gated edge or typed participation check.
-    Each returns a continuation in the original source's stakeholder layout.
-    An ordinary non-terminal transition whose reachable target declares a
-    different `stakeholders` tuple is rejected here. Both-`None` (the singleton default)
-    never enters the comparison, so today's path is untouched.
+    `next_V_arr` with the SOURCE regime's member layout: the source expects
+    every target leaf to carry its own members on the trailing member axis.
+    Per-member
+    routing across member layouts (dissolution into `single_f`/`single_m`,
+    marriage formation) requires a declared gated edge.
+    Each returns a continuation in the original source's member layout.
+    An ordinary non-terminal transition whose reachable target declares
+    different `members` is rejected here. Two regimes whose one member is
+    `"self"` have the same members.
 
     Args:
         user_regimes: Mapping of regime names to finalized user regimes.
@@ -3262,7 +3190,7 @@ def _fail_if_collective_regime_targets_unsupported(
 
     Raises:
         NotImplementedError: If a non-terminal regime's reachable target
-            declares a different `stakeholders` tuple.
+            declares a different `members` tuple.
 
     """
     for regime_name, user_regime in user_regimes.items():
@@ -3272,228 +3200,27 @@ def _fail_if_collective_regime_targets_unsupported(
             target_regime = user_regimes.get(target_regime_name)
             if target_regime is None:
                 continue
-            if user_regime.stakeholders is None and target_regime.stakeholders is None:
+            # Declared gates return source-owned continuation values through
+            # explicit member routes. Ordinary transitions still require
+            # identical layouts; declaration of another target grants no
+            # exemption to this one.
+            if target_regime_name in laws[regime_name].gated_edges:
                 continue
-            # Declared gates and participation checks return source-owned continuation
-            # values through explicit member routes. Ordinary transitions still
-            # require identical layouts; declaration of another target grants
-            # no exemption to this one.
-            if (
-                target_regime_name in laws[regime_name].gated_edges
-                or target_regime_name in laws[regime_name].participation
-            ):
-                continue
-            if user_regime.stakeholders != target_regime.stakeholders:
+            if user_regime.members != target_regime.members:
                 msg = (
-                    f"Regime '{regime_name}' (stakeholders="
-                    f"{user_regime.stakeholders}) can reach regime "
-                    f"'{target_regime_name}' (stakeholders="
-                    f"{target_regime.stakeholders}), but every transition "
+                    f"Regime '{regime_name}' (members="
+                    f"{user_regime.members}) can reach regime "
+                    f"'{target_regime_name}' (members="
+                    f"{target_regime.members}), but every transition "
                     "target of a collective regime must be a collective regime "
-                    "with the identical `stakeholders` tuple (and a singleton "
+                    "with the identical `members` tuple (and a singleton "
                     "regime cannot target a collective one). A singleton source "
                     "names the role it enters this target in with "
-                    "`Transition(roles=...)`; other per-stakeholder routing "
-                    "across these layouts requires a `Gate` or a "
-                    "`ParticipationCheck` with explicit stakeholder routes for "
-                    "this target."
+                    "`Transition(roles=...)`; other per-member routing "
+                    "across these layouts requires a `Gate` with explicit "
+                    "member routes for this target."
                 )
                 raise NotImplementedError(msg)
-
-
-@dataclass(frozen=True)
-class _ValueAwareFeasibility:
-    """A regime's value-aware feasibility declarations in engine vocabulary.
-
-    Both phases apply the identical mask: the solved value function excludes
-    an action, so the simulated argmax must not be able to pick it. Resolving
-    the declarations once and handing the same object to both phase builders
-    is what makes that structural rather than a synchronization duty.
-
-    A singleton regime declares neither (`Regime.__post_init__` rejects both
-    unless `stakeholders` is set), so both mappings are empty there.
-    """
-
-    value_constraints: ConstraintFunctionsMapping = MappingProxyType({})
-    """Immutable mapping of value-constraint names to predicates whose params
-    are renamed to their qualified names."""
-
-    same_period_refs: MappingProxyType[str, ResolvedProjectedRegimeValue] = (
-        MappingProxyType({})
-    )
-    """Immutable mapping of reference-value names to resolved same-period
-    reference declarations."""
-
-
-def _resolve_value_aware_feasibility(
-    *,
-    user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    regime_params_template: RegimeParamsTemplate,
-) -> _ValueAwareFeasibility:
-    """Resolve one regime's value-aware feasibility declarations for both phases.
-
-    Value-constraint predicates carry user params exactly like ordinary
-    constraints, so they are renamed to their qnames; the user's same-period
-    reference declarations become the engine-side form (the stakeholder name
-    becomes the index on the reference V's trailing stakeholder axis).
-
-    Args:
-        user_regime: The finalized user regime whose declarations are resolved.
-        user_regimes: Mapping of regime names to finalized user regimes, read
-            for each reference regime's stakeholder layout.
-        regime_params_template: The regime's parameter template, supplying the
-            qname prefix of each predicate's params.
-
-    Returns:
-        The regime's value constraints and resolved same-period references.
-
-    """
-    return _ValueAwareFeasibility(
-        value_constraints=MappingProxyType(
-            {
-                name: _rename_params_to_qnames(
-                    func=func,
-                    regime_params_template=regime_params_template,
-                    param_key=name,
-                )
-                for name, func in user_regime.value_constraints.items()
-            }
-        ),
-        same_period_refs=_resolve_same_period_refs(
-            user_regime=user_regime, user_regimes=user_regimes
-        ),
-    )
-
-
-def _resolve_same_period_refs(
-    *,
-    user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[str, ResolvedProjectedRegimeValue]:
-    """Resolve a regime's user `ProjectedRegimeValue` declarations to the engine form.
-
-    The declarations were validated by
-    `_fail_if_same_period_refs_invalid`, so the reference regime exists and its
-    stakeholder naming is consistent; here the named stakeholder becomes the
-    index on the reference V's trailing stakeholder axis (`None` for a
-    singleton reference).
-    """
-    resolved: dict[str, ResolvedProjectedRegimeValue] = {}
-    for ref_name, ref in user_regime.same_period_refs.items():
-        ref_stakeholders = user_regimes[ref.regime].stakeholders
-        stakeholder_index = (
-            None
-            if ref_stakeholders is None
-            else ref_stakeholders.index(cast("str", ref.stakeholder))
-        )
-        resolved[ref_name] = ResolvedProjectedRegimeValue(
-            regime=ref.regime,
-            projection=ref.projection,
-            stakeholder_index=stakeholder_index,
-            stakeholder=ref.stakeholder,
-        )
-    return MappingProxyType(resolved)
-
-
-def _fail_if_same_period_refs_invalid(
-    *,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]],
-) -> None:
-    """Validate every `same_period_refs` declaration against the other regimes.
-
-    Checks, per reference: the reference regime
-    exists; a collective reference names one of its stakeholders while a
-    singleton reference names none; the projection covers exactly the reference
-    regime's solve states (the coordinates its V is interpolated over); and the
-    reference regime is active in every period the declaring regime is active
-    (its same-period V must exist whenever the reader solves).
-
-    Raises:
-        ModelInitializationError: On the first violated declaration, naming the
-            regime, the reference, and the violated property.
-
-    """
-    for regime_name, user_regime in user_regimes.items():
-        for ref_name, ref in user_regime.same_period_refs.items():
-            prefix = (
-                f"Regime {regime_name!r}, reference {ref_name!r} "
-                f"(reference regime '{ref.regime}'): "
-            )
-            target_regime = user_regimes.get(ref.regime)
-            if target_regime is None:
-                msg = (
-                    f"{prefix}the reference regime is not part of the model. "
-                    f"Known regimes: {sorted(user_regimes)}."
-                )
-                raise ModelInitializationError(msg)
-            if target_regime.stakeholders is None:
-                if ref.stakeholder is not None:
-                    msg = (
-                        f"{prefix}names stakeholder '{ref.stakeholder}', but "
-                        "the reference regime is a singleton — its V carries "
-                        "no stakeholder axis. Drop the `stakeholder`."
-                    )
-                    raise ModelInitializationError(msg)
-            elif ref.stakeholder is None:
-                msg = (
-                    f"{prefix}the reference regime is collective "
-                    f"(stakeholders={target_regime.stakeholders}), so the "
-                    "reference must name WHOSE value to read via "
-                    "`stakeholder=...`."
-                )
-                raise ModelInitializationError(msg)
-            elif ref.stakeholder not in target_regime.stakeholders:
-                msg = (
-                    f"{prefix}names stakeholder '{ref.stakeholder}', which is "
-                    "not one of the reference regime's stakeholders "
-                    f"{target_regime.stakeholders}."
-                )
-                raise ModelInitializationError(msg)
-            # A reader solved at no age never reads its reference, so neither
-            # the projection nor the reference's periods are required.
-            if regimes_to_active_periods[regime_name]:
-                _fail_if_same_period_ref_unreadable(
-                    prefix=prefix,
-                    ref=ref,
-                    reader_periods=regimes_to_active_periods[regime_name],
-                    reference_periods=regimes_to_active_periods[ref.regime],
-                    reference_states=regime_to_v_interpolation_info[
-                        ref.regime
-                    ].state_names,
-                )
-
-
-def _fail_if_same_period_ref_unreadable(
-    *,
-    prefix: str,
-    ref: ProjectedRegimeValue,
-    reader_periods: tuple[int, ...],
-    reference_periods: tuple[int, ...],
-    reference_states: Collection[str],
-) -> None:
-    """Reject a projection or a reference schedule the reader cannot read."""
-    expected_states = set(reference_states)
-    if set(ref.projection) != expected_states:
-        msg = (
-            f"{prefix}the projection must supply exactly one coordinate "
-            "function per state of the reference regime "
-            f"({sorted(expected_states)}); got "
-            f"{sorted(ref.projection)}."
-        )
-        raise ModelInitializationError(msg)
-    missing_periods = sorted(set(reader_periods) - set(reference_periods))
-    if missing_periods:
-        msg = (
-            f"{prefix}the reference regime must be solved in every "
-            "period the declaring regime is solved, but it is not "
-            "solved in period(s) "
-            f"{missing_periods}. A same-period reference V that was "
-            "never solved cannot be read."
-        )
-        raise ModelInitializationError(msg)
 
 
 def _fail_if_gated_edges_invalid(
@@ -3508,9 +3235,9 @@ def _fail_if_gated_edges_invalid(
     """Validate every `gated_edges` declaration against the other regimes.
 
     Checks, per edge: the target regime exists; each
-    leg's OPEN-branch target component names a target stakeholder (or is `None`
+    leg's OPEN-branch target component names a target member (or is `None`
     for a singleton target); each fallback names an existing
-    regime, with a stakeholder iff that regime is collective, and a projection
+    regime, with a member iff that regime is collective, and a projection
     covering exactly the states that reference's own consumer needs
     (`_fail_if_ref_invalid`); and every regime the edge reads
     (its fallbacks) is active in every period its target is active
@@ -3535,11 +3262,11 @@ def _fail_if_gated_edges_invalid(
                 raise ModelInitializationError(msg)
             for leg_key, leg in edge.legs.items():
                 leg_prefix = f"{prefix}leg '{leg_key}': "
-                _fail_if_target_stakeholder_invalid(
+                _fail_if_target_member_invalid(
                     leg_prefix=leg_prefix,
                     target=target,
                     target_name=target_name,
-                    target_stakeholder=leg.target_stakeholder,
+                    target_member=leg.target_member,
                 )
                 # A single reference serves both phases and so owes the wider
                 # (simulate) projection; a `Phased` one is checked against the
@@ -3589,64 +3316,6 @@ def _fail_if_gated_edges_invalid(
                 prefix=prefix,
                 edge=edge,
                 target=representative_user_regimes[target_name],
-            )
-        _fail_if_participation_invalid(
-            regime_name=regime_name,
-            laws=laws,
-            user_regimes=user_regimes,
-            representative_user_regimes=representative_user_regimes,
-            regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-        )
-
-
-def _fail_if_participation_invalid(
-    *,
-    regime_name: RegimeName,
-    laws: RegimeLaws,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
-) -> None:
-    """Validate one source's participation fallbacks and reads like a gated edge's.
-
-    A participation check's fallbacks are the same consumer as a gated edge's leg
-    fallbacks, and its reads project from the same target grid; both owe the
-    same coverage.
-
-    Raises:
-        ModelInitializationError: On the first violated declaration.
-    """
-    for target_name, decision in laws[regime_name].participation.items():
-        prefix = f"Regime {regime_name!r}, participation check into {target_name!r}: "
-        for route_name, route in decision.routes.items():
-            phases: tuple[
-                tuple[Literal["solve", "simulate"], ProjectedRegimeValue], ...
-            ] = (
-                (
-                    ("solve", route.solve_fallback),
-                    ("simulate", route.simulate_fallback),
-                )
-                if route.fallback_is_phased
-                else (("simulate", route.solve_fallback),)
-            )
-            for phase, fallback in phases:
-                label = f"({phase}) " if route.fallback_is_phased else ""
-                _fail_if_ref_invalid(
-                    prefix=f"{prefix}route '{route_name}': fallback {label}",
-                    ref=fallback,
-                    user_regimes=user_regimes,
-                    representative_user_regimes=representative_user_regimes,
-                    regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                    projection_phase=phase,
-                )
-        for read_name, read in decision.reads.items():
-            _fail_if_ref_invalid(
-                prefix=f"{prefix}reads['{read_name}'] ",
-                ref=read,
-                user_regimes=user_regimes,
-                representative_user_regimes=representative_user_regimes,
-                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                projection_phase="solve",
             )
 
 
@@ -3748,17 +3417,17 @@ def _fail_if_duplicate_fallback_regimes(
 
     `route_gated_edges`
     (`_lcm.simulation.gated_routing`) writes EVERY leg's own projected
-    fallback state into `leg.fallback.regime`'s per-subject state slot, one
-    leg at a time, masked by `subjects_in_regime` — never keyed by leg. If
+    fallback state into `leg.fallback.regime`'s per-agent state slot, one
+    leg at a time, masked by `agents_in_regime` — never keyed by leg. If
     two legs of the SAME edge name the same fallback regime with different
     projections, the second leg's write silently overwrites the
-    first's for every subject in the source regime, regardless of which leg
+    first's for every agent in the source regime, regardless of which leg
     `_select_own_leg` would actually select for a given row — a genuine data
     corruption, not merely an unused branch. A singleton source (exactly one
     leg) can never trigger this; only a multi-leg (collective) source can.
 
     Two legs write the same value exactly when their references name the same
-    stakeholder and the same projection function per state, and no such
+    member and the same projection function per state, and no such
     function reads a parameter: a parameter is qualified by the leg's route
     (`_route_fallback_with_qualified_params`), so each leg may bind its own
     value, while every other argument is the target's realized state or the
@@ -3781,7 +3450,7 @@ def _fail_if_duplicate_fallback_regimes(
                 continue
             first = first_by_regime[ref.regime]
             same = (
-                first.stakeholder == ref.stakeholder
+                first.member == ref.member
                 and first.projection.keys() == ref.projection.keys()
                 and all(first.projection[s] is f for s, f in ref.projection.items())
             )
@@ -3807,11 +3476,11 @@ def _fail_if_duplicate_fallback_regimes(
             f"{prefix}two or more legs share the same fallback regime "
             f"{sorted(duplicates)}. Forward simulation writes each leg's "
             "own projected fallback state into its fallback regime's "
-            "per-subject slot; legs sharing a fallback regime would have "
+            "per-agent slot; legs sharing a fallback regime would have "
             "one leg's write silently overwrite the other's for every "
-            "subject, regardless of which leg is actually selected. Give "
+            "agent, regardless of which leg is actually selected. Give "
             "each leg its own fallback regime. Legs may share one only where "
-            "their fallbacks name the same stakeholder and the same "
+            "their fallbacks name the same member and the same "
             "projection function for every state, and none of those "
             "functions reads a parameter (any argument other than the "
             "target's states, `period` and `age`)"
@@ -3826,33 +3495,36 @@ def _fail_if_duplicate_fallback_regimes(
         raise ModelInitializationError(f"{msg}.")
 
 
-def _fail_if_target_stakeholder_invalid(
+def _fail_if_target_member_invalid(
     *,
     leg_prefix: str,
     target: UserRegime,
     target_name: RegimeName,
-    target_stakeholder: str | None,
+    target_member: str | None,
 ) -> None:
-    """Reject an edge leg whose OPEN-branch target component is inconsistent."""
-    if target.stakeholders is None:
-        if target_stakeholder is not None:
+    """Reject an edge leg whose OPEN-branch target component is inconsistent.
+
+    A leg names the member `"self"` by naming no target member.
+    """
+    if "self" in target.members:
+        if target_member is not None:
             msg = (
-                f"{leg_prefix}names target_stakeholder "
-                f"'{target_stakeholder}', but the target regime "
+                f"{leg_prefix}names target_member "
+                f"'{target_member}', but the target regime "
                 f"'{target_name}' is a singleton — drop it."
             )
             raise ModelInitializationError(msg)
-    elif target_stakeholder is None:
+    elif target_member is None:
         msg = (
             f"{leg_prefix}the target regime '{target_name}' is collective "
-            f"(stakeholders={target.stakeholders}); the leg must name which "
-            "component the gate-open branch takes via `target_stakeholder=...`."
+            f"(members={target.members}); the leg must name which "
+            "component the gate-open branch takes via `target_member=...`."
         )
         raise ModelInitializationError(msg)
-    elif target_stakeholder not in target.stakeholders:
+    elif target_member not in target.members:
         msg = (
-            f"{leg_prefix}names target_stakeholder '{target_stakeholder}', "
-            f"which is not one of the target's stakeholders {target.stakeholders}."
+            f"{leg_prefix}names target_member '{target_member}', "
+            f"which is not one of the target's members {target.members}."
         )
         raise ModelInitializationError(msg)
 
@@ -3866,19 +3538,20 @@ def _fail_if_ref_invalid(
     regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
     projection_phase: Literal["solve", "simulate"],
 ) -> None:
-    """Reject an edge fallback / participation read with an invalid endpoint.
+    """Reject an edge fallback with an invalid endpoint.
 
     `projection_phase` says which of the reference regime's state sets the
     projection owes a coordinate function for, and the two consumers of a
     `ProjectedRegimeValue` answer that differently:
 
-    - `"solve"` — a participation read only reads the reference regime's value
-      function, whose axes are that regime's solve states. A coordinate on a
-      state the solve grid has no axis for would have nothing to index.
+    - `"solve"` — the solve side of a `Phased` fallback only reads the reference
+      regime's value function, whose axes are that regime's solve states. A
+      coordinate on a state the solve grid has no axis for would have nothing to
+      index.
     - `"simulate"` — a LEG FALLBACK additionally writes the dissolved
-      stakeholder's next-period row into the fallback regime, and forward
+      member's next-period row into the fallback regime, and forward
       simulation carries every one of that regime's simulate states per
-      subject. A state left unprojected keeps whatever the row held before
+      agent. A state left unprojected keeps whatever the row held before
       the edge routed it there. The solve states are a subset, so the same
       projection still serves the fold's V read, which picks the axes it
       interpolates over by name.
@@ -3890,24 +3563,25 @@ def _fail_if_ref_invalid(
             f"Known regimes: {sorted(user_regimes)}."
         )
         raise ModelInitializationError(msg)
-    if reference.stakeholders is None:
-        if ref.stakeholder is not None:
+    # A reference names the member `"self"` by naming no member.
+    if "self" in reference.members:
+        if ref.member is not None:
             msg = (
-                f"{prefix}names stakeholder '{ref.stakeholder}', but the "
+                f"{prefix}names member '{ref.member}', but the "
                 f"reference regime '{ref.regime}' is a singleton. Drop it."
             )
             raise ModelInitializationError(msg)
-    elif ref.stakeholder is None:
+    elif ref.member is None:
         msg = (
             f"{prefix}the reference regime '{ref.regime}' is collective "
-            f"(stakeholders={reference.stakeholders}); name whose value to read "
-            "via `stakeholder=...`."
+            f"(members={reference.members}); name whose value to read "
+            "via `member=...`."
         )
         raise ModelInitializationError(msg)
-    elif ref.stakeholder not in reference.stakeholders:
+    elif ref.member not in reference.members:
         msg = (
-            f"{prefix}names stakeholder '{ref.stakeholder}', not one of the "
-            f"reference regime's stakeholders {reference.stakeholders}."
+            f"{prefix}names member '{ref.member}', not one of the "
+            f"reference regime's members {reference.members}."
         )
         raise ModelInitializationError(msg)
     if projection_phase == "simulate":
@@ -3936,74 +3610,11 @@ def _fail_if_ref_invalid(
         raise ModelInitializationError(msg)
 
 
-def _fail_if_same_period_ref_cycle(
-    *,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    regimes_to_active_periods: Mapping[RegimeName, tuple[int, ...]],
-) -> None:
-    """Reject cyclic `same_period_refs` among the regimes solved in one period.
-
-    Within one period, a regime's value constraints read reference regimes
-    solved EARLIER in that period, so the references among the regimes solved
-    in that period must be acyclic (a self-reference is a one-node cycle). A
-    regime no required problem solves at a period adds no reference there.
-    Depth-first three-color search; the error names one offending cycle.
-    """
-    references = {
-        regime_name: tuple(
-            dict.fromkeys(ref.regime for ref in user_regime.same_period_refs.values())
-        )
-        for regime_name, user_regime in user_regimes.items()
-    }
-    for period in sorted(
-        {p for periods in regimes_to_active_periods.values() for p in periods}
-    ):
-        graph = {
-            regime_name: successors
-            for regime_name, successors in references.items()
-            if period in regimes_to_active_periods.get(regime_name, ())
-        }
-        search = _SamePeriodRefSearch(graph=MappingProxyType(graph))
-        for regime_name in graph:
-            search.visit(regime_name)
-
-
-@dataclass(frozen=True)
-class _SamePeriodRefSearch:
-    """Depth-first three-color search over the same-period reference graph."""
-
-    graph: MappingProxyType[RegimeName, tuple[RegimeName, ...]]
-    """Each regime's reference regimes, in declaration order."""
-    visiting: set[RegimeName] = field(default_factory=set)
-    """Regimes on the current search path."""
-    done: set[RegimeName] = field(default_factory=set)
-    """Regimes whose reachable references are known to be acyclic."""
-    stack: list[RegimeName] = field(default_factory=list)
-    """The current search path, root first, which names a cycle when one closes."""
-
-    def visit(self, node: RegimeName) -> None:
-        if node in self.done or node not in self.graph:
-            return
-        if node in self.visiting:
-            cycle = [*self.stack[self.stack.index(node) :], node]
-            msg = (
-                "`same_period_refs` declarations form a cycle: "
-                f"{' -> '.join(cycle)}. Within a period, a reference regime "
-                "must be solved before the regime that reads its value, so "
-                "the reference graph must be acyclic."
-            )
-            raise ModelInitializationError(msg)
-        self.visiting.add(node)
-        self.stack.append(node)
-        for successor in self.graph[node]:
-            self.visit(successor)
-        self.stack.pop()
-        self.visiting.discard(node)
-        self.done.add(node)
-
-
 def _period_to_state_nodes(
-    *, regime_name: RegimeName, grid_schedule: AgeGridSchedule | None
+    *,
+    regime_name: RegimeName,
+    grid_schedule: AgeGridSchedule | None,
+    active_periods: tuple[int, ...],
 ) -> MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None:
     """Return this regime's age-specialized state nodes, per active period.
 
@@ -4026,7 +3637,7 @@ def _period_to_state_nodes(
                 }
             )
             for period, by_regime in grid_schedule.by_period.items()
-            if regime_name in by_regime
+            if regime_name in by_regime and period in active_periods
         }
     )
 
@@ -4120,10 +3731,10 @@ def _state_handoff_errors(
         regime_name: getattr(spec, phase_name) for regime_name, spec in specs.items()
     }
     error_messages: list[str] = []
-    for period in range(phase_reachability.n_periods - 1):
-        for source in sorted(phase_reachability.active_regimes_by_period[period]):
+    for step in range(phase_reachability.n_steps - 1):
+        for source in sorted(phase_reachability.active_regimes_by_period[step]):
             source_slice = phase_slices[source]
-            for target in phase_reachability.targets(period=period, source=source):
+            for target in phase_reachability.targets(step=step, source=source):
                 target_slice = phase_slices[target]
                 for state_name, target_grid in target_slice.grid_states.items():
                     # A value reaching a process the source does not hold
@@ -4149,7 +3760,7 @@ def _state_handoff_errors(
                             phase_name=phase_name,
                             phase_reachability=phase_reachability,
                             ages=ages,
-                            period=period,
+                            period=step,
                             source=source,
                             target=target,
                             state_name=state_name,
@@ -4193,7 +3804,7 @@ def _state_handoff_errors(
                     ):
                         continue
                     status = phase_reachability.edge_status(
-                        period=period,
+                        step=step,
                         source=source,
                         target=target,
                     )
@@ -4222,11 +3833,12 @@ def _state_handoff_errors(
                             "transition's static target support."
                         )
                     error_messages.append(
-                        f"{phase_name} phase, period {period} "
-                        f"(age {_display_age(ages=ages, period=period)}), "
+                        f"{phase_name} phase, "
+                        f"period {period_of_step(ages=ages, step=step)} "
+                        f"(age {_display_age(ages=ages, period=step)}), "
                         f"source '{source}' -> "
-                        f"period {period + 1} "
-                        f"(age {_display_age(ages=ages, period=period + 1)}), "
+                        f"period {period_of_step(ages=ages, step=step + 1)} "
+                        f"(age {_display_age(ages=ages, period=step + 1)}), "
                         f"target '{target}' retains a {status.name} edge. "
                         f"'{target}' carries {state_kind} '{state_name}' from "
                         f"{declaration}, but the "
@@ -4366,7 +3978,7 @@ def _runtime_param_entry_error(
     runtime_params = target_grid.params_to_pass_at_runtime
     if not runtime_params:
         return None
-    status = phase_reachability.edge_status(period=period, source=source, target=target)
+    status = phase_reachability.edge_status(step=period, source=source, target=target)
     named = ", ".join(f"'{param}'" for param in sorted(runtime_params))
     return (
         f"{phase_name} phase, period {period} "
@@ -4514,22 +4126,20 @@ def _fail_if_a_continuation_demand_is_unmet(
         readers = source_regime.solution.continuation_reader_capabilities
         if readers is not None:
             reached_periods = tuple(
-                period
-                for period in source_regime.active_periods
-                if period < source_regime.solution.reachability.n_periods - 1
+                step
+                for step in source_regime.active_periods
+                if step < source_regime.solution.reachability.n_steps - 1
                 and target
-                in source_regime.solution.reachability.targets(
-                    period=period, source=source
-                )
+                in source_regime.solution.reachability.targets(step=step, source=source)
             )
             installed_missing = tuple(
                 sorted(
                     {
                         capability
-                        for period in reached_periods
+                        for step in reached_periods
                         for capability in _missing_capabilities(
                             demanded=demanded,
-                            offered=readers.get(period, {}).get(
+                            offered=readers.get(step, {}).get(
                                 target, template.capabilities
                             ),
                         )
@@ -4666,7 +4276,7 @@ class _PreparedSolutionPhase:
     enable_jit: bool
     grid_schedule: AgeGridSchedule | None
     laws: RegimeLaws
-    pareto_weights: ParetoWeights | None
+    pareto_weights: ParetoWeights
     period_to_state_nodes: (
         MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None
     )
@@ -4786,14 +4396,14 @@ def _prepare_solution_phase(
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
-    certainty_equivalent: CertaintyEquivalent | None,
+    certainty_equivalent: CertaintyEquivalent
+    | Mapping[str, CertaintyEquivalent]
+    | None,
     solver: Solver,
     continuation_demanded: bool,
     has_taste_shocks: bool,
-    value_aware_feasibility: _ValueAwareFeasibility,
-    stakeholders: tuple[str, ...] | None = None,
-    pareto_weights: ParetoWeights | None = None,
-    same_period_ref_regimes: tuple[RegimeName, ...] = (),
+    members: tuple[str, ...],
+    pareto_weights: ParetoWeights,
     edge_reference_regimes: tuple[RegimeName, ...] = (),
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
@@ -4835,15 +4445,6 @@ def _prepare_solution_phase(
                         for law in laws.values()
                     ),
                     "gated value channel",
-                ),
-                (
-                    bool(same_period_ref_regimes)
-                    or any(
-                        ref.regime == regime_name
-                        for other in user_regimes.values()
-                        for ref in other.same_period_refs.values()
-                    ),
-                    "same-period value channel",
                 ),
             )
             if active
@@ -4887,10 +4488,8 @@ def _prepare_solution_phase(
         solver=solver,
         continuation_demanded=continuation_demanded,
         has_taste_shocks=has_taste_shocks,
-        value_aware_feasibility=value_aware_feasibility,
-        stakeholders=stakeholders,
+        members=members,
         pareto_weights=pareto_weights,
-        same_period_ref_regimes=same_period_ref_regimes,
         edge_reference_regimes=edge_reference_regimes,
         edge_target_regimes=edge_target_regimes,
         invariant_bindings=invariant_bindings,
@@ -4904,7 +4503,7 @@ def _prepare_solution_phase(
     )
 
 
-def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
+def _prepare_numerical_solution_phase(
     *,
     query_periods: tuple[int, ...] = (),
     current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = MappingProxyType({}),
@@ -4937,14 +4536,14 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
-    certainty_equivalent: CertaintyEquivalent | None,
+    certainty_equivalent: CertaintyEquivalent
+    | Mapping[str, CertaintyEquivalent]
+    | None,
     solver: Solver,
     continuation_demanded: bool,
     has_taste_shocks: bool,
-    value_aware_feasibility: _ValueAwareFeasibility,
-    stakeholders: tuple[str, ...] | None = None,
-    pareto_weights: ParetoWeights | None = None,
-    same_period_ref_regimes: tuple[RegimeName, ...] = (),
+    members: tuple[str, ...],
+    pareto_weights: ParetoWeights,
     edge_reference_regimes: tuple[RegimeName, ...] = (),
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
@@ -4993,15 +4592,6 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
                     ),
                     "gated value channel",
                 ),
-                (
-                    bool(same_period_ref_regimes)
-                    or any(
-                        ref.regime == regime_name
-                        for other in user_regimes.values()
-                        for ref in other.same_period_refs.values()
-                    ),
-                    "same-period value channel",
-                ),
             )
             if active
         ]
@@ -5017,7 +4607,6 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
         regime_params_template=regime_params_template,
         granular_param_expansions=granular_param_expansions,
         edge_params_template=edge_params_template,
-        participation_targets=frozenset(laws[regime_name].participation),
     )
 
     routing_functions, routing_constraints = _canonical_constraint_routing_inputs(
@@ -5068,12 +4657,13 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
     co_map_state_names: tuple[StateName, ...] = ()
     co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = ()
     counts_raise_landings = _counts_raise_landings(
-        value_aware_feasibility=value_aware_feasibility,
-        gated_continuations=gated_continuations,
+        gated_continuations=gated_continuations
     )
 
     period_to_state_nodes = _period_to_state_nodes(
-        regime_name=regime_name, grid_schedule=grid_schedule
+        regime_name=regime_name,
+        grid_schedule=grid_schedule,
+        active_periods=regimes_to_active_periods[regime_name],
     )
     # Set by whichever branch below builds the decision kernels, to the key
     # their periods were grouped by; `None` where one closure serves every period.
@@ -5094,41 +4684,22 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
     elif laws[regime_name].terminal:
         compute_regime_transition_probs = None
         validation_regime_transition_probs = None
-        if stakeholders is not None:
-            # The collective terminal kernel builds one
-            # `U^s`-and-`F` per stakeholder and stacks the utilities on a trailing
-            # stakeholder axis. Separate builder so the singleton path is untouched.
-            Q_and_F_functions = _build_terminal_collective_Q_and_F_per_period(
-                bound_specs=tuple(
-                    bound for bound in post_decision_bounds if bound.kind == "dag"
+        # The terminal kernel builds one `U^κ`-and-`F` per member and stacks
+        # the utilities on a trailing member axis.
+        Q_and_F_functions = MappingProxyType(
+            dict.fromkeys(
+                range(step_count(ages)),
+                get_Q_and_F_terminal_collective(
+                    bound_specs=tuple(
+                        bound for bound in post_decision_bounds if bound.kind == "dag"
+                    ),
+                    flat_param_names=flat_param_names,
+                    functions=core.functions,
+                    constraints=core.constraints,
+                    members=members,
                 ),
-                n_periods=ages.n_periods,
-                flat_param_names=flat_param_names,
-                functions=core.functions,
-                constraints=core.constraints,
-                stakeholders=stakeholders,
-                value_constraints=value_aware_feasibility.value_constraints,
-                same_period_refs=value_aware_feasibility.same_period_refs,
-                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                period_to_regime_v_interp=period_to_regime_v_interp,
             )
-            # A value constraint makes that builder read a same-period reference
-            # grid, which moves with age, so it compiles one closure per period.
-            # Without one every period shares a single closure.
-            if value_aware_feasibility.value_constraints:
-                decision_group_key = _PerPeriodGroupKey(label="terminal-collective")
-        else:
-            terminal_func = get_Q_and_F_terminal(
-                bound_specs=tuple(
-                    bound for bound in post_decision_bounds if bound.kind == "dag"
-                ),
-                flat_param_names=flat_param_names,
-                functions=core.functions,
-                constraints=core.constraints,
-            )
-            Q_and_F_functions = MappingProxyType(
-                dict.fromkeys(range(ages.n_periods), terminal_func)
-            )
+        )
         compute_intermediates = MappingProxyType({})
     else:
         compute_regime_transition_probs = build_regime_transition_probs_functions(
@@ -5204,9 +4775,7 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
             koopmans_aggregator=cast("EconFunction", core.koopmans_aggregator),
             objective_aggregator=core.objective_aggregator,
             certainty_equivalent=certainty_equivalent,
-            stakeholders=stakeholders,
-            value_constraints=value_aware_feasibility.value_constraints,
-            same_period_refs=value_aware_feasibility.same_period_refs,
+            members=members,
             grid_schedule=grid_schedule,
             gated_continuations=gated_continuations,
             count_raise_landings=counts_raise_landings,
@@ -5214,19 +4783,18 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
                 solver=solver,
                 state_grids=state_grids[regime_name],
                 action_names=state_action_space.action_names,
-                law=laws[regime_name],
                 counts_raise_landings=counts_raise_landings,
                 current_values_on_nodes=True,
                 current_shock_names=_current_shock_names(
                     current_iid_bindings=current_iid_bindings,
-                    has_exit=any(
+                    has_composition_action=any(
                         (
                             user_regimes
                             if period_regimes is None
-                            else period_regimes.by_period.get(period, user_regimes)
-                        )[regime_name].exit
+                            else period_regimes.by_period.get(step, user_regimes)
+                        )[regime_name].composition_action
                         is not None
-                        for period in regimes_to_active_periods[regime_name]
+                        for step in regimes_to_active_periods[regime_name]
                     ),
                 ),
             ),
@@ -5271,34 +4839,18 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
             else MappingProxyType({})
         )
         decision_group_key = grouped_Q_and_F.group_key
-        if stakeholders is not None:
-            # The NaN-diagnostics intermediates mirror
-            # the singleton Q evaluation (one `utility` target), which a
-            # collective regime does not carry. The failure path handles a
-            # missing closure gracefully (no U/F/E/Q breakdown).
-            compute_intermediates = MappingProxyType({})
-        else:
-            compute_intermediates = _build_compute_intermediates_per_period(
-                active_periods=regimes_to_active_periods[regime_name],
-                flat_param_names=flat_param_names,
-                phase_reachability=phase_reachability,
-                source_regime_name=regime_name,
-                functions=core.functions,
-                constraints=core.constraints,
-                transitions=core.transitions,
-                transition_plans=core.transition_plans,
-                compute_regime_transition_probs=compute_regime_transition_probs,
-                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                state_action_space=state_action_space,
-                enable_jit=enable_jit,
-                koopmans_aggregator=cast("EconFunction", core.koopmans_aggregator),
-                certainty_equivalent=certainty_equivalent,
-                # Diagnostics recompute on the SAME period-specific target
-                # grid as the primary solve (not the representative grid).
-                grid_schedule=grid_schedule,
-                period_to_regime_v_interp=period_to_regime_v_interp,
-                gated_continuations=gated_continuations,
-            )
+        # The diagnostics recompute the solve's kernels on the same period
+        # grids, handed the full value arrays: nothing is co-mapped, contracted
+        # ahead of the call or counted.
+        compute_intermediates = _build_compute_intermediates_per_period(
+            Q_and_F_functions=decision_Q_and_F(
+                co_map_state_names=(),
+                count_raise_landings=False,
+                lottery_contraction_source=None,
+            ).by_period,
+            state_action_space=state_action_space,
+            enable_jit=enable_jit,
+        )
 
     # Dispatch the per-period kernel build polymorphically on the regime's
     # solver: `validate` rejects out-of-scope configurations at build time,
@@ -5308,12 +4860,12 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
     context = SolverBuildContext(
         current_iid_plans=MappingProxyType(
             {
-                period: CurrentIIDPlan.create(
+                step: CurrentIIDPlan.create(
                     bindings=current_iid_bindings,
-                    age=ages.exact_values[period],
+                    age=ages.exact_values[step],
                     coordinate_kind=coordinate_kind(ages),
                 )
-                for period in Q_and_F_functions
+                for step in Q_and_F_functions
             }
         )
         if current_iid_bindings
@@ -5365,9 +4917,8 @@ def _prepare_numerical_solution_phase(  # noqa: PLR0915 - native route admission
         co_map_state_names=co_map_state_names,
         co_map_v_arr_in_axes=co_map_v_arr_in_axes,
         invariant_bindings=invariant_bindings,
-        stakeholders=stakeholders,
+        members=members,
         pareto_weights=pareto_weights,
-        same_period_ref_regimes=same_period_ref_regimes,
         edge_reference_regimes=edge_reference_regimes,
         edge_target_regimes=edge_target_regimes,
     )
@@ -5494,12 +5045,18 @@ def _finish_solution_phase(
     period_kernels = solver_kernels.period_kernels
     continuation_spec = solver_kernels.continuation_spec
     if egm_carry_producer is not None:
+        # The parent shares the target's one member and reads that member's value.
+        user_regime = prepared.user_regimes[prepared.regime_name]
+        member_index = landing_member_index(
+            members=user_regime.members, role=user_regime.members[0]
+        )
         period_kernels = MappingProxyType(
             {
                 period: _TerminalCarryPeriodKernel(
                     base=kernel,
                     carry_producer=egm_carry_producer,
                     regime_name=regime_name,
+                    member_index=member_index,
                 )
                 for period, kernel in period_kernels.items()
             }
@@ -5625,18 +5182,6 @@ def _finish_solution_phase(
             else context
         ),
     )
-
-
-@dataclass(frozen=True, kw_only=True)
-class _PerPeriodGroupKey:
-    """Grouping key of a builder that compiles one object per period."""
-
-    label: str
-    """Name of the grouping this key stands for."""
-
-    def __call__(self, *, period: int) -> Hashable:
-        """Return a key putting every period in a group of its own."""
-        return (self.label, period)
 
 
 def _simulated_periods(
@@ -5821,6 +5366,9 @@ class _TerminalCarryPeriodKernel:
     regime_name: RegimeName
     """Name of the terminal regime whose flat params the producer reads."""
 
+    member_index: int
+    """Index of the regime's one member on its value's trailing member axis."""
+
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Delegate the wrapped GridSearch kernel's exact native program graph."""
         if not isinstance(self.base, CoreProgramGraphAware):
@@ -5862,7 +5410,6 @@ class _TerminalCarryPeriodKernel:
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        same_period_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
         edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Run the base kernel, then add the regime's carry to its continuations.
@@ -5880,10 +5427,7 @@ class _TerminalCarryPeriodKernel:
             period=period,
             ages=ages,
             logger=logger,
-            **_edge_and_same_period_kwargs(
-                edge_regime_to_V_arr=edge_regime_to_V_arr,
-                same_period_regime_to_V_arr=same_period_regime_to_V_arr,
-            ),
+            **_supplied_edge_kwargs(edge_regime_to_V_arr=edge_regime_to_V_arr),
         )
         if not isinstance(output, KernelOutput):
             msg = (
@@ -5899,8 +5443,9 @@ class _TerminalCarryPeriodKernel:
                 "that continuation and cannot overwrite it."
             )
             raise RuntimeError(msg)
+        value = jnp.asarray(output.value)
         carry = self.carry_producer(
-            V_arr=jnp.asarray(output.value),
+            V_arr=value[..., self.member_index],
             **state_action_space.states,
             **regime_kernel_params(flat_params, regime_name=self.regime_name),
             period=jnp.int32(period),
@@ -5912,25 +5457,21 @@ class _TerminalCarryPeriodKernel:
         )
 
 
-def _edge_and_same_period_kwargs(
+def _supplied_edge_kwargs(
     *,
     edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None,
-    same_period_regime_to_V_arr: Mapping[RegimeName, FloatND] | None,
 ) -> MappingProxyType[ReferenceName, Mapping[RegimeName, FloatND]]:
-    """Relay only the optional kernel arguments the caller actually supplied.
+    """Relay the optional edge argument only when the caller supplied it.
 
-    The solve loop passes `edge_regime_to_V_arr` to a source with
-    gated edges and `same_period_regime_to_V_arr` to one declaring
-    `same_period_refs`, and neither to any other regime. A decorator around a
-    period kernel forwards what it was handed rather than always naming both,
-    so a base kernel whose signature declares neither is called exactly as the
-    solve loop would have called it directly.
+    The solve loop passes `edge_regime_to_V_arr` to a source with gated edges
+    and to no other regime. A decorator around a period kernel forwards what it
+    was handed rather than always naming it, so a base kernel whose signature
+    does not declare it is called exactly as the solve loop would have called
+    it directly.
     """
     kwargs: dict[ReferenceName, Mapping[RegimeName, FloatND]] = {}
     if edge_regime_to_V_arr is not None:
         kwargs["edge_regime_to_V_arr"] = edge_regime_to_V_arr
-    if same_period_regime_to_V_arr is not None:
-        kwargs["same_period_regime_to_V_arr"] = same_period_regime_to_V_arr
     return MappingProxyType(kwargs)
 
 
@@ -6004,6 +5545,7 @@ def _build_egm_child_carry_producer(
             )
             producer = get_terminal_wealth_carry_producer(
                 functions=functions,
+                utility_name=one_member_utility_name(members=user_regime.members),
                 state_name=euler_state_name,
                 discrete_state_names=discrete_state_names,
                 passive_state_names=passive_state_names,
@@ -6249,10 +5791,11 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     replay_unsupported: bool,
     has_taste_shocks: bool,
     solver: Solver,
-    certainty_equivalent: CertaintyEquivalent | None,
-    value_aware_feasibility: _ValueAwareFeasibility,
-    stakeholders: tuple[str, ...] | None = None,
-    pareto_weights: ParetoWeights | None = None,
+    certainty_equivalent: CertaintyEquivalent
+    | Mapping[str, CertaintyEquivalent]
+    | None,
+    members: tuple[str, ...],
+    pareto_weights: ParetoWeights,
     post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
         MappingProxyType({})
@@ -6269,7 +5812,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     every other simulate consumer reads the carried value.
 
     Q_and_F always uses the solve (non-vmapped) regime transition probs because
-    it evaluates on the Cartesian grid, not per-subject.
+    it evaluates on the Cartesian grid, not per-agent.
 
     For an endogenous-grid regime, the budget constraint the solve enforces
     intrinsically is synthesized and injected into the constraint set: the
@@ -6318,18 +5861,11 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             discrete actions.
         solver: The regime's solver configuration; a DC-EGM or NEGM regime
             gets the synthesized intrinsic budget constraint.
-        certainty_equivalent: Nonlinear certainty equivalent declared by the
-            regime, or `None`.
-        value_aware_feasibility: The regime's value constraints and resolved
-            same-period references — the SAME object the solve phase was
-            built with, so the simulate-phase Q_and_F masks exactly the
-            actions the solved value function excluded and the simulated
-            argmax can never pick one of them. Empty for a singleton regime.
-        stakeholders: Ordered stakeholder names for a collective regime, or
-            `None` (the singleton default).
-        pareto_weights: The household's Pareto weight evaluator; required (and
-            only used) when `stakeholders` is set — feeds the simulate-side
-            argmax's household scalarization.
+        certainty_equivalent: Certainty equivalent declared by the regime, or
+            `None`. In a regime with several members it can be keyed by member.
+        members: Ordered member names of the regime.
+        pareto_weights: The regime's Pareto weight evaluator. It feeds the
+            Pareto-weighted sum over the members in the simulate-side argmax.
         gated_continuations: Mapping of target regime names to the gated-edge
             continuation schedule that target's leaf is read under, keyed by the
             period the edge folds at. Empty for a
@@ -6343,8 +5879,8 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         Complete simulate functions container.
 
     """
-    # Occupied/acting periods own forward subject programs. Demanded query-only
-    # periods additionally need evaluator contexts, without gaining subject routes.
+    # Occupied/acting periods own forward agent programs. Demanded query-only
+    # periods additionally need evaluator contexts, without gaining agent routes.
     simulated_periods = _simulated_periods(
         phase_reachability=simulation_reachability,
         regimes_to_active_periods=regimes_to_active_periods,
@@ -6368,7 +5904,6 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         regime_params_template=regime_params_template,
         granular_param_expansions=granular_param_expansions,
         edge_params_template=edge_params_template,
-        participation_targets=frozenset(law.participation),
     )
 
     routing = _route_constraints(
@@ -6482,57 +6017,41 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     }
     simulate_grids = MappingProxyType({**all_grids[regime_name], **carried_grids})
 
-    # Forward simulation of a collective regime
-    # reuses the SAME Q_and_F builders the solve phase uses
+    # Forward simulation reuses the SAME Q_and_F builders the solve phase uses
     # (`get_Q_and_F_terminal_collective` / `get_Q_and_F_collective`,
     # value-masked exactly like solve), so the simulated argmax never picks
-    # an action the solved value function excluded. Only the ARGMAX step
-    # differs from the singleton path — `get_argmax_and_max_Q_over_a`'s
-    # collective branch (below) recomputes the household argmax and gathers
-    # each stakeholder's own value at it.
-    collective = stakeholders is not None
+    # an action the solved value function excluded;
+    # `get_argmax_and_max_Q_over_a` (below) recomputes the argmax of the
+    # Pareto-weighted objective and gathers each member's own value at it.
     type_local_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = (
         MappingProxyType({})
     )
     query_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = MappingProxyType({})
     if not law.terminal and not context_periods:
         # Neither an occupied/acting period nor a query demands this nonterminal.
-        # Subject programs remain restricted to simulated_periods below.
+        # Agent programs remain restricted to simulated_periods below.
         compute_regime_transition_probs = None
-        per_subject_route = None
+        per_agent_route = None
         realized_validation_probs = None
         Q_and_F_functions = MappingProxyType({})
     elif law.terminal:
         compute_regime_transition_probs = None
-        per_subject_route = None
+        per_agent_route = None
         realized_validation_probs = None
-        if collective:
-            Q_and_F_functions = _build_terminal_collective_Q_and_F_per_period(
-                bound_specs=tuple(
-                    bound for bound in post_decision_bounds if bound.kind == "dag"
+        Q_and_F_functions = MappingProxyType(
+            dict.fromkeys(
+                range(step_count(ages)),
+                get_Q_and_F_terminal_collective(
+                    bound_specs=tuple(
+                        bound for bound in post_decision_bounds if bound.kind == "dag"
+                    ),
+                    flat_param_names=flat_param_names,
+                    functions=functions,
+                    constraints=constraints,
+                    members=members,
                 ),
-                n_periods=ages.n_periods,
-                flat_param_names=flat_param_names,
-                functions=functions,
-                constraints=constraints,
-                stakeholders=stakeholders,
-                value_constraints=value_aware_feasibility.value_constraints,
-                same_period_refs=value_aware_feasibility.same_period_refs,
-                regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-                period_to_regime_v_interp=period_to_regime_v_interp,
             )
-        else:
-            terminal_func = get_Q_and_F_terminal(
-                bound_specs=tuple(
-                    bound for bound in post_decision_bounds if bound.kind == "dag"
-                ),
-                flat_param_names=flat_param_names,
-                functions=functions,
-                constraints=constraints,
-            )
-            Q_and_F_functions = MappingProxyType(
-                dict.fromkeys(range(ages.n_periods), terminal_func)
-            )
+        )
     else:
         compute_regime_transition_probs = build_regime_transition_probs_functions(
             functions=simulate_functions,
@@ -6542,7 +6061,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             flat_param_names=flat_param_names,
             is_stochastic=spec.simulation.stochastic_regime_transition,
             enable_jit=enable_jit,
-            shape="per_subject",
+            shape="per_agent",
             next_regime_cells=(
                 core.next_regime_cells
                 if core.next_regime_func is not None
@@ -6579,7 +6098,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                 ),
             )
         )
-        per_subject_route = build_per_subject_regime_transition_probs(
+        per_agent_route = build_per_agent_regime_transition_probs(
             functions=simulate_functions,
             compute_regime_transition_probs=core.next_regime_func,
             grids=simulate_grids,
@@ -6594,7 +6113,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             ),
         )
         # Q_and_F uses the solve (non-vmapped) regime transition probs since
-        # it evaluates on the Cartesian grid, not per-subject. The solve
+        # it evaluates on the Cartesian grid, not per-agent. The solve
         # phase built that function unconditionally for non-terminal regimes.
         assert solve_compute_regime_transition_probs is not None  # noqa: S101
         # Q is built from two phase-closed halves — the agent acts on its beliefs
@@ -6636,30 +6155,28 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             koopmans_aggregator=cast("EconFunction", core.koopmans_aggregator),
             objective_aggregator=core.objective_aggregator,
             certainty_equivalent=certainty_equivalent,
-            stakeholders=stakeholders,
-            value_constraints=value_aware_feasibility.value_constraints,
-            same_period_refs=value_aware_feasibility.same_period_refs,
+            members=members,
             continuation_functions=solve_functions,
             grid_schedule=grid_schedule,
             gated_continuations=gated_continuations,
             # The simulation reads the solve's continuation, so it contracts the
-            # same draws; a subject's process value may lie off its nodes.
+            # same draws; an agent's process value may lie off its nodes.
             lottery_contraction_source=_lottery_contraction_source(
                 solver=solver,
                 state_grids=state_grids[regime_name],
                 action_names=state_action_space.action_names,
-                law=law,
                 counts_raise_landings=_counts_raise_landings(
-                    value_aware_feasibility=value_aware_feasibility,
-                    gated_continuations=gated_continuations,
+                    gated_continuations=gated_continuations
                 ),
                 current_values_on_nodes=False,
                 current_shock_names=_current_shock_names(
                     current_iid_bindings=current_iid_bindings,
-                    has_exit=any(
-                        solver_context.user_regimes_at(period=period)[regime_name].exit
+                    has_composition_action=any(
+                        solver_context.user_regimes_at(period=step)[
+                            regime_name
+                        ].composition_action
                         is not None
-                        for period in regimes_to_active_periods[regime_name]
+                        for step in regimes_to_active_periods[regime_name]
                     ),
                 ),
             ),
@@ -6698,26 +6215,26 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     # Terminal builders span the horizon; query contexts retain only actual demand.
     Q_and_F_functions = MappingProxyType(
         {
-            period: function
-            for period, function in Q_and_F_functions.items()
-            if period in context_periods
+            step: function
+            for step, function in Q_and_F_functions.items()
+            if step in context_periods
         }
     )
-    per_subject_decisions = _build_per_subject_decisions_per_period(
+    per_agent_decisions = _build_per_agent_decisions_per_period(
         current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
         if current_iid_bindings
         else None,
         state_action_space=state_action_space,
         Q_and_F_functions=Q_and_F_functions,
         has_taste_shocks=has_taste_shocks,
-        stakeholders=stakeholders,
+        members=members,
         pareto_weights=pareto_weights,
     )
-    type_local_per_subject_decisions = _build_per_subject_decisions_per_period(
+    type_local_per_agent_decisions = _build_per_agent_decisions_per_period(
         state_action_space=state_action_space,
         Q_and_F_functions=type_local_Q_and_F_functions,
         has_taste_shocks=has_taste_shocks,
-        stakeholders=stakeholders,
+        members=members,
         pareto_weights=pareto_weights,
     )
 
@@ -6741,13 +6258,13 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     next_state = next_state_build.by_period
 
     # Simulation reads the solve-phase EGM policy (policy-first) wherever the
-    # published rows sit on the coordinates the subject is read at: standalone
+    # published rows sit on the coordinates the agent is read at: standalone
     # DC-EGM with its default `replay="candidate"`, phase-invariant
     # declarations, no taste shocks, no passive continuous-state row axes,
     # process row axes only with fixed, unconditioned nodes, a scalar savings
     # floor, and the single-post-state kernel. Every upper-envelope backend
     # qualifies; a read that leaves its row support falls back to the grid
-    # argmax per subject. A ride-along NB-EGM regime reads its state-grid policy
+    # argmax per agent. A ride-along NB-EGM regime reads its state-grid policy
     # under the same conditions.
     phase_invariant = (
         not regime_declares_phased(user_regime, law=law)
@@ -7022,8 +6539,8 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     # callables, so an unresolved `PeriodizedEconFunction` never reaches a
     # consumer. Additional-target computation reads them, and so does the
     # initial-conditions feasibility check while no constraint reads an
-    # age-specialized function; otherwise that check judges each subject by
-    # `feasibility_pools_by_period` at the subject's start period. `next_state`
+    # age-specialized function; otherwise that check judges each agent by
+    # `feasibility_pools_by_period` at the agent's start period. `next_state`
     # above resolves `simulate_functions` per period; per-period *target* reads of
     # a periodized node are rejected by the guard via
     # `age_specialized_function_names` (a rep-period closure would be wrong).
@@ -7061,28 +6578,29 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         state_action_space=create_state_action_space(
             variables=simulation_variables, grids=simulate_grids
         ),
-        # Only demanded exit queries need integration banks in the forward phase.
+        # Only demanded composition action queries need integration banks in the forward
+        # phase.
         current_iid_plans=MappingProxyType({}),
         current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
         if current_iid_bindings
         else None,
     )
     programs = build_simulation_programs(
-        # Ordinary replay supplies the solve-state roster plus actual carried
-        # law inputs. Exit queries retain the complete simulate-state context
+        # Ordinary replay supplies the solve-state roster plus actual carried law
+        # inputs. Composition action queries retain the complete simulate-state context
         # above, so a carried callback reads its actual mapped coordinates.
         context=dataclass_replace(
             simulation_context, state_action_space=state_action_space
         ),
         Q_and_F_functions=Q_and_F_functions,
-        per_subject_decisions=per_subject_decisions,
-        per_subject_transitions=next_state_build.per_subject_by_period,
-        per_subject_route=per_subject_route,
+        per_agent_decisions=per_agent_decisions,
+        per_agent_transitions=next_state_build.per_agent_by_period,
+        per_agent_route=per_agent_route,
         simulation_state_names=simulation_variables.state_names,
         active_periods=tuple(simulated_periods[regime_name]),
         has_gated_edges=bool(law.gated_edges),
         type_local_Q_and_F_functions=type_local_Q_and_F_functions,
-        type_local_per_subject_decisions=type_local_per_subject_decisions,
+        type_local_per_agent_decisions=type_local_per_agent_decisions,
     )
 
     phase = SimulationPhase(
@@ -7114,15 +6632,15 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         # names exactly the regimes that period's readers interpolate.
         edge_reference_regimes_by_period=MappingProxyType(
             {
-                period: _edge_reference_regimes(
+                step: _edge_reference_regimes(
                     law=law,
                     targets=tuple(
                         target
                         for target, schedule in gated_continuations.items()
-                        if period + 1 in schedule.by_period
+                        if step + 1 in schedule.by_period
                     ),
                 )
-                for period, func in per_subject_decisions.items()
+                for step, func in per_agent_decisions.items()
                 if EDGE_REF_V_ARG in get_union_of_args([func])
             }
         ),
@@ -7346,7 +6864,7 @@ def _process_regime_core(
     functions: Mapping[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
     evaluated_constraint_names: frozenset[FunctionName],
-    koopmans_aggregator: UserFunction | None,
+    koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None,
     objective_aggregator: UserFunction | None,
     state_transitions: Mapping[StateName, _PhaseStateTransition],
     markov_draw_laws: Mapping[StateName, StochasticTransition],
@@ -7378,8 +6896,9 @@ def _process_regime_core(
         constraints: Phase-resolved normalized constraints.
         evaluated_constraint_names: Names whose callables remain in the numerical
             feasibility kernel after routing.
-        koopmans_aggregator: The regime's Bellman aggregator, or `None` in a
-            terminal regime.
+        koopmans_aggregator: The regime's Bellman aggregator, each member's in
+            member order when it is keyed by member, or `None` in a terminal
+            regime.
         objective_aggregator: The aggregator the actions are chosen with, or
             `None` when the Bellman aggregator also chooses.
         state_transitions: This phase's `state_transitions` slice, used to
@@ -7773,6 +7292,17 @@ def _process_regime_core(
         if scalar_query_model is not None
         else None
         if koopmans_aggregator is None
+        else get_member_aggregator(
+            aggregators=tuple(
+                _process_one_function(
+                    func=func,
+                    regime_params_template=regime_params_template,
+                    param_key=member_name(base="koopmans_aggregator", member=member),
+                )
+                for member, func in koopmans_aggregator.items()
+            )
+        )
+        if isinstance(koopmans_aggregator, Mapping)
         else _process_one_function(
             func=koopmans_aggregator,
             regime_params_template=regime_params_template,
@@ -8650,7 +8180,6 @@ def _engine_flat_param_names(
     regime_params_template: RegimeParamsTemplate,
     granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]],
     edge_params_template: EdgeParamsTemplate,
-    participation_targets: frozenset[RegimeName],
 ) -> frozenset[str]:
     """Return the regime's flat param names in the engine's binding vocabulary.
 
@@ -8658,10 +8187,8 @@ def _engine_flat_param_names(
     by their per-target spellings (`<target>__<law>__<param>`); everything
     else passes through unchanged. A source's kernels evaluate its
     regime-transition law, so its law's edge slots join the vocabulary under
-    their `flat_params["edges"][source]` keys. Declared participation predicate and
-    projection slots join them: native participation queries read these source-owned
-    edge parameters at their actual destination date. Legacy Gate slots stay
-    excluded because their fold binds them separately on the target's grid.
+    their `flat_params["edges"][source]` keys. Gate slots stay excluded because
+    their fold binds them separately on the target's grid.
     """
     names: set[str] = set()
     for name in get_flat_param_names(regime_params_template):
@@ -8673,15 +8200,8 @@ def _engine_flat_param_names(
             )
         else:
             names.add(name)
-    return (
-        frozenset(names)
-        | _law_param_names(edge_params_template=edge_params_template)
-        | frozenset(
-            name
-            for name in get_flat_param_names(edge_params_template)
-            if is_gated_cell_slot(name)
-            and tree_path_from_qname(name)[0] in participation_targets
-        )
+    return frozenset(names) | _law_param_names(
+        edge_params_template=edge_params_template
     )
 
 
@@ -9731,7 +9251,7 @@ def build_regime_transition_probs_functions(
     flat_param_names: frozenset[QualifiedName],
     is_stochastic: bool,
     enable_jit: bool,
-    shape: Literal["grid", "per_subject"],
+    shape: Literal["grid", "per_agent"],
     next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None = None,
 ) -> RegimeTransitionFunction | VmappedRegimeTransitionFunction:
     """Build a regime transition probability function in the given shape.
@@ -9748,7 +9268,7 @@ def build_regime_transition_probs_functions(
         enable_jit: Whether to JIT-compile the functions.
         shape: How the function is evaluated, whichever phase's law it holds:
             - `"grid"` ⇒ on grid arguments, as the solve step and validation do;
-            - `"per_subject"` ⇒ vmapped over subjects, as simulation does.
+            - `"per_agent"` ⇒ vmapped over agents, as simulation does.
         next_regime_cells: Per-target regime transition probability functions;
             `None` for coarse regime transitions.
 
@@ -9763,7 +9283,7 @@ def build_regime_transition_probs_functions(
     if shape == "grid":
         return jax.jit(next_regime) if enable_jit else next_regime
 
-    per_subject = per_subject_regime_transition_probs(
+    per_agent = per_agent_regime_transition_probs(
         next_regime=next_regime,
         grids=grids,
         flat_param_names=flat_param_names,
@@ -9773,8 +9293,8 @@ def build_regime_transition_probs_functions(
         ),
     )
     next_regime_vmapped = vmap_1d(
-        func=cast("RegimeTransitionFunction", per_subject.function),
-        variables=per_subject.subject_arg_names,
+        func=cast("RegimeTransitionFunction", per_agent.function),
+        variables=per_agent.agent_arg_names,
     )
 
     return jax.jit(next_regime_vmapped) if enable_jit else next_regime_vmapped
@@ -9823,7 +9343,7 @@ def _concatenated_regime_transition_probs(
     )
 
 
-def build_per_subject_regime_transition_probs(
+def build_per_agent_regime_transition_probs(
     *,
     functions: EconFunctionsMapping,
     compute_regime_transition_probs: TransitionFunction | None,
@@ -9832,9 +9352,9 @@ def build_per_subject_regime_transition_probs(
     flat_param_names: frozenset[QualifiedName],
     is_stochastic: bool,
     next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None = None,
-) -> _PerSubjectFunction:
-    """Build the regime-transition probabilities at one subject's state cell."""
-    return per_subject_regime_transition_probs(
+) -> _PerAgentFunction:
+    """Build the regime-transition probabilities at one agent's state cell."""
+    return per_agent_regime_transition_probs(
         next_regime=_concatenated_regime_transition_probs(
             functions=functions,
             compute_regime_transition_probs=compute_regime_transition_probs,
@@ -9872,18 +9392,18 @@ def _route_target_regime_names(
     )
 
 
-def per_subject_regime_transition_probs(
+def per_agent_regime_transition_probs(
     *,
     next_regime: RegimeTransitionFunction,
     grids: MappingProxyType[StateOrActionName, Grid],
     flat_param_names: frozenset[QualifiedName],
     target_regime_names: tuple[RegimeName, ...],
-) -> _PerSubjectFunction:
-    """Return the regime-transition probabilities at one subject's state cell.
+) -> _PerAgentFunction:
+    """Return the regime-transition probabilities at one agent's state cell.
 
     The body accepts every state the regime declares, whether or not the
     transition reads it, because a transition function with no argument at all
-    cannot be mapped over the subject axis. `target_regime_names` is the key
+    cannot be mapped over the agent axis. `target_regime_names` is the key
     order the body's own probability mapping carries.
     """
     sig_args = list(inspect.signature(next_regime).parameters)
@@ -9891,9 +9411,9 @@ def per_subject_regime_transition_probs(
         next_regime,
         args=sig_args + [state for state in grids if state not in sig_args],
     )
-    return _PerSubjectFunction(
+    return _PerAgentFunction(
         function=next_regime_accepting_all,
-        subject_arg_names=_get_vmap_params(
+        agent_arg_names=_get_vmap_params(
             all_args=tuple(inspect.signature(next_regime_accepting_all).parameters),
             flat_param_names=flat_param_names,
         ),
@@ -10173,23 +9693,23 @@ def _query_periods_without_co_map(
 ) -> tuple[int, ...]:
     """Return the periods whose Q/F a query evaluates.
 
-    A regime that co-maps a state adds the periods in which it has an exit, as
-    `SolverBuildContext.user_regimes_at` resolves it: an exit's root is a query
-    too, so it reads the state's whole axis there.
+    A regime that co-maps a state adds the periods in which it has a composition action,
+    as `SolverBuildContext.user_regimes_at` resolves it: a composition action's root is
+    a query too, so it reads the state's whole axis there.
     """
     if not co_map_state_names:
         return query_periods
-    exit_periods = (
+    composition_periods = (
         period
         for period in active_periods
         if (
             user_regimes
             if period_regimes is None
             else period_regimes.by_period.get(period, user_regimes)
-        )[regime_name].exit
+        )[regime_name].composition_action
         is not None
     )
-    return tuple(sorted({*query_periods, *exit_periods}))
+    return tuple(sorted({*query_periods, *composition_periods}))
 
 
 def _co_map_state_names(
@@ -10225,17 +9745,15 @@ def _co_map_state_names(
 
 def _counts_raise_landings(
     *,
-    value_aware_feasibility: _ValueAwareFeasibility,
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule],
 ) -> bool:
     """Return whether the source counts its raise-rule landings inside the kernel.
 
-    A value constraint or a gated edge decides which actions and branches a
-    landing is reached through only once the values are known, so these sources
-    count their landings inside the solve kernel, where both are, rather than in
-    the preflight, where neither is.
+    A gated edge decides which branch a landing is reached through only once the
+    values are known, so such a source counts its landings inside the solve
+    kernel, where they are, rather than in the preflight, where they are not.
     """
-    return bool(value_aware_feasibility.value_constraints) or bool(gated_continuations)
+    return bool(gated_continuations)
 
 
 def _lottery_contraction_source(
@@ -10243,7 +9761,6 @@ def _lottery_contraction_source(
     solver: Solver,
     state_grids: MappingProxyType[StateName, Grid],
     action_names: tuple[ActionName, ...],
-    law: RegimeLaw,
     counts_raise_landings: bool,
     current_values_on_nodes: bool,
     current_shock_names: frozenset[ReferenceName],
@@ -10263,7 +9780,6 @@ def _lottery_contraction_source(
     return LotteryContractionSource(
         state_grids=state_grids,
         action_names=frozenset(action_names),
-        rebound_targets=frozenset(law.participation),
         current_values_on_nodes=current_values_on_nodes,
         current_shock_names=current_shock_names,
     )
@@ -10272,15 +9788,15 @@ def _lottery_contraction_source(
 def _current_shock_names(
     *,
     current_iid_bindings: Mapping[ShockGroupName, ShockBinding],
-    has_exit: bool = True,
+    has_composition_action: bool = True,
 ) -> frozenset[ReferenceName]:
     """Return the regime's current shocks a query binds after building its tables.
 
-    A query binds them per information row inside its loops. An exit's root query
-    reads the regime's own Q, so with `has_exit` false its ordinary Q, read by no
-    query, gets none.
+    A query binds them per information row inside its loops. A composition action's root
+    query reads the regime's own Q, so with `has_composition_action` false its ordinary
+    Q, read by no query, gets none.
     """
-    if not has_exit:
+    if not has_composition_action:
         return frozenset()
     return frozenset(
         name
@@ -10356,83 +9872,6 @@ def _build_period_state_axes(
     )
 
 
-def _build_terminal_collective_Q_and_F_per_period(
-    *,
-    n_periods: int,
-    bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
-    flat_param_names: frozenset[QualifiedName],
-    functions: EconFunctionsMapping,
-    constraints: ConstraintFunctionsMapping,
-    stakeholders: tuple[str, ...],
-    value_constraints: ConstraintFunctionsMapping,
-    same_period_refs: MappingProxyType[str, ResolvedProjectedRegimeValue],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
-    period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
-    ),
-) -> MappingProxyType[int, QAndFFunction]:
-    """Build the terminal collective Q-and-F closure(s), one per period if needed.
-
-    A terminal kernel reads no continuation, so without value constraints every
-    period's closure is the same object and one build serves the model. A
-    same-period reference is different: it interpolates the referenced regime's
-    value on the grid that regime is tabulated on AT THIS period, which moves
-    with age wherever the reference carries an `AgeSpecializedGrid`. Those
-    models get one closure per period.
-
-    Args:
-        n_periods: Number of periods in the model.
-        flat_param_names: Frozenset of flat parameter names for the regime.
-        functions: Immutable mapping of function names to internal user
-            functions; carries `utility_<s>` per stakeholder.
-        constraints: Immutable mapping of constraint names to internal user
-            functions.
-        stakeholders: Ordered stakeholder names.
-        value_constraints: Value-aware feasibility predicates, params already
-            renamed to qnames.
-        same_period_refs: Resolved same-period reference declarations.
-        regime_to_v_interpolation_info: Representative per-regime interpolation
-            info (the age-invariant fallback).
-        period_to_regime_v_interp: Per-period interpolation info built from the
-            age-specialized grid schedule, or `None`.
-
-    Returns:
-        Immutable mapping of period index to the terminal Q-and-F closure.
-    """
-    if not value_constraints:
-        shared = get_Q_and_F_terminal_collective(
-            bound_specs=bound_specs,
-            flat_param_names=flat_param_names,
-            functions=functions,
-            constraints=constraints,
-            stakeholders=stakeholders,
-        )
-        return MappingProxyType(dict.fromkeys(range(n_periods), shared))
-
-    # `continuation_info(p)` answers for period `p + 1`, so this period's own
-    # grids are `continuation_info(period - 1)` — the same offset the
-    # non-terminal collective builder uses for its references.
-    continuation_info = continuation_info_lookup(
-        period_to_regime_v_interp=period_to_regime_v_interp,
-        regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-    )
-    return MappingProxyType(
-        {
-            period: get_Q_and_F_terminal_collective(
-                bound_specs=bound_specs,
-                flat_param_names=flat_param_names,
-                functions=functions,
-                constraints=constraints,
-                stakeholders=stakeholders,
-                value_constraints=value_constraints,
-                same_period_refs=same_period_refs,
-                same_period_v_interpolation_info=continuation_info(period - 1),
-            )
-            for period in range(n_periods)
-        }
-    )
-
-
 @dataclass(frozen=True, kw_only=True)
 class _GroupedQAndF:
     """A regime's per-period Q-and-F closures beside the key that grouped them."""
@@ -10460,16 +9899,14 @@ def _build_Q_and_F_per_period(
     flat_param_names: frozenset[QualifiedName],
     koopmans_aggregator: EconFunction,
     objective_aggregator: EconFunction | None = None,
-    certainty_equivalent: CertaintyEquivalent | None,
+    certainty_equivalent: CertaintyEquivalent
+    | Mapping[str, CertaintyEquivalent]
+    | None,
     period_to_regime_v_interp: (
         MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
     ) = None,
     co_map_state_names: tuple[StateName, ...] = (),
-    stakeholders: tuple[str, ...] | None = None,
-    value_constraints: ConstraintFunctionsMapping = MappingProxyType({}),
-    same_period_refs: MappingProxyType[str, ResolvedProjectedRegimeValue] = (
-        MappingProxyType({})
-    ),
+    members: tuple[str, ...],
     continuation_functions: EconFunctionsMapping | None = None,
     grid_schedule: AgeGridSchedule | None = None,
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
@@ -10510,16 +9947,11 @@ def _build_Q_and_F_per_period(
             renamed to qnames.
         objective_aggregator: The aggregator the actions are chosen with, params
             renamed, or `None` when the Bellman aggregator also chooses.
-        certainty_equivalent: Nonlinear certainty equivalent declared by the
-            regime, or `None`.
-        stakeholders: Ordered stakeholder names for a collective regime, or
-            `None` (the singleton default). When set, the per-period closures
-            come from `get_Q_and_F_collective` (per-stakeholder continuation,
-            trailing stakeholder axis on Q); only the solve site passes this.
-        value_constraints: Value-aware feasibility predicates, params
-            already renamed; only used for collective regimes.
-        same_period_refs: Resolved same-period reference declarations;
-            only used for collective regimes.
+        certainty_equivalent: Certainty equivalent declared by the regime, or
+            `None`. In a regime with several members it can be keyed by member.
+        members: Ordered member names of the regime. The per-period closures
+            come from `get_Q_and_F_collective` (per-member continuation,
+            trailing member axis on Q).
         continuation_functions: Solve-phase pool the continuation sub-DAG resolves
             against; `None` in the solve phase, where it coincides with `functions`.
         grid_schedule: Concrete age-specialized grid schedule, or `None`.
@@ -10583,9 +10015,7 @@ def _build_Q_and_F_per_period(
         representative_period = periods[0]
         # Every period in a group shares one compiled Q_and_F, so the group's
         # continuation grids must agree across its periods — a property of the
-        # group alone, independent of stakeholder cardinality. Hence the split
-        # and the assertion run BEFORE the collective/singleton branch, so both
-        # branches are built against the same checked target partition.
+        # group alone, independent of member cardinality.
         stateful_targets, scalar_targets = partition_continuation_targets(
             targets=targets,
             regime_to_v_interpolation_info=continuation_info(representative_period),
@@ -10609,79 +10039,13 @@ def _build_Q_and_F_per_period(
                 if landing_period in schedule.by_period
             }
         )
-        if stakeholders is not None:
-            # A collective regime gets its own builder: the household objective
-            # and the per-stakeholder value readout differ from the singleton
-            # kernel. It takes no certainty equivalent — a nonlinear one is
-            # rejected at regime construction, and the per-stakeholder
-            # continuation is the linear expectation. Functions and constraints
-            # are resolved at the group's representative age exactly as in the
-            # singleton branch; with no age-specialized node the resolution is a
-            # passthrough.
-            built[key] = get_Q_and_F_collective(
-                phase_name=phase_name,
-                bound_specs=bound_specs,
-                flat_param_names=flat_param_names,
-                koopmans_aggregator=koopmans_aggregator,
-                functions=cast(
-                    "EconFunctionsMapping",
-                    resolve_periodized_nodes(
-                        mapping=functions, period=representative_period
-                    ),
-                ),
-                constraints=cast(
-                    "ConstraintFunctionsMapping",
-                    resolve_periodized_nodes(
-                        mapping=constraints, period=representative_period
-                    ),
-                ),
-                # `period_targets` means the stateful targets: the ones whose
-                # continuation is actually interpolated this period.
-                # `partition_continuation_targets` splits the graph targets into
-                # exactly that set and the stateless one, whose rank-zero value
-                # enters `E[V^s]` weighted by the regime transition alone.
-                period_targets=stateful_targets,
-                scalar_targets=scalar_targets,
-                transitions=transitions,
-                transition_plans=transition_plans,
-                compute_regime_transition_probs=compute_regime_transition_probs,
-                regime_to_v_interpolation_info=continuation_info(representative_period),
-                # A same-period reference reads a regime's value at THIS period,
-                # so it is interpolated on that regime's period-`t` grid, while
-                # `continuation_info(p)` answers for period `p + 1`.
-                same_period_v_interpolation_info=continuation_info(
-                    representative_period - 1
-                ),
-                stakeholders=stakeholders,
-                co_map_state_names=co_map_state_names,
-                value_constraints=value_constraints,
-                same_period_refs=same_period_refs,
-                # Thread the flow/continuation phase split, exactly as the singleton
-                # branch below, so the collective simulator builds current flow and
-                # continuation from the SAME pool. Mixing them — current flow from
-                # the SOLVE transitions, continuation from the SIMULATE/decision
-                # pool — is a hybrid sub-DAG that can reverse the household argmax.
-                # A solve build passes `None` here, where the continuation pool
-                # coincides with `functions`.
-                continuation_functions=(
-                    cast(
-                        "EconFunctionsMapping",
-                        resolve_periodized_nodes(
-                            mapping=continuation_functions, period=representative_period
-                        ),
-                    )
-                    if continuation_functions is not None
-                    else None
-                ),
-                gated_continuations=period_gated_continuations,
-                count_raise_landings=count_raise_landings,
-                lottery_contraction_source=lottery_contraction_source,
-            )
-            continue
-        built[key] = get_Q_and_F(
+        built[key] = get_Q_and_F_collective(
             phase_name=phase_name,
             bound_specs=bound_specs,
             flat_param_names=flat_param_names,
+            koopmans_aggregator=koopmans_aggregator,
+            objective_aggregator=objective_aggregator,
+            certainty_equivalent=certainty_equivalent,
             functions=cast(
                 "EconFunctionsMapping",
                 resolve_periodized_nodes(
@@ -10694,19 +10058,27 @@ def _build_Q_and_F_per_period(
                     mapping=constraints, period=representative_period
                 ),
             ),
+            # `period_targets` means the stateful targets: the ones whose
+            # continuation is actually interpolated this period.
+            # `partition_continuation_targets` splits the graph targets into
+            # exactly that set and the stateless one, whose rank-zero value
+            # enters `E[V^κ]` weighted by the regime transition alone.
             period_targets=stateful_targets,
             scalar_targets=scalar_targets,
             transitions=transitions,
             transition_plans=transition_plans,
             compute_regime_transition_probs=compute_regime_transition_probs,
             regime_to_v_interpolation_info=continuation_info(representative_period),
+            members=members,
             co_map_state_names=co_map_state_names,
-            koopmans_aggregator=koopmans_aggregator,
-            objective_aggregator=objective_aggregator,
-            certainty_equivalent=certainty_equivalent,
-            # Resolve the perceived continuation pool at this group's own period.
-            # Safe because that pool's per-period signature is part of the group key
-            # above, so every period in the group resolves it identically.
+            # Thread the flow/continuation phase split, so the simulator builds
+            # current flow and
+            # continuation from the SAME pool. Mixing them — current flow from
+            # the SOLVE transitions, continuation from the SIMULATE/decision
+            # pool — is a hybrid sub-DAG that can reverse the argmax of the
+            # Pareto-weighted objective.
+            # A solve build passes `None` here, where the continuation pool
+            # coincides with `functions`.
             continuation_functions=(
                 cast(
                     "EconFunctionsMapping",
@@ -10730,18 +10102,18 @@ def _build_Q_and_F_per_period(
     )
 
 
-def _build_per_subject_decisions_per_period(
+def _build_per_agent_decisions_per_period(
     *,
     current_iid_draw_plan: CurrentIIDDrawPlan | None = None,
     state_action_space: StateActionSpace,
     Q_and_F_functions: MappingProxyType[int, QAndFFunction],
     has_taste_shocks: bool = False,
-    stakeholders: tuple[str, ...] | None = None,
-    pareto_weights: ParetoWeights | None = None,
+    members: tuple[str, ...],
+    pareto_weights: ParetoWeights,
 ) -> MappingProxyType[int, ArgmaxQOverAFunction[BoundedArgmaxOutput]]:
-    """Build the canonical argmax reducer at one subject's state cell, per period.
+    """Build the canonical argmax reducer at one agent's state cell, per period.
 
-    The execution planner owns the subject width. Periods sharing a
+    The execution planner owns the agent width. Periods sharing a
     `Q_and_F` object share one reducer.
     """
     built: dict[int, ArgmaxQOverAFunction[BoundedArgmaxOutput]] = {}
@@ -10760,6 +10132,8 @@ def _build_per_subject_decisions_per_period(
                     if has_taste_shocks
                     else 0,
                     has_taste_shocks=has_taste_shocks,
+                    members=members,
+                    pareto_weights=pareto_weights,
                 ),
             )
         elif q_id not in built:
@@ -10769,7 +10143,7 @@ def _build_per_subject_decisions_per_period(
                 state_names=state_action_space.state_names,
                 n_discrete_action_axes=len(state_action_space.discrete_actions),
                 has_taste_shocks=has_taste_shocks,
-                stakeholders=stakeholders,
+                members=members,
                 pareto_weights=pareto_weights,
             )
             if current_iid_draw_plan is not None:
@@ -10784,11 +10158,11 @@ def _build_pointwise_Q_and_F_per_period(
     Q_and_F_functions: MappingProxyType[int, QAndFFunction],
     enable_jit: bool,
 ) -> MappingProxyType[int, QAndFFunction[PytreeValue]]:
-    """Build per-subject pointwise Q-and-feasibility closures for each period.
+    """Build per-agent pointwise Q-and-feasibility closures for each period.
 
     Unlike `argmax_and_max_Q_over_a`, which maximizes over the Cartesian product
     of the action grids, this maps every action alongside the states over the
-    subject axis: each subject supplies its own action value and receives that
+    agent axis: each agent supplies its own action value and receives that
     one state-action pair's value and feasibility. Off-grid candidate actions are
     scored through here, so their values share the grid maximization's objective.
 
@@ -10799,7 +10173,7 @@ def _build_pointwise_Q_and_F_per_period(
         has_action_integrity,
     )
 
-    subject_mapped_names = (
+    agent_mapped_names = (
         *state_action_space.state_names,
         *state_action_space.action_names,
     )
@@ -10810,7 +10184,7 @@ def _build_pointwise_Q_and_F_per_period(
         q_id = id(Q_and_F)
         if q_id not in built:
             # A terminal period's Q_and_F takes no actions, so only the names it
-            # actually declares can be mapped over the subject axis.
+            # actually declares can be mapped over the agent axis.
             declared = frozenset(inspect.signature(Q_and_F).parameters)
             bounded = has_action_integrity(function=Q_and_F)
             actual = BoundedQAndF(function=Q_and_F) if bounded else Q_and_F
@@ -10820,26 +10194,26 @@ def _build_pointwise_Q_and_F_per_period(
                 action_names=(),
                 bound_summary=False,
                 state_names=tuple(
-                    name for name in subject_mapped_names if name in declared
+                    name for name in agent_mapped_names if name in declared
                 ),
             )
             built[q_id] = cast(
                 "QAndFFunction[PytreeValue]",
-                _SubjectPointwiseQAndF(function=mapped) if bounded else mapped,
+                _AgentPointwiseQAndF(function=mapped) if bounded else mapped,
             )
         result[period] = built[q_id]
     return MappingProxyType(result)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
-class _SubjectPointwiseQAndF:
-    """Summarize actual-action integrity over its source subject holders."""
+class _AgentPointwiseQAndF:
+    """Summarize actual-action integrity over its source agent holders."""
 
     function: Callable[..., PytreeValue]
 
     def __post_init__(self) -> None:
         from _lcm.simulation.program_arguments import (  # noqa: PLC0415 - forward operand namespace
-            ACTIVE_SUBJECTS_ARGUMENT,
+            ACTIVE_AGENTS_ARGUMENT,
         )
 
         signature = inspect.signature(self.function)
@@ -10849,7 +10223,7 @@ class _SubjectPointwiseQAndF:
                 parameters=(
                     *signature.parameters.values(),
                     inspect.Parameter(
-                        ACTIVE_SUBJECTS_ARGUMENT,
+                        ACTIVE_AGENTS_ARGUMENT,
                         inspect.Parameter.KEYWORD_ONLY,
                         default=None,
                     ),
@@ -10859,7 +10233,7 @@ class _SubjectPointwiseQAndF:
 
     def __call__(self, **kwargs: PytreeValue) -> PytreeValue:
         from _lcm.simulation.program_arguments import (  # noqa: PLC0415 - forward operand namespace
-            ACTIVE_SUBJECTS_ARGUMENT,
+            ACTIVE_AGENTS_ARGUMENT,
         )
         from _lcm.solution.feasibility import (  # noqa: PLC0415 - pointwise status owner
             BoundedResult,
@@ -10868,7 +10242,7 @@ class _SubjectPointwiseQAndF:
             reduce_query_input_status,
         )
 
-        active = cast("BoolND | None", kwargs.pop(ACTIVE_SUBJECTS_ARGUMENT, None))
+        active = cast("BoolND | None", kwargs.pop(ACTIVE_AGENTS_ARGUMENT, None))
         result = self.function(**kwargs)
         if type(result) is not BoundedResult:
             raise TypeError("Pointwise integrity requires its original bounded result.")
@@ -10937,10 +10311,10 @@ class _NextStateBuild:
     """One regime's next-state bodies, per period, in both mapped forms."""
 
     by_period: MappingProxyType[int, NextStateSimulationFunction]
-    """Period to the body already mapped over the subject axis."""
+    """Period to the body already mapped over the agent axis."""
 
-    per_subject_by_period: MappingProxyType[int, _PerSubjectFunction]
-    """Period to the same body at one subject's state cell."""
+    per_agent_by_period: MappingProxyType[int, _PerAgentFunction]
+    """Period to the same body at one agent's state cell."""
 
 
 def _build_next_state_vmapped(
@@ -10955,6 +10329,7 @@ def _build_next_state_vmapped(
     flat_param_names: frozenset[QualifiedName],
     enable_jit: bool,
     supplied_states: frozenset[StateName] = frozenset(),
+    targeted_supplied_states: frozenset[StateName] = frozenset(),
 ) -> _NextStateBuild:
     """Build a per-period vmapped next-state function for simulation.
 
@@ -10969,10 +10344,8 @@ def _build_next_state_vmapped(
         key=lambda period: (
             (
                 ()
-                if period == phase_reachability.n_periods - 1
-                else phase_reachability.targets(
-                    period=period, source=source_regime_name
-                )
+                if period == phase_reachability.n_steps - 1
+                else phase_reachability.targets(step=period, source=source_regime_name)
             ),
             periodized_tree_signature(tree=functions, period=period),
         ),
@@ -10981,7 +10354,7 @@ def _build_next_state_vmapped(
     built: dict[
         tuple[tuple[RegimeName, ...], Hashable], NextStateSimulationFunction
     ] = {}
-    per_subject: dict[tuple[tuple[RegimeName, ...], Hashable], _PerSubjectFunction] = {}
+    per_agent: dict[tuple[tuple[RegimeName, ...], Hashable], _PerAgentFunction] = {}
     for key, periods in configs.items():
         period_targets, _ = key
         representative_period = periods[0]
@@ -11003,6 +10376,7 @@ def _build_next_state_vmapped(
             transition_plans=transition_plans,
             all_grids=all_grids,
             supplied_states=supplied_states,
+            targeted_supplied_states=targeted_supplied_states,
         )
         sig_args = tuple(inspect.signature(next_state).parameters)
         non_vmap = (
@@ -11022,9 +10396,9 @@ def _build_next_state_vmapped(
             next_state_vmapped, kwargs=sig_args, enforce=False
         )
         built[key] = jax.jit(next_state_vmapped) if enable_jit else next_state_vmapped
-        per_subject[key] = _PerSubjectFunction(
+        per_agent[key] = _PerAgentFunction(
             function=next_state,
-            subject_arg_names=vmap_variables,
+            agent_arg_names=vmap_variables,
             output_roles=transition_output_roles(
                 target_next_state_names={
                     target: [
@@ -11040,8 +10414,8 @@ def _build_next_state_vmapped(
         by_period=expand_groups_to_periods(
             grouped_periods=configs, built_by_group=built
         ),
-        per_subject_by_period=expand_groups_to_periods(
-            grouped_periods=configs, built_by_group=per_subject
+        per_agent_by_period=expand_groups_to_periods(
+            grouped_periods=configs, built_by_group=per_agent
         ),
     )
 

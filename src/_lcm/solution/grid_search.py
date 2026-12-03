@@ -3,9 +3,9 @@
 `GridSearch` runs the max-Q-over-a grid search. Its `build_period_kernels`
 returns one `PeriodKernel` per period. Eligible ordinary hard-max kernels declare their
 canonical action product for blockwise execution, and the engine binds the block width
-before lowering. Collective and EV1 kernels deliberately retain their canonical dense
-reduction order. Each streamed period program also names its exact value-input artifacts
-and argument paths so the engine can resolve their transfers.
+before lowering. EV1 kernels deliberately retain their canonical dense reduction
+order. Each streamed period program also names its exact value-input artifacts and
+argument paths so the engine can resolve their transfers.
 Fixed distributed states co-map ordinary continuation leaves with the streamed state
 cell. Co-map routes with separate same-period or edge-reference value channels retain
 the dense kernel. The adapter assembles the resulting `KernelOutput` outside JIT.
@@ -34,10 +34,7 @@ from _lcm.beartype_conf import REGIME_CONF
 
 if TYPE_CHECKING:
     from _lcm.current_iid import CurrentIIDPlan
-    from _lcm.participation_queries import ParticipationQueryPlan
 else:
-    # Participation query construction imports the engine before solver contexts finish.
-    type ParticipationQueryPlan = object
     # The innovation registry reaches this solver through the public Regime facade.
     type CurrentIIDPlan = object
 from _lcm.constraints.routes import (
@@ -74,7 +71,9 @@ from _lcm.execution.value_transfer import (
     ValueInputChannel,
 )
 from _lcm.params.edges import regime_kernel_params
-from _lcm.solution.action_reduction import HARD_MAX_REDUCTION
+from _lcm.solution.action_reduction import (
+    COLLECTIVE_HARD_MAX_REDUCTION,
+)
 from _lcm.solution.continuation_reads import rekeyed_value_reads
 from _lcm.solution.contract import (
     ConstraintRouteContext,
@@ -95,11 +94,10 @@ from _lcm.solution.feasibility import (
     _fail_if_feasibility_count_exceeds_capacity,
     get_feasibility_count_dtype,
 )
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import SupportOrigin
 from _lcm.typing import (
     FlatParams,
-    FlatRegimeParams,
     LandingCheck,
     PytreeValue,
     QAndFArg,
@@ -128,8 +126,6 @@ _CELL_WIDTH_KEYWORD = "_lcm_cell_width"
 _CORE_RUNTIME_ARG_NAMES = frozenset(
     {
         "next_regime_to_V_arr",
-        "same_period_regime_to_V_arr",
-        "same_period_regime_to_params",
         "edge_reference_regime_to_V_arr",
         "edge_reference_regime_to_params",
         "period",
@@ -143,14 +139,12 @@ class _ActionStreamingDisposition(StrEnum):
 
     STREAMED = "streamed"
     DENSE_EV1_NONCANONICAL = "deliberately_dense:ev1_canonical_reduction_order"
-    DENSE_COLLECTIVE_RESOURCES = "deliberately_dense:collective_resource_regression"
     DENSE_TRIVIAL_ACTION_PRODUCT = "deliberately_dense:trivial_action_product"
     DENSE_CO_MAP_REFERENCE_CHANNEL = (
         "deliberately_dense:co_map_with_separate_reference_channel"
     )
     DENSE_OFF_GRID_RAISE_COUNT = "deliberately_dense:off_grid_raise_count"
     DENSE_DECOUPLED = "deliberately_dense:decoupled"
-    UNSUPPORTED_COLLECTIVE_EV1 = "unsupported:collective_ev1"
     UNSUPPORTED_EV1_WITHOUT_DISCRETE_ACTION = "unsupported:ev1_without_discrete_action"
 
     @property
@@ -177,8 +171,7 @@ def _select_width_keyword(*, context: SolverBuildContext, prefix: str) -> str:
     occupied.update(context.state_action_space.state_names)
     for Q_and_F in context.Q_and_F_functions.values():
         occupied.update(inspect.signature(Q_and_F).parameters)
-    if context.pareto_weights is not None:
-        occupied.update(context.pareto_weights.param_names)
+    occupied.update(context.pareto_weights.param_names)
 
     candidate = prefix
     suffix = 0
@@ -201,32 +194,32 @@ class GridSearch(Solver):
     selects a slice of the target's value function. Its expectation is then the
     same at every action, and the solve takes it once per kernel call instead of
     once per state-action candidate. This holds in every kernel: the ordinary
-    one, the exit, consent and participation queries that solve a regime with an
-    exit, and a collective regime's, per member. `False` keeps every draw a node
-    axis of the continuation and leaves every program unchanged. Values agree
-    with the per-candidate expectation to rounding relative to the largest
-    next-period value magnitude across the draws, not relative to the expectation
-    itself: with large cancelling values, either summation order can lose a small
-    term. The simulation and `Model.lookup_policy` contract the same draws as the
-    solve, except a process draw whose weights read the subject's own value: a
-    simulated value may lie between the process's nodes, so this draw stays
-    enumerated in the simulation for every subject, even one on a node. A query
-    evaluates its regime at projected states, so it keeps that draw enumerated in
-    the solve as well. With cancelling values, the simulated choice can differ
-    from the solve's by more than a tie where only the solve contracts it. A
-    regime with a gated edge or a value constraint contracts in neither phase,
-    nor does a continuation toward a target reached through a participation
-    check, and a query keeps every draw toward a target whose `off_grid="raise"`
-    landings it counts.
+    one, the composition and consent queries that solve a regime with a
+    composition action, and a collective regime's, per member. `False` keeps
+    every draw a node axis of the continuation and leaves every program
+    unchanged. Values agree with the per-candidate expectation to rounding
+    relative to the largest next-period value magnitude across the draws, not
+    relative to the expectation itself: with large cancelling values, either
+    summation order can lose a small term. The simulation and
+    `Model.lookup_policy` contract the same draws as the solve, except a process
+    draw whose weights read the agent's own value: a simulated value may lie
+    between the process's nodes, so this draw stays enumerated in the simulation
+    for every agent, even one on a node. A query evaluates its regime at
+    projected states, so it keeps that draw enumerated in the solve as well. With
+    cancelling values, the simulated choice can differ from the solve's by more
+    than a tie where only the solve contracts it. A regime with a gated edge
+    contracts in neither phase, and a query keeps every draw toward a target
+    whose `off_grid="raise"` landings it counts.
 
     Off by default: the ordinary kernel builds the table inside its tile loops,
     and on GPU the compiler does not hoist it, so it is rebuilt for every cell,
-    action and subject tile. A period solved in a few wide tiles gains; one split
+    action and agent tile. A period solved in a few wide tiles gains; one split
     into many narrow tiles, as fixed `axis_widths` or unbudgeted widths can force,
     loses. A query builds each table once per call, before its loops, and so
-    trades compile time and host memory for solve time: in a model with exits
-    and collective regimes, whose queries each prepare their own tables, compile
-    time and host memory rise while each period can solve faster.
+    trades compile time and host memory for solve time: in a model with
+    composition actions and collective regimes, whose queries each prepare their
+    own tables, compile time and host memory rise while each period can solve
+    faster.
     """
 
     @property
@@ -240,8 +233,8 @@ class GridSearch(Solver):
                 "joint lotteries"
             ),
             main_tradeoff=(
-                "Broad representation; eligible singleton hard-max routes stream "
-                "actions, while EV1 and collective reductions use dense actions"
+                "Broad representation; eligible hard-max routes stream actions, "
+                "while EV1 reductions use dense actions"
             ),
             reduced_axes=("action_product",),
             tiled_axes=("cell",),
@@ -249,6 +242,7 @@ class GridSearch(Solver):
             host_driven_programs=(),
             supports_ev1_taste_shocks=True,
             supports_nonlinear_certainty_equivalent=True,
+            supports_several_members=True,
         )
 
     @property
@@ -366,15 +360,16 @@ class GridSearch(Solver):
         cell_width_keyword = (
             _select_cell_width_keyword(context=context) if cell_extent > 1 else None
         )
+        n_discrete_action_axes = len(context.state_action_space.discrete_actions)
         flattened_bound_programs: set[int] = set()
-        for period, Q_and_F in context.Q_and_F_functions.items():
-            current_iid_plan = context.current_iid_plans.get(period)
+        for step, Q_and_F in context.Q_and_F_functions.items():
+            current_iid_plan = context.current_iid_plans.get(step)
             q_id = id(current_iid_plan) if current_iid_plan is not None else id(Q_and_F)
             target_regimes = (
                 ()
-                if period == context.solution_reachability.n_periods - 1
+                if step == context.solution_reachability.n_steps - 1
                 else context.solution_reachability.targets(
-                    period=period,
+                    step=step,
                     source=context.regime_name,
                 )
             )
@@ -399,19 +394,14 @@ class GridSearch(Solver):
                     "cell_width_keyword": cell_width_keyword,
                     "untiled_state_names": untiled_state_names,
                     "broadcast_state_names": broadcast_state_names,
-                    "n_discrete_action_axes": len(
-                        context.state_action_space.discrete_actions
-                    ),
-                    "has_taste_shocks": context.has_taste_shocks,
                     "co_map_state_names": context.co_map_state_names,
                     # Periods sharing one `Q_and_F` share its target tuple.
                     "co_map_v_arr_in_axes": tuple(
                         MappingProxyType({name: axes[name] for name in target_regimes})
                         for axes in context.co_map_v_arr_in_axes
                     ),
-                    "stakeholders": context.stakeholders,
+                    "members": context.members,
                     "pareto_weights": context.pareto_weights,
-                    "return_feasibility": True,
                 }
                 if has_objective_profile(Q_and_F=Q_and_F):
                     _fail_if_decoupled_route_is_unsupported(
@@ -429,10 +419,14 @@ class GridSearch(Solver):
                             context.state_action_space.discrete_actions
                         ),
                         has_taste_shocks=context.has_taste_shocks,
+                        members=context.members,
+                        pareto_weights=context.pareto_weights,
                     )
                 elif landing_checks_of(Q_and_F):
                     program_functions[q_id] = get_landing_counting_max_Q_over_a(
-                        **common_kwargs
+                        **common_kwargs,
+                        n_discrete_action_axes=n_discrete_action_axes,
+                        has_taste_shocks=context.has_taste_shocks,
                     )
                 elif action_partition_mesh is not None:
                     program_functions[q_id] = get_action_partitioned_max_Q_over_a(
@@ -446,7 +440,8 @@ class GridSearch(Solver):
                         cell_width_keyword=cell_width_keyword,
                         untiled_state_names=untiled_state_names,
                         broadcast_state_names=broadcast_state_names,
-                        return_feasibility=True,
+                        members=context.members,
+                        pareto_weights=context.pareto_weights,
                     )
                 else:
                     program_functions[q_id] = (
@@ -457,13 +452,17 @@ class GridSearch(Solver):
                         )
                         if stream_actions
                         else get_max_Q_over_a(
-                            **common_kwargs, current_iid_plan=current_iid_plan
+                            **common_kwargs,
+                            # A route smoothing over discrete actions is never
+                            # streamed, so only the dense reducers take these.
+                            n_discrete_action_axes=n_discrete_action_axes,
+                            has_taste_shocks=context.has_taste_shocks,
+                            current_iid_plan=current_iid_plan,
                         )
                     )
                 reducer = program_functions[q_id]
                 counted = CountedGridSearch(
                     function=cast("Callable[..., tuple[FloatND, BoolND]]", reducer),
-                    collective=context.stakeholders is not None,
                     current_iid=current_iid_plan is not None,
                 )
                 program_functions[q_id] = with_signature(
@@ -485,7 +484,7 @@ class GridSearch(Solver):
                 )
                 flattened_bound_programs.add(q_id)
             argument_builder, value_reads = grid_search_query_inputs(
-                context=context, period=period
+                context=context, period=step
             )
             requirements = CoreExecutionRequirements(
                 reduced_axes=(
@@ -495,7 +494,7 @@ class GridSearch(Solver):
                             coordinate_names=action_names,
                             coordinate_extents=action_extents,
                             canonical_order="c",
-                            reduction=HARD_MAX_REDUCTION,
+                            reduction=COLLECTIVE_HARD_MAX_REDUCTION,
                             width_keyword=action_width_keyword,
                         ),
                     )
@@ -573,7 +572,7 @@ class GridSearch(Solver):
                 disposition_reason=(None if requires_plan else action_streaming.value),
                 donation_candidates=(),
             )
-            result[period] = _GridSearchPeriodKernel(
+            result[step] = _GridSearchPeriodKernel(
                 current_iid=current_iid_plan is not None,
                 _core_programs=MappingProxyType({"main": program})
                 if not context.invariant_bindings
@@ -585,15 +584,15 @@ class GridSearch(Solver):
             period_kernels=MappingProxyType(result),
             period_group_keys=MappingProxyType(
                 {
-                    period: (
+                    step: (
                         "current-iid",
-                        period,
+                        step,
                         tuple(
                             (name, nodes.fingerprint)
                             for name, _, nodes in plan.bindings
                         ),
                     )
-                    for period, plan in context.current_iid_plans.items()
+                    for step, plan in context.current_iid_plans.items()
                     if plan is not None
                 }
             ),
@@ -641,7 +640,7 @@ def _action_partition_mesh(
     """Return the regime's mesh when its action product is shared, else `None`.
 
     Model construction admits a partition request only on the ordinary
-    streamed singleton route without co-mapped states;
+    streamed route without co-mapped states;
     reaching here with anything else is an internal planning error.
     """
     if context.action_partitions == 1:
@@ -727,17 +726,13 @@ def _classify_action_streaming(
     from _lcm.solution.landing_counts import landing_checks_of  # noqa: PLC0415
 
     action_extents = context.state_action_space.actions_grid_shapes
-    if context.has_taste_shocks and context.stakeholders is not None:
-        disposition = _ActionStreamingDisposition.UNSUPPORTED_COLLECTIVE_EV1
-    elif context.has_taste_shocks and not context.state_action_space.discrete_actions:
+    if context.has_taste_shocks and not context.state_action_space.discrete_actions:
         disposition = (
             _ActionStreamingDisposition.UNSUPPORTED_EV1_WITHOUT_DISCRETE_ACTION
         )
     elif not context.state_action_space.action_names or math.prod(action_extents) <= 1:
         disposition = _ActionStreamingDisposition.DENSE_TRIVIAL_ACTION_PRODUCT
-    elif context.co_map_state_names and (
-        context.same_period_ref_regimes or context.edge_reference_regimes
-    ):
+    elif context.co_map_state_names and context.edge_reference_regimes:
         disposition = _ActionStreamingDisposition.DENSE_CO_MAP_REFERENCE_CHANNEL
     elif any(
         has_objective_profile(Q_and_F=Q_and_F)
@@ -746,8 +741,6 @@ def _classify_action_streaming(
         disposition = _ActionStreamingDisposition.DENSE_DECOUPLED
     elif context.has_taste_shocks:
         disposition = _ActionStreamingDisposition.DENSE_EV1_NONCANONICAL
-    elif context.stakeholders is not None:
-        disposition = _ActionStreamingDisposition.DENSE_COLLECTIVE_RESOURCES
     elif any(map(landing_checks_of, context.Q_and_F_functions.values())):
         # The dense reduction sums each action's raw raise-rule landings over
         # the feasible actions in the pass that takes the maximum.
@@ -755,14 +748,6 @@ def _classify_action_streaming(
     else:
         disposition = _ActionStreamingDisposition.STREAMED
     return disposition
-
-
-def _supports_action_streaming(*, context: SolverBuildContext) -> bool:
-    """Return whether the classified route has a streamed solve program."""
-    return (
-        _classify_action_streaming(context=context)
-        is _ActionStreamingDisposition.STREAMED
-    )
 
 
 def grid_search_query_inputs(
@@ -773,9 +758,9 @@ def grid_search_query_inputs(
     """Share canonical Q/F operand and continuation paths without another max."""
     targets = (
         ()
-        if period == context.solution_reachability.n_periods - 1
+        if period == context.solution_reachability.n_steps - 1
         else context.solution_reachability.targets(
-            period=period, source=context.regime_name
+            step=period, source=context.regime_name
         )
     )
     references = _edge_reference_regimes_for_targets(
@@ -785,54 +770,17 @@ def grid_search_query_inputs(
         current_iid_plan=context.current_iid_plans.get(period),
         regime_name=context.regime_name,
         target_regimes=targets,
-        same_period_ref_regimes=context.same_period_ref_regimes,
         edge_reference_regimes=references,
         edge_target_regimes=context.edge_target_regimes,
-        participation_queries=context.participation_queries.get(
-            period, MappingProxyType({})
-        ),
-        participation_surfaces=context.participation_surfaces.get(
-            period, MappingProxyType({})
-        ),
     )
     reads = _value_reads(
         regime_name=context.regime_name,
         period=period,
         target_regimes=targets,
-        same_period_ref_regimes=context.same_period_ref_regimes,
+        ages=context.ages,
         edge_reference_regimes=references,
         edge_target_regimes=context.edge_target_regimes,
     )
-    if builder.participation_surfaces:
-        from _lcm.participation_queries import plan_surface_address  # noqa: PLC0415
-
-        # A participation target's value enters as the source's stored surface, read
-        # through the same continuation leaf an ordinary value read fills.
-        reads = tuple(
-            replace(
-                read,
-                target=plan_surface_address(
-                    plan=builder.participation_surfaces[str(read.source.path[0])]
-                ),
-            )
-            if read.source.channel is ValueInputChannel.NEXT_REGIME_VALUE
-            and read.source.path[0] in builder.participation_surfaces
-            else read
-            for read in reads
-        )
-    if builder.participation_queries:
-        from _lcm.participation_queries import (  # noqa: PLC0415
-            participation_source_value_reads,
-        )
-
-        reads = (
-            *reads,
-            *participation_source_value_reads(
-                plans=builder.participation_queries,
-                source=context.regime_name,
-                period=period,
-            ),
-        )
     return builder, reads
 
 
@@ -854,9 +802,9 @@ def _edge_reference_regimes_for_targets(
 def _value_reads(
     *,
     regime_name: RegimeName,
+    ages: TimeAxis,
     period: int,
     target_regimes: tuple[RegimeName, ...],
-    same_period_ref_regimes: tuple[RegimeName, ...],
     edge_reference_regimes: tuple[RegimeName, ...],
     edge_target_regimes: tuple[RegimeName, ...],
 ) -> tuple[ValueRead, ...]:
@@ -873,7 +821,7 @@ def _value_reads(
             if target_regime in edge_target_regimes
             else ValueArtifactAddress(
                 kind=ValueArtifactKind.REGIME_VALUE,
-                period=period + 1,
+                period=landing_step(ages=ages, step=period, target=target_regime),
                 regime=target_regime,
             )
         )
@@ -886,20 +834,6 @@ def _value_reads(
                 path=(target_regime,),
             )
         )
-    reads.extend(
-        _value_read(
-            regime_name=regime_name,
-            period=period,
-            target=ValueArtifactAddress(
-                kind=ValueArtifactKind.REGIME_VALUE,
-                period=period,
-                regime=reference_regime,
-            ),
-            channel=ValueInputChannel.SAME_PERIOD_VALUE,
-            path=(reference_regime,),
-        )
-        for reference_regime in same_period_ref_regimes
-    )
     reads.extend(
         _value_read(
             regime_name=regime_name,
@@ -958,46 +892,21 @@ class _GridSearchArgumentBuilder:
     """Current joint support whose group parameters are shared model operands."""
     target_regimes: tuple[RegimeName, ...]
     """The period targets whose next-period values the program reads."""
-    same_period_ref_regimes: tuple[RegimeName, ...] = ()
     edge_reference_regimes: tuple[RegimeName, ...] = ()
     edge_target_regimes: tuple[RegimeName, ...] = ()
-    participation_queries: Mapping[RegimeName, ParticipationQueryPlan] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    participation_surfaces: Mapping[RegimeName, ParticipationQueryPlan] = field(
-        default_factory=lambda: MappingProxyType({}),
-        metadata={"fingerprint_omit_if_default": True},
-    )
-    """Participation targets read from the source's stored participation surface, by
-    the plan whose decision that surface stores."""
 
     def __call__(
         self, context: CoreBuildContext
     ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        if self.participation_queries:
-            from _lcm.participation_queries import (  # noqa: PLC0415
-                ParticipationSourceArguments,
-            )
-
-            return ParticipationSourceArguments(
-                base=replace(self, participation_queries=MappingProxyType({})),
-                plans=self.participation_queries,
-            )(context)
         state_action_space = cast("StateActionSpace", context.state_action_space)
         next_regime_to_V_arr = context.next_regime_to_V_arr
         flat_params = cast("FlatParams", context.flat_params)
         ages = cast("TimeAxis", context.ages)
         raw_next_regime_to_V_arr = next_regime_to_V_arr
-        surfaces = self._participation_surface_values(context=context)
         next_regime_to_V_arr = self._with_edge_substitution(
             next_regime_to_V_arr=MappingProxyType(
-                {
-                    name: surfaces[name]
-                    if name in surfaces
-                    else raw_next_regime_to_V_arr[name]
-                    for name in self.target_regimes
-                }
+                {name: raw_next_regime_to_V_arr[name] for name in self.target_regimes}
             ),
             edge_regime_to_V_arr=context.edge_regime_to_V_arr,
         )
@@ -1022,62 +931,13 @@ class _GridSearchArgumentBuilder:
             }
             arguments[CURRENT_IID_NODES_ARGUMENT] = self.current_iid_plan.node_operands
             arguments[CURRENT_IID_ROWS_ARGUMENT] = self.current_iid_plan.indices
-        if self.same_period_ref_regimes:
-            # Only the declared references: a participation check's date carries every
-            # stored value its source reads, which is not this program's operand tree.
-            available = (
-                raw_next_regime_to_V_arr
-                if context.same_period_regime_to_V_arr is None
-                else context.same_period_regime_to_V_arr
-            )
-            reference_values = MappingProxyType(
-                {name: available[name] for name in self.same_period_ref_regimes}
-            )
-            arguments["same_period_regime_to_V_arr"] = _value_argument(reference_values)
-            arguments["same_period_regime_to_params"] = self._same_period_params(
-                flat_params=flat_params
-            )
         arguments.update(
             self._edge_reference_args(
                 next_regime_to_V_arr=raw_next_regime_to_V_arr,
                 flat_params=flat_params,
             )
         )
-        if surfaces:
-            from _lcm.participation_queries import (  # noqa: PLC0415
-                PARTICIPATION_SURFACE_ARGUMENTS,
-                surface_reader_arguments,
-            )
-
-            arguments[PARTICIPATION_SURFACE_ARGUMENTS] = surface_reader_arguments(
-                plans={name: self.participation_surfaces[name] for name in surfaces},
-                context=context,
-            )
         return MappingProxyType(arguments)
-
-    def _participation_surface_values(
-        self, *, context: CoreBuildContext
-    ) -> dict[RegimeName, ValueTemplate]:
-        """Read each surfaced participation target from its check's operands."""
-        if not self.participation_surfaces:
-            return {}
-        from _lcm.participation_queries import (  # noqa: PLC0415
-            _ParticipationBuildContext,
-            plan_surface_address,
-        )
-
-        if not isinstance(context, _ParticipationBuildContext):
-            msg = (
-                f"Regime '{self.regime_name}' reads stored participation surfaces, "
-                "which "
-                "only a participation reader's operands carry."
-            )
-            raise ExecutionPlanningError(msg)
-        return {
-            name: context.participation_values[plan_surface_address(plan=plan)]
-            for name, plan in self.participation_surfaces.items()
-            if name in self.target_regimes
-        }
 
     def _with_edge_substitution(
         self,
@@ -1131,17 +991,6 @@ class _GridSearchArgumentBuilder:
                 }
             ),
         }
-
-    def _same_period_params(
-        self, *, flat_params: FlatParams
-    ) -> MappingProxyType[RegimeName, FlatRegimeParams]:
-        """Return each same-period reference regime's own flat parameters."""
-        return MappingProxyType(
-            {
-                name: regime_kernel_params(flat_params, regime_name=name)
-                for name in self.same_period_ref_regimes
-            }
-        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1240,7 +1089,7 @@ class _GridSearchPeriodKernel:
             ),
         )
 
-    def __call__(  # noqa: C901 - validate native output roles before publication
+    def __call__(
         self,
         *,
         compiled_cores: Mapping[str, Callable[..., PytreeValue]],
@@ -1251,15 +1100,13 @@ class _GridSearchPeriodKernel:
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
-        same_period_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
         edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Evaluate the grid search and assemble the `KernelOutput`.
 
-        `same_period_regime_to_V_arr` is passed by the solve loop only for a
-        regime declaring `same_period_refs`; `edge_regime_to_V_arr` only for
-        a regime with gated edges (substituted into
-        `next_regime_to_V_arr` before the core call). Every other kernel keeps
+        `edge_regime_to_V_arr` is passed by the solve loop only for a regime
+        with gated edges (substituted into `next_regime_to_V_arr` before the
+        core call). Every other kernel keeps
         the uniform `PeriodKernel` call signature.
 
         A regime solved one invariant code at a time is handed exactly one of
@@ -1273,16 +1120,6 @@ class _GridSearchPeriodKernel:
                 space=state_action_space, binding=program.invariant_binding
             )
         argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
-        if (
-            argument_builder.same_period_ref_regimes
-            and same_period_regime_to_V_arr is None
-        ):
-            msg = (
-                f"Regime '{argument_builder.regime_name}' declares same_period_refs "
-                f"on {argument_builder.same_period_ref_regimes} but the solve loop "
-                "passed no same-period V arrays."
-            )
-            raise RuntimeError(msg)
         arguments = program.argument_builder(
             CoreBuildContext(
                 state_action_space=state_action_space,
@@ -1292,7 +1129,6 @@ class _GridSearchPeriodKernel:
                 period=period,
                 ages=ages,
                 edge_regime_to_V_arr=edge_regime_to_V_arr,
-                same_period_regime_to_V_arr=same_period_regime_to_V_arr,
             )
         )
         out = compiled_cores[core_key](**arguments)

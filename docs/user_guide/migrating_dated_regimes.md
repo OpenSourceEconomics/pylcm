@@ -74,22 +74,22 @@ law was `None` simply has no outgoing edges.
 
 Code that read a regime's law back reads it from the model:
 
-| Removed                                 | Read instead                                   |
-| --------------------------------------- | ---------------------------------------------- |
-| `Regime.terminal`                       | `model.graph.laws[name].terminal`              |
-| value-reading `Regime.gated_edges`      | explicit `Transition(participation=...)`       |
-| `Regime.decomposed_transition`          | `model.graph.laws[name].decomposed_transition` |
-| the law passed as `regime_transitions=` | `model.declared_transitions[phase][name].law`  |
+| Removed                                 | Read instead                                     |
+| --------------------------------------- | ------------------------------------------------ |
+| `Regime.terminal`                       | `model.graph.laws[name].terminal`                |
+| value-reading `Regime.gated_edges`      | a `CompositionAction` of the regime that decides |
+| `Regime.decomposed_transition`          | `model.graph.laws[name].decomposed_transition`   |
+| the law passed as `regime_transitions=` | `model.declared_transitions[phase][name].law`    |
 
 `model.declared_transitions["solve"][name]` and
 `model.declared_transitions["simulate"][name]` are the `Transition` a source declared,
-exactly as declared: its `law`, its `participation` and its declared or derived
-`targets`. Edges declared for both phases give both phases the same `Transition`; a
-`Phased` `edges` mapping gives each phase its own. A source without a `Transition` in a
-phase is absent from that phase's mapping. `model.graph.laws[name]` is the law the
-solver and simulator evaluate: bound to the graph, pruned of fixed-zero cells and
-lowered to the ages the starts demand. A regime is terminal when it has no outgoing edge
-in `Model(edges=...)`, and `model.graph.laws[name].terminal` says so:
+exactly as declared: its `law`, its `gates` and its declared or derived `targets`. Edges
+declared for both phases give both phases the same `Transition`; a `Phased` `edges`
+mapping gives each phase its own. A source without a `Transition` in a phase is absent
+from that phase's mapping. `model.graph.laws[name]` is the law the solver and simulator
+evaluate: bound to the graph, pruned of fixed-zero cells and lowered to the ages the
+starts demand. A regime is terminal when it has no outgoing edge in `Model(edges=...)`,
+and `model.graph.laws[name].terminal` says so:
 
 ```python
 assert model.graph.laws["dead"].terminal
@@ -132,12 +132,12 @@ coverage. Replace age activity predicates with graph selectors and explicit star
 
 A law that names its destinations — a per-target mapping, a regime name, or a `ByAge` /
 `Phased` of those — makes `Transition.targets` optional: the destinations are derived
-from the law's keys at the non-final source ages each case covers, plus each
-participation check's route fallback regimes at the source ages of its scheduled target.
-A `targets` supplied with such a law must equal the derived mapping exactly, or
-`Model(...)` raises a `ModelInitializationError` listing both. Where a per-target law
-reaches more ages than the declared `targets`, wrap it in `ByAge(cases={ages: law})`
-restricted to those ages. A law over all targets still requires `targets`.
+from the law's keys at the non-final source ages each case covers, plus each gate's
+route fallback regimes at the source ages of its scheduled target. A `targets` supplied
+with such a law must equal the derived mapping exactly, or `Model(...)` raises a
+`ModelInitializationError` listing both. Where a per-target law reaches more ages than
+the declared `targets`, wrap it in `ByAge(cases={ages: law})` restricted to those ages.
+A law over all targets still requires `targets`.
 
 When the targets are derived from a `ByAge` law, every source age with an edge needs a
 case: an age no case selects has no edge. At an age with a single certain destination,
@@ -198,7 +198,7 @@ state transitions separate from this current-shock declaration.
 
 For tagged simulation inputs, use `BaseInnovations(values=...)` for innovations to
 transform through the current law, or `PhysicalValues(values=...)` for supplied physical
-realizations. A history is indexed by original subject row and computational period.
+realizations. A history is indexed by original agent row and computational period.
 Supplying a value does not declare it observed by another decision.
 
 Partial observation of a correlated group and partial correlated physical overrides are
@@ -219,21 +219,21 @@ quadrature-node position. Read the physical value `<shock>` instead. The codes o
 `Discrete` shocks and of process states remain readable.
 
 A group read only by `GridSearch` regimes is not yet composed with action partitions, a
-`Decoupled` decision, invariant state blocks, gated or same-period value channels, or
-co-mapped sharded states, and `Model.lookup_policy` refuses a regime that reads it. See
+`Decoupled` decision, invariant state blocks, gated value channels, or co-mapped sharded
+states, and `Model.lookup_policy` refuses a regime that reads it. See
 [Combinations not yet composed with current shocks](../reference/shocks.md#current-iid-refusals)
 for the full list. Keep such a shock as an IID process state where the model needs one
 of these.
 
 ### Simulated panels change once
 
-Every simulation draw is addressed by the seed, the subject's original row in the
-initial conditions, the period, and the shock's name and component. Draws no longer
-depend on the regime path, on other shocks, on group membership or on taste-shock
-toggles, and one seed gives the same base draws across parameter values. A panel
-simulated with an earlier version therefore differs once, for the same seed; regenerate
-stored panels and seeded comparisons. Reordering initial-condition rows changes which
-draws a subject receives, so keep each person in the same row across runs.
+Every simulation draw is addressed by the seed, the agent's original row in the initial
+conditions, the period, and the shock's name and component. Draws no longer depend on
+the regime path, on other shocks, on group membership or on taste-shock toggles, and one
+seed gives the same base draws across parameter values. A panel simulated with an
+earlier version therefore differs once, for the same seed; regenerate stored panels and
+seeded comparisons. Reordering initial-condition rows changes which draws an agent
+receives, so keep each person in the same row across runs.
 
 ### Shock timing is inferred
 
@@ -260,87 +260,69 @@ out. See
 
 (migrating-gates)=
 
-## Preserve the economic date of a value-dependent decision
+## Declare a value-dependent decision as a composition action
 
-Use `Regime(exit=...)` when a subject chooses whether to leave **in the current
-period**, before its final action. The exit target is a same-date Participating policy
-problem at the declared projection. This singleton fragment prices a target without
-observing its offer:
+Use `Regime(composition_action=...)` when an agent decides whether to leave **in the
+current period**, before its final action. The payoff of leaving is the destination's
+value without the composition action at the declared projection. This fragment for a
+regime with one member prices a destination without observing its offer:
 
 ```python
-from lcm import Exit, ExitTarget, Unilateral
+from lcm import CompositionAction, Destination, PCOnActions
 
-exit = Exit(
-    targets={
-        "self": ExitTarget(
+composition_action = CompositionAction(
+    destinations={
+        "self": Destination(
             regime="target",
             projection={},
             utility_adjustment=adjustment,
         )
     },
-    rule=Unilateral(),
+    rule=PCOnActions(),
 )
 ```
 
-Declare the target's group on its own `Regime(shocks=...)`. Add `observes=("offer",)` to
-the `Exit` only when that physical target offer is visible at the exit choice. Otherwise
-pricing integrates the hidden offer; after the irrevocable move the target acts with its
-actual realization. An exit's utility adjustment affects its benchmark and is paid once
-on settlement. It reads the exit source query's state, helper and observed-information
-context; `ExitTarget.projection` does not remap its inputs. When that source is itself a
-projected household query, its mapped household state is available to the adjustment. A
-lagged marital-status indicator there can make the adjustment zero for newlyweds.
+Declare the destination's group on its own `Regime(shocks=...)`. Add
+`observes=("offer",)` to the `CompositionAction` only when that physical offer is
+visible at the decision on the composition. Otherwise the value of the outside option
+integrates over the hidden offer. An agent cannot undo leaving; after it leaves, the
+destination acts on the actual realization of the offer. A destination's utility
+adjustment enters the value of the outside option and is paid once on leaving. It reads
+the states, functions and observed information of the regime that decides;
+`Destination.projection` does not remap its inputs. When the deciding regime is itself
+read at projected states, the adjustment reads those projected states. A lagged
+marital-status indicator there can make the adjustment zero for newlyweds.
 
-An old edge decision after a scheduled transition belongs in
-`Transition(participation=...)`: ordinary transition laws and state laws first produce
-the next-period landing, then its `ParticipationCheck` evaluates, then the selected
-regime acts. Moving it into a current `Exit` would change its economic date.
+A decision that compares values after a scheduled transition becomes the
+`CompositionAction` of the regime that decides. The members make it in the current
+period, before their final action:
 
-This fragment, taken from the shipped collective example, reads the continuing
-household's policy support instead of a stored dissolution flag:
+- a couple that forms only if both partners want it is a `CompositionAction` of the
+  single's regime toward the couple, with
+  `rule=Consent(counterparty=Counterparty(...))`; see
+  [Forming a couple: formation by consent](collective_regimes.md#forming-a-couple-formation-by-consent);
+- a couple that separates declares its own `CompositionAction`, with `PCOnActions`,
+  `PCOnWeight` or `MutualConsent`;
+- a change of regime that reads only the landing state, or nothing, stays a `Gate`.
 
-```python
-from lcm import ParticipationCheck, ParticipationRead
+The composition action compares values at the current choice. The decision therefore
+takes place in the period the source acts in, not after the landing.
 
-participation = ParticipationCheck(
-    predicate=has_policy_support,
-    reads={
-        "target_support": ParticipationRead(
-            regime="married_with_participation",
-            stakeholder="f",
-            kind="Participating",
-            field="support",
-            projection={"wage": identity_wage},
-        )
-    },
-    routes=stakeholder_routes,
-)
-```
+A composition action declares one of four rules:
 
-Place it under
-`Transition(participation={"married_with_participation": participation}, ...)`. Each
-source stakeholder's route declares its continuing role and its own projected fallback.
-The decision owns only subjects arriving on that incoming edge; unrelated ordinary draws
-and initial occupants do not borrow its fallback.
+- `PCOnActions`: unilateral divorce with participation constraints on actions;
+- `PCOnWeight`: unilateral divorce with participation constraints on the Pareto weight;
+- `MutualConsent`: mutual consent divorce;
+- `Consent`: formation by consent.
 
-`ParticipationRead(kind="Raw")` reads the unconstrained-by-participation action problem;
-`kind="Participating"` reads the actions kept by its exit rule. `field="support"`
-returns Boolean policy support rather than a numeric value. `kind="IntegratedFull"`
-explicitly reads the stored shock-integrated Full value and exposes neither policy
-support nor realized physical information. Name the reads in the predicate's signature;
-`V_target` is not injected implicitly, and `D_target` is unsupported.
+The rule decides which members are willing to stay. The members then take their
+Pareto-weighted argmax among the actions the rule keeps.
 
-The participation predicate must return a scalar Boolean. Its ordinary inputs and
-projections use the landed target's state and helper vocabulary. An explicit named read
-binds its own value operand, even when a target state or helper has the same name.
-Declare physical information with `ParticipationCheck.observes` or the individual
-`ParticipationRead.observes`; a supplied simulation path never enlarges that
-information. Preserve the original comparison, including its tie rule, target role,
-projection and fallback, when replacing a value-reading `Gate`.
-
-A current exit declares one of the built-in rules, `Unilateral` or `MutualConsent`, or
-`Consent` for formation. The rule decides which members are willing to stay; the
-household then takes its Pareto-weighted argmax among the kept actions.
+A regime declares at most one composition action, as
+`Regime(composition_action=CompositionAction(...))`. The rule string `"unilateral"`
+becomes `PCOnActions()`. The rule string `"mutual"` becomes
+`MutualConsent(transfer=...)`, which needs a `Transfer`. Custom rule callables and
+`RuleResult` are removed, with no replacement.
 
 ### Gates route on states only
 
@@ -348,56 +330,54 @@ Value-reading gates, `Gate.references` and the dissolution-flag artifact are rem
 State-only gate routing keeps its behavior.
 
 - A `Gate` predicate that names `V_target`, `V_target_<s>` or `D_target` raises
-  `GateReadsValueError` when the gate is declared. Declare the comparison as an `Exit`
-  of the source regime when it is made in the current period, or as a
-  `ParticipationCheck` with named `ParticipationRead`s when it is made on landing.
-- `Gate(references=...)` raises `TypeError`. Move each reference into the participation
-  check's `reads`, as a `ParticipationRead(kind="IntegratedFull", ...)` with the same
-  regime, stakeholder and projection.
-- A gate reading `~D_target` becomes a `ParticipationCheck` reading the target's
-  `ParticipationRead(kind="Participating", field="support")`, as in the fragment above.
+  `GateReadsValueError` when the gate is declared, and `Gate(references=...)` raises
+  `TypeError`. Declare the comparison as a `CompositionAction` of the regime that
+  decides, as above.
 - `solve()` publishes no dissolution flag under any `ResultRetention`, and the
   `DISSOLUTION_FLAG` artifact key is removed from `lcm.solver_api` and `lcm.solvers`. A
-  household that lands in a gated target where no action is feasible takes its route's
+  row that lands in a gated target where no action is feasible takes its route's
   fallback in simulation; `SimulationResult.dissolution_fallbacks` records those rows
   when runtime checks are on.
 
 See the executable declaration examples in `lcm_examples.collective_regimes` and
-`tests/simulation/test_current_exits.py`, the
+`tests/simulation/test_current_composition_actions.py`, the
 [IID shock reference](../reference/shocks.md), and the
 [stochastic-process guide](continuous_stochastic_processes.md) for declarations and
 simulation draw settings.
 
-(migrating-edge-parameters)=
-
 (arrival-participation-check)=
 
-## Arrival → participation check
+## Arrival decisions and participation checks
 
-`ArrivalDecision` is now `ParticipationCheck`, `ArrivalRead` is `ParticipationRead`, and
-`Transition(arrivals=...)` is `Transition(participation=...)`. The construct is the
-per-period limited-commitment participation constraint: it also re-checks a continuing
-couple on its couple → couple edge, where a failed check is a divorce, so "arrival"
-described only half of it. The fields and semantics are unchanged; the read-projection
-parameter path `["references"][read][state]` is now `["reads"][read][state]`, after the
-field it projects. The old names raise `ImportError`, `AttributeError` or `TypeError`;
-there is no alias.
+`ArrivalDecision`, `ArrivalRead`, `ParticipationCheck`, `ParticipationRead`,
+`Transition(arrivals=...)` and `Transition(participation=...)` are removed; the old
+names raise `ImportError`, `AttributeError` or `TypeError`, and there is no alias.
+Declare each decision as the composition action of the regime that makes it:
+
+| Decision on landing                                                   | Declare instead                                                                          |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| a couple forms where both partners prefer it                          | a `CompositionAction` of each single's regime with a `Consent` rule                      |
+| a continuing couple separates where a member leaves                   | the couple's own `CompositionAction` with `PCOnActions`, `PCOnWeight` or `MutualConsent` |
+| the change of regime depends only on the landing state, or on nothing | a `Gate` in `Transition(gates=...)`, or `Transition(roles=...)`                          |
+
+These decisions have no replacement:
+
+- a value compared with a threshold, a parameter or a third regime's value;
+- a comparison between the members of one regime;
+- a read of next period's integrated value.
 
 ```text
 # Removed: raises TypeError. Shown only to identify code that needs migrating.
-Transition(law=..., arrivals={"couple": ArrivalDecision(...)})
-```
-
-```python
-# Current declaration fragment.
 Transition(law=..., participation={"couple": ParticipationCheck(...)})
 ```
 
+(migrating-edge-parameters)=
+
 ## Move transition parameters under `edges`
 
-The regime-transition law, its participation checks, reads and route fallbacks are
-declared in `Model(edges=...)`, and their parameters live there too: the parameter path
-of an edge-declared callable is its declaration path under `params["edges"]`. The source
+The regime-transition law, its gates and their route fallbacks are declared in
+`Model(edges=...)`, and their parameters live there too: the parameter path of an
+edge-declared callable is its declaration path under `params["edges"]`. The source
 regime owns none of them, so its branch of the parameters has no `next_regime` or `gate`
 entry. Per-target state laws (`state_transitions={state: {target: law}}`) belong to the
 source regime and keep their paths, `params[source][target]["next_<state>"]`.
@@ -406,15 +386,14 @@ source regime and keep their paths, `params[source][target]["next_<state>"]`.
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `[source]["next_regime"][arg]` (a law over all targets)           | `[source][arg]`                                                         |
 | `[source][target]["next_regime"][arg]` (a per-target cell)        | `[source][target][arg]`                                                 |
-| the same, for a participation target's cell                       | `[source][target][arg]`                                                 |
 | `[source][target]["leg_fallback_<regime>_<state>"][arg]`          | `[source][target]["routes"][route]["fallback"][state][arg]`             |
 | the same, solve side of a `Phased` fallback                       | `[source][target]["routes"][route]["fallback"]["solve"][state][arg]`    |
 | `[source][target]["simulate_leg_fallback_<regime>_<state>"][arg]` | `[source][target]["routes"][route]["fallback"]["simulate"][state][arg]` |
-| `[source][arg]`, where the law or a participation reads it        | `[source][arg]`, or the model level                                     |
+| `[source][arg]`, where the law reads it                           | `[source][arg]`, or the model level                                     |
 
-Use `get_params_template()` for the exact predicate, read-projection and route paths of
-participation checks. Current `Exit` declarations belong to the regime, so their
-parameters stay in that regime's parameter branch.
+Use `get_params_template()` for the exact predicate and route paths of gates. A
+`CompositionAction` belongs to its regime, so its parameters stay in that regime's
+parameter branch, under the `composition_action` key.
 
 A law over all targets is a plain function, `DeterministicTransition`, a full-vector
 `StochasticTransition`, or `ByAge` / `Phased` around one; it has no `law` segment
@@ -442,8 +421,7 @@ first:
 
 1. its declaration path, e.g. `params["edges"]["working"]["dead"]["survival_rate"]`;
 1. `params["edges"][source][arg]`, which covers every callable below the source: the law
-   over all targets, each target's cell, participation predicates, read projections and
-   route fallbacks;
+   over all targets, each target's cell, gate predicates and route fallbacks;
 1. the model level, `params[arg]`, which also feeds regime functions.
 
 `get_params_template()` lists every slot at its declaration path, the most specific
@@ -469,11 +447,11 @@ functions keep their levels: function, regime, model.
 
 Every user-chosen name that becomes a parameter-path segment contains no `__` and does
 not start or end with `_`: regime (source and target), state, action, function and
-constraint names, participation check `reads` keys, `routes` keys, stakeholder names,
-and the argument names of model functions, which become parameter names. A violation
-raises when the regime or model is built, naming the name and its kind. `edges` is
-reserved: no regime, function or function argument may take that name. A law argument
-may not share its name with a regime.
+constraint names, `routes` keys, member names, and the argument names of model
+functions, which become parameter names. A violation raises when the regime or model is
+built, naming the name and its kind. `edges` is reserved: no regime, function or
+function argument may take that name. A law argument may not share its name with a
+regime.
 
 (laws-at-every-horizon)=
 
@@ -522,7 +500,7 @@ initial_nodes = ((60, "working"), (62, "retired"))
 ```
 
 Selector mappings such as `{60: "working", 62: "retired"}` remain accepted convenience.
-There is no default. These declarations govern admissible starts; subject weights and
+There is no default. These declarations govern admissible starts; agent weights and
 initial states still belong to `Population` and `InitialConditions`.
 
 ## Migrate phase differences and inspection
@@ -536,22 +514,22 @@ ALIVE_AGES = AgeRange(start=60, exclusive_stop=75)
 edges = {
     "alive": Transition(
         targets={"alive": ALIVE_AGES, "dead": ALIVE_AGES},
-        law=Phased(solve=perceived_survival, simulate=realized_survival),
+        law=Phased(solve=perceived_survival, simulate=actual_survival),
     ),
 }
 ```
 
-Only perceived versus realized connectivity, destinations that differ between the
-phases, wraps the whole mapping: `Model(edges=Phased(solve={...}, simulate={...}))`,
-each phase's mapping declaring its own `Transition`. A source mapped to
+Only perceived versus actual connectivity, destinations that differ between the phases,
+wraps the whole mapping: `Model(edges=Phased(solve={...}, simulate={...}))`, each
+phase's mapping declaring its own `Transition`. A source mapped to
 `Phased(solve=Transition(...), simulate=Transition(...))` is refused with the supported
 form. State handoffs stay phase-specific on the source regime. Physically visited nodes
 require solve values plus their perceived dependencies; extra valued nodes do not imply
-realized visits.
+actual visits.
 
 Inspect `model.graph.edges.solve` and `.simulate` for declared exact source ages,
 `.solution` and `.simulation` for effective period-indexed graphs, `.nodes` for valued
-pairs and `.visited_nodes` for realized pairs. `.pruned_edges["solve"]` and
+pairs and `.visited_nodes` for the pairs simulation visits. `.pruned_edges["solve"]` and
 `["simulate"]` map `(source_age, source, target)` to `"fixed_zero_probability"`.
 Construction-fixed scalar zero proofs can prune effective edges; runtime probability
 zeros cannot. Declared edges remain inspectable and probability mass is never

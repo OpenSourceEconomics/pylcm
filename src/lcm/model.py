@@ -8,7 +8,7 @@ import os
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from difflib import SequenceMatcher
 from pathlib import Path
 from types import MappingProxyType
@@ -53,13 +53,14 @@ from _lcm.execution.footprint import layout_footprint
 from _lcm.execution.output_layout import OutputRoleLeaf
 from _lcm.grids import Grid
 from _lcm.grids.categorical import get_category_codes, validate_category_class
+from _lcm.grids.continuous import fail_if_invalid_supplied_points
 from _lcm.model_graph import (
     DroppedCells,
     ModelGraph,
     bind_edge_laws,
     collect_declared_transitions,
     complete_role_fallbacks,
-    demanded_exit_function_paths,
+    demanded_composition_action_function_paths,
     naming_cells_without_edges,
     prepare_graph,
 )
@@ -151,6 +152,7 @@ from _lcm.regime_building.schedules import (
 )
 from _lcm.regime_building.value_adapter import (
     AdapterMemo,
+    StageClock,
     adapt_regime_laws,
     bind_reading_regimes,
     collect_adapter_grids,
@@ -164,6 +166,7 @@ from _lcm.shock_registry import (
     bind_fixed_shock_params,
     create_shock_registry,
 )
+from _lcm.simulation.agent_groups import group_sizes, grouped_extent
 from _lcm.simulation.chunk_admission import prepare_simulation_chunks
 from _lcm.simulation.compile import bind_simulation_runtime
 from _lcm.simulation.current_iid_entry import SeededEntryFrames, SuppliedEntryFrames
@@ -229,7 +232,6 @@ from _lcm.simulation.simulate import (
     _require_next_period_values,
     simulate,
 )
-from _lcm.simulation.subject_groups import group_sizes, grouped_extent
 from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.simulation.transitions import create_regime_state_action_space
 from _lcm.simulation.unit_executor import SimulationUnitExecutor
@@ -311,8 +313,14 @@ from _lcm.solution.result_snapshot import (
 )
 from _lcm.solution.solve_phase_records import CallId, new_call_id, solve_phase
 from _lcm.solution.structural_blueprints import StructuralBlueprintCache
-from _lcm.time import ModelTime
-from _lcm.time_validation import validate_time_declarations
+from _lcm.time import (
+    ModelTime,
+    describe_step,
+    period_of_step,
+    stage_of_step,
+    stage_position,
+)
+from _lcm.time_validation import validate_stages, validate_time_declarations
 from _lcm.transition_checks import validate_regime_selection, validate_transitions
 from _lcm.typing import (
     ActionName,
@@ -323,7 +331,6 @@ from _lcm.typing import (
     InitialConditions,
     ParamsLeaf,
     ParamsTemplate,
-    PeriodToRegimeToParticipationSurfaces,
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     PytreeByPeriod,
@@ -335,7 +342,7 @@ from _lcm.typing import (
     StateName,
 )
 from _lcm.user_regime_validation import (
-    validate_exit_targets,
+    validate_composition_action_targets,
     validate_regimes,
 )
 from _lcm.utils.containers import (
@@ -355,7 +362,6 @@ from _lcm.value_grid_inputs import (
 from _lcm.variables import carried_state_grids, from_regime, get_grids
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.contract import ArtifactContractValue
-from lcm._solver_api.entries import _LazyEntry
 from lcm.ages import AgeGrid
 from lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
 from lcm.composite_state import CompositeState
@@ -384,7 +390,6 @@ from lcm.koopmans_aggregation import LinearAggregator
 from lcm.lowering import LoweredPeriodCandidate, PeriodCandidate
 from lcm.period_capture import CapturedPeriodReplay, PeriodCapture
 from lcm.phased import Phased
-from lcm.problem import Problem
 from lcm.processes import (
     LogNormalIIDProcess,
     NormalIIDProcess,
@@ -455,6 +460,7 @@ from lcm.typing import (
     Phase,
     PRNGKey,
     ReferenceName,
+    StageName,
     UserFacingParamsTemplate,
     UserFacingRegimeParamsTemplate,
     UserFunction,
@@ -515,7 +521,6 @@ type _ResolvedSolution = tuple[
     PeriodToRegimeToVArr,
     PeriodToRegimeToSimulationPolicy,
     _PeriodToRegimeToReplayReader,
-    PeriodToRegimeToParticipationSurfaces,
 ]
 
 
@@ -544,7 +549,6 @@ class _PickledModel(TypedDict):
     durable_identity: NotRequired[bool]
     ages: AgeGrid | None
     _time: NotRequired[ModelTime]
-    n_periods: int
     fixed_params: UserParams
     _edges: ModelEdges
     _declared_transitions: MappingProxyType[RegimeName, tuple[Transition, ...]]
@@ -564,7 +568,6 @@ class _PickledModel(TypedDict):
     ]
     pruned_variables: MappingProxyType[RegimeName, frozenset[str]]
     _user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
-    _problems: NotRequired[MappingProxyType[RegimeName, Problem | None]]
     regime_names_to_ids: RegimeNamesToIds
     _execution: ResolvedExecution
     reachability: ModelReachability
@@ -579,7 +582,7 @@ class _PickledModel(TypedDict):
         MappingProxyType[RegimeName, MappingProxyType[ReferenceName, str]]
     ]
     _regimes: NotRequired[MappingProxyType[RegimeName, Regime]]
-    stakeholder_names_to_ids: MappingProxyType[str, int]
+    member_names_to_ids: MappingProxyType[str, int]
     enable_jit: bool
     simulation_output_dtypes: MappingProxyType[str, pd.CategoricalDtype]
     _model_structure_fingerprint: NotRequired[str]
@@ -609,7 +612,6 @@ def _simulation_programs(
             programs.policy_prepare,
             programs.exit_full,
             programs.exit_participating,
-            *programs.participation_families,
         ):
             yield from family.values()
 
@@ -713,7 +715,7 @@ def _materialize_artifact_projection(
                 payload_defect = _built_in_policy_payload_defect(
                     supplied=materialized,
                     descriptor=authority.replay[ref],
-                    period=ref.period,
+                    period=ref.step,
                 )
                 if payload_defect is not None:
                     raise InvalidSimulationInputError(
@@ -729,7 +731,7 @@ def _materialize_artifact_projection(
             raise InvalidSimulationInputError(
                 f"Artifact {ref!r} mismatched_payload: cannot be canonicalized: {error}"
             ) from error
-        projected.setdefault(ref.period, {})[ref.regime] = canonical
+        projected.setdefault(ref.step, {})[ref.regime] = canonical
     return MappingProxyType(
         {
             period: MappingProxyType(regime_to_payload)
@@ -816,6 +818,7 @@ class _ModelConstructorInputs:
     description: str = ""
     ages: AgeGrid | None = None
     n_periods: int | None = None
+    stages: Mapping[StageName, Sequence[RegimeName]] | None = None
     regimes: Mapping[RegimeName, UserRegime]
     regime_id_class: type[DataclassInstance]
     shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({})
@@ -914,6 +917,7 @@ class _ModelConstructorInputs:
             description=self.description,
             ages=self.ages,
             n_periods=self.n_periods,
+            stages=self.stages,
             regimes=self.regimes,
             regime_id_class=self.regime_id_class,
             shocks=self.shocks,
@@ -991,20 +995,49 @@ class Model:
     ages: AgeGrid | None
     """Age grid, or None when the horizon is declared with n_periods."""
 
-    n_periods: int
-    """Number of periods in the model."""
-
     regime_names_to_ids: RegimeNamesToIds
-    """Immutable mapping from regime names to integer indices."""
+    """Immutable mapping from each declared regime's name to its integer code."""
 
-    stakeholder_names_to_ids: MappingProxyType[str, int]
-    """Immutable mapping from stakeholder names to integer role codes.
+    member_names_to_ids: MappingProxyType[str, int]
+    """Immutable mapping from member names to integer role codes.
 
     One vocabulary for the whole model, covering every collective regime's
-    stakeholders, so a role means the same thing wherever it is read. Empty for
+    members, so a role means the same thing wherever it is read. Empty for
     a model with no collective regime. This is the vocabulary
-    `initial_conditions["own_stakeholder"]` is written in, and the one the
-    published `own_stakeholder` column is labelled from."""
+    `initial_conditions["own_member"]` is written in, and the one the
+    published `own_member` column is labelled from."""
+
+    @property
+    def n_periods(self) -> int:
+        """Number of periods, as declared by `n_periods` or the age grid."""
+        return self._time.n_steps // self._time.n_stages
+
+    @property
+    def n_steps(self) -> int:
+        """Number of steps, one per pair of a period and a stage.
+
+        The solution counts steps: `values` and `raw_results` are keyed by step.
+        Without `stages` a step is a period.
+        """
+        return self._time.n_steps
+
+    def step_of(self, *, period: int, regime_name: RegimeName) -> int:
+        """Return the step at which `regime_name` decides in `period`.
+
+        `step = period * n_stages + position of the regime's stage`, so without
+        `stages` the step is the period. Use it to read `solution.values`.
+        """
+        return period * self._time.n_stages + stage_position(
+            ages=self._time, regime=regime_name
+        )
+
+    def period_of_step(self, *, step: int) -> int:
+        """Return the period of `step`, a key of `solution.values`."""
+        return period_of_step(ages=self._time, step=step)
+
+    def stage_of_step(self, *, step: int) -> StageName | None:
+        """Return the name of the stage of `step`; `None` without `stages`."""
+        return stage_of_step(ages=self._time, step=step)
 
     @property
     def user_regimes(self) -> MappingProxyType[RegimeName, FinalizedUserRegime]:
@@ -1022,19 +1055,6 @@ class Model:
     _user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
     """The finalized regimes as the model runs them, node states of adapted
     shock groups included."""
-
-    @property
-    def problems(self) -> MappingProxyType[RegimeName, Problem | None]:
-        """Return the problem each regime was given, by regime name.
-
-        `None` for a regime that held no problem. Regimes that share a problem map
-        to the same object. Read from the regimes passed to the constructor, since
-        the finalized regimes in `user_regimes` hold no problem; a model built from
-        those regimes therefore names none. Enters no fingerprint.
-        """
-        return self._problems
-
-    _problems: MappingProxyType[RegimeName, Problem | None]
 
     @property
     def _node_state_names(self) -> frozenset[StateName]:
@@ -1138,11 +1158,12 @@ class Model:
     """Runtime-only declaration custody before a genuine execution is installed."""
 
     _simulate_runtime_regimes: dict[int, MappingProxyType[RegimeName, Regime]]
-    """Program executors shared by calls with the same outer subject shape."""
+    """Program executors shared by calls with the same outer agent shape."""
 
     _shock_path_runtime_regimes: dict[
         tuple[
             int,
+            frozenset[StateName],
             frozenset[StateName],
             str,
             frozenset[tuple[RegimeName, frozenset[QualifiedName]]],
@@ -1159,7 +1180,7 @@ class Model:
     """
 
     _simulate_compile_lock: threading.Lock
-    """Serialize creation of runtime executors for each subject shape, and of the
+    """Serialize creation of runtime executors for each agent shape, and of the
     programs policy lookup derives from them."""
 
     _kept_parts_programs: KeptPartsPrograms
@@ -1177,6 +1198,7 @@ class Model:
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
+        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
         regimes: Mapping[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
         shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
@@ -1210,8 +1232,18 @@ class Model:
                 form is exposed as `self._regimes`.
             ages: Age grid for the model. Supply exactly one of `ages` and
                 `n_periods`.
-            n_periods: Positive number of computational periods, indexed from
-                zero. This mode has no age grid.
+            n_periods: Positive number of periods, indexed from zero. This mode
+                has no age grid.
+            stages: The decisions taken one after another within every period,
+                as an ordered mapping from stage names to the regimes of that
+                stage. Every regime is in exactly one stage; agents start in
+                their regime's stage, and an edge lands at its target's next
+                occurrence, the first step of the target's stage after it.
+                Stages of one period are linked without discounting. `period`
+                and `age` are economic time in user functions and results, and
+                the simulated frame gains a `stage` column. `None` means one
+                stage per period. `self.n_periods` counts periods; `self.n_steps`
+                and the solution count steps, the pairs of a period and a stage.
             description: Description of the model.
             regime_id_class: Dataclass mapping regime names to integer indices.
             shocks: Named IID shock groups, referenced by `Regime.shocks`. A
@@ -1281,16 +1313,6 @@ class Model:
                 conditions name the members. At most one composite state.
 
         """
-        self._problems = MappingProxyType(
-            {name: regime.problem for name, regime in regimes.items()}
-        )
-        # Building rewrites regime slots, and a rewritten regime no longer carries
-        # its problem's objects: the model takes each holder as the regime that
-        # declares those objects itself.
-        regimes = {
-            name: regime if regime.problem is None else regime.replace(problem=None)
-            for name, regime in regimes.items()
-        }
         regimes, shocks, self._node_axis_adapter = adapt_declaration(
             regimes=regimes, shocks=shocks
         )
@@ -1298,6 +1320,7 @@ class Model:
             description=description,
             ages=ages,
             n_periods=n_periods,
+            stages=stages,
             regimes=regimes,
             regime_id_class=regime_id_class,
             shocks=shocks,
@@ -1341,6 +1364,7 @@ class Model:
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
+        stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
         regimes: Mapping[RegimeName, UserRegime],
         regime_id_class: type[DataclassInstance],
         shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
@@ -1378,6 +1402,7 @@ class Model:
                     description=description,
                     ages=ages,
                     n_periods=n_periods,
+                    stages=stages,
                     regimes=regimes,
                     regime_id_class=regime_id_class,
                     shocks=shocks,
@@ -1403,8 +1428,9 @@ class Model:
         self.durable_identity = durable_identity
         self._identity_process_id = os.getpid()
         self.ages = ages
-        self._time = ModelTime.from_inputs(ages=ages, n_periods=n_periods)
-        self.n_periods = self._time.n_periods
+        self._time = ModelTime.from_inputs(
+            ages=ages, n_periods=n_periods, stages=stages, regime_names=tuple(regimes)
+        )
         self.fixed_params = ensure_containers_are_immutable(fixed_params)
         # The graph declares every regime transition: bind each source's law
         # from its edges before anything reads the regimes.
@@ -1522,12 +1548,19 @@ class Model:
         merged_regimes, post_decision_shocks = lower_post_decision_shocks(
             regimes=merged_regimes, laws=laws, groups=shocks
         )
+        # A user function reads the period of the step the engine runs.
+        clock_grids = (
+            {"period": StageClock(n_stages=self._time.n_stages)}
+            if self._time.n_stages > 1
+            else {}
+        )
         self._shock_registry = create_shock_registry(
             shocks=shocks,
             regimes=merged_regimes,
             legacy_regimes=declared_shock_regimes,
             model_states=states,
             laws=laws,
+            clock_grids=clock_grids,
         )
         fixed_params, shock_consumed_params = bind_fixed_shock_params(
             registry=self._shock_registry, fixed_params=self.fixed_params
@@ -1537,7 +1570,14 @@ class Model:
         self._param_name_candidates = _get_param_name_candidates(merged_regimes)
         validate_time_declarations(regimes=merged_regimes, laws=laws, ages=self._time)
         validate_regimes(regimes=merged_regimes, laws=laws)
-        validate_exit_targets(regimes=merged_regimes, laws=laws)
+        validate_composition_action_targets(regimes=merged_regimes, laws=laws)
+        linked = validate_stages(
+            regimes=merged_regimes,
+            laws=laws,
+            edges=graph_edges,
+            time=self._time,
+            shocks=shocks,
+        )
         # What each regime declares before demand prunes any: a declared law
         # reads these as variables at every horizon, never as parameters, and a
         # Series indexed by one keeps its labels.
@@ -1567,18 +1607,18 @@ class Model:
             schedules=schedules,
             declared_transitions=prepared_graph.declarations,
             code_by_name=regime_names_to_ids,
+            n_stages=self._time.n_stages,
         )
         laws = MappingProxyType(
             {
                 name: bind_regime_law(
                     transition,
                     gated_edges=prepared_graph.laws[name].gated_edges,
-                    participation=prepared_graph.laws[name].participation,
                 )
                 for name, transition in demanded_transitions.items()
             }
         )
-        # A regime no subject visits owes its backward problem only, so none of
+        # A regime no agent visits owes its backward problem only, so none of
         # its simulate-side declarations is required.
         merged_regimes = {
             name: (
@@ -1665,6 +1705,7 @@ class Model:
                     derived_categoricals=derived_categoricals,
                 ),
                 **self._shock_registry.discrete_grids,
+                **clock_grids,
             },
             regimes=pruned_regimes,
         )
@@ -1680,6 +1721,7 @@ class Model:
             certainty_equivalent=certainty_equivalent,
             value_grids_by_regime=value_grids_by_regime,
             adapters=adapters,
+            linked=linked,
         )
         # The process states whose node position each regime's readers take,
         # so a supplied value off those nodes is refused before it is read.
@@ -1754,7 +1796,7 @@ class Model:
         )
         prepared_structure = prepare_model_structure(
             original_periods_by_regime=schedules.visited_periods_by_regime,
-            exit_function_demand=demanded_exit_function_paths(
+            composition_action_function_demand=demanded_composition_action_function_paths(
                 regimes=self._user_regimes,
                 schedules=schedules,
                 ages=self._time,
@@ -1804,7 +1846,8 @@ class Model:
         )
         self._resolved_initial_nodes = resolved_initial_nodes
         self.initial_nodes = InitialNodes._from_pairs(  # noqa: SLF001
-            pairs=resolved_initial_nodes, kind=self._time.kind
+            pairs=resolved_initial_nodes,
+            kind=self._time.kind,
         )
         prepared_structure = dataclasses.replace(
             prepared_structure, current_iid_bindings=self._shock_registry.bindings
@@ -1890,8 +1933,8 @@ class Model:
             axis_widths_by_regime=self._execution.axis_widths_by_regime,
             solve_programs=_solve_programs(regimes=self._regimes),
         )
-        self.stakeholder_names_to_ids = next(
-            (regime.stakeholder_names_to_ids for regime in self._regimes.values()),
+        self.member_names_to_ids = next(
+            (regime.member_names_to_ids for regime in self._regimes.values()),
             MappingProxyType({}),
         )
         self.enable_jit = prepared.enable_jit
@@ -2062,7 +2105,7 @@ class Model:
         return _get_model_declarations(
             structure=self._declaration_preparation.prepared_structure,
             graph=self.graph,
-            n_periods=self.n_periods,
+            n_steps=self.n_steps,
             declared_regimes=self.user_regimes,
         )
 
@@ -2236,7 +2279,6 @@ class Model:
         state = _PickledModel(
             description=self.description,
             ages=self.ages,
-            n_periods=self.n_periods,
             fixed_params=self.fixed_params,
             _edges=self._edges,
             _declared_transitions=self._declared_transitions,
@@ -2258,12 +2300,11 @@ class Model:
             _shock_registry=self._shock_registry,
             _params_template=self._params_template,
             _param_name_candidates=self._param_name_candidates,
-            stakeholder_names_to_ids=self.stakeholder_names_to_ids,
+            member_names_to_ids=self.member_names_to_ids,
             enable_jit=self.enable_jit,
             simulation_output_dtypes=self.simulation_output_dtypes,
         )
         state["_regimes"] = self._regimes
-        state["_problems"] = self._problems
         state["_constructor_inputs"] = self._constructor_inputs
         state["_declaration_preparation"] = self._declaration_preparation
         state["_initial_generation_key"] = self._initial_generation_key
@@ -2297,9 +2338,6 @@ class Model:
         self._param_name_candidates = state.get(
             "_param_name_candidates", _get_param_name_candidates(self._user_regimes)
         )
-        self._problems = state.get(
-            "_problems", MappingProxyType(dict.fromkeys(self._user_regimes))
-        )
         self._post_decision_state_names = state.get(
             "_post_decision_state_names", frozenset()
         )
@@ -2325,9 +2363,11 @@ class Model:
                     "Rebuild this model with an explicit time coordinate."
                 )
             self._time = ModelTime.from_inputs(ages=self.ages, n_periods=None)
+        self.regime_names_to_ids = state["regime_names_to_ids"]
         self._resolved_initial_nodes = self.graph.initial_nodes
         self.initial_nodes = InitialNodes._from_pairs(  # noqa: SLF001
-            pairs=self._resolved_initial_nodes, kind=self._time.kind
+            pairs=self._resolved_initial_nodes,
+            kind=self._time.kind,
         )
         if not self.durable_identity or "_solution_model_instance_id" not in state:
             self._solution_model_instance_id = uuid.uuid4().hex
@@ -3032,7 +3072,7 @@ class Model:
                 retention=preparation.retention,
                 regimes=self._regimes,
                 user_regimes=self._user_regimes,
-                n_periods=self.n_periods,
+                n_steps=self.n_steps,
                 model_instance_id=self._solution_model_instance_id,
                 params_fingerprint=self._params_fingerprint(flat_params=flat_params),
                 model_fingerprint=preparation.model_fingerprint,
@@ -3250,7 +3290,8 @@ class Model:
         self,
         *,
         compile_batch_size: int,
-        supplied: frozenset[StateName],
+        supplied_paths: frozenset[StateName],
+        node_axis_shocks: frozenset[StateName],
         flat_params: FlatParams,
     ) -> MappingProxyType[RegimeName, Regime]:
         """Return the runtime regimes with transitions reading the supplied shocks.
@@ -3259,19 +3300,25 @@ class Model:
         differing only in path values reuse one set of compiled programs.
         """
         regimes = self._runtime_regimes_for_shape(compile_batch_size=compile_batch_size)
+        supplied = supplied_paths | node_axis_shocks
         if not supplied:
             return regimes
         param_names = kernel_param_names(regimes=regimes, params=flat_params)
+        targeted = supplied_paths if self._time.n_stages > 1 else frozenset()
         key = (
             compile_batch_size,
             supplied,
+            targeted,
             canonical_parameter_schema(flat_params=flat_params),
             frozenset(param_names.items()),
         )
         with self._simulate_compile_lock:
             if key not in self._shock_path_runtime_regimes:
                 self._shock_path_runtime_regimes[key] = bind_shock_path_programs(
-                    regimes=regimes, supplied=supplied, param_names=param_names
+                    regimes=regimes,
+                    supplied=supplied,
+                    targeted_supplied_states=targeted,
+                    param_names=param_names,
                 )
             return self._shock_path_runtime_regimes[key]
 
@@ -3464,7 +3511,6 @@ class Model:
             engine_view.values,  # noqa: PD011
             engine_view.simulation_policies,
             external_readers,
-            engine_view.participation_surfaces,
         )
 
     def _consume_foreign_solution(
@@ -3496,9 +3542,6 @@ class Model:
                         f"{self._execution.device_memory_cap_note()}"
                     )
             self._fail_if_another_instances_result(solution=solution)
-        participation_surfaces = _materialize_participation_surfaces(
-            surfaces=solution._participation_surfaces  # noqa: SLF001
-        )
         solution = self._snapshot_solution_envelope(
             solution=solution, array_copier=array_copier, native_values=native_values
         )
@@ -3553,7 +3596,6 @@ class Model:
             values,
             policies,
             external_readers,
-            participation_surfaces,
         )
 
     def _check_solution_result_structure(
@@ -3620,11 +3662,7 @@ class Model:
                 f"model: missing={missing}, unexpected={unexpected}."
             )
             raise InvalidSimulationInputError(msg)
-        actual_coverage = {
-            (period, regime_name)
-            for period, regime_to_value in value_store.items()
-            for regime_name in regime_to_value
-        }
+        actual_coverage = set(cast("ValueStore", value_store)._entries)  # noqa: SLF001
         self._check_solution_result_coverage(
             actual_coverage=actual_coverage,
             expected_coverage=expected_coverage,
@@ -3852,9 +3890,9 @@ class Model:
                 f"{metadata.solution_schema_version} "
                 f"(expected {SOLUTION_SCHEMA_VERSION})"
             )
-        if not _same_exactly_typed(actual=metadata.n_periods, expected=self.n_periods):
+        if not _same_exactly_typed(actual=metadata.n_steps, expected=self.n_steps):
             metadata_defects.append(
-                f"n_periods={metadata.n_periods} (expected {self.n_periods})"
+                f"n_steps={metadata.n_steps} (expected {self.n_steps})"
             )
         if not _same_exactly_typed(
             actual=metadata.regime_names,
@@ -3913,7 +3951,7 @@ class Model:
             sorted(
                 ref
                 for ref in present_refs | omission_refs
-                if (ref.period, ref.regime) not in expected_coverage
+                if (ref.step, ref.regime) not in expected_coverage
             )
         )
         overlap = tuple(sorted(present_refs & omission_refs))
@@ -4234,7 +4272,7 @@ class Model:
                     state_action_space=state_action_space,
                 )
                 build_context = SimulationBuildContext(
-                    period=replay_context.period,
+                    step=replay_context.step,
                     regime_name=replay_context.regime_name,
                     state_names=replay_context.state_names,
                     action_names=replay_context.action_names,
@@ -4244,7 +4282,7 @@ class Model:
                 declared = {
                     ref.key: artifact_authority
                     for ref, artifact_authority in authority.artifacts.items()
-                    if ref.period == period
+                    if ref.step == period
                     and ref.regime == regime_name
                     and artifact_authority.descriptor.channel is ArtifactChannel.REPLAY
                 }
@@ -4285,7 +4323,7 @@ class Model:
                 snapshot_authorities: dict[ArtifactKey, ArtifactAuthority] = {}
                 defects: list[str] = []
                 for key, declared_authority in declared.items():
-                    ref = ArtifactRef(period=period, regime=regime_name, key=key)
+                    ref = ArtifactRef(step=period, regime=regime_name, key=key)
                     model_authority = declared_authority
                     described = metadata.artifact_descriptors.get(ref)
                     if not _same_exact_artifact_contract(
@@ -4377,7 +4415,7 @@ class Model:
         for period, regime_to_value in values.items():
             for regime_name in regime_to_value:
                 ref = ArtifactRef(
-                    period=period,
+                    step=period,
                     regime=regime_name,
                     key=SIMULATION_POLICY,
                 )
@@ -4436,16 +4474,16 @@ class Model:
         """
         reasons = []
         if any(
-            period not in self._regimes[name].simulation.exit_queries
-            or self._regimes[name].simulation.exit_queries[period].full is None
+            period not in self._regimes[name].simulation.composition_queries
+            or self._regimes[name].simulation.composition_queries[period].full is None
             for name, declaration in self._user_regimes.items()
-            if declaration.exit is not None
+            if declaration.composition_action is not None
             for period in self._regimes[name].simulation.programs.decision
             if (self._time.exact_values[period], name) in self._graph.visited_nodes
         ):
             raise UnsupportedOperationError(
-                "Current-period exit simulation requires bound native "
-                "exit query programs."
+                "Current-period composition action simulation requires bound native "
+                "composition action query programs."
             )
         for regime_name, regime in self._regimes.items():
             route = regime.simulation.replay_route
@@ -4495,8 +4533,8 @@ class Model:
         the complete result from ``solve()`` to replay a separate solve without
         splitting values from solver-specific artifacts.
 
-        The model's execution configuration controls subject chunking through
-        ``axis_widths['subject']``. Per-subject random streams use the original
+        The model's execution configuration controls agent chunking through
+        ``axis_widths['agent']``. Per-agent random streams use the original
         population and global row positions, independently of chunk boundaries.
 
         Args:
@@ -4511,7 +4549,7 @@ class Model:
                 Values may be `pd.Series` with labeled indices; they are
                 auto-converted to JAX arrays.
             initial_conditions: Mapping of state names (plus `"regime_id"`) to arrays.
-                All arrays must have the same length (number of subjects). The
+                All arrays must have the same length (number of agents). The
                 `"regime_id"` entry must contain integer regime codes (from
                 `model.regime_names_to_ids`). A category-class state takes its
                 integer codes. A state declared with `values` takes those
@@ -4519,7 +4557,7 @@ class Model:
                 whose categories are exactly the grid's values in order, as
                 `SimulationResult.to_dataframe` publishes it. Integers match
                 exactly, floats within the grid's tolerance, and a value on no
-                node raises. Rows of subjects whose regime lacks the state are
+                node raises. Rows of agents whose regime lacks the state are
                 not read. May also be a `pd.DataFrame` with a `"regime_name"`
                 column carrying regime label strings, labels for category-class
                 states and values for value-grid states (auto-converted via
@@ -4527,13 +4565,13 @@ class Model:
                 A named current-IID shock may instead carry a `BaseInnovations`
                 or `PhysicalValues` entry vector. Its tag applies at each row's
                 actual entry period, before fresh draws in subsequent periods.
-                A subject starting in a COLLECTIVE regime that can reach a
-                value-dependent transition declaring more than one route --- its
-                own, or one further along --- also needs an `"own_stakeholder"`
+                An agent starting in a COLLECTIVE regime that can reach a
+                gated transition declaring more than one route --- its
+                own, or one further along --- also needs an `"own_member"`
                 entry naming the role it occupies, as an integer code from the
-                model's role vocabulary (`model.stakeholder_names_to_ids`):
+                model's role vocabulary (`model.member_names_to_ids`):
                 which partner a row is decides which regime it enters when the
-                household dissolves. A collective start that can never arrive at
+                members separate. A collective start that can never arrive at
                 such a transition needs no entry.
             solution: Complete labelled result returned by ``solve()``. Required
                 replay artifacts are validated before forward simulation starts. Its
@@ -4558,10 +4596,11 @@ class Model:
                 Threefry; typed keys retain their implementation;
                 comparisons require matching precision/backend and JAX random
                 configuration. `None` preserves the ordinary seeded stream.
-            shock_paths: Given realised shock values indexed by computational period:
-                `(periods,)` for a common path or `(subjects, periods)` in original
-                initial-condition row order. Overrides the entry value and later
-                draws, including IID and persistent processes. Continuous
+            shock_paths: Given realised shock values indexed by step, one per
+                period without `stages`: `(steps,)` for a common path or
+                `(agents, steps)` in original initial-condition row order.
+                Overrides the entry value and later draws, including IID and
+                persistent processes. Continuous
                 values must be in the distribution's support; discrete values are
                 exact category codes. This holds for a state declared with
                 `values` too, whatever `use_categorical_codes` says, while every
@@ -4572,10 +4611,11 @@ class Model:
                 grid. A code maps to its value as `grid.values[code]`, e.g.
                 `DiscreteGrid(values=jnp.array([0, 4, 10])).values[2]` is `10`, and
                 values map to codes with `grid.encode`. A value is checked against
-                every regime the subject may occupy when it is read; unread cells
+                every regime the agent may occupy when it is read; unread cells
                 are ignored.
-                Transition-local draws use the destination's period. Solve
-                expectations and unnamed shocks' seeded streams are unchanged.
+                Entry uses the starting regime's step. Transition draws use the
+                landing step of the selected destination. Solve expectations
+                and unnamed shocks' seeded streams are unchanged.
                 Named current-IID shocks require explicit `BaseInnovations` or
                 `PhysicalValues` records. A path's tag and cells supersede any
                 entry-only record of that name. Base coordinates use the current
@@ -4639,7 +4679,7 @@ class Model:
                 else SimulationMemory(
                     budget_bytes=entry_allocations.budget_bytes,
                     devices=entry_allocations.devices,
-                    subject_devices=entry_allocations.devices[:1],
+                    agent_devices=entry_allocations.devices[:1],
                     operations=entry_allocations.operations,
                     producers=self._simulate_entry_operations,
                     inputs=entry_allocations.snapshot(),
@@ -4739,7 +4779,7 @@ class Model:
                     selection_memory = SimulationMemory(
                         budget_bytes=entry_allocations.budget_bytes,
                         devices=entry_allocations.devices,
-                        subject_devices=entry_allocations.devices[:1],
+                        agent_devices=entry_allocations.devices[:1],
                         operations=entry_allocations.operations,
                         producers=self._simulate_entry_operations,
                         inputs=entry_allocations.snapshot(),
@@ -4762,7 +4802,6 @@ class Model:
                         period_to_regime_to_V_arr,
                         period_to_regime_to_sim_policy,
                         period_to_regime_to_replay_reader,
-                        participation_surfaces,
                     ) = self._resolve_solution_result(
                         solution=solution,
                         flat_params=flat_params,
@@ -4774,7 +4813,6 @@ class Model:
                 period_to_regime_to_V_arr = None
                 period_to_regime_to_sim_policy = None
                 period_to_regime_to_replay_reader = None
-                participation_surfaces = None
             with solve_phase(name="simulation_inputs", logger=log, call_id=call_id):
                 if entry_allocations is not None:
                     entry_allocations.update_solution(
@@ -4783,7 +4821,6 @@ class Model:
                             period_to_regime_to_V_arr,
                             period_to_regime_to_sim_policy,
                             period_to_regime_to_replay_reader,
-                            participation_surfaces,
                         ),
                     )
                 initial_conditions = split_initial_conditions(
@@ -4852,19 +4889,19 @@ class Model:
                 # Validate canonical device-aligned inputs before automatic
                 # solving. Additional chunk padding follows selection with actual
                 # solution owners.
-                subject_batch_size = self._execution.axis_widths.get("subject", 0)
+                agent_batch_size = self._execution.axis_widths.get("agent", 0)
                 n_devices = len(self._execution.device_ids)
-                distributes = self._distributes_subjects() and n_devices > 1
+                distributes = self._distributes_agents() and n_devices > 1
                 alignment = n_devices if distributes else 1
                 if entry_allocations is None:
-                    initial_conditions, original_n_subjects = (
+                    initial_conditions, original_n_agents = (
                         pad_initial_conditions_to_multiple(
                             initial_conditions=initial_conditions,
                             multiple=alignment,
                         )
                     )
                 else:
-                    initial_conditions, original_n_subjects = entry_allocations.pad(
+                    initial_conditions, original_n_agents = entry_allocations.pad(
                         initial_conditions=initial_conditions,
                         multiple=alignment,
                     )
@@ -4884,7 +4921,7 @@ class Model:
                         flat_params=flat_params,
                     )
                 validate_simulation_inputs(
-                    original_n_subjects=original_n_subjects,
+                    original_n_agents=original_n_agents,
                     supplied_frames=SeededEntryFrames(
                         entries=(
                             MappingProxyType({})
@@ -4910,7 +4947,7 @@ class Model:
                     process_grid_resolver=process_grid_resolver,
                     producers=self._simulate_entry_operations,
                 )
-                padded_n_subjects = len(next(iter(initial_conditions.values())))
+                padded_n_agents = len(next(iter(initial_conditions.values())))
             component_values: (
                 SolvingComponentValues | UploadedComponentValues | None
             ) = (
@@ -4958,7 +4995,6 @@ class Model:
                 period_to_regime_to_V_arr = MappingProxyType({})
                 period_to_regime_to_sim_policy = MappingProxyType({})
                 period_to_regime_to_replay_reader = MappingProxyType({})
-                participation_surfaces = MappingProxyType({})
             elif solution is None:
                 solve_params = (
                     flat_params
@@ -4997,7 +5033,6 @@ class Model:
                         period_to_regime_to_V_arr,
                         period_to_regime_to_sim_policy,
                         period_to_regime_to_replay_reader,
-                        participation_surfaces,
                     ) = self._resolve_solution_result(
                         solution=solution,
                         flat_params=flat_params,
@@ -5010,7 +5045,6 @@ class Model:
                     period_to_regime_to_V_arr is None
                     or period_to_regime_to_sim_policy is None
                     or period_to_regime_to_replay_reader is None
-                    or participation_surfaces is None
                 ):
                     raise AssertionError(
                         "Simulation solution inputs were not resolved."
@@ -5022,7 +5056,6 @@ class Model:
                             period_to_regime_to_V_arr,
                             period_to_regime_to_sim_policy,
                             period_to_regime_to_replay_reader,
-                            participation_surfaces,
                         ),
                     )
                     entry_allocations.publish(stage="initial", tree=initial_conditions)
@@ -5030,7 +5063,7 @@ class Model:
                 # Values and replay artifacts retain their solve placement. The forward
                 # period owner acquires only the copies consumed by that period's units.
                 prepared_chunks = None
-                # Grouped by an invariant state, each code's subjects form chunks
+                # Grouped by an invariant state, each code's agents form chunks
                 # of their own, so no chunk spans more than the largest group and
                 # the population is not padded to a chunk multiple.
                 grouping = next(
@@ -5048,14 +5081,14 @@ class Model:
                             if grouping.state_name in initial_conditions
                             else None
                         ),
-                        n_real=original_n_subjects,
+                        n_real=original_n_agents,
                     )
                 )
                 if entry_allocations is not None:
                     simulate_regimes = self._shock_path_regimes_for_shape(
-                        compile_batch_size=padded_n_subjects,
-                        supplied=frozenset(resolved_shock_paths)
-                        | (
+                        compile_batch_size=padded_n_agents,
+                        supplied_paths=frozenset(resolved_shock_paths),
+                        node_axis_shocks=(
                             self._node_state_names
                             if node_axis_inputs is not None
                             else frozenset()
@@ -5067,11 +5100,10 @@ class Model:
                         flat_params=flat_params,
                         values=period_to_regime_to_V_arr,
                         policies=period_to_regime_to_sim_policy,
-                        participation_surfaces=participation_surfaces,
                         ages=self._time,
                         initial_conditions=initial_conditions,
                         regime_names_to_ids=self.regime_names_to_ids,
-                        original_population=original_n_subjects,
+                        original_population=original_n_agents,
                         current_iid_override_schema=()
                         if current_iid_overrides is None
                         else current_iid_overrides.schema,
@@ -5089,7 +5121,7 @@ class Model:
                         max_compilation_workers=max_compilation_workers,
                         group_sizes=sizes,
                     )
-                    compile_batch_size = prepared_chunks.plan.profile.n_subjects
+                    compile_batch_size = prepared_chunks.plan.profile.n_agents
                     if sizes is None:
                         initial_conditions, _ = entry_allocations.pad(
                             initial_conditions=initial_conditions,
@@ -5100,8 +5132,8 @@ class Model:
                         )
                 else:
                     compile_batch_size = self._resolve_compile_batch_size(
-                        subject_batch_size=subject_batch_size,
-                        padded_n_subjects=padded_n_subjects
+                        agent_batch_size=agent_batch_size,
+                        padded_n_agents=padded_n_agents
                         if sizes is None
                         else grouped_extent(sizes=sizes, alignment=alignment),
                     )
@@ -5112,8 +5144,8 @@ class Model:
                         )
                     simulate_regimes = self._shock_path_regimes_for_shape(
                         compile_batch_size=compile_batch_size,
-                        supplied=frozenset(resolved_shock_paths)
-                        | (
+                        supplied_paths=frozenset(resolved_shock_paths),
+                        node_axis_shocks=(
                             self._node_state_names
                             if node_axis_inputs is not None
                             else frozenset()
@@ -5129,7 +5161,6 @@ class Model:
                 period_to_regime_to_V_arr=period_to_regime_to_V_arr,
                 period_to_regime_to_sim_policy=period_to_regime_to_sim_policy,
                 period_to_regime_to_replay_reader=period_to_regime_to_replay_reader,
-                participation_surfaces=participation_surfaces,
                 ages=self._time,
                 simulation_output_dtypes=self.simulation_output_dtypes,
                 seed=seed,
@@ -5138,8 +5169,8 @@ class Model:
                 current_iid_overrides=current_iid_overrides,
                 node_axis_inputs=node_axis_inputs,
                 process_code_reads=self._process_code_reads,
-                subject_batch_size=compile_batch_size,
-                original_n_subjects=original_n_subjects,
+                agent_batch_size=compile_batch_size,
+                original_n_agents=original_n_agents,
                 device_ids=self._execution.device_ids,
                 prepared_chunks=prepared_chunks,
                 retained_footprint=(
@@ -5155,7 +5186,7 @@ class Model:
                 component_values.flush_feasibility_warnings()
             if (
                 isinstance(component_values, SolvingComponentValues)
-                and component_values.subject_codes is None
+                and component_values.agent_codes is None
             ):
                 solution = self._finish_solution(
                     preparation=cast("_SolutionPreparation", preparation),
@@ -5272,8 +5303,8 @@ class Model:
 
         Every failed condition is named at once:
 
-        - the forward phase does not group subjects by the blocked state, so a
-          subject could read another code's values;
+        - the forward phase does not group agents by the blocked state, so a
+          agent could read another code's values;
         - the simulation is budgeted, and chunk admission does not yet charge
           one code's values at a time;
         - diagnostic snapshots are requested, which hold every value at once.
@@ -5285,7 +5316,7 @@ class Model:
         failures = []
         if next(iter(self._regimes.values())).simulation.programs.grouping is None:
             failures.append(
-                "the simulate phase may change the blocked state, so subjects "
+                "the simulate phase may change the blocked state, so agents "
                 "cannot be grouped by its code"
             )
         if self._execution.device_memory_bytes is not None:
@@ -5324,10 +5355,10 @@ class Model:
 
         Evaluates the decision `simulate` runs: the simulate phase's current
         utility and aggregator with the solved continuation, on the requested
-        action grid. Without taste shocks, a subject standing at one of `states`
+        action grid. Without taste shocks, an agent standing at one of `states`
         in `(period, regime_name)` chooses exactly the returned actions and
         attains the returned value. With taste shocks, the returned choice
-        probabilities are the distribution of that subject's discrete choice.
+        probabilities are the distribution of that agent's discrete choice.
         Repeated calls with the same number of rows reuse one compiled program.
         A regime that `simulate` decides from its solved DC-EGM policy is looked
         up the same way, with the grid argmax only where that read is rejected;
@@ -5338,7 +5369,8 @@ class Model:
             params: The parameters `solution` was solved with; checked against its
                 params fingerprint exactly as `simulate` does.
             solution: Complete result returned by `solve()`.
-            period: Period index of the queried node.
+            period: Zero-based period of the queried node; the regime's stage
+                fixes its step, `step_of(period=period, regime_name=regime_name)`.
             regime_name: Regime of the queried node; it must be active in `period`.
             states: One 1-D array per state of the regime, all of equal length.
                 A category-class state takes its codes, a state declared with
@@ -5366,8 +5398,8 @@ class Model:
                 actions and value unchanged. `Q`, `U` and `CE` are unmasked; `F`
                 says which of their entries the decision admits. Any non-empty
                 choice materializes the whole action product, even where the
-                decision alone streams over it. Not supported for a collective
-                regime.
+                decision alone streams over it. `Q`, `U` and `CE` end in
+                the member axis, in member order.
             use_categorical_codes: Whether value-grid states, value-grid action
                 grids and the returned discrete actions are codes instead of
                 values, and the discrete levels of a `pd.Series` in `params`
@@ -5380,8 +5412,20 @@ class Model:
             GridSearch regime with taste shocks returns no actions; it returns the
             smoothed maximum as the value, and per discrete-action combination
             `Qc`, the choice probabilities and the continuous actions attaining
-            `Qc`. A discrete action declared with `values` is returned as a plain
-            array of those numbers; a category-class action as its codes.
+            `Qc`. Where every discrete alternative is worth negative infinity,
+            the value and `Qc` are negative infinity and the choice probabilities
+            are all zero: there is no distribution, and `simulate` refuses a
+            agent there with `NoFeasibleActionError`. A discrete action declared
+            with `values` is returned as a plain array of those numbers; a
+            category-class action as its codes.
+
+            In a regime with several members and taste shocks, the member with
+            the positive Pareto weight decides. `Qc` is that member's own
+            conditional value, the choice probabilities are a softmax of it, and
+            every member shares the continuous actions attaining it. The value
+            has a trailing member axis in member order: the deciding member's
+            smoothed maximum, and every other member's mean action value at
+            those actions under the deciding member's choice probabilities.
 
             With a `Decoupled` Koopmans aggregator the actions maximize the
             objective and the value is the value profile there. With taste shocks,
@@ -5396,8 +5440,9 @@ class Model:
                 taste shocks has no feasible action, as `simulate` refuses it. A
                 regime without actions returns the value negative infinity there
                 instead.
-            UnsupportedOperationError: An active renegotiating exit needs changed
-                current states and routed destinations; use `simulate` instead.
+            UnsupportedOperationError: An active `PCOnWeight` with a Pareto weight
+                state changes current states and routes destinations; use
+                `simulate` instead.
 
         """
         self._check_identity_runtime()
@@ -5406,16 +5451,16 @@ class Model:
         if regime is None:
             msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
             raise InvalidSimulationInputError(msg)
-        if period not in regime.simulation.programs.decision:
+        step = self.step_of(period=period, regime_name=regime_name)
+        if step not in regime.simulation.programs.decision:
             msg = f"Regime {regime_name!r} makes no decision in period {period}."
             raise InvalidSimulationInputError(msg)
         _fail_if_invalid_intermediates(keep_intermediates=keep_intermediates)
         _fail_if_policy_lookup_unsupported(
             regime=regime,
             regime_name=regime_name,
-            period=period,
+            period=step,
             solver=self._user_regimes[regime_name].solver,
-            keep_intermediates=keep_intermediates,
         )
         value_grids = (
             MappingProxyType({})
@@ -5473,11 +5518,11 @@ class Model:
             )
             n_rows = len(next(iter(states.values()))) if states else 0
             if states:
-                # Rows split evenly over the subject devices, as simulated
-                # subjects do: the last row is repeated and trimmed afterwards.
+                # Rows split evenly over the agent devices, as simulated
+                # agents do: the last row is repeated and trimmed afterwards.
                 n_devices = len(self._execution.device_ids)
                 alignment = (
-                    n_devices if self._distributes_subjects() and n_devices > 1 else 1
+                    n_devices if self._distributes_agents() and n_devices > 1 else 1
                 )
                 if allocations is None:
                     states, _ = pad_initial_conditions_to_multiple(
@@ -5491,7 +5536,7 @@ class Model:
             lookup = self._lookup_policy(
                 params=params,
                 solution=solution,
-                period=period,
+                period=step,
                 regime_name=regime_name,
                 states=states,
                 action_grids=action_grids,
@@ -5570,7 +5615,7 @@ class Model:
         )
         if allocations is not None:
             allocations.update_solution(solution=solution, resolved_inputs=resolved)
-        V_arrs, sim_policies, replay_readers, _ = resolved
+        V_arrs, sim_policies, replay_readers = resolved
         if self._owned_component_values(solution=solution) is not None:
             # A block-major result keeps its values on the host; its value
             # store assembles each value the lookup reads, when it reads it.
@@ -5588,8 +5633,9 @@ class Model:
             period, {}
         ).get(regime_name) is not None:
             msg = (
-                f"Regime {regime_name!r} replays a published policy in period "
-                f"{period}; policy lookup supports the grid argmax only."
+                f"Regime {regime_name!r} replays a published policy in "
+                f"{describe_step(ages=self._time, step=period)}; policy lookup "
+                "supports the grid argmax only."
             )
             raise InvalidSimulationInputError(msg)
         _fail_if_off_grid(
@@ -5622,12 +5668,13 @@ class Model:
             regime_name
         ]
         next_V = _require_next_period_values(
-            next_period_values=V_arrs.get(period + 1, MappingProxyType({})),
+            period_to_regime_to_V_arr=V_arrs,
+            ages=self._time,
             required_targets=(
                 ()
-                if period == self.n_periods - 1
+                if period == self.n_steps - 1
                 else regime.solution.reachability.targets(
-                    period=period, source=regime_name
+                    step=period, source=regime_name
                 )
             ),
             source_regime_name=regime_name,
@@ -5643,7 +5690,7 @@ class Model:
         executor = cast("SimulationProgramExecutor", programs.executor)
         if isinstance(executor, SimulationRuntime):
             # The solve may leave a regime's values on any of its devices; the
-            # decision reads them replicated over the subject devices, as in
+            # decision reads them replicated over the agent devices, as in
             # simulation.
             next_V, references = _place_lookup_values(
                 values=(next_V, references),
@@ -5662,7 +5709,7 @@ class Model:
                 runtime=executor,
                 live_footprint=call_live,
                 budget_devices=resolve_budget_devices(
-                    execution_devices=executor.subject_devices, live=call_live()
+                    execution_devices=executor.agent_devices, live=call_live()
                 ),
             )
             executor = unit
@@ -5672,7 +5719,7 @@ class Model:
         # grid argmax over the requested grid instead.
         policy_first = None
         if reads_policy_first and not keep_intermediates and action_grids is None:
-            policy_first = _read_egm_policy_first(
+            policy_actions, policy_value, accepted = _read_egm_policy_first(
                 regime=runtime_regime,
                 sim_policy=cast("EGMSimPolicy | NBEGMGridPolicy", sim_policy),
                 states=MappingProxyType(
@@ -5688,6 +5735,9 @@ class Model:
                 in_regime=jnp.ones(n_rows, dtype=bool),
                 referenced_value_kwargs=references,
             )
+            # The replayed decision is the one member's; published values carry
+            # the regime's member axis.
+            policy_first = (policy_actions, policy_value[..., None], accepted)
             if bool(jnp.all(policy_first[2])):
                 if unit is not None:
                     unit.close()
@@ -5737,9 +5787,9 @@ class Model:
                     executor.dispatch(
                         program=program,
                         period=period,
-                        n_subjects=n_rows,
+                        n_agents=n_rows,
                         arguments=decision_arguments(
-                            active_subjects=np.ones(n_rows, dtype=np.bool_),
+                            active_agents=np.ones(n_rows, dtype=np.bool_),
                             states=space.states,
                             discrete_actions={
                                 n: grids[n] for n in space.discrete_actions
@@ -5764,7 +5814,7 @@ class Model:
             ),
         )
         if not space.states:
-            # Without states the decision has no per-subject argument and runs
+            # Without states the decision has no per-agent argument and runs
             # once, for the one row an empty query stands for; every output gets
             # that row here.
             outputs = tuple(output[None] for output in outputs)
@@ -5812,9 +5862,9 @@ class Model:
                     function=_lookup_values_from_indices,
                     arguments={"flat_indices": indices, "grids": lookup_grids},
                     # The one row of a stateless query is not divisible across
-                    # subject devices, so it is decoded replicated.
-                    subject_arg_names=("flat_indices",) if space.states else (),
-                    devices=unit.runtime.subject_devices,
+                    # agent devices, so it is decoded replicated.
+                    agent_arg_names=("flat_indices",) if space.states else (),
+                    devices=unit.runtime.agent_devices,
                     live_footprint=functools.partial(
                         _lookup_live_footprint,
                         allocations=allocations,
@@ -5835,7 +5885,7 @@ class Model:
                     for name, grid_action in actions.items()
                 }
             )
-            value = jnp.where(accepted, policy_value, value)
+            value = jnp.where(accepted[..., None], policy_value, value)
         return _trim_lookup_rows(
             lookup=PolicyLookup(
                 actions=None if regime.has_taste_shocks else actions,
@@ -5864,7 +5914,7 @@ class Model:
         generated code grid. Other declarations retain their finalized user
         form, including `Phased` and joint-normal coordinates. This is not
         a mapping of value-array axes: use `state_names` and `state_grid` for
-        those, and `initial_state_names` for physical per-subject names.
+        those, and `initial_state_names` for physical per-agent names.
         """
         regime = self.user_regimes.get(regime_name)
         if regime is None:
@@ -5880,7 +5930,7 @@ class Model:
         return MappingProxyType(grids)
 
     def initial_state_names(self, *, regime_name: RegimeName) -> tuple[StateName, ...]:
-        """Return physical per-subject state names for initial observations.
+        """Return physical per-agent state names for initial observations.
 
         Includes folded and carried states. Joint-normal coordinates are replaced
         by their declared physical names and composite codes by their members;
@@ -5927,7 +5977,9 @@ class Model:
                 f"{state_name!r}; known: {names}."
             )
         if period is not None and (
-            type(period) is not int or period not in regime.active_periods
+            type(period) is not int
+            or self.step_of(period=period, regime_name=regime_name)
+            not in regime.active_periods
         ):
             raise InvalidSimulationInputError(
                 "Initial state bounds period must be valued in regime "
@@ -5974,7 +6026,7 @@ class Model:
     def state_names(self, *, regime_name: RegimeName) -> tuple[StateName, ...]:
         """Return a regime's state names in the axis order of its value arrays.
 
-        `solution.values[period][regime_name]` has one axis per state, in this
+        `solution.values[step][regime_name]` has one axis per state, in this
         order; `state_grid` gives each axis's node values.
         """
         return tuple(
@@ -6004,7 +6056,8 @@ class Model:
 
         `period` is the zero-based model period, not an age. It is required
         for an age-specialized state: its coordinates are the period's own
-        nodes, exactly as used to tabulate `solution.values[period][regime_name]`.
+        nodes, exactly as used to tabulate `solution.values[step][regime_name]`
+        at `step = step_of(period=period, regime_name=regime_name)`.
         For an age-invariant state it can be omitted, including a process grid
         whose nodes depend on runtime parameters such as `sigma`.
 
@@ -6017,12 +6070,17 @@ class Model:
             msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
             raise InvalidSimulationInputError(msg)
         if period is not None and (
-            type(period) is not int or period not in regime.active_periods
+            type(period) is not int
+            or self.step_of(period=period, regime_name=regime_name)
+            not in regime.active_periods
         ):
+            valued = dict.fromkeys(
+                step // self._time.n_stages for step in regime.active_periods
+            )
             msg = (
                 f"State grid period must be an integer at which regime "
                 f"{regime_name!r} is valued; got {period!r}. "
-                f"Valued periods: {tuple(regime.active_periods)}."
+                f"Valued periods: {tuple(valued)}."
             )
             raise InvalidSimulationInputError(msg)
         states = regime.solution.state_action_space(
@@ -6045,7 +6103,9 @@ class Model:
                     "coordinates."
                 )
                 raise InvalidSimulationInputError(msg)
-            return period_axes[period][state_name]
+            return period_axes[self.step_of(period=period, regime_name=regime_name)][
+                state_name
+            ]
         return states[state_name]
 
     @beartype(conf=PARAMS_CONF)
@@ -6065,7 +6125,7 @@ class Model:
         needs, and always raises; there is no `log_level` that downgrades a
         failure to a warning. The verdict does not depend on how the check is
         executed: at present it runs in one eager pass on the default device,
-        without device-memory admission or subject padding.
+        without device-memory admission or agent padding.
 
         Current-IID feasibility checks do not draw random values. When composed
         feasibility needs a current shock, supply a `PhysicalValues` or
@@ -6075,7 +6135,7 @@ class Model:
 
         Args:
             initial_conditions: Starting regime and states, one entry per
-                subject.
+                agent.
             params: User parameters, processed exactly as for `simulate`.
             use_categorical_codes: Whether discrete states, value-grid states
                 included, and the discrete levels of a `pd.Series` in `params` hold
@@ -6086,8 +6146,8 @@ class Model:
                 (unknown regime, missing or extra state, unequal lengths,
                 off-grid age, inactive regime, invalid categorical code, a
                 value on no node of its value grid), if
-                some subject admits no jointly feasible action combination, or
-                if subjects start in a collective regime without declaring
+                some agent admits no jointly feasible action combination, or
+                if agents start in a collective regime without declaring
                 their role where routing needs one.
             ModelSealError: If a binding captured at `Model(...)` has moved.
 
@@ -6114,17 +6174,19 @@ class Model:
         params: UserParams,
         use_categorical_codes: bool = False,
     ) -> Bool1D:
-        """Return the per-subject feasibility mask without solving or simulating.
+        """Return the per-agent feasibility mask without solving or simulating.
 
-        A subject is feasible when at least one combination of its regime's
-        declared action-grid points satisfies every constraint jointly, or, in
-        an action-free regime, when every state-only constraint holds.
-        Malformed inputs, including a collective start without the role
-        declaration `simulate` demands, raise rather than being reported
-        infeasible; `validate_initial_conditions` succeeds exactly when this
-        mask is all `True`. The verdict does not depend on how the check is
-        executed: at present it runs in one eager pass on the default device,
-        without device-memory admission or subject padding.
+        An agent is feasible when at least one combination of its regime's declared
+        action-grid points satisfies every constraint jointly, or, in an action-free
+        regime, when every state-only constraint holds. An agent starting where its
+        regime's current-period composition action decides is feasible: only the
+        solution says whether the agent leaves, and `simulate` raises if it then
+        neither has a feasible action nor leaves. Malformed inputs, including a
+        collective start without the role declaration `simulate` demands, raise rather
+        than being reported infeasible; `validate_initial_conditions` succeeds exactly
+        when this mask is all `True`. The verdict does not depend on how the check is
+        executed: at present it runs in one eager pass on the default device, without
+        device-memory admission or agent padding.
 
         Current-IID feasibility checks do not draw random values. When composed
         feasibility needs a current shock, supply a `PhysicalValues` or
@@ -6134,15 +6196,15 @@ class Model:
 
         Args:
             initial_conditions: Starting regime and states, one entry per
-                subject, in the same forms `simulate` accepts.
+                agent, in the same forms `simulate` accepts.
             params: User parameters, processed exactly as for `simulate`.
             use_categorical_codes: Whether discrete states, value-grid states
                 included, and the discrete levels of a `pd.Series` in `params` hold
                 integer codes, as for `simulate`.
 
         Returns:
-            Boolean array of shape `(n_subjects,)`, `True` exactly for the
-            feasible subjects, in the order of the supplied rows.
+            Boolean array of shape `(n_agents,)`, `True` exactly for the
+            feasible agents, in the order of the supplied rows.
 
         Raises:
             InvalidInitialConditionsError: If the structure is malformed or a
@@ -6331,7 +6393,7 @@ class Model:
         codes: jax.Array | np.ndarray | None,
         ages: jax.Array | np.ndarray | None,
     ) -> None:
-        """Reject subjects starting at any pair outside `initial_nodes`.
+        """Reject agents starting at any pair outside `initial_nodes`.
 
         Each age resolves to the period the simulation would start it in, so a
         grid age is admitted or refused on its (period, regime) pair whatever its
@@ -6372,44 +6434,44 @@ class Model:
                 for period, name in refused
             )
             raise InvalidInitialConditionsError(
-                "Subjects start at (age, regime) pairs that `initial_nodes` does "
+                "Agents start at (age, regime) pairs that `initial_nodes` does "
                 f"not admit as starts:\n{details}"
             )
 
     def _resolve_compile_batch_size(
         self,
         *,
-        subject_batch_size: int,
-        padded_n_subjects: int,
+        agent_batch_size: int,
+        padded_n_agents: int,
     ) -> int:
-        """Resolve an unbudgeted ExecutionConfig subject width to an outer chunk.
+        """Resolve an unbudgeted ExecutionConfig agent width to an outer chunk.
 
         - `0` ⇒ the whole padded population (single pass).
         - `> 0` ⇒ the configured width, clamped to the population. Under multi-device
           distribution the chunk is additionally rounded up to the next multiple
-          of the device count: every chunk is placed onto the subject mesh axis
-          (see `subject_array_sharding`), so its leading axis must divide evenly
+          of the device count: every chunk is placed onto the agent mesh axis
+          (see `agent_array_sharding`), so its leading axis must divide evenly
           across the devices. This alignment changes only the outer extent;
-          compiled subject tiles retain the configured inner width. Value arrays
+          compiled agent tiles retain the configured inner width. Value arrays
           retain their original solve placement, with required reads copied only
           for the current period.
 
         """
-        if subject_batch_size > 0:
-            compile_batch_size = min(subject_batch_size, padded_n_subjects)
-            if self._distributes_subjects():
+        if agent_batch_size > 0:
+            compile_batch_size = min(agent_batch_size, padded_n_agents)
+            if self._distributes_agents():
                 n_devices = len(self._execution.device_ids)
                 compile_batch_size = min(
                     -(-compile_batch_size // n_devices) * n_devices,
-                    padded_n_subjects,
+                    padded_n_agents,
                 )
         else:
-            compile_batch_size = padded_n_subjects
+            compile_batch_size = padded_n_agents
         return compile_batch_size
 
-    def _distributes_subjects(self) -> bool:
+    def _distributes_agents(self) -> bool:
         """Resolve population alignment independently of the solve-state axes."""
-        return self._execution.simulation_sharding == "subjects" or any(
+        return self._execution.simulation_sharding == "agents" or any(
             regime.solution.sharded_state_names for regime in self._regimes.values()
         )
 
@@ -6473,7 +6535,8 @@ class Model:
         }
         flat_params = broadcast_to_template(
             params=rename_split_params(
-                params=params, splits=self._fixed_component_splits
+                params=params,
+                splits=self._fixed_component_splits,
             ),
             template=self._params_template,
             required=True,
@@ -6596,19 +6659,27 @@ class Model:
             if not regime.active_periods:
                 continue
             for phase in (regime.solution, regime.simulation):
+                params = MappingProxyType(
+                    {
+                        **regime.resolved_fixed_params,
+                        **regime_kernel_params(flat_params, regime_name=regime_name),
+                    }
+                )
                 validate_joint_normal_params(
-                    grids=phase.grids,
-                    params=MappingProxyType(
-                        {
-                            **regime.resolved_fixed_params,
-                            **regime_kernel_params(
-                                flat_params, regime_name=regime_name
-                            ),
-                        }
-                    ),
-                    regime_name=regime_name,
+                    grids=phase.grids, params=params, regime_name=regime_name
                 )
                 for state_name, grid in phase.grids.items():
+                    points = params.get(f"{state_name}__points")
+                    if (
+                        isinstance(grid, IrregSpacedGrid)
+                        and grid.pass_points_at_runtime
+                        and points is not None
+                    ):
+                        fail_if_invalid_supplied_points(
+                            points=cast("FloatND", points),
+                            n_points=grid.n_points,
+                            path=f"params.{regime_name}.{state_name}.points",
+                        )
                     if (
                         isinstance(grid, _AR1Process)
                         and "rho" in grid.params_to_pass_at_runtime
@@ -6713,15 +6784,15 @@ def _fail_if_policy_lookup_unsupported(
     regime_name: RegimeName,
     period: int,
     solver: Solver,
-    keep_intermediates: tuple[Intermediate, ...],
 ) -> None:
     """Raise when policy lookup cannot reproduce the regime's simulated decision."""
-    exit_plan = regime.simulation.exit_queries.get(period)
-    if exit_plan is not None and exit_plan.full is not None:
-        queries = exit_plan.full
+    composition_plan = regime.simulation.composition_queries.get(period)
+    if composition_plan is not None and composition_plan.full is not None:
+        queries = composition_plan.full
         if queries.definitions[queries.root].state_updates:
             raise UnsupportedOperationError(
-                "Renegotiating exits require the routed simulate decision; "
+                "PCOnWeight with a Pareto weight state requires the routed simulate "
+                "decision; "
                 "policy lookup cannot return changed states and "
                 "separation destinations."
             )
@@ -6742,12 +6813,6 @@ def _fail_if_policy_lookup_unsupported(
             f"GridSearch only; {regime_name!r} is solved by "
             f"{type(solver).__name__}, whose simulation need not reproduce "
             "the choice probabilities of its solve."
-        )
-        raise InvalidSimulationInputError(msg)
-    if keep_intermediates and regime.stakeholders is not None:
-        msg = (
-            "Policy lookup keeps intermediates for singleton regimes only; "
-            f"{regime_name!r} is a collective regime."
         )
         raise InvalidSimulationInputError(msg)
 
@@ -6999,12 +7064,12 @@ def _validate_sharded_state_capability(
         f"ExecutionConfig.sharded_states {sorted(sharded_states)!r}: "
         "Continuous sharding requires one model-level continuous grid with fixed "
         "nodes (linear, log, piecewise or fixed-point irregular) as "
-        "the sole sharded state, retained in every regime, with singleton hard-max "
+        "the sole sharded state, retained in every regime, with hard-max "
         "GridSearch. Unsharded states may include one static piecewise-linear "
         "coordinate, concrete discrete grids, fixed Gauss-Hermite "
         "normal/log-normal processes, fixed Rouwenhorst/Tauchen processes and "
         "carried linear grids. Runtime state grids, "
-        "mixed solvers, collective/gated/same-period routes, taste shocks and "
+        "mixed solvers, gated/same-period routes, taste shocks and "
         "`Decoupled` Koopmans aggregators are unsupported."
     )
     if len(sharded_states) != 1:
@@ -7020,10 +7085,7 @@ def _validate_sharded_state_capability(
                 regime=regime, sharded_state=name
             )
             or type(regime.solver) is not GridSearch
-            or regime.stakeholders is not None
             or laws[regime_name].gated_edges
-            or regime.value_constraints
-            or regime.same_period_refs
             or regime.taste_shocks is not None
             or isinstance(regime.koopmans_aggregator, Decoupled)
         ):
@@ -7207,7 +7269,7 @@ def _place_lookup_values[T: PytreeValue](
     allocations: SimulationEntryAllocations | None,
     call_roots: PytreeValue,
 ) -> T:
-    """Copy a lookup's values to their subject-device layout, admitted if budgeted.
+    """Copy a lookup's values to their agent-device layout, admitted if budgeted.
 
     A budgeted call admits the copies against its entry owner's inventory and
     its own arrays before the first copy is made.
@@ -7219,20 +7281,18 @@ def _place_lookup_values[T: PytreeValue](
         )
         _require_value_placement_headroom(
             values=values,
-            devices=runtime.subject_devices,
+            devices=runtime.agent_devices,
             live=live,
             budget_bytes=budget,
             budget_note=runtime.execution.device_memory_cap_note(),
         )
-    return _place_values_on_subject_devices(
-        values=values, devices=runtime.subject_devices
-    )
+    return _place_values_on_agent_devices(values=values, devices=runtime.agent_devices)
 
 
-def _place_values_on_subject_devices[T](
+def _place_values_on_agent_devices[T](
     *, values: T, devices: tuple[jax.Device, ...]
 ) -> T:
-    """Copy every value array to the replicated layout its subject devices read.
+    """Copy every value array to the replicated layout its agent devices read.
 
     A value already in that layout is returned as is, without a copy.
     """
@@ -7263,7 +7323,7 @@ def _require_value_placement_headroom(
     """Refuse value copies whose payload and transfer scratch exceed the budget.
 
     Each value not yet in its replicated read layout costs that layout's payload
-    on every subject device, plus the same amount of transfer scratch on its
+    on every agent device, plus the same amount of transfer scratch on its
     source and destination devices. `live` holds the inputs, the solution and
     the call's own arrays, which all stay owned while the copies are made.
     """
@@ -7381,7 +7441,7 @@ def _admit_trimmed_lookup_rows(
 ) -> PolicyLookup:
     """Trim a budgeted lookup's padded rows, admitting each trimmed output first.
 
-    The trimmed rows no longer split evenly over the subject devices, so a trimmed
+    The trimmed rows no longer split evenly over the agent devices, so a trimmed
     output may be held whole on every device. Each trim is admitted in that
     resulting layout against the entry owner's inventory, the call's arrays, the
     still-live padded outputs and the outputs trimmed before it, and refused
@@ -7396,8 +7456,8 @@ def _admit_trimmed_lookup_rows(
                 function=_leading_rows,
                 arguments={"array": array},
                 static_arguments={"n_rows": n_rows},
-                subject_arg_names=("array",),
-                devices=unit.runtime.subject_devices,
+                agent_arg_names=("array",),
+                devices=unit.runtime.agent_devices,
                 live_footprint=functools.partial(
                     _lookup_live_footprint,
                     allocations=allocations,
@@ -7446,39 +7506,6 @@ def _map_lookup_arrays(
 def _leading_rows(*, array: jax.Array, n_rows: int) -> jax.Array:
     """Return the leading `n_rows` rows of `array`."""
     return array[:n_rows]
-
-
-def _materialize_participation_surfaces(
-    *, surfaces: Mapping[int, Mapping[RegimeName, Mapping[str, FloatND | _LazyEntry]]]
-) -> PeriodToRegimeToParticipationSurfaces:
-    """Load a result's stored participation surfaces, which participation replay reads.
-
-    A surface the result does not carry stays absent: participation replay refuses where
-    it would read one.
-    """
-    # ponytail: surfaces load eagerly outside the budgeted copier; route them
-    # through `array_copier` if they ever rival a value function in size.
-    return MappingProxyType(
-        {
-            period: MappingProxyType(
-                {
-                    regime: MappingProxyType(
-                        {
-                            name: cast(
-                                "FloatND",
-                                surface.materialize()
-                                if isinstance(surface, _LazyEntry)
-                                else surface,
-                            )
-                            for name, surface in by_name.items()
-                        }
-                    )
-                    for regime, by_name in by_regime.items()
-                }
-            )
-            for period, by_regime in surfaces.items()
-        }
-    )
 
 
 def _exact_envelope_capacity_hint(*, solver: Solver | None) -> str:

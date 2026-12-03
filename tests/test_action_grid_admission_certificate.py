@@ -56,21 +56,28 @@ def test_action_grid_controls_preserve_historical_mutation_populations() -> None
     # the fold-machinery removal deleted ten streaming fold controls and two
     # supplemental s02_status:fold_weight_* controls with theirs; the dead-code
     # removal deleted the three streaming_ev1 semantic-key controls with
-    # GridSearchEV1ActionReduction.
-    assert len(historical) == 395
+    # GridSearchEV1ActionReduction; the ValueDependentConstraint removal deleted
+    # value_access:grid_same_period_shifted with the same-period value access;
+    # admitting household EV1 deleted streaming_classifier:collective_ev1_admitted;
+    # the one engine path deleted the singleton, streamed-EV1, streamed-logsumexp
+    # and argmax_and_max controls with their reducers and moved the singleton
+    # rank and gap filters onto the household routes.
+    # Removing the single hard max's dead fold deleted its three
+    # streaming_hard_max filter, merge and signed-zero controls.
+    assert len(historical) == 345
     assert (
         _name_digest(historical)
-        == "2f1f0e0a6ce13bc16159eb8f154cb230e9912ccae149cef245c1b531c8ec03e9"
+        == "beec45a5615b3b5e9f48bfa84169d60aa238955c3f27021e6020e7fff336bdd3"
     )
-    assert len(registered) == 412
+    assert len(registered) == 362
     assert (
         _name_digest(registered)
-        == "39b2e6f7ea82047c1b09c454bbe353fb2cc1a89d81a588b5bd8a91f3ee02bb76"
+        == "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
     )
     assert len(supplemental) == 94
     assert (
         _name_digest(supplemental)
-        == "f8f427f6dbbee3f52840b8e77e9fa36344a5131be9e1ed24e874523b09cf1673"
+        == "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
     )
     assert len(uniform) == 37
     assert (

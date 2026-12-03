@@ -19,6 +19,20 @@ from tests.regime_finder.test_declaration_ingestion import (
 from tests.regime_finder.test_model_adapter import snapshot, function, grid
 
 
+def composition_action_reading(**targets: JSONValue) -> dict[str, JSONValue]:
+    """A composition action declaration whose targets the regime reads as policy queries."""
+    return {
+        "kind": "dataclass",
+        "type": "lcm.CompositionAction",
+        "fields": {
+            "available": None,
+            "observes": [],
+            "destinations": targets,
+            "rule": {"kind": "dataclass", "type": "lcm.PCOnActions", "fields": {}},
+        },
+    }
+
+
 def policy_snapshot() -> dict[str, JSONValue]:
     raw = snapshot()
     raw["user_regimes"]["query_partner"] = {
@@ -43,23 +57,25 @@ def policy_snapshot() -> dict[str, JSONValue]:
         },
     }
     raw["user_regimes"]["unused_owner"] = deepcopy(raw["user_regimes"]["query_partner"])
-    raw["user_regimes"]["original"]["fields"]["same_period_refs"] = {
-        "partner_price": {
-            "kind": "dataclass",
-            "type": "lcm.ProjectedRegimeValue",
-            "fields": {
-                "regime": "query_partner",
-                "kind": "Raw",
-                "field": "value",
-                "observes": ["history"],
-                "projection": {
-                    "partner_history": function(
-                        "def project(history):\n    return history\n", ["history"]
-                    )
+    raw["user_regimes"]["original"]["fields"]["composition_action"] = (
+        composition_action_reading(
+            partner_price={
+                "kind": "dataclass",
+                "type": "lcm.ProjectedRegimeValue",
+                "fields": {
+                    "regime": "query_partner",
+                    "kind": "Raw",
+                    "field": "value",
+                    "observes": ["history"],
+                    "projection": {
+                        "partner_history": function(
+                            "def project(history):\n    return history\n", ["history"]
+                        )
+                    },
                 },
-            },
-        }
-    }
+            }
+        )
+    )
     return raw
 
 
@@ -241,12 +257,14 @@ def test_nested_query_owners_and_phases_are_separate() -> None:
             "user_regimes",
             "original",
             "fields",
-            "same_period_refs",
+            "composition_action",
+            "fields",
+            "destinations",
             "partner_price",
         )
     )
     json_member(nested, "fields")["regime"] = "unused_owner"
-    partner["same_period_refs"] = {"nested": nested}
+    partner["composition_action"] = composition_action_reading(nested=nested)
     normalized, analysis, checked = _check_analysis(raw)
     assert ({q["regime"] for q in json_entries(normalized, "query_owners")}) == (
         {"query_partner", "unused_owner"}

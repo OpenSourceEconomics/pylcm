@@ -4,8 +4,10 @@ title: Periods and temporal parameters
 
 # Periods and temporal parameters
 
-Use `Model(n_periods=...)` when computational stages are the natural model clock. Keep
-`Model(ages=AgeGrid(...))` when actual ages define that clock. Supply exactly one.
+Use `Model(n_periods=...)` when periods are the natural model clock. Keep
+`Model(ages=AgeGrid(...))` when actual ages define that clock. Supply exactly one. A
+model with [several decisions in one period](#several-decisions-in-one-period) declares
+their order with `stages`.
 
 ## Model time
 
@@ -33,8 +35,8 @@ invalid.
 
 `model.ages` is `None` in period mode. Functions may request `period`. An unresolved
 `age` argument is an error. Declare a separately named `biological_age` or
-`economic_quarter` function when the economics needs it. A computational stage does not
-determine discounting, survival, interest accrual or how flows are aggregated.
+`economic_quarter` function when the economics needs it. A period does not determine
+discounting, survival, interest accrual or how flows are aggregated.
 
 Admissible starts use `InitialNodes(by_period={0: "working"})`; age models use
 `InitialNodes(by_age={25: "working"})`. Exactly one nonempty mapping is required, and a
@@ -138,13 +140,103 @@ Source inspection cannot prove the meaning of arbitrary helpers, closures or ind
 arithmetic. Managed selection removes the time axis before the consumer sees the value;
 it is the route that prevents a consumer from confusing an age with a period position.
 
-## Stages within economic time
+(several-decisions-in-one-period)=
 
-A quarterly model may have several computational stages per quarter. Declare one
-paper-owned mapping from period to economic quarter and use it to gather profiles by
-their source labels. Two stages may deliberately read the same quarter. Neither adding a
-stage nor repeating a biological age implies that time has elapsed. Keep discounting and
-transition timing in the model's equations.
+## Several decisions in one period
+
+A period is an economic unit of time. A stage is a decision opportunity within that
+period. Use stages when the order of decisions matters, for example when a couple
+decides whether to stay together before anyone chooses consumption.
+
+| When                         | Who acts and what they decide                                                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Period `t`, separation stage | The couple compares staying with each partner's outside option.                                                                                                                             |
+| Period `t`, spending stage   | A couple that stayed chooses joint spending. A member who left chooses spending as a single person, starting with their share of assets. People who began the period single can start here. |
+| Period `t + 1`               | The new period starts. Apply the model's intertemporal discounting to the continuation.                                                                                                     |
+
+In this example the separation regime uses a [composition action](collective_regimes.md)
+with a destination for each partner. It compares staying with the value of spending as a
+single in the **same period**. That comparison averages over any shocks first drawn in
+the spending stage. Both paths reach spending without discounting.
+
+The syntax below uses work and spending as two ordered stages. Each regime appears in
+one stage. If the same household makes a decision in both stages, declare one regime for
+each decision.
+
+```python
+model = Model(
+    n_periods=3,
+    stages={"work": ("working",), "spend": ("spending", "final")},
+    regimes=regimes,
+    regime_id_class=RegimeId,
+    initial_nodes=InitialNodes(by_period={0: "working"}),
+    edges={
+        "working": {
+            "spending": PeriodRange(exclusive_stop=2),
+            "final": Periods(values=(2,)),
+        },
+        "spending": {"working": PeriodRange(exclusive_stop=2)},
+    },
+)
+```
+
+### When a transition arrives
+
+Every period has the same ordered stages. An ordinary edge goes to the next occurrence
+of its target regime. In the example, `working` reaches `spending` in the same period,
+and `spending` reaches `working` in the next period. A target in the same stage as its
+source also means next period. Edge selectors such as `Periods(values=(2,))` name the
+**source period**. Initial conditions name the starting regime, which determines the
+agent's first stage.
+
+- **Within the same period**, the source adds the certainty equivalent of the
+  continuation to its current utility, without discounting. The source uses `GridSearch`
+  and declares no Koopmans aggregator. If that source also crosses periods at other
+  dates, the model's aggregator must be `LinearAggregator`.
+- **Into the next period**, the source applies intertemporal discounting once, even if
+  the edge skips stages.
+- **For a composition action**, the destination must be in the current stage or a later
+  stage of the same period. A later-stage destination uses `GridSearch` and must have a
+  feasible action at the projected state for each shock node with positive weight. To
+  let the earlier decision observe a shock, draw it in the earlier stage and carry it
+  into the later stage as a state.
+
+A regime that acts once per period, such as a single who only chooses spending, is
+declared only in that stage. It has a simulated row only when it acts. At each source
+date, all ordinary targets must land in the same period as one another. A gated edge or
+an edge into a regime with a continuous stochastic process cannot skip a stage. If you
+need an explicit intermediate regime, give it the states it passes on, one action, zero
+utility and no shock, and point its edge to the intended destination.
+
+For two players who move in turn, declare a regime for each move. Include both players
+in each regime, and assign all the Pareto weight to the player making that move. The
+other player still gets their own value at the chosen action.
+
+An edge cannot land beyond the model's horizon. In the last period, an ordinary
+transition is possible only to a later stage. The regime finder does not analyze models
+with stages. A condition that reads `period` is treated as a callable condition for
+solver purposes.
+
+### Periods and steps in results
+
+Functions, laws of motion and time-varying parameters still read the economic `period`
+or `age`. In the simulated DataFrame, use `period` and `stage` together to distinguish
+decisions within a period.
+
+A **step** is the zero-based position of a period and stage in chronological order. In
+the work and spending example, period 0 has steps 0 and 1, and period 1 has steps 2 and
+3\. Use `model.step_of(period=..., regime_name=...)` to find the step for a regime. Use
+`model.period_of_step(step=...)` and `model.stage_of_step(step=...)` for the inverse
+lookups.
+
+- `model.n_periods` counts economic periods. `model.n_steps` counts all period-stage
+  pairs. In a model without stages the two counts coincide.
+- `solution.value(step=..., regime=...)`, raw simulation results and
+  [supplied shock paths](solving_and_simulating.md#given-shock-paths) use steps.
+- Model methods such as `lookup_policy(period=...)` and `state_grid(period=...)` take
+  economic periods and find the regime's step for you.
+
+## Economic profiles
 
 For a labelled economic profile, use an explicit mapping:
 
@@ -156,7 +248,7 @@ profile = TimeVarying.from_profile(
 )
 ```
 
-This returns period-labelled values `[10, 10, 20, 20]`. The two stages in each quarter
+This returns period-labelled values `[10, 10, 20, 20]`: the two periods of each quarter
 deliberately share a source value. A missing mapped source label or a duplicate selected
 source label is an error; unused source rows are ignored. The numeric gather preserves
 derivatives with respect to the profile's values. The helper assigns neither elapsed

@@ -17,7 +17,15 @@ import jax.numpy as jnp
 from dags import with_signature
 from jax.core import Tracer
 
-from _lcm.current_iid import CurrentIIDDrawFrame
+from _lcm.current_iid import (
+    CURRENT_IID_ARGUMENT,
+    CURRENT_IID_NODES_ARGUMENT,
+    CURRENT_IID_ROWS_ARGUMENT,
+    AdmittedGroupParams,
+    CurrentIIDDrawFrame,
+    CurrentIIDPlan,
+    NodeOperands,
+)
 from _lcm.dtypes import Code, as_canonical_float, as_code
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
@@ -32,24 +40,42 @@ from _lcm.execution.core_program import (
 )
 from _lcm.execution.output_layout import VALUE, StateAxesLeading
 from _lcm.execution.pending_work import PendingSolveWork
-from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
+from _lcm.execution.value_transfer import (
+    ValueArtifactAddress,
+    ValueArtifactKind,
+    ValueConsumerAddress,
+    ValueInputChannel,
+)
 from _lcm.grids import Grid
+from _lcm.off_grid import ProjectedGridRule, count_projected_off_grid
 from _lcm.output_roles import OutputRole, target_role
 from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
-from _lcm.regime_building.argmax import argmax_and_max
-from _lcm.regime_building.collective import ParetoWeights, collective_argmax_and_readout
-from _lcm.regime_building.max_Q_over_a import _evaluate_pareto_weights
+from _lcm.probability import is_represented_zero
+from _lcm.regime_building.collective import (
+    collective_argmax_and_readout,
+    decider_choice,
+    decider_expected_values,
+)
+from _lcm.regime_building.decoupled import (
+    household_argmax_and_readout,
+    smoothed_logsum,
+    smoothed_profiles,
+)
+from _lcm.regime_building.max_Q_over_a import (
+    _evaluate_pareto_weights,
+    _stacked_pareto_weights,
+)
 from _lcm.regime_building.Q_and_F import (
     CanonicalActionKernel,
     EvaluatedQAndF,
     LandingCheck,
-    has_objective_profile,
+    QAndFParts,
     runtime_bound_specs,
 )
+from _lcm.regime_building.V import get_V_interpolator
 from _lcm.solution.contract import ContinuationPayload, PeriodKernel, SolverBuildContext
 from _lcm.solution.grid_search import (
     GridSearch,
-    _GridSearchArgumentBuilder,
     grid_search_query_inputs,
 )
 from _lcm.solution.landing_counts import (
@@ -70,7 +96,7 @@ from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
 from lcm.grids import DiscreteGrid
-from lcm.shocks import MonteCarlo, QuasiMonteCarlo, ShockGroupName
+from lcm.shocks import MonteCarlo, QuasiMonteCarlo, ShockGroupName, ShockName
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
     BoolND,
@@ -89,32 +115,38 @@ _PHYSICAL_CONTEXTS = "_lcm_query_physical_contexts"
 _INFORMATION = "_lcm_query_information"
 _DRAWS = "_lcm_query_draws"
 _ACTING = "_lcm_query_acting"
-_TASTE = "_lcm_query_taste"
 _QUERY_ARGUMENTS = "query_arguments"
 _EVALUATED = "_lcm_query_evaluated"
 _OUTSIDE = "_lcm_query_outside"
 # Prefix of the program that tabulates a destination for the reader's stored reads.
 OUTSIDE_PROGRAM = "_outside:"
 # Support rows evaluated together per step, inside every lane of the cell batch.
-# A step evaluates chunk-times-row-batch lanes. Holding that product at
-# `_STEP_LANES` lets a narrowed chunk widen its rows: the per-step workspace stays
-# put while the step count, and with it the launch count, does not grow.
-# ponytail: a fixed lane target. Admission halves a chunk whose step outgrows the
-# budget, at one extra lowering each; derive the target from the budget if those
-# retries cost more compile time than they save.
+# A step evaluates chunk-times-row-batch lanes, and its workspace scales with that
+# product. A planned kernel holds the product at `_STEP_LANES`, whatever its
+# chunk, so a narrower planned chunk widens its rows and keeps the step count, and
+# with it the launch count, from growing. Each narrowing by admission halves the
+# product: it halves the chunk down to one source cell and, from there, the rows
+# down to `_ROW_BATCH`, where the kernel refuses to narrow further.
+# ponytail: a fixed lane target. Admission halves a step that outgrows the budget,
+# at one extra lowering each; derive the target from the budget if those retries
+# cost more compile time than they save.
 _ROW_BATCH = 64
 _STEP_LANES = 1048576
 _FLAT_OPERAND_PATH_LENGTH = 2
 
 
 class QueryKind(StrEnum):
-    """Action problems and explicitly distinct nonpublishing participation readers."""
+    """The action problem a query reads.
+
+    - `RAW` ⇒ the target's problem without its composition action
+    - `PARTICIPATING` ⇒ that problem with the target's composition action applied as a
+      rule for staying, without leaving
+    - `FULL` ⇒ the target's problem with its composition action
+    """
 
     RAW = "Raw"
     PARTICIPATING = "Participating"
     FULL = "Full"
-    PARTICIPATION = "Participation"
-    INTEGRATED_FULL = "IntegratedFull"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -142,7 +174,7 @@ class QueryRead:
     period: int = 0
     """Computational period; an age is never inferred from this integer."""
     role: str = ""
-    """Destination stakeholder role in the producing projection context."""
+    """Destination member role in the producing projection context."""
     law_identity: tuple[Hashable, ...] = ()
     """Canonical law, node and information-representation declaration identities."""
 
@@ -188,7 +220,12 @@ def demanded_query_order(
     dependencies: Mapping[str, tuple[str, ...]],
     roots: tuple[str, ...],
 ) -> tuple[str, ...]:
-    """Expand demanded roots and reject typed cycles and Full publication reads."""
+    """Expand demanded roots and reject typed cycles and reads deeper than one step.
+
+    A query never reads a Full publication. A Participating query, a rule for staying
+    applied within one step, reads Raw queries only: values without the composition
+    action, never another rule for staying.
+    """
     graph: dict[str, tuple[str, ...]] = {}
     pending = list(reversed(roots))
     while pending:
@@ -203,11 +240,14 @@ def demanded_query_order(
             if reads[upstream].kind is QueryKind.FULL:
                 raise ValueError(f"Query {name!r} cannot read Full query {upstream!r}.")
             if (
-                reads[upstream].kind is QueryKind.INTEGRATED_FULL
-                and reads[name].kind is not QueryKind.PARTICIPATION
+                reads[name].kind is QueryKind.PARTICIPATING
+                and reads[upstream].kind is QueryKind.PARTICIPATING
             ):
                 raise ValueError(
-                    "Only a participation comparison may read IntegratedFull."
+                    f"Participating query {name!r} cannot read Participating query "
+                    f"{upstream!r}: a rule for staying reads only the values of "
+                    "its targets without the composition action, so two such "
+                    "rules cannot chain within one step."
                 )
         graph[name] = dependencies[name]
         pending.extend(reversed(dependencies[name]))
@@ -242,8 +282,9 @@ class QueryNode:
     read: QueryRead
     """Mapped context and kind of this action problem.
 
-    An exit target is read as Raw, the destination's problem without its own exit,
-    because a subject moves at most once per period. A consent target is read as
+    A destination is read as Raw, the destination's problem without its own
+    composition action, because an agent decides on its composition at most once per
+    period. A consent target is read as
     Participating: the formed couple applies its own rule for staying, and the
     targets of that rule are read as Raw.
     """
@@ -259,15 +300,15 @@ class QueryNode:
         MappingProxyType({})
     )
     """Current coordinates selected together with the root's retained policy."""
-    gated_channels: Mapping[RegimeName, tuple[int | None, ...]] = MappingProxyType({})
+    gated_channels: Mapping[RegimeName, tuple[int, ...]] = MappingProxyType({})
     """Open-branch value components, stacked inside the admitted query core."""
     available: Callable[..., BoolND] | None = None
     """Caller-context guard evaluated before a demanded benchmark."""
-    exit_targets: Mapping[int, Mapping[str, str]] = MappingProxyType({})
-    """Stable exit ID to source member and its exact destination query key."""
-    exit_adjustments: Mapping[int, Mapping[str, Callable[..., PytreeValue]]] = (
-        MappingProxyType({})
-    )
+    composition_action_targets: Mapping[int, Mapping[str, str]] = MappingProxyType({})
+    """Stable decision ID to source member and its exact destination query key."""
+    composition_action_adjustments: Mapping[
+        int, Mapping[str, Callable[..., PytreeValue]]
+    ] = MappingProxyType({})
     """The same bound once-paid source adjustments used by the decision."""
     ancestors: tuple[str, ...] = ()
     """Exact producing contexts along the mapped source path."""
@@ -279,31 +320,26 @@ class QueryNode:
     """Equivalent producing contexts whose guarded availability is combined."""
     observation_counts: tuple[int, ...] = ()
     """Declared original row count of each target-only observation group."""
-    operand_builder: CoreArgumentBuilder | None = None
-    """Explicit numeric operands for a nonpublishing participation/value reader."""
-    operand_value_reads: tuple[ValueRead, ...] = ()
-    """Absolute native value authority of that reader's dynamic operands."""
     own_raw: str | None = None
     """Explicit own-outside producer of a singleton Consent comparison."""
-    answer_shape: tuple[int, ...] | None = None
-    """Source-owned payoff tuple when it differs from the physical context."""
     sample: tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]] | None = None
     """Draw rule of an occupant's rows and the plan positions kept as a product.
 
     The context's plan indices then span the kept groups alone; every other
     group and every observation axis is drawn once per sample.
     """
-    exit_availability: Callable[..., PytreeValue] | None = None
-    """Availability predicate of the occupant's exit, if it declares one."""
+    composition_action_availability: Callable[..., PytreeValue] | None = None
+    """Availability predicate of the occupant's composition action, if it has one."""
     draw_condition: int | None = None
-    """Drawn plan position whose draws fall only where an exit is available.
+    """Drawn plan position whose draws fall only where the decision is available.
 
-    The mass where no exit is available then enters once, through one more row
-    per kept row, at the value of staying.
+    The mass where no decision is available then enters once, through one more row per
+    kept row, at the value of staying.
     """
     available_nodes: tuple[int, tuple[bool, ...]] | None = None
-    """Enumerated plan position whose nodes alone decide whether the exit is
-    available, and whether it is at each of them.
+    """Enumerated plan position whose nodes alone decide if the decision is available.
+
+    It also holds whether it is available at each of them.
 
     The plan's rows then cross that group's available nodes and its first
     unavailable one with every node of the other groups. A row of that one node
@@ -314,7 +350,21 @@ class QueryNode:
     """Proof that this outside read lands on the destination's stored nodes.
 
     None when the build cannot prove it; the read keeps its Raw identity either
-    way, since it is the same problem value.
+    way, since it is the same value without the composition action.
+    """
+    grid_rules: tuple[ProjectedGridRule, ...] = ()
+    """Destination-grid rules of the states that the decision projects into this read.
+
+    The projection already caps each `clip_state` state; each `raise` state adds
+    one reached-landing check to the read's own.
+    """
+    landing: int | None = None
+    """The target's occurrence later in the period, whose stored value this read
+    takes; `None` for a read of the target's problem at the read's step.
+
+    A decision on the composition enters a regime of a later stage of its period, which
+    decides there:
+    its value at its occurrence is interpolated at the projected states.
     """
 
     def __post_init__(self) -> None:
@@ -349,21 +399,23 @@ class QueryNode:
         object.__setattr__(self, "observation_aliases", MappingProxyType(aliases))
         object.__setattr__(
             self,
-            "exit_targets",
+            "composition_action_targets",
             MappingProxyType(
                 {
                     identifier: MappingProxyType(dict(targets))
-                    for identifier, targets in self.exit_targets.items()
+                    for identifier, targets in self.composition_action_targets.items()
                 }
             ),
         )
         object.__setattr__(
             self,
-            "exit_adjustments",
+            "composition_action_adjustments",
             MappingProxyType(
                 {
                     identifier: MappingProxyType(dict(adjustments))
-                    for identifier, adjustments in self.exit_adjustments.items()
+                    for identifier, adjustments in (
+                        self.composition_action_adjustments.items()
+                    )
                 }
             ),
         )
@@ -371,40 +423,6 @@ class QueryNode:
             raise ValueError("A query's target differs from its canonical Q/F owner.")
         if self.read.kind is QueryKind.RAW and self.participation is not None:
             raise ValueError("Raw queries cannot impose dissolution participation.")
-        self._validate_reader_contract()
-
-    def _validate_reader_contract(self) -> None:
-        """Keep nonpublishing numeric readers out of policy action entrypoints."""
-        consumer = self.read.kind in {
-            QueryKind.PARTICIPATION,
-            QueryKind.INTEGRATED_FULL,
-        }
-        if consumer:
-            if self.operand_builder is None or self.decision is None:
-                raise ValueError(
-                    "A participation reader needs explicit operands and a rule."
-                )
-            if self.participation is not None:
-                raise ValueError(
-                    "A participation reader cannot define action participation."
-                )
-            if self.read.kind is QueryKind.INTEGRATED_FULL and self.inputs:
-                raise ValueError("An integrated value reader cannot read policies.")
-        elif (
-            self.operand_builder is not None
-            or self.operand_value_reads
-            or self.answer_shape is not None
-        ):
-            raise ValueError("Policy queries must use their canonical Q/F operands.")
-        object.__setattr__(self, "operand_value_reads", tuple(self.operand_value_reads))
-        if self.answer_shape is not None:
-            shape = tuple(self.answer_shape)
-            if any(
-                isinstance(size, bool) or not isinstance(size, int) or size < 0
-                for size in shape
-            ):
-                raise ValueError("A reader answer shape needs nonnegative dimensions.")
-            object.__setattr__(self, "answer_shape", shape)
 
     def __repr__(self) -> str:
         """Name the read only; `jax.jit` stringifies callables holding a node."""
@@ -416,22 +434,19 @@ class QueryNode:
     @property
     def value_shape(self) -> tuple[int, ...]:
         """Return the answer owner's tuple shape, independent of physical laws."""
-        if self.answer_shape is not None:
-            return self.answer_shape
-        stakeholders = self.context.stakeholders
-        return () if stakeholders is None else (len(stakeholders),)
+        return (len(self.context.members),)
 
 
 def gated_query_targets(
     *, context: SolverBuildContext, period: int
 ) -> tuple[RegimeName, ...]:
     """Select this query's future gates; terminal dates have no continuation."""
-    if period >= context.solution_reachability.n_periods - 1:
+    if period >= context.solution_reachability.n_steps - 1:
         return ()
     return tuple(
         target
         for target in context.solution_reachability.targets(
-            period=period, source=context.regime_name
+            step=period, source=context.regime_name
         )
         if target in context.edge_target_regimes
     )
@@ -440,19 +455,34 @@ def gated_query_targets(
 def _node_inputs(
     *, node: QueryNode, period: int
 ) -> tuple[CoreArgumentBuilder, tuple[ValueRead, ...]]:
-    """Keep value-reader operands separate from canonical policy action inputs.
+    """Return a query's argument builder and the continuation values it reads.
 
     A stored outside read takes its value from its destination's table, so it
     reads only the clock and its law's operands, and no continuation.
     """
-    if node.operand_builder is not None:
-        return node.operand_builder, node.operand_value_reads
     if node.outside_value is not None:
-        from _lcm.participation_queries import _ParticipationArguments  # noqa: PLC0415
-
-        return _ParticipationArguments(
+        return _OutsideReadArguments(
             period=period, plan=node.context.current_iid_plans.get(period)
         ), ()
+    if node.landing is not None:
+        target = node.read.target
+        plan = node.context.current_iid_plans.get(node.landing)
+        return _LandingReadArguments(period=period, target=target, plan=plan), (
+            ValueRead(
+                target=ValueArtifactAddress(
+                    kind=ValueArtifactKind.REGIME_VALUE,
+                    period=node.landing,
+                    regime=target,
+                ),
+                source=ValueConsumerAddress(
+                    source_period=period,
+                    source_regime=target,
+                    core_key="main",
+                    channel=ValueInputChannel.NEXT_REGIME_VALUE,
+                    path=(target,),
+                ),
+            ),
+        )
     builder, reads = grid_search_query_inputs(context=node.context, period=period)
     if not node.gated_channels:
         return builder, reads
@@ -471,18 +501,115 @@ def _node_inputs(
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class _LandingReadArguments:
+    """A landing read's operands: the clock and its target's stored value.
+
+    Also the target's actions, parameters and draws for evaluating feasibility at
+    the landing state.
+    """
+
+    period: int
+    target: RegimeName
+    plan: CurrentIIDPlan | None
+
+    def __call__(
+        self, context: CoreBuildContext
+    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+        if context.ages is None:
+            raise ValueError("A landing read needs its actual economic age.")
+        arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
+            **dict(cast("StateActionSpace", context.state_action_space).actions),
+            **dict(
+                regime_kernel_params(
+                    cast("FlatParams", context.flat_params), regime_name=self.target
+                )
+            ),
+            "period": jnp.int32(self.period),
+            "age": context.ages.values[self.period],
+        }
+        arguments["next_regime_to_V_arr"] = cast(
+            "PytreeValue",
+            MappingProxyType({self.target: context.next_regime_to_V_arr[self.target]}),
+        )
+        if self.plan is not None:
+            arguments.update(
+                _current_iid_arguments(plan=self.plan, flat_params=context.flat_params)
+            )
+        return MappingProxyType(arguments)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _OutsideReadArguments:
+    """A stored outside read's operands: the clock and its law's current draws.
+
+    The read gathers its value from the destination's table, so it takes no
+    target action bank and no continuation.
+    """
+
+    period: int
+    plan: CurrentIIDPlan | None
+
+    def __call__(
+        self, context: CoreBuildContext
+    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+        if context.ages is None:
+            raise ValueError("A stored outside read needs its actual economic age.")
+        arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
+            "period": jnp.int32(self.period),
+            "age": context.ages.values[self.period],
+        }
+        if self.plan is not None:
+            arguments.update(
+                _current_iid_arguments(plan=self.plan, flat_params=context.flat_params)
+            )
+        return MappingProxyType(arguments)
+
+
+def _current_iid_arguments(
+    *,
+    plan: CurrentIIDPlan,
+    flat_params: Mapping[RegimeName, FlatRegimeParams | FlatEdgeParams],
+) -> dict[str, PytreeValue]:
+    """Supply a query's law parameters and numerical support as operands."""
+    return {
+        CURRENT_IID_ARGUMENT: {
+            name: dict(flat_params.get(name, {})) for name, _, _ in plan.bindings
+        },
+        CURRENT_IID_NODES_ARGUMENT: plan.node_operands,
+        CURRENT_IID_ROWS_ARGUMENT: plan.indices,
+    }
+
+
 # Values at one common action, stable ID, support, integrity, reached-landing counts.
 type PolicyAnswer = tuple[FloatND, IntND, BoolND, BoolND, IntND]
 
 # A destination's tabulated values and support, read by its stored outside reads.
 type OutsideTable = tuple[FloatND, BoolND]
 
-# Q, feasibility, integrity and landing counts over the action grid.
-type StayTable = tuple[FloatND, BoolND, BoolND, IntND]
+# Q, feasibility, integrity and landing counts over the action grid, and the
+# objective's Q of a regime with a separate objective (`None` without one).
+type StayTable = tuple[FloatND, BoolND, BoolND, IntND, FloatND | None]
 
 
 def _query_landing_checks(*, node: QueryNode) -> tuple[LandingCheck, ...]:
-    if node.read.kind in {QueryKind.PARTICIPATION, QueryKind.INTEGRATED_FULL}:
+    """The read's reached-landing checks: its problem's, then its projected states'.
+
+    A projected state checks against its destination grid on behalf of the composition
+    action that projects it.
+    """
+    return (
+        *_problem_landing_checks(node=node),
+        *(
+            (rule.source, node.read.period, rule.target, rule.state)
+            for rule in node.grid_rules
+            if rule.off_grid == "raise"
+        ),
+    )
+
+
+def _problem_landing_checks(*, node: QueryNode) -> tuple[LandingCheck, ...]:
+    if node.landing is not None:
         return ()
     return getattr(
         node.context.Q_and_F_functions[node.read.period], "landing_checks", ()
@@ -491,7 +618,7 @@ def _query_landing_checks(*, node: QueryNode) -> tuple[LandingCheck, ...]:
 
 def _evaluated_query_landings(*, node: QueryNode, evaluated: EvaluatedQAndF) -> IntND:
     """Require the original canonical count vector in declared check order."""
-    checks = _query_landing_checks(node=node)
+    checks = _problem_landing_checks(node=node)
     if checks:
         if len(evaluated.landing_counts) != 1:
             raise TypeError("Canonical query lost its declared landing-count vector.")
@@ -512,7 +639,7 @@ def _query_landing_totals(*, counts: IntND) -> IntND:
 
 @dataclass(frozen=True, kw_only=True, eq=False)
 class ScalarPolicyQueries:
-    """The same bound decision at one original subject or mapped destination.
+    """The same bound decision at one original agent or mapped destination.
 
     Simulation owns native argument placement, inventory and row custody. Every
     query's current parameters and canonical continuation enter explicitly.
@@ -524,8 +651,9 @@ class ScalarPolicyQueries:
     """The node that acts.
 
     - Full for an original occupant's choice.
-    - For a mover's once-only action, the kind its move was priced at: Participating
-      after a consent move or a participation entry, Raw after any other exit.
+    - For the once-only action of a member who leaves, the kind its decision was priced
+      at: Participating after formation by consent, Raw after any other
+      composition action.
     """
     period: int
     """Exact computational period of the phase-specific Q/F declarations."""
@@ -538,7 +666,7 @@ class ScalarPolicyQueries:
         arguments: Mapping[str, Mapping[str, PytreeValue]],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> Mapping[str, FloatND | IntND]:
-        """Use the same canonical settlement at the immutable original source."""
+        """Use the same canonical transfer at the immutable original source."""
         fixed = arguments[query]
         physical = {} if frame is None else frame.physical
         return _mapped_query_states(
@@ -675,7 +803,7 @@ class ScalarPolicyQueries:
         ages: TimeAxis,
         fixed_flat_params: FlatParams = MappingProxyType({}),
     ) -> Mapping[str, Mapping[str, PytreeValue]]:
-        """Bind only clock and settlement operands, without policy value inputs."""
+        """Bind only clock and transfer operands, without policy value inputs."""
         params = _query_flat_params(
             flat_params=flat_params, fixed_flat_params=fixed_flat_params
         )
@@ -718,8 +846,8 @@ class ScalarPolicyQueries:
     def _node_value_reads(self) -> tuple[tuple[str, ValueRead], ...]:
         """Each node's continuation reads, walked once per graph for every core key.
 
-        Nested participation graphs share query instances, so the walk is linear in the
-        distinct graphs rather than in the paths through them.
+        Nested graphs share query instances, so the walk is linear in the distinct
+        graphs rather than in the paths through them.
         """
         return tuple(
             (name, read)
@@ -895,13 +1023,14 @@ def build_policy_query_kernel(
     outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]] = (
         MappingProxyType({})
     ),
+    halvings: int = 0,
 ) -> _PolicyQueryKernel:
     """Expand one genuine occupant root into a common-chunk native query loop.
 
     `outside_tables` maps the label of each stored outside read to its
     destination's bound Raw graph and that graph's root. The kernel tabulates each
     destination its stored reads take, once, before the chunk loop that gathers
-    from the tables.
+    from the tables. A step evaluates `_STEP_LANES` halved `halvings` times.
     """
     if isinstance(chunk_size, bool) or chunk_size < 1:
         raise ValueError("A native query chunk must be positive.")
@@ -909,13 +1038,14 @@ def build_policy_query_kernel(
     root_space = root_context.state_action_space
     size = math.prod(value.size for value in root_space.states.values())
     chunk_size = min(chunk_size, size)
+    row_batch = _row_batch(chunk_size=chunk_size, halvings=halvings)
     bank_size = _get_padded_query_bank_size(size=size, chunk_size=chunk_size)
-    stakeholders = root_context.stakeholders
-    stakeholder_shape = () if stakeholders is None else (len(stakeholders),)
+    member_shape = (len(root_context.members),)
     value_shape = (
-        tuple(value.size for value in root_space.states.values()) + stakeholder_shape
+        *(value.size for value in root_space.states.values()),
+        *member_shape,
     )
-    bank_shape = (bank_size, *stakeholder_shape)
+    bank_shape = (bank_size, *member_shape)
     dtype = jnp.asarray(0.0).dtype
     host_buffers = MappingProxyType(
         {"query_banks": jax.ShapeDtypeStruct((2, *bank_shape), dtype)}
@@ -972,7 +1102,7 @@ def build_policy_query_kernel(
             period=period,
             name=name,
             definitions=definitions,
-            row_batch=_row_batch(chunk_size=chunk_size),
+            row_batch=row_batch,
         )
         reads.extend(
             query_value_reads(
@@ -996,6 +1126,7 @@ def build_policy_query_kernel(
         outside_tables=outside_tables,
         reader=root_context.regime_name,
         width=chunk_size,
+        row_batch=row_batch,
     )
     # The chunk loop takes each table's values and support under these names.
     table_arguments = {
@@ -1048,9 +1179,10 @@ def build_policy_query_kernel(
                 host_buffers=host_buffers,
                 host_axis_names=("query_cell",),
             ),
-            # The chunk is bound by the function, not its arguments: halved chunks
-            # can pad to one bank shape and must not share one executable.
-            compiler_options=(("query_chunk", chunk_size),),
+            # The chunk and the rows per step are bound by the function, not its
+            # arguments: a narrowed kernel can pad to one bank shape and must not
+            # share one executable.
+            compiler_options=(("query_chunk", chunk_size), ("query_rows", row_batch)),
             output_roles=(
                 StateAxesLeading(state_names=(), shape=bank_shape, dtype=dtype),
                 StateAxesLeading(
@@ -1087,6 +1219,7 @@ def build_policy_query_kernel(
         root_context=root_context,
         period=period,
         outside_tables=outside_tables,
+        halvings=halvings,
     )
 
 
@@ -1096,6 +1229,7 @@ def _outside_programs(
     outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]],
     reader: RegimeName,
     width: int,
+    row_batch: int,
 ) -> Mapping[str, CoreProgram]:
     """One program per destination table the stored reads take, by program name.
 
@@ -1113,7 +1247,12 @@ def _outside_programs(
         definitions, key = outside_tables[read.label]
         _admit_node(node=definitions[key], period=definitions[key].read.period)
         programs[name] = outside_value_program(
-            read=read, definitions=definitions, key=key, reader=reader, width=width
+            read=read,
+            definitions=definitions,
+            key=key,
+            reader=reader,
+            width=width,
+            row_batch=row_batch,
         )
     return MappingProxyType(programs)
 
@@ -1160,10 +1299,8 @@ def _own_raw_evaluation_sources(
         node.read.kind is not QueryKind.FULL
         or raw.read.kind is not QueryKind.RAW
         or raw.context is not context
-        or context.stakeholders is not None
         or context.koopmans_aggregator is not None
         or context.state_action_space.action_names
-        or context.has_taste_shocks
         or node.ancestors
         or raw.ancestors != (root,)
         or raw.inputs
@@ -1258,45 +1395,34 @@ def _finish_bank(*, shape: tuple[int, ...], size: int) -> _FinishBank:
     return _FinishBank(shape=shape, size=size)
 
 
-def _admit_node(
-    *, node: QueryNode, period: int, same_period_values: bool = False
-) -> None:
+def _admit_node(*, node: QueryNode, period: int) -> None:
     """Refuse an unrepresented action/status or information intersection.
 
-    `same_period_values` says the caller supplies the query date's stored values,
-    which a target's value-dependent constraint reads.
+    A landing read evaluates its target's feasibility in the target's problem at
+    the occurrence, which is admitted as a read of the target's problem is.
     """
     context = node.context
     if node.read.phase != "solve" or node.read.period != period:
         raise UnsupportedOperationError(
             "A policy query needs its exact solve phase/period."
         )
-    if node.read.kind is QueryKind.INTEGRATED_FULL:
-        _fail_if_projection_incomplete(node=node, reader="A stored-value reader")
-        return
-    _admit_query_solver(context=context, period=period)
-    if period not in context.Q_and_F_functions:
+    problem = period if node.landing is None else node.landing
+    _admit_query_solver(context=context, period=problem)
+    if problem not in context.Q_and_F_functions:
         raise ValueError("The target action problem is inactive at this period.")
-    _admit_query_objective(context=context, period=period)
     _fail_if_projection_incomplete(node=node, reader="A query")
-    if context.has_taste_shocks and context.stakeholders is not None:
-        raise UnsupportedOperationError(
-            "A collective query does not declare an EV1 stakeholder-taste law."
-        )
     if context.invariant_bindings or context.action_partitions != 1:
         raise UnsupportedOperationError(
             "This query closure needs an unblocked action problem."
         )
-    if context.same_period_ref_regimes and not same_period_values:
-        raise UnsupportedOperationError(
-            "A query cannot price another root's stored Full value."
-        )
-    gated_targets = set(gated_query_targets(context=context, period=period))
-    if set(node.gated_channels) != gated_targets:
+    # A landing read takes its target's stored value, not its continuation.
+    if node.landing is None and set(node.gated_channels) != set(
+        gated_query_targets(context=context, period=period)
+    ):
         raise UnsupportedOperationError(
             "A query needs its gated continuation's explicit raw value channels."
         )
-    if runtime_bound_specs(function=context.Q_and_F_functions[period]):
+    if runtime_bound_specs(function=context.Q_and_F_functions[problem]):
         raise UnsupportedOperationError(
             "Query bound integrity must have a native status adapter."
         )
@@ -1310,15 +1436,6 @@ def _fail_if_projection_incomplete(*, node: QueryNode, reader: str) -> None:
             f"{reader} of regime {node.read.target!r} needs exactly one projection "
             f"per state of its value function ({expected}); got "
             f"{sorted(node.read.projection)}."
-        )
-
-
-def _admit_query_objective(*, context: SolverBuildContext, period: int) -> None:
-    """Refuse a separate selection profile the query does not transport."""
-    if has_objective_profile(Q_and_F=context.Q_and_F_functions[period]):
-        raise UnsupportedOperationError(
-            "Native policy query does not represent Decoupled objective selection; "
-            "the query reduces reported values."
         )
 
 
@@ -1604,41 +1721,12 @@ def _sample_draws(*, node: QueryNode) -> FloatND:
 
 
 def query_parameter_namespaces(*, builder: CoreArgumentBuilder) -> frozenset[str]:
-    """Name fixed parameter roots read by native and participation queries."""
-    from _lcm.participation_publication import _PublicationArguments  # noqa: PLC0415
-    from _lcm.participation_queries import (  # noqa: PLC0415
-        ParticipationSourceArguments,
-        _IntegratedArguments,
-        _ParticipationArguments,
-    )
-
-    while isinstance(builder, _PublicationArguments):
-        builder = builder.base
-    if isinstance(builder, _GridSearchArgumentBuilder):
-        return frozenset(
-            name
-            for plan in builder.participation_queries.values()
-            for node in plan.queries.definitions.values()
-            for name in _query_node_parameter_namespaces(node=node, information=False)
-        ) | (
-            frozenset(name for name, _, _ in builder.current_iid_plan.bindings)
-            if builder.participation_queries and builder.current_iid_plan is not None
-            else frozenset()
-        )
-    if isinstance(builder, ParticipationSourceArguments):
-        return query_parameter_namespaces(builder=builder.base) | frozenset(
-            name
-            for plan in builder.plans.values()
-            for node in plan.queries.definitions.values()
-            for name in _query_node_parameter_namespaces(node=node, information=False)
-        )
-    if isinstance(builder, _ParticipationArguments):
+    """Name fixed parameter roots read by queries."""
+    if isinstance(builder, _OutsideReadArguments):
         return frozenset(
             name
             for name, _, _ in (() if builder.plan is None else builder.plan.bindings)
         )
-    if isinstance(builder, _IntegratedArguments):
-        return frozenset({builder.owner}) if builder.helper_names else frozenset()
     # The chunk loop runs every query of the period with its own arguments.
     queries = (
         tuple(builder.builders.values())
@@ -1663,42 +1751,22 @@ def _query_node_parameter_namespaces(
     *, node: QueryNode, information: bool
 ) -> frozenset[str]:
     """Mirror the node's action/law and exact producing projection operands."""
-    from _lcm.participation_queries import _ParticipationArguments  # noqa: PLC0415
-
-    plan = (
-        node.context.current_iid_plans.get(node.read.period)
-        if node.operand_builder is None
-        else node.operand_builder.plan
-        if isinstance(node.operand_builder, _ParticipationArguments)
-        else None
-    )
+    period = node.read.period if node.landing is None else node.landing
+    plan = node.context.current_iid_plans.get(period)
     names = {name for name, _, _ in (() if plan is None else plan.bindings)} | {
         path[0]
         for path in node.read.operand_paths.values()
         if len(path) == _FLAT_OPERAND_PATH_LENGTH and isinstance(path[0], str)
     }
     if not information:
-        if node.operand_builder is None:
-            names.add(node.context.regime_name)
-            names.update(
-                name
-                for plan in node.context.participation_queries.get(
-                    node.read.period, {}
-                ).values()
-                for child in plan.queries.definitions.values()
-                for name in _query_node_parameter_namespaces(
-                    node=child, information=False
-                )
-            )
-        else:
-            names.update(query_parameter_namespaces(builder=node.operand_builder))
+        names.add(node.context.regime_name)
     return frozenset(names)
 
 
 def _query_projection_operands(
     *, node: QueryNode, context: CoreBuildContext
 ) -> Mapping[str, PytreeValue]:
-    """Bind each producing context's exact current-call settlement parameters."""
+    """Bind each producing context's exact current-call transfer parameters."""
     return _projection_operands(
         node=node,
         source_state_names=frozenset(
@@ -1732,7 +1800,7 @@ def _projection_operands(
     source_state_names: frozenset[StateName],
     flat_params: FlatParams,
 ) -> Mapping[str, PytreeValue]:
-    """Read the same canonical settlement paths for policies and entry frames."""
+    """Read the same canonical transfer paths for policies and entry frames."""
     operands = {}
     for name, path in node.read.operand_paths.items():
         if name in source_state_names or name in {"period", "age"}:
@@ -1939,9 +2007,13 @@ def with_contracted_tables(
     )
 
 
-def _row_batch(*, chunk_size: int) -> int:
-    """Support rows per step for a chunk of `chunk_size` source cells."""
-    return max(_ROW_BATCH, _STEP_LANES // chunk_size)
+def _row_batch(*, chunk_size: int, halvings: int = 0) -> int:
+    """Support rows per step for a chunk of `chunk_size` source cells.
+
+    The step evaluates `_STEP_LANES` halved `halvings` times, and never fewer than
+    `_ROW_BATCH` rows.
+    """
+    return max(_ROW_BATCH, (_STEP_LANES >> halvings) // chunk_size)
 
 
 def map_lanes[T: PytreeValue, R: PytreeValue](
@@ -2110,7 +2182,7 @@ def _observation_available(
     arguments: Mapping[str, Mapping[str, PytreeValue]],
     available: Mapping[str, PytreeValue],
 ) -> BoolND:
-    """Short-circuit equivalent aliases without evaluating their settlements."""
+    """Short-circuit equivalent aliases without evaluating their transfers."""
     active = jnp.asarray(a=False)
     for producer in node.observation_aliases[group]:
         fixed = arguments[producer]
@@ -2145,7 +2217,7 @@ def _observation_inputs(
     available: Mapping[str, PytreeValue],
     guard: BoolND | None = None,
 ) -> Mapping[str, FloatND | IntND]:
-    """Use proved equal law-input maps, excluding unrelated target settlements."""
+    """Use proved equal law-input maps, excluding unrelated target transfers."""
     producer = node.observation_sources[group]
     target = definitions[producer]
     plan = target.context.current_iid_plans[period]
@@ -2196,10 +2268,7 @@ def query_arguments(
         for target, indices in node.gated_channels.items():
             value = values[target]
             values[target] = jnp.stack(
-                tuple(
-                    value if index is None else value[..., index] for index in indices
-                ),
-                axis=-1,
+                tuple(value[..., index] for index in indices), axis=-1
             )
         arguments["next_regime_to_V_arr"] = MappingProxyType(values)
     arguments.setdefault(_PHYSICAL_CONTEXTS, {})
@@ -2257,7 +2326,7 @@ def kept_table(
     if node.participation is None:
         return table
     participation = node.participation
-    q, ordinary, valid, landings = table
+    q, ordinary, valid, landings, objective = table
     names = node.context.state_action_space.action_names
     grids = jnp.meshgrid(
         *(jnp.asarray(arguments[name]) for name in names), indexing="ij"
@@ -2288,7 +2357,7 @@ def kept_table(
         tuple(grid.reshape(size) for grid in grids),
         q.reshape((size, *q.shape[ordinary.ndim :])),
     ).reshape(ordinary.shape)
-    return q, ordinary & keep, valid, landings
+    return q, ordinary & keep, valid, landings, objective
 
 
 def _active_query_cell(
@@ -2312,24 +2381,12 @@ def _active_query_cell(
         fixed=fixed,
         projection_operands=projection_operands,
     )
+    if node.landing is not None:
+        return _landing_answer(
+            node=node, live=live, guard=guard, arguments=arguments, mapped=mapped
+        )
     context = node.context
-    if node.read.kind in {QueryKind.PARTICIPATION, QueryKind.INTEGRATED_FULL}:
-        operands = {**arguments, **dependencies}
-        decision = node.decision
-        if decision is None:
-            raise ValueError("A participation reader needs its declared decision rule.")
-        answer = decision(
-            **{name: operands[name] for name in inspect.signature(decision).parameters}
-        )
-        _validate_decision_answer(node=node, answer=answer)
-        return (
-            answer[0],
-            answer[1],
-            live & answer[2],
-            ~live | (answer[3] & _mapped_query_valid(node=node, mapped=mapped)),
-            answer[4],
-        )
-    q, feasible, valid, landing_counts = (
+    q, feasible, valid, landing_counts, objective = (
         stay_table(
             node=node,
             period=period,
@@ -2348,15 +2405,26 @@ def _active_query_cell(
         action, value, taste_valid = _taste_query_choice(
             node=node,
             q=q,
+            objective=objective,
             feasible=feasible,
             arguments=arguments,
         )
         valid &= taste_valid
-    elif context.stakeholders is not None:
-        pareto_weights = cast("ParetoWeights", context.pareto_weights)
+        # An acting draw without an alternative to draw publishes no action.
+        support &= action >= 0
+    elif objective is not None:
+        # A separate objective chooses as in the regime's own solve.
+        action, value = household_argmax_and_readout(
+            selection=objective,
+            readout=q,
+            where=feasible,
+            weights=_taste_weights(node=node, arguments=arguments),
+        )
+    else:
+        pareto_weights = context.pareto_weights
         action, values, _ = collective_argmax_and_readout(
-            stakeholder_Q={
-                name: q[..., index] for index, name in enumerate(context.stakeholders)
+            member_Q={
+                name: q[..., index] for index, name in enumerate(context.members)
             },
             feasibility=feasible,
             weights=_evaluate_pareto_weights(
@@ -2368,9 +2436,7 @@ def _active_query_cell(
             ),
             action_axes=axes,
         )
-        value = jnp.stack(tuple(values[name] for name in context.stakeholders))
-    else:
-        action, value = argmax_and_max(a=q, where=feasible, initial=-jnp.inf)
+        value = jnp.stack(tuple(values[name] for name in context.members))
     valid = (
         jnp.all(valid)
         & ~jnp.any(jnp.isnan(value))
@@ -2381,7 +2447,14 @@ def _active_query_cell(
         jnp.where(support, action, -1).astype(jnp.int32),
         live & support,
         ~live | valid,
-        sum_counts(counts=jnp.where(live, landing_counts, 0), axis=axes),
+        jnp.concatenate(
+            (
+                sum_counts(counts=jnp.where(live, landing_counts, 0), axis=axes),
+                count_projected_off_grid(
+                    rules=node.grid_rules, mapped=mapped, active=guard
+                ),
+            )
+        ),
     )
     if node.decision is not None:
         operands = {
@@ -2391,19 +2464,6 @@ def _active_query_cell(
             "feasible": feasible,
             "answer": answer,
         }
-        if context.has_taste_shocks:
-            from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-                TASTE_SHOCK_SCALE_PARAM,
-            )
-
-            operands[_TASTE] = {
-                "scale": arguments[TASTE_SHOCK_SCALE_PARAM],
-                **(
-                    {"key": arguments["taste_shock_key"]}
-                    if "taste_shock_key" in arguments
-                    else {}
-                ),
-            }
         answer = node.decision(
             **{
                 name: operands[name]
@@ -2412,6 +2472,121 @@ def _active_query_cell(
         )
         _validate_decision_answer(node=node, answer=answer)
     return answer
+
+
+def _landing_answer(
+    *,
+    node: QueryNode,
+    live: BoolND,
+    guard: BoolND,
+    arguments: Mapping[str, PytreeValue],
+    mapped: Mapping[str, FloatND | IntND],
+) -> PolicyAnswer:
+    """Read a later stage's target at its occurrence, at the mapped states.
+
+    The value is the one stored at the occurrence, interpolated on the target's
+    grid there: the target decides later in the period, undiscounted. The read
+    chooses no action. It is supported where its guard holds and the target's
+    problem at the occurrence has a feasible action at the mapped states.
+    """
+    context = node.context
+    target = node.read.target
+    info = (
+        (context.period_to_regime_v_interp or {})
+        .get(cast("int", node.landing), {})
+        .get(target, context.regime_to_v_interpolation_info[target])
+    )
+    interpolate = get_V_interpolator(
+        v_interpolation_info=info, state_prefix="", V_arr_name="V_arr"
+    )
+    stored = cast("Mapping[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])[
+        target
+    ]
+    value = jnp.stack(
+        tuple(
+            interpolate(
+                **{state: mapped[state] for state in info.state_names},
+                V_arr=stored[..., index],
+            )
+            for index, _ in enumerate(context.members)
+        )
+    )
+    support, law_valid = _landing_support(node=node, arguments=arguments)
+    valid = (
+        law_valid
+        & ~jnp.any(jnp.isnan(value))
+        & _mapped_query_valid(node=node, mapped=mapped)
+    )
+    return (
+        jnp.where(guard, value, -jnp.inf),
+        jnp.asarray(-1, dtype=jnp.int32),
+        live & guard & support,
+        ~live | valid,
+        count_projected_off_grid(rules=node.grid_rules, mapped=mapped, active=guard),
+    )
+
+
+def _landing_support(
+    *, node: QueryNode, arguments: Mapping[str, PytreeValue]
+) -> tuple[BoolND, BoolND]:
+    """Return feasibility at every positive-mass draw and the law's validity.
+
+    The destination decides at its occurrence, over its whole action grid. Its
+    draws affect support here, and its stored value already integrates over them.
+    """
+    landing = cast("int", node.landing)
+    flow = cast("CanonicalActionKernel", node.context.Q_and_F_functions[landing])
+    action_names = node.context.state_action_space.action_names
+    actions = {name: arguments[name] for name in action_names}
+    operands = {
+        **arguments,
+        "period": cast("IntND", arguments["period"]) + (landing - node.read.period),
+    }
+
+    def has_action(shocks: Mapping[ShockName, FloatND | IntND]) -> BoolND:
+        feasible = cast(
+            "Callable[..., BoolND]",
+            productmap(
+                func=with_signature(
+                    functools.partial(
+                        _feasible_at,
+                        flow=flow.utilities_and_F,
+                        operands={**operands, **shocks},
+                    ),
+                    args=list(action_names),
+                    enforce=False,
+                ),
+                variables=action_names,
+                batch_sizes=dict.fromkeys(action_names, 0),
+            ),
+        )
+        return jnp.any(feasible(**actions))
+
+    plan = node.context.current_iid_plans.get(landing)
+    if plan is None:
+        return has_action({}), jnp.asarray(a=True)
+    physical, factors, valid = plan.realise_nodes(
+        arguments=cast("QAndFKwargs", operands),
+        group_params=cast("AdmittedGroupParams", operands[CURRENT_IID_ARGUMENT]),
+        node_operands=cast("NodeOperands", operands[CURRENT_IID_NODES_ARGUMENT]),
+        indices=cast("IntND", operands[CURRENT_IID_ROWS_ARGUMENT]),
+    )
+    present = jnp.all(~is_represented_zero(factors), axis=0)
+    support = jax.lax.map(has_action, dict(physical))
+    return jnp.all(~present | support), valid
+
+
+def _feasible_at(
+    *,
+    flow: Callable[..., tuple[PytreeValue, ...]],
+    operands: Mapping[str, PytreeValue],
+    **actions: PytreeValue,
+) -> BoolND:
+    """The feasibility a canonical flow returns last, at one action."""
+    inputs = {**operands, **actions}
+    return jnp.asarray(
+        flow(**{name: inputs[name] for name in inspect.signature(flow).parameters})[-1]
+    )
 
 
 def _mapped_query_valid(
@@ -2457,14 +2632,17 @@ def _taste_query_choice(
     *,
     node: QueryNode,
     q: FloatND,
+    objective: FloatND | None,
     feasible: BoolND,
     arguments: Mapping[str, PytreeValue],
 ) -> tuple[IntND, FloatND, BoolND]:
-    """Price hidden target taste at its logsum; draw only in the acting pass."""
-    from _lcm.logsum import logsum_and_softmax  # noqa: PLC0415
+    """Price hidden target taste at its logsum; draw only in the acting pass.
+
+    With a separate `objective`, the alternatives and their prices are those of
+    the regime's own solve (`smoothed_profiles`, `smoothed_logsum`).
+    """
     from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
         TASTE_SHOCK_SCALE_PARAM,
-        draw_taste_shock_noise,
     )
 
     context = node.context
@@ -2474,37 +2652,144 @@ def _taste_query_choice(
     )
     if not n_discrete:
         raise ValueError("EV1 policy queries require a discrete action axis.")
-    discrete_values, identifiers = _taste_stay_roster(
-        q=q, feasible=feasible, n_discrete=n_discrete
-    )
+    weights = _taste_weights(node=node, arguments=arguments)
     scale = cast("FloatND", arguments[TASTE_SHOCK_SCALE_PARAM])
-    if arguments.get(_ACTING, False):
-        noise = draw_taste_shock_noise(
-            key=cast("jax.Array", arguments["taste_shock_key"]),
-            shape=discrete_values.shape,
-            scale=scale,
+    key = (
+        cast("jax.Array", arguments["taste_shock_key"])
+        if arguments.get(_ACTING, False)
+        else None
+    )
+    if objective is None:
+        discrete_values, identifiers, at_choice, decider = _taste_stay_roster(
+            q=q, feasible=feasible, n_discrete=n_discrete, weights=weights
         )
-        discrete = jnp.argmax(discrete_values + noise)
-        value = discrete_values[discrete]
-    else:
+        discrete, value = taste_choice(
+            values=discrete_values,
+            at_choice=at_choice,
+            decider=decider,
+            scale=scale,
+            key=key,
+        )
+        return (
+            jnp.where(discrete < 0, -1, identifiers[discrete]),
+            value,
+            _scale_is_valid(scale),
+        )
+    smoothed = smoothed_profiles(
+        # The reduction reads only F, Q and Q_objective of the parts.
+        parts=QAndFParts(U=q, F=feasible, CE=q, Q=q, Q_objective=objective),
+        weights=weights,
+        n_discrete_action_axes=n_discrete,
+    )
+    discrete_values = smoothed.conditional.objective.ravel()
+    identifiers = (
+        jnp.arange(discrete_values.size, dtype=jnp.int32)
+        * math.prod(feasible.shape[n_discrete:])
+        + smoothed.conditional.continuous_index.ravel()
+    ).astype(jnp.int32)
+    if key is None:
         discrete = jnp.argmax(discrete_values)
-        value, _ = logsum_and_softmax(values=discrete_values, scale=scale, axes=(0,))
-    action = identifiers[discrete]
-    return action, value, jnp.all(jnp.isfinite(scale) & (scale > 0))
+        value = smoothed_logsum(smoothed=smoothed, scale=scale)[0]
+    else:
+        discrete, value = taste_choice(
+            values=discrete_values,
+            at_choice=smoothed.stored.reshape(-1, q.shape[-1]),
+            decider=smoothed.decider,
+            scale=scale,
+            key=key,
+        )
+    return (
+        jnp.where(discrete < 0, -1, identifiers[discrete]),
+        value,
+        _scale_is_valid(scale),
+    )
+
+
+def _scale_is_valid(scale: FloatND) -> BoolND:
+    """Whether the taste-shock scale is finite and positive."""
+    return jnp.all(jnp.isfinite(scale) & (scale > 0))
+
+
+def _taste_weights(*, node: QueryNode, arguments: Mapping[str, PytreeValue]) -> FloatND:
+    """The members' Pareto weights in member order."""
+    context = node.context
+    return _stacked_pareto_weights(
+        pareto_weights=context.pareto_weights,
+        members=context.members,
+        states_actions_params=cast("QAndFKwargs", arguments),
+    )
+
+
+def taste_choice(
+    *,
+    values: FloatND,
+    at_choice: FloatND,
+    decider: IntND,
+    scale: FloatND,
+    key: jax.Array | None,
+) -> tuple[jax.Array, FloatND]:
+    """Choose among the deciding member's taste alternatives and publish their value.
+
+    With `key`, the deciding member draws: it takes the alternative maximizing
+    `values` plus one mean-zero EV1 term each, and publishes `at_choice` there.
+    Without it, the choice is the noise-free argmax, and the value is the deciding
+    member's log-sum, with every other member at its mean of `at_choice` under the
+    deciding member's choice probabilities (`decider_expected_values`).
+
+    Where every alternative is worth `-inf` to the deciding member, the logit has
+    no probabilities: the draw takes no alternative (index `-1`) and publishes
+    `-inf` for every member, as the regime's own simulation does.
+
+    Args:
+        values: The deciding member's value of each alternative.
+        at_choice: Each alternative's published value, every member's value in
+            a trailing member axis.
+        decider: The deciding member's index.
+        scale: The taste-shock scale.
+        key: The acting draw's key, or `None` to price the alternatives.
+
+    Returns:
+        The index of the chosen alternative and the published value.
+    """
+    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
+        draw_taste_shock_noise,
+    )
+
+    if key is not None:
+        chosen = jnp.argmax(
+            values + draw_taste_shock_noise(key=key, shape=values.shape, scale=scale)
+        )
+        worthless = jnp.all(jnp.isneginf(values))
+        return (
+            jnp.where(worthless, -1, chosen),
+            jnp.where(worthless, -jnp.inf, at_choice[chosen]),
+        )
+    chosen = jnp.argmax(values)
+    return chosen, decider_expected_values(
+        decider=decider, Qc=values, at_choice=at_choice, scale=scale
+    )
 
 
 def _taste_stay_roster(
-    *, q: FloatND, feasible: BoolND, n_discrete: int
-) -> tuple[FloatND, IntND]:
-    """Optimize continuous actions before assigning one taste per discrete cell."""
-    discrete_cells = math.prod(q.shape[:n_discrete])
-    continuous_cells = math.prod(q.shape[n_discrete:])
-    masked = jnp.where(feasible, q, -jnp.inf).reshape(discrete_cells, continuous_cells)
-    continuous = jnp.argmax(masked, axis=1)
+    *, q: FloatND, feasible: BoolND, n_discrete: int, weights: FloatND
+) -> tuple[FloatND, IntND, FloatND, IntND]:
+    """Optimize continuous actions before assigning one taste per discrete cell.
+
+    Returns the deciding member's value of each discrete cell, the stable action
+    ID attaining it, the published value there (`taste_choice`) and the deciding
+    member, the one with the positive Pareto weight (`decider_choice`).
+    """
+    decider, values, continuous, at_choice = decider_choice(
+        Q=q,
+        feasibility=feasible,
+        weights=weights,
+        n_discrete_action_axes=n_discrete,
+    )
+    continuous_cells = math.prod(feasible.shape[n_discrete:])
     identifiers = (
-        jnp.arange(discrete_cells, dtype=jnp.int32) * continuous_cells + continuous
+        jnp.arange(values.size, dtype=jnp.int32) * continuous_cells + continuous
     ).astype(jnp.int32)
-    return jnp.max(masked, axis=1), identifiers
+    return values, identifiers, at_choice, decider
 
 
 def _mapped_query_states(
@@ -2514,7 +2799,7 @@ def _mapped_query_states(
     names: frozenset[str] | None = None,
     guard: BoolND | None = None,
 ) -> Mapping[str, FloatND | IntND]:
-    """Canonical scalar settlement boundary shared by solve and actual routing.
+    """Canonical scalar transfer boundary shared by solve and actual routing.
 
     Under a false `guard` a cell runs only as a discarded lane of a batch, and the
     target reads its first grid point instead: a point its own solve evaluates.
@@ -2567,7 +2852,7 @@ def _query_action(
     dependencies: Mapping[str, PolicyAnswer],
     participate: bool = True,
     **actions: PytreeValue,
-) -> tuple[FloatND, BoolND, BoolND, IntND]:
+) -> StayTable:
     """Preserve the canonical Q/F arrays and add only declared participation."""
     inputs = {**arguments, **actions}
     evaluated = cast("EvaluatedQAndF | None", arguments.get(_EVALUATED))
@@ -2575,33 +2860,23 @@ def _query_action(
         evaluated = _evaluate_query_action(node=node, period=period, arguments=inputs)
     parts = evaluated.parts
     q, ordinary = parts.Q, parts.F
-    continuation_valid = (
-        jnp.asarray(a=True)
-        if parts.continuation_valid is None
-        else parts.continuation_valid
-    )
     # Participation consumes this Q before it decides keep: its rejection cannot
     # erase a continuation landing already needed by an ordinarily feasible action.
     landings = jnp.where(
         ordinary, _evaluated_query_landings(node=node, evaluated=evaluated), 0
     )
-    expected_q_shape = (
-        () if node.context.stakeholders is None else (len(node.context.stakeholders),)
-    )
-    if q.shape != expected_q_shape:
-        raise ValueError("Query Q must be scalar or the canonical stakeholder tuple.")
+    if q.shape != (len(node.context.members),):
+        raise ValueError("Query Q must carry the canonical member tuple.")
     if ordinary.dtype != jnp.bool_:
         raise TypeError("Canonical query feasibility must be boolean.")
     if ordinary.ndim != 0:
         raise ValueError("Canonical query feasibility must be scalar per action.")
-    valid = (~ordinary | continuation_valid) & ~jnp.any(
-        ordinary & jnp.any(jnp.isnan(q))
-    )
+    valid = ~jnp.any(ordinary & jnp.any(jnp.isnan(q)))
     for status in evaluated.bound_status:
         for flag in status:
             valid &= ~jnp.any(flag)
     if node.participation is None or not participate:
-        return q, ordinary, valid, landings
+        return q, ordinary, valid, landings, parts.Q_objective
     operands = {**inputs, **dependencies, "q": q}
     keep = node.participation(
         **{
@@ -2613,7 +2888,7 @@ def _query_action(
         raise TypeError("Query participation must be boolean.")
     if keep.ndim != 0:
         raise ValueError("Query participation must be scalar per action.")
-    return q, ordinary & keep, valid, landings
+    return q, ordinary & keep, valid, landings, parts.Q_objective
 
 
 def _evaluate_query_action(
@@ -2726,18 +3001,23 @@ class _PolicyQueryKernel:
     chunk_size: int
     root_context: SolverBuildContext
     period: int
+    halvings: int
+    """How often admission halved the lanes a step evaluates."""
     fixed_flat_params: FlatParams = MappingProxyType({})
     outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]] = (
         MappingProxyType({})
     )
     """Label of each stored outside read to its destination's bound Raw graph and
     that graph's root."""
-    shared_functions: dict[tuple[str, int], Callable[..., PytreeValue]] | None = None
-    """Program functions by name and chunk width, one dict per group of periods.
+    shared_functions: dict[tuple[str, int, int], Callable[..., PytreeValue]] | None = (
+        None
+    )
+    """Program functions by name, chunk width and support rows per step, one dict
+    per group of periods.
 
     Periods that trace the same programs hold the same dict and run its
     functions, so one lowering serves the group. The dict is mutable because a
-    narrowed period adds its width for the periods narrowed after it.
+    narrowed period adds its widths for the periods narrowed after it.
     """
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
@@ -2745,9 +3025,10 @@ class _PolicyQueryKernel:
         return self.programs
 
     def sharing(
-        self, *, functions: dict[tuple[str, int], Callable[..., PytreeValue]]
+        self, *, functions: dict[tuple[str, int, int], Callable[..., PytreeValue]]
     ) -> Self:
         """Run the functions of the first period that entered `functions`."""
+        row_batch = _row_batch(chunk_size=self.chunk_size, halvings=self.halvings)
         return replace(
             self,
             shared_functions=functions,
@@ -2756,7 +3037,7 @@ class _PolicyQueryKernel:
                     name: replace(
                         program,
                         function=functions.setdefault(
-                            (name, self.chunk_size), program.function
+                            (name, self.chunk_size, row_batch), program.function
                         ),
                     )
                     for name, program in self.programs.items()
@@ -2765,8 +3046,15 @@ class _PolicyQueryKernel:
         )
 
     def narrow_workspace(self, *, halvings: int = 1) -> PeriodKernel | None:
-        """Halve the common chunk `halvings` times, refusing below one source cell."""
-        if self.chunk_size == 1:
+        """Halve the lanes a step evaluates `halvings` times.
+
+        The common chunk halves down to one source cell and, from there, the support
+        rows per step down to `_ROW_BATCH`. A kernel at both floors refuses.
+        """
+        if (
+            self.chunk_size == 1
+            and _row_batch(chunk_size=1, halvings=self.halvings) == _ROW_BATCH
+        ):
             return None
         candidate = build_policy_query_kernel(
             root_context=self.root_context,
@@ -2775,6 +3063,7 @@ class _PolicyQueryKernel:
             root=self.root,
             chunk_size=max(1, self.chunk_size >> halvings),
             outside_tables=self.outside_tables,
+            halvings=self.halvings + halvings,
         )
         candidate = candidate.with_fixed_params(
             fixed_flat_params=self.fixed_flat_params
@@ -2837,7 +3126,6 @@ class _PolicyQueryKernel:
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        same_period_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
         edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Tabulate the destinations of stored reads, run every chunk in one
@@ -2855,7 +3143,6 @@ class _PolicyQueryKernel:
             flat_params=flat_params,
             period=period,
             ages=ages,
-            same_period_regime_to_V_arr=same_period_regime_to_V_arr,
             edge_regime_to_V_arr=edge_regime_to_V_arr,
         )
         program = self.programs["_chunks"]

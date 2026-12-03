@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from fractions import Fraction
 from functools import partial
 from types import MappingProxyType
-from typing import Literal, Unpack, cast
+from typing import Literal, TypedDict, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -14,9 +14,12 @@ import pandas as pd
 import pytest
 
 from _lcm import transition_checks
+from _lcm.engine import Regime as EngineRegime
+from _lcm.engine import SimulationPhase, SolutionPhase
 from _lcm.grids.continuous import _clip_grid_value
 from _lcm.off_grid import count_off_grid
 from _lcm.params.edges import regime_kernel_params
+from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.V import (
     VInterpolationInfo,
     _get_coordinate_finder,
@@ -30,7 +33,15 @@ from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.simulation.transitions import _clip_next_states
 from _lcm.solution.feasibility import BoundedResult, BoundInputStatus
-from _lcm.typing import EconFunctionArg, EconFunctionKwargs, PytreeValue
+from _lcm.time import TimeAxis
+from _lcm.transition_checks import _ValidationSummary
+from _lcm.typing import (
+    EconFunctionArg,
+    EconFunctionKwargs,
+    FlatParams,
+    PytreeValue,
+    RegimeTransitionFunction,
+)
 from benchmarks.asv._compile_counters import count_compile_requests
 from lcm import (
     AgeGrid,
@@ -42,14 +53,13 @@ from lcm import (
     ExecutionConfig,
     Gate,
     LinSpacedGrid,
+    MemberRoute,
     Model,
     NormalIIDProcess,
     ProjectedRegimeValue,
-    StakeholderRoute,
     StateConditioned,
     StochasticTransition,
     Transition,
-    ValueDependentConstraint,
     categorical,
     fixed_transition,
 )
@@ -82,18 +92,36 @@ from lcm.typing import (
     ContinuousAction,
     ContinuousState,
     DiscreteState,
+    Float1D,
     FloatND,
     IntND,
     OffGrid,
     Period,
     RegimeName,
     ScalarInt,
+    StageName,
     StateName,
     StateOrActionName,
 )
 from tests.conftest import DECIMAL_PRECISION
 from tests.regime_building._shock_average import average_over_shock
 from tests.simulation.test_entry_operation_reuse import _HostCompilation
+
+
+class _OffGridTargetCountsKwargs(TypedDict):
+    """The keywords `transition_checks._off_grid_target_counts` is called with."""
+
+    regime: EngineRegime
+    phase: SolutionPhase | SimulationPhase
+    target: RegimeName
+    law: RegimeTransitionFunction
+    points: Mapping[StateName, Float1D]
+    target_axes: Mapping[StateName, FloatND | IntND]
+    period: int
+    flat_params: FlatParams
+    ages: TimeAxis
+    summary: _ValidationSummary | None
+    process_grid_resolver: ProcessGridResolver | None
 
 
 @categorical(ordered=False)
@@ -372,7 +400,7 @@ def test_clipped_continuation_matches_hand_capped_value_and_choice(
         decimal=DECIMAL_PRECISION,
     )
     np.testing.assert_array_almost_equal(
-        solution.values[0]["alive"],
+        solution.values[0]["alive"][..., 0],
         [2, 2.75, 6] if runtime_grid else [2, 4, 6],
         decimal=DECIMAL_PRECISION,
     )
@@ -421,13 +449,13 @@ def _next_regime(period: Period) -> ScalarInt:
     [("extrapolate", [2, 3, 4]), ("clip_lookup", [2, 3, 4]), ("clip_state", [2, 2, 2])],
 )
 @pytest.mark.parametrize("varying_bounds", [False, True])
-@pytest.mark.parametrize("subject_batch_size", [0, 1])
+@pytest.mark.parametrize("agent_batch_size", [0, 1])
 def test_grid_policy_preserves_or_clips_the_actual_later_state(
     *,
     off_grid: OffGrid,
     expected: list[int],
     varying_bounds: bool,
-    subject_batch_size: int,
+    agent_batch_size: int,
 ) -> None:
     """A later transition consumes the raw state for lookup-only clipping."""
 
@@ -464,9 +492,7 @@ def test_grid_policy_preserves_or_clips_the_actual_later_state(
         initial_nodes={0: "alive"},
         regime_id_class=RegimeId,
         execution_config=ExecutionConfig(
-            axis_widths={}
-            if subject_batch_size == 0
-            else {"subject": subject_batch_size},
+            axis_widths={} if agent_batch_size == 0 else {"agent": agent_batch_size},
             device_memory_bytes=None,
         ),
     )
@@ -575,7 +601,7 @@ def test_original_raw_off_grid_count_excludes_masked_cells_and_endpoints() -> No
 
 
 def test_state_clipping_preserves_other_target_and_unselected_carriers() -> None:
-    """Only the subject's actual handoff is capped, not its unused regime slots."""
+    """Only the agent's actual handoff is capped, not its unused regime slots."""
     result = jax.jit(_clip_next_states)(
         states=MappingProxyType(
             {
@@ -587,7 +613,7 @@ def test_state_clipping_preserves_other_target_and_unselected_carriers() -> None
             "alive": {"wealth": jnp.array([0.0, 2.0])},
             "terminal": {"wealth": jnp.array([0.0, 4.0])},
         },
-        subjects=jnp.array([True, True, False]),
+        agents=jnp.array([True, True, False]),
         new_regime_ids=jnp.array([RegimeId.alive, RegimeId.terminal, RegimeId.alive]),
         regime_ids=MappingProxyType(
             {"alive": RegimeId.alive, "terminal": RegimeId.terminal}
@@ -625,7 +651,7 @@ def test_non_debug_solve_does_not_materialize_count_only_off_grid_diagnostics(
 ) -> None:
     """Below `"debug"`, a non-raise grid is neither counted nor reported."""
 
-    def reject_count_sweep(**_kwargs) -> None:
+    def reject_count_sweep(**_kwargs: Unpack[_OffGridTargetCountsKwargs]) -> None:
         pytest.fail("A non-debug solve expanded an optional off-grid diagnostic grid")
 
     monkeypatch.setattr(
@@ -681,6 +707,7 @@ def test_validate_transitions_counts_off_grid_landings_without_output(
         state: StateName,
         phase: str,  # noqa: ARG001
         logger: logging.Logger,  # noqa: ARG001
+        stage: StageName | None = None,  # noqa: ARG001
     ) -> None:
         reported.append((state, period, count))
 
@@ -702,7 +729,7 @@ def test_explicit_raise_accepts_economically_capped_transitions(
         params=params, runtime_checks=runtime_checks, log_level="off"
     )
     np.testing.assert_array_almost_equal(
-        solution.values[0]["alive"], [2, 4, 6], decimal=DECIMAL_PRECISION
+        solution.values[0]["alive"][..., 0], [2, 4, 6], decimal=DECIMAL_PRECISION
     )
 
 
@@ -724,7 +751,7 @@ def test_raise_excludes_infeasible_exterior_transition_cells(
         log_level="debug",
     )
     np.testing.assert_array_almost_equal(
-        solution.values[0]["alive"], [2, 4, 6], decimal=DECIMAL_PRECISION
+        solution.values[0]["alive"][..., 0], [2, 4, 6], decimal=DECIMAL_PRECISION
     )
     rows = [
         record.getMessage()
@@ -1009,7 +1036,7 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
     memory = SimulationMemory(
         budget_bytes=2**28,
         devices=devices,
-        subject_devices=devices,
+        agent_devices=devices,
         operations=ProfiledSimulationOperations(),
         inputs=measure_buffer_footprint(tree={}),
     )
@@ -1053,29 +1080,29 @@ def _zero_utility(x: ContinuousState) -> FloatND:
     return 0.0 * x
 
 
-_SUBJECT_LAYOUTS = pytest.mark.parametrize(
-    ("n_subjects", "subject_width"),
+_AGENT_LAYOUTS = pytest.mark.parametrize(
+    ("n_agents", "agent_width"),
     [
-        pytest.param(1, 2, id="one-subject-width-clamps"),
-        pytest.param(2, 1, id="two-subjects-unit-width"),
-        pytest.param(2, 3, id="two-subjects-width-clamps"),
-        pytest.param(3, 2, id="three-subjects-one-pad-row"),
-        pytest.param(4, 2, id="four-subjects-exact-multiple"),
-        pytest.param(5, 4, id="five-subjects-three-pad-rows"),
-        pytest.param(6, 4, id="six-subjects-two-pad-rows"),
-        pytest.param(7, 3, id="seven-subjects-two-pad-rows"),
-        pytest.param(8, 3, id="eight-subjects-one-pad-row"),
-        pytest.param(8, 4, id="eight-subjects-exact-multiple"),
-        pytest.param(3, 0, id="three-subjects-unbatched"),
-        pytest.param(8, 0, id="eight-subjects-unbatched"),
+        pytest.param(1, 2, id="one-agent-width-clamps"),
+        pytest.param(2, 1, id="two-agents-unit-width"),
+        pytest.param(2, 3, id="two-agents-width-clamps"),
+        pytest.param(3, 2, id="three-agents-one-pad-row"),
+        pytest.param(4, 2, id="four-agents-exact-multiple"),
+        pytest.param(5, 4, id="five-agents-three-pad-rows"),
+        pytest.param(6, 4, id="six-agents-two-pad-rows"),
+        pytest.param(7, 3, id="seven-agents-two-pad-rows"),
+        pytest.param(8, 3, id="eight-agents-one-pad-row"),
+        pytest.param(8, 4, id="eight-agents-exact-multiple"),
+        pytest.param(3, 0, id="three-agents-unbatched"),
+        pytest.param(8, 0, id="eight-agents-unbatched"),
     ],
 )
 
 
-def _simulate_every_subject_off_grid(
-    *, n_subjects: int, subject_width: int, caplog: pytest.LogCaptureFixture
+def _simulate_every_agent_off_grid(
+    *, n_agents: int, agent_width: int, caplog: pytest.LogCaptureFixture
 ) -> tuple[pd.DataFrame, list[int]]:
-    """Simulate distinct dyadic subjects that all leave `[0, 1]` once.
+    """Simulate distinct dyadic agents that all leave `[0, 1]` once.
 
     Returns the public panel and the realized `alive -> terminal` counts.
     """
@@ -1095,7 +1122,7 @@ def _simulate_every_subject_off_grid(
         regime_id_class=RegimeId,
         execution_config=ExecutionConfig(
             device_memory_bytes=None,
-            axis_widths={} if subject_width == 0 else {"subject": subject_width},
+            axis_widths={} if agent_width == 0 else {"agent": agent_width},
         ),
     )
     params = {"discount_factor": 1.0}
@@ -1106,9 +1133,9 @@ def _simulate_every_subject_off_grid(
             params=params,
             solution=solution,
             initial_conditions={
-                "age": jnp.zeros(n_subjects),
-                "regime_id": jnp.full(n_subjects, RegimeId.alive),
-                "x": jnp.arange(1, n_subjects + 1) / 8.0,
+                "age": jnp.zeros(n_agents),
+                "regime_id": jnp.full(n_agents, RegimeId.alive),
+                "x": jnp.arange(1, n_agents + 1) / 8.0,
             },
             runtime_checks=True,
             log_level="warning",
@@ -1128,35 +1155,35 @@ def _terminal_x(x: ContinuousState) -> FloatND:
     return x**2
 
 
-@_SUBJECT_LAYOUTS
-def test_realized_off_grid_count_includes_each_genuine_subject_once(
-    *, n_subjects: int, subject_width: int, caplog: pytest.LogCaptureFixture
+@_AGENT_LAYOUTS
+def test_realized_off_grid_count_includes_each_genuine_agent_once(
+    *, n_agents: int, agent_width: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Synthetic alignment rows never add to the realized exterior count."""
-    _, counts = _simulate_every_subject_off_grid(
-        n_subjects=n_subjects, subject_width=subject_width, caplog=caplog
+    _, counts = _simulate_every_agent_off_grid(
+        n_agents=n_agents, agent_width=agent_width, caplog=caplog
     )
-    assert sum(counts) == n_subjects
+    assert sum(counts) == n_agents
 
 
-@_SUBJECT_LAYOUTS
-def test_realized_off_grid_panel_keeps_raw_states_in_subject_order(
-    *, n_subjects: int, subject_width: int, caplog: pytest.LogCaptureFixture
+@_AGENT_LAYOUTS
+def test_realized_off_grid_panel_keeps_raw_states_in_agent_order(
+    *, n_agents: int, agent_width: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The public panel holds every genuine subject's raw exterior handoff once."""
-    frame, _ = _simulate_every_subject_off_grid(
-        n_subjects=n_subjects, subject_width=subject_width, caplog=caplog
+    """The public panel holds every genuine agent's raw exterior handoff once."""
+    frame, _ = _simulate_every_agent_off_grid(
+        n_agents=n_agents, agent_width=agent_width, caplog=caplog
     )
-    initial = np.arange(1, n_subjects + 1) / 8.0
+    initial = np.arange(1, n_agents + 1) / 8.0
     expected = pd.DataFrame(
         {
-            "subject_id": np.repeat(np.arange(n_subjects), 2),
-            "period": np.tile([0, 1], n_subjects),
+            "agent_id": np.repeat(np.arange(n_agents), 2),
+            "period": np.tile([0, 1], n_agents),
             "x": np.column_stack((initial, initial + 1.0)).reshape(-1),
         }
     )
     pd.testing.assert_frame_equal(
-        frame[["subject_id", "period", "x"]].reset_index(drop=True),
+        frame[["agent_id", "period", "x"]].reset_index(drop=True),
         expected,
         check_dtype=False,
         check_exact=True,
@@ -1696,18 +1723,14 @@ def _collective_model(
     rule: OffGrid,
     tail: float,
     threshold: float,
-    value_dependent: bool,
     enable_jit: bool = True,
 ) -> Model:
-    """Two stakeholders with `Q = 1 - 2a`; action 0 lands at 1, action 1 at `tail`."""
+    """Two members with `Q = 1 - 2a`; action 0 lands at 1, action 1 at `tail`."""
 
     def landing(action: ContinuousAction) -> FloatND:
         return jnp.where(action == 0.0, 1.0, tail)
 
-    def participation(Q_alice: FloatND) -> BoolND:
-        return Q_alice >= threshold
-
-    def ordinary(action: ContinuousAction) -> BoolND:
+    def participates(action: ContinuousAction) -> BoolND:
         return (1.0 - 2.0 * action) >= threshold
 
     grid = LinSpacedGrid(start=0.0, stop=2.0, n_points=3, off_grid=rule)
@@ -1722,11 +1745,7 @@ def _collective_model(
                     )
                 },
                 state_transitions={"wealth": landing},
-                constraints={
-                    "participation": ValueDependentConstraint(predicate=participation)
-                    if value_dependent
-                    else ordinary
-                },
+                constraints={"participates": participates},
             ),
             "terminal": Regime(
                 states={"wealth": grid},
@@ -1751,16 +1770,14 @@ def _collective_model(
 @pytest.mark.parametrize("runtime_checks", [False, True])
 @pytest.mark.parametrize("enable_jit", [False, True])
 @pytest.mark.parametrize("tail", [-1.0, 3.0])
-@pytest.mark.parametrize("value_dependent", [False, True])
 def test_raise_omits_the_action_excluded_by_any_constraint(
-    *, runtime_checks: bool, enable_jit: bool, tail: float, value_dependent: bool
+    *, runtime_checks: bool, enable_jit: bool, tail: float
 ) -> None:
     """Only the participating action lands, on the grid, whatever excludes the other."""
     solution = _collective_model(
         rule="raise",
         tail=tail,
         threshold=0.0,
-        value_dependent=value_dependent,
         enable_jit=enable_jit,
     ).solve(
         params={"discount_factor": 1.0},
@@ -1771,31 +1788,9 @@ def test_raise_omits_the_action_excluded_by_any_constraint(
 
 
 @pytest.mark.parametrize("tail", [-1.0, 3.0])
-def test_kernel_and_preflight_refuse_the_same_landing_in_the_same_words(
-    tail: float,
-) -> None:
-    """The solve kernel's refusal names the count exactly as the preflight does."""
-    messages = []
-    for value_dependent in (True, False):
-        model = _collective_model(
-            rule="raise", tail=tail, threshold=-2.0, value_dependent=value_dependent
-        )
-        with pytest.raises(OffGridStateError) as error:
-            model.solve(params={"discount_factor": 1.0}, log_level="off")
-        messages.append(str(error.value))
-    expected = (
-        "Off-grid next states: regime='source', target='terminal', period=0, "
-        "state='wealth', phase='solve', count=3"
-    )
-    assert messages == [expected, expected]
-
-
-@pytest.mark.parametrize("tail", [-1.0, 3.0])
 def test_raise_refuses_a_participating_exterior_action(tail: float) -> None:
     """When both actions participate, the exterior landing is reached."""
-    model = _collective_model(
-        rule="raise", tail=tail, threshold=-2.0, value_dependent=True
-    )
+    model = _collective_model(rule="raise", tail=tail, threshold=-2.0)
     with pytest.raises(OffGridStateError, match=r"regime='source'.*state='wealth'"):
         model.solve(params={"discount_factor": 1.0}, log_level="off")
 
@@ -1805,21 +1800,21 @@ def test_raise_accepts_participating_landings_on_the_closed_endpoints(
     tail: float,
 ) -> None:
     """Landings exactly on the grid's endpoints are on the grid."""
-    solution = _collective_model(
-        rule="raise", tail=tail, threshold=-2.0, value_dependent=True
-    ).solve(params={"discount_factor": 1.0}, log_level="off")
+    solution = _collective_model(rule="raise", tail=tail, threshold=-2.0).solve(
+        params={"discount_factor": 1.0}, log_level="off"
+    )
     np.testing.assert_array_equal(solution.values[0]["source"], np.ones((3, 2)))
 
 
 @pytest.mark.parametrize("rule", ["extrapolate", "clip_lookup", "clip_state"])
-def test_checked_counts_never_include_the_value_excluded_action(
+def test_checked_counts_never_include_the_excluded_action(
     *, rule: OffGrid, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """No reported count for the source includes the action participation excludes."""
+    """No reported count for the source includes the action the constraint excludes."""
     with caplog.at_level("INFO"):
-        _collective_model(
-            rule=rule, tail=3.0, threshold=0.0, value_dependent=True
-        ).solve(params={"discount_factor": 1.0}, log_level="debug")
+        _collective_model(rule=rule, tail=3.0, threshold=0.0).solve(
+            params={"discount_factor": 1.0}, log_level="debug"
+        )
     counts = [
         int(message.rsplit("count=", maxsplit=1)[1])
         for record in caplog.records
@@ -1875,7 +1870,7 @@ def _gate_model(*, gate_open: bool, projection: float, enable_jit: bool) -> Mode
                     "target": Gate(
                         predicate=gate,
                         routes={
-                            "only": StakeholderRoute(
+                            "only": MemberRoute(
                                 fallback=ProjectedRegimeValue(
                                     regime="fallback", projection={"wealth": project}
                                 )

@@ -27,6 +27,7 @@ from _lcm.constraints.processed import ConstraintLike
 from _lcm.grids import Grid
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.processes.base import _ContinuousStochasticProcess
+from _lcm.regime_building.collective import member_name
 from _lcm.regime_building.phases import (
     normalize_regime_phases,
     validate_law_free_phase_grammar,
@@ -42,9 +43,14 @@ from _lcm.typing import (
 from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
+from lcm.composition_actions import (
+    CompositionAction,
+    Consent,
+    MutualConsent,
+    PCOnWeight,
+)
 from lcm.decoupled import Decoupled
 from lcm.exceptions import RegimeInitializationError
-from lcm.exits import Consent, Exit, MutualConsent, Unilateral
 from lcm.grids import DiscreteGrid
 from lcm.koopmans_aggregation import CESAggregator, LinearAggregator
 from lcm.phased import Phased
@@ -148,34 +154,40 @@ def validate_regimes(*, regimes: Mapping[RegimeName, Regime], laws: RegimeLaws) 
         validate_regime_law(regime, law=laws[name])
 
 
-def validate_exit_targets(
+def validate_composition_action_targets(
     *, regimes: Mapping[RegimeName, Regime], laws: RegimeLaws
 ) -> None:
     """Bind declared destinations to real policy roles and complete phase states."""
-    from _lcm.exits import exit_for_phase  # noqa: PLC0415 - phase validator cycle
+    from _lcm.composition_actions import composition_action_for_phase  # noqa: PLC0415 - phase validator cycle
 
     for source, regime in regimes.items():
+        _validate_composition_action_is_common_to_both_phases(
+            source=source, regime=regime
+        )
         for phase in ("solve", "simulate"):
-            declaration = exit_for_phase(declaration=regime.exit, phase=phase)
+            declaration = composition_action_for_phase(
+                declaration=regime.composition_action, phase=phase
+            )
             if declaration is None:
                 continue
             _validate_renegotiation(
                 declaration=declaration, regime=regime, law=laws[source], phase=phase
             )
-            _validate_optimum_comparison(declaration=declaration, regime=regime)
-            _validate_settlement(declaration=declaration, regime=regime)
-            for target in declaration.targets.values():
-                context = f"Exit of {source}"
+            _validate_no_taste_shocks(source=source, regime=regime)
+            _validate_no_separate_objective(source=source, regime=regime)
+            _validate_transfer(declaration=declaration, regime=regime)
+            for target in declaration.destinations.values():
+                context = f"Composition action of {source}"
                 if target.regime not in regimes:
                     raise RegimeInitializationError(
                         f"{context} names unknown destination {target.regime!r}."
                     )
                 destination = regimes[target.regime]
-                if target.role not in (destination.stakeholders or (None,)):
+                if target.role not in _declarable_roles(destination):
                     raise RegimeInitializationError(
                         f"{context} has invalid destination role {target.role!r}."
                     )
-                _validate_exit_projection(
+                _validate_composition_action_projection(
                     context=context,
                     projection=target.projection,
                     destination=destination,
@@ -184,37 +196,135 @@ def validate_exit_targets(
                 )
             _validate_counterparty(
                 declaration=declaration,
-                context=f"Exit of {source}, counterparty",
+                context=f"Composition action of {source}, counterparty",
                 regimes=regimes,
                 laws=laws,
                 phase=phase,
             )
 
 
+def _validate_composition_action_is_common_to_both_phases(
+    *, source: RegimeName, regime: Regime
+) -> None:
+    """Refuse a payment or condition of leaving that differs by phase.
+
+    The payment at a composition action, the transfer's default and the availability
+    condition are common to the model the solve prices and the one the simulation
+    realizes. Each may read the regime's functions, directly or through other functions.
+    A
+    name whose solve and simulate declarations differ is one of:
+
+    - a function declared `Phased`;
+    - a carried state, which the solve imputes and the simulation tracks;
+    - a `next_<state>` whose law of motion is declared `Phased`.
+
+    A projection that carries a transfer to a member is common in the same way,
+    so a `Phased` projection reads no transfer.
+    """
+    declaration = regime.composition_action
+    if declaration is None:
+        return
+    pool: dict[str, _TransitionValue] = {
+        **{f"next_{name}": law for name, law in regime.state_transitions.items()},
+        **{
+            name: grid
+            for name, grid in regime.states.items()
+            if isinstance(grid, Phased)
+            and not isinstance(grid.solve, _ContinuousStochasticProcess)
+        },
+        **regime.decomposed_constraints,
+        **regime.decomposed_functions,
+    }
+    differing = {
+        name
+        for name, value in pool.items()
+        if isinstance(value, Phased) and value.solve is not value.simulate
+    }
+    callbacks = [
+        (
+            (
+                f"payment of the composition action from regime {source!r} to "
+                f"destination {target.regime!r}"
+            ),
+            "A payment",
+            target.utility_adjustment,
+        )
+        for target in declaration.destinations.values()
+    ]
+    callbacks.append(
+        (
+            f"availability condition of the composition action from regime {source!r}",
+            "An availability condition",
+            declaration.available,
+        )
+    )
+    if isinstance(declaration.rule, MutualConsent):
+        callbacks.append(
+            (
+                f"transfer default of the composition action from regime {source!r}",
+                "A transfer default",
+                declaration.rule.transfer.default,
+            )
+        )
+    if isinstance(declaration.rule, MutualConsent):
+        transfer = declaration.rule.transfer.name
+        for target in declaration.destinations.values():
+            projection = target.projection
+            if (
+                isinstance(projection, Phased)
+                and projection.solve is not projection.simulate
+                and _first_reached(
+                    start=_transition_node_arg_names(projection),
+                    pool=pool,
+                    wanted={transfer},
+                )
+            ):
+                raise RegimeInitializationError(
+                    "The projection of the composition action from regime "
+                    f"{source!r} to destination "
+                    f"{target.regime!r} is declared `Phased` and reads the transfer "
+                    f"{transfer!r}. What carries a transfer to the members must "
+                    "be the same in solve and simulation: declare this projection "
+                    "without `Phased`."
+                )
+    for what, kind, function in callbacks:
+        if function is None:
+            continue
+        name = _first_reached(
+            start=_transition_node_arg_names(function), pool=pool, wanted=differing
+        )
+        if name is not None:
+            raise RegimeInitializationError(
+                f"The {what} reads "
+                f"{'state' if name in regime.states else 'function'} {name!r}, which "
+                f"differs between solve and simulation. {kind} of a composition "
+                "action must be the "
+                f"same in both: declare {name!r} without `Phased`, or read a name "
+                "that is the same in both."
+            )
+
+
 def _validate_renegotiation(
-    *, declaration: Exit, regime: Regime, law: RegimeLaw, phase: Phase
+    *, declaration: CompositionAction, regime: Regime, law: RegimeLaw, phase: Phase
 ) -> None:
     """Require the ordered two-member domain before native queries are built."""
-    if (
-        not isinstance(declaration.rule, Unilateral)
-        or declaration.rule.renegotiate is None
-    ):
+    if not isinstance(declaration.rule, PCOnWeight) or declaration.rule.state is None:
         return
-    if len(regime.stakeholders or ()) != 2:  # noqa: PLR2004 - directional two-member rule
+    if len(regime.members) != 2:  # noqa: PLR2004 - directional two-member rule
         raise RegimeInitializationError(
-            "Renegotiate requires two collective stakeholders."
+            "PCOnWeight with a Pareto weight state requires two members."
         )
     spec = normalize_regime_phases(regime, law=law)
     grid = getattr(
         spec, "solution" if phase == "solve" else "simulation"
-    ).grid_states.get(declaration.rule.renegotiate.state)
+    ).grid_states.get(declaration.rule.state)
     if not isinstance(grid, DiscreteGrid):
         raise RegimeInitializationError(
-            "Renegotiate must name a declared discrete grid state."
+            "PCOnWeight must name a declared discrete grid state."
         )
     if not grid.ordered:
-        raise RegimeInitializationError("Renegotiate needs an ordered discrete state.")
-    state = declaration.rule.renegotiate.state
+        raise RegimeInitializationError("PCOnWeight needs an ordered discrete state.")
+    state = declaration.rule.state
     phase_spec = getattr(spec, "solution" if phase == "solve" else "simulation")
     transition = phase_spec.state_transitions.get(state)
     laws = transition.values() if isinstance(transition, Mapping) else (transition,)
@@ -223,7 +333,7 @@ def _validate_renegotiation(
         for value in laws
     ):
         raise RegimeInitializationError(
-            "Renegotiate carries its selected node: declare "
+            "PCOnWeight carries its selected node: declare "
             f"fixed_transition('{state}') for its state law."
         )
     if any(
@@ -232,34 +342,45 @@ def _validate_renegotiation(
         for kernel in kernels.values()
     ):
         raise RegimeInitializationError(
-            "Renegotiate carries its selected node through fixed_transition, "
+            "PCOnWeight carries its selected node through fixed_transition, "
             "not through a joint state update."
         )
 
 
-def _validate_optimum_comparison(*, declaration: Exit, regime: Regime) -> None:
-    """Require a deterministic household optimum for a rule that compares there."""
-    from _lcm.exits import compares_at_optimum  # noqa: PLC0415 - phase validator cycle
-
-    if compares_at_optimum(declaration.rule) and regime.taste_shocks is not None:
+def _validate_no_taste_shocks(*, source: RegimeName, regime: Regime) -> None:
+    """Refuse a composition action declared on a regime with taste shocks."""
+    if regime.taste_shocks is not None:
         raise RegimeInitializationError(
-            "An exit rule that compares at the household optimum needs a regime "
-            "without taste shocks."
+            f"Regime {source!r} has taste shocks and a composition action. A regime "
+            "with taste shocks cannot have its own composition action or formation: "
+            "drop `taste_shocks` on this regime, or declare the composition action on "
+            "a regime without taste shocks."
         )
 
 
-def _validate_settlement(*, declaration: Exit, regime: Regime) -> None:
-    """Require two members, a target that reads the settlement and a free name."""
+def _validate_no_separate_objective(*, source: RegimeName, regime: Regime) -> None:
+    """Refuse a composition action declared on a regime with a separate objective."""
+    if isinstance(regime.koopmans_aggregator, Decoupled):
+        raise RegimeInitializationError(
+            f"Regime {source!r} declares a separate objective (`Decoupled`) and its "
+            "own composition action or formation. A separate objective is for regimes "
+            "without a composition action or a formation of their own: drop the "
+            "separate objective, or let "
+            "the current self choose differently by declaring "
+            "`koopmans_aggregator=Phased(solve=..., simulate=...)`."
+        )
+
+
+def _validate_transfer(*, declaration: CompositionAction, regime: Regime) -> None:
+    """Require two members, a target that reads the transfer and a free name."""
     rule = declaration.rule
-    if not isinstance(rule, MutualConsent) or rule.settle is None:
+    if not isinstance(rule, MutualConsent):
         return
-    name = rule.settle.name
-    if len(regime.stakeholders or ()) != 2:  # noqa: PLR2004 - directional two-member rule
-        raise RegimeInitializationError(
-            "Settlement requires two collective stakeholders."
-        )
-    # The author's names and the engine's: a household's `utility` is bound as
-    # `utility_<s>` per stakeholder, and a settlement may shadow neither.
+    name = rule.transfer.name
+    if len(regime.members) != 2:  # noqa: PLR2004 - directional two-member rule
+        raise RegimeInitializationError("Transfer requires two collective members.")
+    # The author's names and the engine's: the `utility` of a regime with several
+    # members is bound as `utility_<s>` per member, and a transfer may shadow neither.
     taken = {
         *regime.states,
         *regime.actions,
@@ -268,12 +389,12 @@ def _validate_settlement(*, declaration: Exit, regime: Regime) -> None:
     }
     if name in taken:
         raise RegimeInitializationError(
-            f"Settlement {name!r} has the name of a state, action or function of the "
+            f"Transfer {name!r} has the name of a state, action or function of the "
             "regime."
         )
     callbacks = [
         function
-        for target in declaration.targets.values()
+        for target in declaration.destinations.values()
         for function in (
             *cast("Mapping[str, UserFunction]", target.projection).values(),
             *(
@@ -287,14 +408,23 @@ def _validate_settlement(*, declaration: Exit, regime: Regime) -> None:
         name in inspect.signature(function).parameters for function in callbacks
     ):
         raise RegimeInitializationError(
-            f"Settlement {name!r} is read by no exit-target projection or utility "
+            f"Transfer {name!r} is read by no destination projection or utility "
             "adjustment."
         )
 
 
+def _declarable_roles(regime: Regime) -> tuple[str | None, ...]:
+    """Return the roles a declaration may name for a member of `regime`.
+
+    Each member by name. The member `"self"` is no role, so a
+    declaration names it by naming none.
+    """
+    return tuple(None if member == "self" else member for member in regime.members)
+
+
 def _validate_counterparty(
     *,
-    declaration: Exit,
+    declaration: CompositionAction,
     context: str,
     regimes: Mapping[RegimeName, Regime],
     laws: RegimeLaws,
@@ -309,17 +439,16 @@ def _validate_counterparty(
             f"{context} names unknown regime {counterparty.regime!r}."
         )
     # The role belongs to the formation destination, rather than its singleton Raw.
-    for target in declaration.targets.values():
+    for target in declaration.destinations.values():
         destination = regimes[target.regime]
         if (
-            destination.stakeholders is None
-            or counterparty.role not in destination.stakeholders
+            counterparty.role not in _declarable_roles(destination)
             or counterparty.role == target.role
         ):
             raise RegimeInitializationError(
                 f"{context} has invalid destination role {counterparty.role!r}."
             )
-    _validate_exit_projection(
+    _validate_composition_action_projection(
         context=context,
         projection=counterparty.projection,
         destination=regimes[counterparty.regime],
@@ -328,7 +457,7 @@ def _validate_counterparty(
     )
 
 
-def _validate_exit_projection(
+def _validate_composition_action_projection(
     *,
     context: str,
     projection: Mapping[StateName, UserFunction] | Phased,
@@ -361,42 +490,95 @@ def validate_regime(regime: Regime) -> None:
     Raises:
         RegimeInitializationError: On the first group of violated declarations.
     """
-    if regime.stakeholders is not None:
-        _validate_collective_regime(regime)
-    elif regime.pareto_objective is not None:
-        raise RegimeInitializationError(
-            "`pareto_objective` declares how a collective regime's "
-            "household weighs its stakeholders; it is only meaningful "
-            "together with `stakeholders`. Omit it for a singleton regime."
-        )
-    elif regime.value_constraints:
-        raise RegimeInitializationError(
-            "`value_constraints` are value-aware feasibility predicates for "
-            "a collective regime; they read the per-stakeholder action "
-            "values `Q_<s>`, which only exist when `stakeholders` is set. "
-            "Use ordinary `constraints` for a singleton regime."
-        )
-    elif regime.same_period_refs:
-        raise RegimeInitializationError(
-            "`same_period_refs` declares same-period reference values for a "
-            "collective regime's `value_constraints`; it is only "
-            "meaningful together with `stakeholders`. Omit it for a "
-            "singleton regime."
-        )
+    _fail_if_solver_cannot_solve_the_members(regime)
+    _validate_members(regime)
+    member_mapping_errors = _member_mapping_errors(regime)
+    if member_mapping_errors:
+        raise RegimeInitializationError(format_messages(member_mapping_errors))
 
     _validate_mapping_contents(regime)
-    _validate_exits(regime)
+    _validate_composition_actions(regime)
     _validate_logical_consistency(regime)
     validate_law_free_phase_grammar(regime)
 
 
-def _validate_exits(regime: Regime) -> None:
-    """Require a destination for each of the source's stakeholders."""
-    if regime.exit is None:
+def _member_mapping_errors(regime: Regime) -> tuple[str, ...]:
+    """Collect errors for a Koopmans aggregator or certainty equivalent per member.
+
+    A slot keyed by member names every member of a regime with several members,
+    and a `Decoupled` aggregator chooses for the members as a whole, so no member
+    declares one.
+    """
+    error_messages: list[str] = []
+    for slot in ("koopmans_aggregator", "certainty_equivalent"):
+        declared = getattr(regime, slot)
+        if not isinstance(declared, Mapping):
+            continue
+        if not _declares_a_household(regime):
+            error_messages.append(
+                f"`{slot}` is keyed by member, which only a regime declared with a "
+                f"`CollectiveUtility` has. Declare one `{slot}` for this "
+                "regime."
+            )
+        elif set(declared) != set(regime.members):
+            error_messages.append(
+                f"`{slot}` must be keyed by the members {regime.members!r}; got "
+                f"{tuple(declared)!r}."
+            )
+    if isinstance(regime.koopmans_aggregator, Mapping) and any(
+        isinstance(value, Decoupled) for value in regime.koopmans_aggregator.values()
+    ):
+        error_messages.append(
+            "A `Decoupled` aggregator cannot be declared per member: the "
+            "members choose on the Pareto-weighted sum of their objectives. "
+            "Declare `koopmans_aggregator=Decoupled(...)` for the whole regime."
+        )
+    return tuple(error_messages)
+
+
+def _fail_if_solver_cannot_solve_the_members(regime: Regime) -> None:
+    """Refuse members, or a slot keyed by member, under a solver of one member.
+
+    Such a solver takes the Koopmans aggregator and the certainty equivalent as
+    one bare value, so a slot keyed by member is refused even for one member.
+
+    Raises:
+        NotImplementedError: If the regime has more than one member and its
+            solver does not declare `supports_several_members`.
+        RegimeInitializationError: If its solver does not declare
+            `supports_several_members` and a slot is keyed by member.
+    """
+    if regime.solver.capabilities.supports_several_members:
         return
-    expected = set(regime.stakeholders or ("self",))
-    if set(regime.exit.targets) != expected:
-        raise RegimeInitializationError(f"Exit targets must name {sorted(expected)!r}.")
+    solver_name = type(regime.solver).__name__.removeprefix("_Bound")
+    if len(regime.members) > 1:
+        raise NotImplementedError(
+            f"The {solver_name} solver solves a regime with one member only; this "
+            f"regime has the members {regime.members!r}. Use a solver that "
+            "supports several members, such as `solver=GridSearch()`."
+        )
+    for slot, bare in (
+        ("koopmans_aggregator", "LinearAggregator()"),
+        ("certainty_equivalent", "LinearExpectation()"),
+    ):
+        if isinstance(getattr(regime, slot), Mapping):
+            raise RegimeInitializationError(
+                f"The {solver_name} solver takes `{slot}` as one bare value, not "
+                f"keyed by member: declare `{slot}={bare}` directly, or use a "
+                "solver that supports several members, such as "
+                "`solver=GridSearch()`."
+            )
+
+
+def _validate_composition_actions(regime: Regime) -> None:
+    """Require a destination for each of the source's members."""
+    if regime.composition_action is None:
+        return
+    expected = set(regime.members)
+    if set(regime.composition_action.destinations) != expected:
+        raise RegimeInitializationError(
+            f"Composition action destinations must name {sorted(expected)!r}."
+        )
 
 
 # keyword-only-exempt: primary-argument=regime
@@ -417,17 +599,6 @@ def validate_regime_law(regime: Regime, *, law: RegimeLaw) -> None:
     """
     if law.gated_edges:
         _validate_gated_edges(regime=regime, law=law)
-    # A participation check's route and read keys become parameter-path segments, as a
-    # gated edge's route keys do.
-    if errors := [
-        error
-        for target_name, decision in law.participation.items()
-        for kind, names in (("route", decision.routes), ("read", decision.reads))
-        for error in path_segment_name_errors(
-            kind=f"the participation check into {target_name!r}: {kind}", names=names
-        )
-    ]:
-        raise RegimeInitializationError(format_messages(errors))
     transition = law.decomposed_transition
     _validate_law_consistency(regime, transition=transition, terminal=law.terminal)
     # The law's phase grammar (its variants, terminality against carried
@@ -464,119 +635,130 @@ def fail_if_a_joint_target_is_unreachable(
         raise RegimeInitializationError(format_messages(error_messages))
 
 
-def _validate_collective_regime(regime: Regime) -> None:
-    """Validate a collective (stakeholder-valued) regime.
+def _declares_a_household(regime: Regime) -> bool:
+    """Whether `regime` names its members with a `CollectiveUtility`."""
+    from lcm.collective import CollectiveUtility  # noqa: PLC0415 - import cycle
 
-    Both the terminal and the non-terminal continuation cases are implemented.
+    return isinstance(regime.functions.get("utility"), CollectiveUtility)
+
+
+def _validate_members(regime: Regime) -> None:
+    """Validate a regime's members and how its Pareto objective trades them off.
+
     Checked here are the properties a bare `Regime` already
-    determines on its own: a non-empty, duplicate-free `stakeholders` tuple,
-    the regime-local `value_constraints` / `same_period_refs` grammar, and — if
-    `pareto_objective` is given — weight keys matching the stakeholder names,
+    determines on its own: a non-empty, duplicate-free `members` tuple, and — if
+    `pareto_objective` is given — weight keys matching the member names,
     with every constant weight finite, non-negative, and a positive total (the
     zero-safe scalarization in `collective._weighted_sum` treats an exact-zero
     weight as a deliberate exclusion, so a non-finite or negative weight, or an
     all-zero declaration, would silently produce a meaningless or undefined
-    household objective rather than erroring).
+    Pareto-weighted objective rather than erroring).
 
     What a collective regime needs but a model-level slot may supply — the
-    per-stakeholder `utility_<s>` functions — is completeness, so
+    per-member `utility_<s>` functions — is completeness, so
     `_validate_completeness` checks it once the regimes are finalized at model
-    build. The household argmax runs over whatever action product the regime
-    declares, which may be continuous or empty.
+    build. The argmax of the Pareto-weighted objective runs over whatever action
+    product the regime declares, which may be continuous or empty.
 
-    Features the collective solve does not implement raise `NotImplementedError`:
-    EV1 taste shocks
-    (the collective argmax is the hard household maximum), a nonlinear
-    certainty equivalent (the per-stakeholder continuation is the linear
-    expectation), and any solver other than `GridSearch`.
+    EV1 taste shocks raise `NotImplementedError` unless exactly one member can
+    carry a positive Pareto weight (`_fail_if_taste_shocks_lack_one_decider`). Whether
+    the solver handles the member count is checked for every regime, by
+    `_fail_if_solver_cannot_solve_the_members`.
 
-    Called from `Regime.__post_init__` only when `stakeholders is not None`, so
-    the default singleton path never reaches it.
+    Called from `Regime.__post_init__` for every regime.
     """
-    stakeholders = cast("tuple[str, ...]", regime.stakeholders)
+    members = regime.members
 
-    if regime.taste_shocks is not None:
-        raise NotImplementedError(
-            "EV1 taste shocks on a collective (stakeholder-valued) regime are "
-            "not yet implemented: the collective solve takes the hard household "
-            "argmax of the Pareto-weighted objective, not a smoothed maximum. "
-            "Drop `taste_shocks` on this regime, or model the choice as a "
-            "singleton regime."
-        )
-    # Every non-terminal regime carries a certainty equivalent, and
-    # `LinearExpectation` is the expected-utility default the collective path
-    # implements -- so the test is the CE's type, not whether one is attached.
-    if aggregates_nonlinearly(regime.certainty_equivalent):
-        raise NotImplementedError(
-            "A nonlinear certainty equivalent on a collective "
-            "(stakeholder-valued) regime is not yet implemented: the "
-            "per-stakeholder continuation is the linear expectation "
-            "E[V'^s]. Use `certainty_equivalent=LinearExpectation()` on this "
-            "regime."
-        )
-    if not isinstance(regime.solver, GridSearch):
-        raise NotImplementedError(
-            "Collective (stakeholder-valued) regimes are only implemented for "
-            "the GridSearch solver: the household argmax and per-stakeholder "
-            "value readout run over the full action product. Use "
-            "`solver=GridSearch()` for this regime."
-        )
+    _fail_if_taste_shocks_lack_one_decider(regime=regime, members=members)
     error_messages: list[str] = []
-    error_messages.extend(_collective_value_constraint_errors(regime))
-    error_messages.extend(_stakeholders_tuple_errors(stakeholders))
-    error_messages.extend(
-        path_segment_name_errors(kind="Stakeholder", names=stakeholders)
-    )
-    error_messages.extend(
-        _collective_weights_errors(regime=regime, stakeholders=stakeholders)
-    )
+    error_messages.extend(_members_tuple_errors(members))
+    error_messages.extend(path_segment_name_errors(kind="Member", names=members))
+    error_messages.extend(_collective_weights_errors(regime=regime, members=members))
 
     if error_messages:
         raise RegimeInitializationError(format_messages(error_messages))
 
 
-def _stakeholders_tuple_errors(stakeholders: tuple[str, ...]) -> tuple[str, ...]:
-    """Collect errors for an empty or duplicate-containing `stakeholders` tuple."""
-    if not stakeholders:
-        return ("`stakeholders` must be a non-empty tuple for a collective regime.",)
+def _fail_if_taste_shocks_lack_one_decider(
+    *, regime: Regime, members: tuple[str, ...]
+) -> None:
+    """Admit EV1 taste shocks with several members only where one member decides.
 
-    duplicate_counts = Counter(stakeholders)
+    The member with the positive Pareto weight decides, and the members' smoothed
+    choice is that member's. What the declaration determines is checked here:
+
+    - undeclared weights are equal, so only a regime with one member has one
+      deciding member;
+    - constant weights must have exactly one positive entry;
+    - a weight declared as a function is admitted, and the solve checks at
+      every cell that exactly one member's weight is positive.
+
+    Raises:
+        NotImplementedError: If the regime declares taste shocks and one of the
+            cases above refuses them.
+    """
+    if regime.taste_shocks is None:
+        return
+    objective = regime.pareto_objective
+    weights: Mapping[str, UserFunction | float] = (
+        dict.fromkeys(members, 1.0 / len(members))
+        if objective is None
+        else objective.weights
+    )
+    constants = [weight for weight in weights.values() if not callable(weight)]
+    n_positive = sum(weight > 0 for weight in constants)
+    if n_positive > 1 or (len(constants) == len(weights) and n_positive != 1):
+        raise NotImplementedError(
+            "EV1 taste shocks in a regime with several members need exactly one "
+            "member with a positive Pareto weight, the member who decides; got weights "
+            f"{dict(weights)!r}. Give every other member weight 0, or drop "
+            "`taste_shocks` on this regime."
+        )
+
+
+def _members_tuple_errors(members: tuple[str, ...]) -> tuple[str, ...]:
+    """Collect errors for an empty or duplicate-containing `members` tuple."""
+    if not members:
+        return ("`members` must be a non-empty tuple for a collective regime.",)
+
+    duplicate_counts = Counter(members)
     duplicates = sorted(name for name, count in duplicate_counts.items() if count > 1)
     if duplicates:
         return (
             (
-                f"`stakeholders` must not contain duplicate names; got "
-                f"{stakeholders} (duplicated: {duplicates})."
+                f"`members` must not contain duplicate names; got "
+                f"{members} (duplicated: {duplicates})."
             ),
         )
     return ()
 
 
 def _collective_weights_errors(
-    *, regime: Regime, stakeholders: tuple[str, ...]
+    *, regime: Regime, members: tuple[str, ...]
 ) -> tuple[str, ...]:
     """Collect errors for a collective regime's `pareto_objective`.
 
-    Weight keys must match `stakeholders`, and a weight declared as a constant
+    Weight keys must match `members`, and a weight declared as a constant
     must be finite, non-negative, and — across the constants — leave a positive
     total. The zero-safe scalarization treats an exact-zero weight as a
     deliberate exclusion, so a non-finite or negative weight, or an all-zero
-    declaration, would silently produce a meaningless or undefined household
-    objective rather than erroring. A weight declared as a function is checked
-    against the parameters it is solved with, where its values exist.
+    declaration, would silently produce a meaningless or undefined
+    Pareto-weighted objective rather than erroring. A weight declared as a
+    function is checked against the parameters it is solved with, where its
+    values exist.
     """
     objective = regime.pareto_objective
     if objective is None:
         return ()
 
     declared = set(objective.weights)
-    if declared != set(stakeholders):
-        missing = sorted(set(stakeholders) - declared)
-        extra = sorted(declared - set(stakeholders))
+    if declared != set(members):
+        missing = sorted(set(members) - declared)
+        extra = sorted(declared - set(members))
         return (
             (
                 f"`pareto_objective.weights` weighs {sorted(declared)}, but "
-                f"this regime's stakeholders are {sorted(stakeholders)}: "
+                f"this regime's members are {sorted(members)}: "
                 f"missing {missing}, unknown {extra}."
             ),
         )
@@ -595,136 +777,18 @@ def _collective_weights_errors(
         return (
             (
                 "`pareto_objective.weights` must be finite and non-negative "
-                f"for every stakeholder; got {non_finite_or_negative}."
+                f"for every member; got {non_finite_or_negative}."
             ),
         )
     if len(constants) == len(objective.weights) and sum(constants.values()) <= 0:
         return (
             (
                 "`pareto_objective.weights` must leave a positive total; an "
-                "all-zero declaration leaves the household scalarization "
+                "all-zero declaration leaves the Pareto-weighted objective "
                 "identically zero for every action, so the argmax is undefined."
             ),
         )
     return ()
-
-
-def _collective_value_constraint_errors(regime: Regime) -> tuple[str, ...]:
-    """Collect the regime-local errors of `value_constraints` / `same_period_refs`.
-
-    Cross-regime properties — the reference regime's
-    existence, its stakeholder layout, projection coverage, co-activity, and
-    reference cycles — are validated at model processing, where the other
-    regimes are known.
-    """
-    stakeholders = cast("tuple[str, ...]", regime.stakeholders)
-    error_messages: list[str] = []
-
-    if regime.same_period_refs and not regime.value_constraints:
-        error_messages.append(
-            "`same_period_refs` without `value_constraints` has no consumer: "
-            "the reference values are only readable by value-constraint "
-            "predicates. Declare the predicates, or drop the references."
-        )
-
-    error_messages.extend(
-        path_segment_name_errors(
-            kind="Value-constraint and reference-value",
-            names=[*regime.value_constraints, *regime.same_period_refs],
-        )
-    )
-
-    # The engine-facing names: a value constraint's own name is the key its
-    # declaration sits under, so reading the declared names would report
-    # every value constraint as colliding with itself.
-    taken = (
-        set(regime.decomposed_functions)
-        | set(regime.decomposed_constraints)
-        | set(regime.states)
-        | set(regime.actions)
-    )
-    colliding = sorted(
-        (set(regime.value_constraints) | set(regime.same_period_refs)) & taken
-    )
-    if colliding:
-        error_messages.append(
-            f"Value-constraint / reference-value name(s) {colliding} collide "
-            "with a function, constraint, state, or action of the regime. "
-            "Reference values enter the predicates as named arguments, so the "
-            "names must be unambiguous."
-        )
-
-    error_messages.extend(_reference_projection_free_param_errors(regime))
-
-    if regime.value_constraints:
-        shadowed_q = sorted({f"Q_{s}" for s in stakeholders} & taken)
-        if shadowed_q:
-            error_messages.append(
-                f"Name(s) {shadowed_q} are reserved for the per-stakeholder "
-                "action values that `value_constraints` predicates read; the "
-                "regime declares a function, constraint, state, or action of "
-                "the same name. Rename it."
-            )
-
-    return tuple(error_messages)
-
-
-def _reference_projection_free_param_errors(regime: Regime) -> tuple[str, ...]:
-    """Reject regime-level reference projections that introduce free parameters.
-
-    A `same_period_refs` projection resolves through the DECLARING regime's DAG
-    and additionally receives that regime's `period` / `age`. Anything else in
-    its signature is supplied by nothing: it never reaches the params template,
-    so the accepted model has no valid parameter assignment. (Inside a
-    `GatedEdge`, extra arguments ARE collected as the source regime's edge
-    parameters, so this rule is regime-level only.)
-
-    Args:
-        regime: The user regime whose references are checked.
-
-    Returns:
-        List of error messages, one per offending projection argument.
-
-    """
-    supplied = (
-        set(regime.decomposed_functions)
-        | set(regime.states)
-        | set(regime.actions)
-        | set(regime.decomposed_constraints)
-        | set(regime.derived_categoricals)
-        | {"period", "age"}
-        | {f"{name}_code" for name in _coded_variable_names(regime)}
-    )
-    return tuple(
-        f"The projection of reference {ref_name!r} for state "
-        f"'{state_name}' takes argument '{arg}', which the declaring regime "
-        "does not supply. A regime-level reference projection resolves through "
-        "this regime's own DAG and its period/age, and may not introduce a free "
-        "parameter: it would never appear in `get_params_template()`. Compute "
-        f"'{arg}' as a function of the regime, or declare it as a state or "
-        "action."
-        for ref_name, ref in regime.same_period_refs.items()
-        for state_name, func in ref.projection.items()
-        for arg in inspect.signature(func).parameters
-        if arg not in supplied
-    )
-
-
-def _coded_variable_names(regime: Regime) -> set[str]:
-    """Return the regime's variables whose code an argument `<name>_code` reads.
-
-    Those are its discrete states, actions and derived categoricals, and its
-    stochastic process states, on either side of `Phased`.
-    """
-    names: set[str] = set(regime.derived_categoricals)
-    for name, entry in {**dict(regime.states), **dict(regime.actions)}.items():
-        sides = (entry.solve, entry.simulate) if isinstance(entry, Phased) else (entry,)
-        if any(
-            isinstance(side, DiscreteGrid | _ContinuousStochasticProcess)
-            for side in sides
-        ):
-            names.add(name)
-    return names
 
 
 def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
@@ -733,10 +797,10 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
     Checks the properties knowable without the other
     regimes: the gate is a plain boolean callable (a stochastic, probabilistic
     gate — a `StochasticTransition` — is not implemented); the legs cover the
-    SOURCE's stakeholder structure (exactly one leg for a singleton source, one
-    per stakeholder for a collective source); route keys are valid
+    SOURCE's member structure (exactly one leg for a singleton source, one
+    per member for a collective source); route keys are valid
     parameter-path segments. Cross-regime properties — the
-    target and fallback regimes exist, the stakeholder names resolve, the
+    target and fallback regimes exist, the member names resolve, the
     projections cover the reference states — are validated at model processing.
 
     A gated-edge SOURCE is restricted to the `GridSearch` solver with no taste
@@ -750,7 +814,7 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
     _fail_if_gated_edge_source_out_of_scope(regime)
 
     error_messages: list[str] = []
-    source_stakeholders = regime.stakeholders
+    source_members = regime.members
 
     for target_name, edge in law.gated_edges.items():
         prefix = f"the value-dependent transition into {target_name!r}: "
@@ -767,16 +831,17 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
         )
         if not edge.legs:
             error_messages.append(f"{prefix}must declare at least one leg.")
-        elif source_stakeholders is None:
+        elif "self" in source_members:
+            # The member `"self"` declares its one leg under any key.
             if len(edge.legs) != 1:
                 error_messages.append(
                     f"{prefix}a singleton source regime must declare exactly one "
                     f"leg (got {sorted(edge.legs)})."
                 )
-        elif set(edge.legs) != set(source_stakeholders):
+        elif set(edge.legs) != set(source_members):
             error_messages.append(
                 f"{prefix}the legs must be keyed by exactly the source "
-                f"stakeholders {sorted(source_stakeholders)}; got "
+                f"members {sorted(source_members)}; got "
                 f"{sorted(edge.legs)}."
             )
 
@@ -1002,14 +1067,28 @@ def _first_age_specialized_ancestor_of_transition(
     if transition is None or not specialized_names:
         return None
 
+    return _first_reached(
+        start=_transition_node_arg_names(transition),
+        pool=pool,
+        wanted=specialized_names,
+    )
+
+
+def _first_reached(
+    *,
+    start: tuple[str, ...],
+    pool: Mapping[str, _TransitionValue],
+    wanted: set[str],
+) -> str | None:
+    """Return a name in `wanted` that `start` reads, directly or through `pool`."""
     seen: set[str] = set()
-    stack = list(_transition_node_arg_names(transition))
+    stack = list(start)
     while stack:
         name = stack.pop()
         if name in seen:
             continue
         seen.add(name)
-        if name in specialized_names:
+        if name in wanted:
             return name
         if name in pool:
             stack.extend(_transition_node_arg_names(pool[name]))
@@ -1160,7 +1239,7 @@ def _validate_completeness(
     Args:
         regime: The finalized regime to check.
         law: The regime's law, which says whether it is terminal.
-        reserved_value_columns: The `value_<stakeholder>` names published by
+        reserved_value_columns: The `value_<member>` names published by
             the model's collective regimes — the whole model's, not this
             regime's, because the published frame is one table over all of
             them.
@@ -1169,10 +1248,10 @@ def _validate_completeness(
     a bare user `Regime` may legitimately lack them until model-level slots
     are merged in:
 
-    - a `utility` entry in `functions` — a per-stakeholder `utility_<s>` for
-      each stakeholder of a collective regime
+    - a `utility` entry in `functions` — a per-member `utility_<s>` for
+      each member of a collective regime
     - no declaration under a name any of the model's collective regimes
-      publishes as a `value_<stakeholder>` column
+      publishes as a `value_<member>` column
     - state-transition coverage (every non-process state has a law; terminal
       regimes have none; identity laws refer to existing states)
     - no state/action name overlap
@@ -1181,23 +1260,23 @@ def _validate_completeness(
     """
     error_messages: list[str] = []
 
-    if regime.stakeholders is not None:
-        # A collective regime supplies a per-stakeholder `utility_<s>` in place
-        # of a single `utility`.
-        missing = [
-            s
-            for s in regime.stakeholders
-            if f"utility_{s}" not in regime.decomposed_functions
-        ]
-        if missing:
-            error_messages.append(
-                "A collective regime must provide a per-stakeholder utility "
-                f"function for each stakeholder. Missing: "
-                f"{[f'utility_{s}' for s in missing]}.",
-            )
-    elif "utility" not in regime.decomposed_functions:
+    # Every member supplies its own `utility_<s>`; the member `"self"` supplies
+    # `utility`.
+    missing = [
+        name
+        for name in (
+            member_name(base="utility", member=member) for member in regime.members
+        )
+        if name not in regime.decomposed_functions
+    ]
+    if missing == ["utility"]:
         error_messages.append(
             "A 'utility' function must be provided in the functions dictionary.",
+        )
+    elif missing:
+        error_messages.append(
+            "A collective regime must provide a per-member utility "
+            f"function for each member. Missing: {missing}.",
         )
 
     error_messages.extend(
@@ -1226,14 +1305,14 @@ def _published_value_column_errors(
 ) -> tuple[str, ...]:
     """Collect errors for declarations that shadow a published value column.
 
-    A collective regime publishes one `value_<stakeholder>` column per
-    stakeholder, unconditionally, and the published frame is a single table
+    A collective regime publishes one `value_<member>` column per
+    member, unconditionally, and the published frame is a single table
     over every regime — so a singleton regime standing beside a collective one
     claims the same column with a state of that name. A declaration that
     collides neither wins the column nor errors at publication: the frame
-    carries the stakeholder's value under that name twice and the declared
+    carries the member's value under that name twice and the declared
     variable is absent. The collision is refused here, where the name is still
-    the author's, and against the model's stakeholders rather than the
+    the author's, and against the model's members rather than the
     declaring regime's.
     """
     declared = (
@@ -1248,8 +1327,8 @@ def _published_value_column_errors(
         return ()
     return (
         (
-            "A collective regime publishes a `value_<stakeholder>` column for "
-            "each of its stakeholders, so those names are reserved. Rename the "
+            "A collective regime publishes a `value_<member>` column for "
+            "each of its members, so those names are reserved. Rename the "
             f"following declarations: {colliding}."
         ),
     )
@@ -1297,25 +1376,19 @@ def _koopmans_aggregator_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str,
 def _decoupled_errors(regime: Regime) -> tuple[str, ...]:
     """Collect errors for a `Decoupled` Koopmans aggregator.
 
-    - only `GridSearch` reduces the action product in concrete values, so only
-      it can choose with one aggregator and store another
-    - a collective regime chooses with its Pareto-weighted objective
+    Only `GridSearch` reduces the action product in concrete values, so only it
+    can choose with one aggregator and store another.
     """
-    error_messages: list[str] = []
-    if not isinstance(regime.solver, GridSearch):
-        error_messages.append(
+    if isinstance(regime.solver, GridSearch):
+        return ()
+    return (
+        (
             f"The {type(regime.solver).__name__} solver does not support a "
             "`Decoupled` Koopmans aggregator: choosing with one aggregator "
             "and storing another needs the full action product. Use "
             "`solver=GridSearch()` for this regime."
-        )
-    if regime.stakeholders is not None:
-        error_messages.append(
-            "A collective regime cannot declare a `Decoupled` Koopmans "
-            "aggregator: the household chooses with its Pareto-weighted "
-            "objective."
-        )
-    return tuple(error_messages)
+        ),
+    )
 
 
 def _expected_utility_aggregator_errors(regime: Regime) -> tuple[str, ...]:
@@ -1363,20 +1436,25 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
     taste-shock regime implements, so only a nonlinear certainty equivalent is
     subject to the composition rules.
     """
-    if regime.certainty_equivalent is None:
+    declared = regime.certainty_equivalent
+    if declared is None:
         return ()
+    each_member = (
+        tuple(declared.values()) if isinstance(declared, Mapping) else (declared,)
+    )
     # Which class owns which reduction is a separate question from linearity, so
     # it is asked before the linear default is waved through: a subclass of
     # `LinearExpectation` that restates `aggregate` is an instance of it, and
     # would otherwise skip the very gate written to catch it.
-    error_messages: list[str] = []
-    error_messages.extend(_scaled_capability_errors(regime.certainty_equivalent))
+    error_messages: list[str] = [
+        message for each in each_member for message in _scaled_capability_errors(each)
+    ]
     if law.terminal:
         error_messages.append(
             "A terminal regime cannot declare `certainty_equivalent`: there "
             "is no continuation value to aggregate."
         )
-    if _is_plain_linear_expectation(regime.certainty_equivalent):
+    if all(map(_is_plain_linear_expectation, each_member)):
         return tuple(error_messages)
     if (
         regime.solver.required_continuation_keys
@@ -1608,9 +1686,8 @@ def _joint_transition_grammar_errors(regime: Regime) -> tuple[str, ...]:  # noqa
 
     error_messages: list[str] = []
     # A joint node's name may not clash with anything already spoken for,
-    # and that is both what the author wrote and what the engine binds: a
-    # value constraint's own key is a live name, and so is each
-    # stakeholder's `utility_<s>`. Neither set contains the other.
+    # and that is both what the author wrote and what the engine binds: each
+    # member's `utility_<s>` is a live name the author never wrote.
     declared_names = (
         set(regime.states)
         | set(regime.actions)

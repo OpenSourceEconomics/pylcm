@@ -19,13 +19,16 @@ from _lcm.params.numeric_roles import (
     merge_roles,
 )
 from _lcm.processes.iid import _IIDProcess
-from _lcm.regime_building.value_adapter import adapt_user_function, encoding_grid
+from _lcm.regime_building.value_adapter import (
+    StageClock,
+    adapt_user_function,
+    encoding_grid,
+)
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.utils.error_messages import path_segment_name_errors
 from lcm.exceptions import (
     InvalidNameError,
     InvalidParamsError,
-    RegimeInitializationError,
     ShockDeclarationError,
     UnsupportedOperationError,
 )
@@ -245,8 +248,12 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
     legacy_regimes: Mapping[RegimeName, Regime],
     model_states: Mapping[StateName, StateEntry],
     laws: RegimeLaws = MappingProxyType({}),
+    clock_grids: Mapping[str, StageClock] = MappingProxyType({}),
 ) -> ShockRegistry:
-    """Validate explicit identity and bind merged, unpruned consumer dependencies."""
+    """Validate explicit identity and bind merged, unpruned consumer dependencies.
+
+    A law or helper that reads `period` reads it through `clock_grids`.
+    """
     groups = MappingProxyType(dict(shocks))
     names = (
         frozenset(
@@ -305,6 +312,9 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                 f"Regime {regime_name!r} references unknown shock groups "
                 f"{sorted(unknown)!r}."
             )
+        _fail_if_a_group_is_observed_in_part(
+            regime_name=regime_name, regime=regime, groups=groups
+        )
         continuous_codes = frozenset(
             f"{name}_code"
             for group_name in regime.shocks
@@ -312,7 +322,6 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
             if not isinstance(law, Discrete)
         )
         law = laws.get(regime_name)
-        _fail_if_participation_shock_reads_are_unobserved(law=law, groups=groups)
         ordinary = (law.transition, law.gated_edges) if law is not None else None
         for func in _iter_declared_callables((regime, ordinary)):
             if reads := set(inspect.signature(func).parameters) & continuous_codes:
@@ -354,7 +363,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                 bindings[regime_name, phase, group_name] = ShockBinding(
                     group=_adapt_law_values(
                         group=group.bind_conditioning(state_grids=state_grids),
-                        grids=state_grids,
+                        grids={**state_grids, **clock_grids},
                     ),
                     state_inputs=state_inputs,
                     state_domains=MappingProxyType(
@@ -373,7 +382,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                                 "LawCallable",
                                 adapt_user_function(
                                     func=function,
-                                    value_grids=state_grids,
+                                    value_grids={**state_grids, **clock_grids},
                                     encode=encoding_grid(
                                         value_grids=state_grids, name=name
                                     )
@@ -406,7 +415,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
 
 
 def _adapt_law_values(
-    *, group: ShockGroup, grids: Mapping[StateName, DiscreteGrid]
+    *, group: ShockGroup, grids: Mapping[str, DiscreteGrid | StageClock]
 ) -> ShockGroup:
     """Decode only user callable reads; conditioned lookups deliberately read codes."""
     laws = {}
@@ -572,57 +581,25 @@ def _create_legacy_adapters(
     return MappingProxyType(records)
 
 
-def _fail_if_participation_shock_reads_are_unobserved(
-    *, law: RegimeLaw | None, groups: Mapping[ShockGroupName, ShockGroup]
+def _fail_if_a_group_is_observed_in_part(
+    *,
+    regime_name: RegimeName,
+    regime: Regime,
+    groups: Mapping[ShockGroupName, ShockGroup],
 ) -> None:
-    """Reserve global physical inputs before participation edge-parameter discovery.
-
-    An observation may be supplied by a queried comparison or fallback rather
-    than the landing regime. The query graph authenticates that producer later;
-    this declaration check only enforces visibility and physical code domains.
-    """
-    if law is None:
-        return
-    physical = {
-        name: distribution
-        for group in groups.values()
-        for name, distribution in group.shocks.items()
-    }
-    for target, declaration in law.participation.items():
-        callbacks = [
-            (declaration.predicate, frozenset(declaration.reads)),
-            *(
-                (function, frozenset())
-                for read in declaration.reads.values()
-                for function in read.projection.values()
-            ),
-            *(
-                (function, frozenset())
-                for route in declaration.routes.values()
-                for fallback in (route.solve_fallback, route.simulate_fallback)
-                for function in fallback.projection.values()
-            ),
-        ]
-        for function, read_names in callbacks:
-            for name in inspect.signature(function).parameters.keys() - read_names:
-                physical_name = name
-                if name.endswith("_code") and name.removesuffix("_code") in physical:
-                    physical_name = name.removesuffix("_code")
-                    if not isinstance(physical[physical_name], Discrete):
-                        raise UnsupportedOperationError(
-                            f"Participation input {name!r} cannot read a continuous "
-                            "physical "
-                            "shock's code: a physical draw has no quadrature-node "
-                            "position."
-                        )
-                if (
-                    physical_name in physical
-                    and physical_name not in declaration.observes
-                ):
-                    raise RegimeInitializationError(
-                        f"Participation callback for {target!r} requires unobserved "
-                        f"physical input {physical_name!r}."
-                    )
+    """Refuse a decision on the composition that observes part of a shock group."""
+    observed = frozenset(
+        () if regime.composition_action is None else regime.composition_action.observes
+    )
+    for group_name, group in groups.items():
+        seen = observed & group.shocks.keys()
+        if seen and seen != group.shocks.keys():
+            raise ShockDeclarationError(
+                f"The composition action of {regime_name!r} observes {sorted(seen)!r} "
+                "of shock "
+                f"group {group_name!r} but not {sorted(group.shocks.keys() - seen)!r}:"
+                " a group is observed whole or not at all."
+            )
 
 
 def _fail_if_shock_reads_are_unlowered(
@@ -634,7 +611,6 @@ def _fail_if_shock_reads_are_unlowered(
     if not shock_names:
         return
     for value in declaration:
-        # Typed participation callbacks are lowered in their landed target context.
         ordinary = (
             (value.transition, value.gated_edges)
             if isinstance(value, RegimeLaw)

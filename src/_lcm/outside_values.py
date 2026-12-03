@@ -1,7 +1,8 @@
 """Prove that an outside read lands on stored nodes, and tabulate those nodes.
 
-An exit's outside value is the value of the destination's problem at the member's
-projected state. A read is aligned when the build proves all of:
+The value of a member's outside option is the destination's value without the
+composition action, at the member's projected state. A read is aligned when the
+build proves all of:
 
 - the destination is solved in the read's period, on a grid that is not
   age-specialized there, and observes no shock through another query;
@@ -40,6 +41,7 @@ from _lcm.execution.core_program import (
 )
 from _lcm.execution.output_layout import StateAxesLeading
 from _lcm.grids import Grid
+from _lcm.off_grid import count_projected_off_grid
 from _lcm.policy_queries import (
     _PHYSICAL_CONTEXTS,
     _PROJECTION,
@@ -54,12 +56,12 @@ from _lcm.policy_queries import (
     _mapped_query_states,
     _mapped_query_valid,
     _node_inputs,
+    _problem_landing_checks,
     _query_availability,
     _query_cell,
     _query_landing_checks,
     _query_landing_totals,
     _QueryArguments,
-    _row_batch,
     map_lanes,
     query_value_reads,
     with_contracted_tables,
@@ -78,6 +80,7 @@ from _lcm.shock_projection import (
     finite_outputs,
     returned_input,
 )
+from _lcm.time import describe_step
 from _lcm.typing import PytreeValue, ShapeDtypePytree
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import (
@@ -182,6 +185,7 @@ def outside_value_program(
     key: str,
     reader: RegimeName,
     width: int,
+    row_batch: int,
 ) -> CoreProgram:
     """Declare the program that tabulates an aligned read's destination problem.
 
@@ -192,6 +196,7 @@ def outside_value_program(
         key: The query key of that root.
         reader: The regime whose period kernel runs the program.
         width: The grid cells evaluated together per step.
+        row_batch: The support rows evaluated together in each of those cells.
 
     Returns:
         A planned program returning the values, the support and the reached-landing
@@ -215,7 +220,9 @@ def outside_value_program(
     kept = tuple(groups.index(group) for group in read.groups)
     base, value_reads = _node_inputs(node=node, period=node.read.period)
     name = OUTSIDE_PROGRAM + read.label
-    table = OutsideValueTable(key=key, definitions=definitions, kept=kept, width=width)
+    table = OutsideValueTable(
+        key=key, definitions=definitions, kept=kept, width=width, row_batch=row_batch
+    )
     values, support = table.shapes()
     dtype = jnp.asarray(0.0).dtype
     return CoreProgram(
@@ -229,9 +236,9 @@ def outside_value_program(
                 key=key, reads=value_reads, regime=reader, core_key=name
             )
         ),
-        # The width is bound by the function, not its arguments: a narrowed table
+        # The widths are bound by the function, not its arguments: a narrowed table
         # takes the same arguments and must not share one executable.
-        compiler_options=(("query_chunk", width),),
+        compiler_options=(("query_chunk", width), ("query_rows", row_batch)),
         output_roles=(
             StateAxesLeading(state_names=(), shape=values, dtype=dtype),
             StateAxesLeading(state_names=(), shape=support, dtype=jnp.bool_),
@@ -276,7 +283,8 @@ def read_outside_value(
 
     Returns:
         The read's answer, shaped as a point read's: the value, no action of its
-        own, its support, its integrity and no reached landings. A NaN value, a
+        own, its support, its integrity, and as reached landings those of its
+        projected states alone, which the stored cells do not hold. A NaN value, a
         cell whose problem failed its integrity check, fails the read's integrity.
 
     """
@@ -303,13 +311,22 @@ def read_outside_value(
         jnp.asarray(-1, dtype=jnp.int32),
         guard & support[cell],
         ~guard | integrity,
-        jnp.zeros((len(_query_landing_checks(node=node)),), dtype=jnp.int32),
+        jnp.concatenate(
+            (
+                jnp.zeros((len(_problem_landing_checks(node=node)),), jnp.int32),
+                count_projected_off_grid(
+                    rules=node.grid_rules, mapped=mapped, active=guard
+                ),
+            )
+        ),
     )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
 class OutsideValueTable:
-    """Tabulate a destination's problem value at every grid cell and kept node.
+    """Tabulate a destination's value without the composition action at every node.
+
+    The table covers every grid cell and every kept shock node.
 
     At each cell of the destination's grid the destination's action problem is
     evaluated as an outside read evaluates it at a point: each member's value at
@@ -326,6 +343,8 @@ class OutsideValueTable:
     """Plan columns of the groups kept as axes, in plan order."""
     width: int
     """Grid cells evaluated together per step."""
+    row_batch: int
+    """Support rows evaluated together in each of those cells."""
 
     def shapes(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """The shapes of the values and of the support.
@@ -390,7 +409,7 @@ class OutsideValueTable:
                     fixed=fixed,
                     projection_operands=projection,
                     information_arguments=MappingProxyType({}),
-                    row_batch=_row_batch(chunk_size=self.width),
+                    row_batch=self.row_batch,
                     kept=self.kept,
                 )(live=live, source=point, dependencies={})
                 if information
@@ -438,13 +457,11 @@ def _unaligned_destination(
     )
     if node.read.phase != "solve" or not node.ancestors:
         return f"the read of {target!r} is not a solved outside read"
+    when = describe_step(ages=node.context.ages, step=period)
     if period not in value_periods_by_regime.get(target, ()):
-        return f"{target!r} is not solved in period {period}"
+        return f"{target!r} is not solved in {when}"
     if specialized:
-        return (
-            f"{target!r} has age-specialized states {sorted(specialized)} in "
-            f"period {period}"
-        )
+        return f"{target!r} has age-specialized states {sorted(specialized)} in {when}"
     if node.observation_sources:
         return (
             f"{target!r} observes shock groups {sorted(node.observation_sources)} "

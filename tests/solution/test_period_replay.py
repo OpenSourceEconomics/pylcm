@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Never, TypedDict, Unpack
+from typing import Never, NotRequired, TypedDict, Unpack
 
 import cloudpickle
 import jax
@@ -31,17 +31,26 @@ from jaxlib import (
 )
 
 from _lcm.engine import Regime
+from _lcm.execution.core_program import CoreProgram
 from _lcm.execution.output_layout import PlannedCore
 from _lcm.execution.workspace_planning import _tiled_bootstrap_cap, bootstrap_width
+from _lcm.params.edges import regime_kernel_params
 from _lcm.solution import backward_induction, period_replay, public_period_capture
+from _lcm.typing import PytreeValue
 from lcm import AgeGrid, ExecutionConfig, LinSpacedGrid, Model
 from lcm.persistence import PeriodCapture, load_period_capture, replay_period
 from lcm.solver_api import ArtifactKey, ResultRetention
-from lcm.typing import RegimeName
+from lcm.typing import FloatND, RegimeName, UserParamsNode
 from tests.regime_building.test_gated_edges_collective_solve import (
     EKLRegimeId,
     _make_full_topology_regimes,
     _with_full_topology_laws,
+)
+from tests.regime_building.test_nonterminal_collective_solve import (
+    RegimeId as CoupleRegimeId,
+)
+from tests.regime_building.test_nonterminal_collective_solve import (
+    _make_couple_regimes,
 )
 from tests.solution._callback_types import CompileFunctionsKwargs
 from tests.test_models.deterministic import base as retirement_model
@@ -104,7 +113,9 @@ _FULL_TOPOLOGY_EDGES = {
 }
 
 
-def _solve_capturing(*, monkeypatch, tmp_path, target: CaptureSelection | None):
+def _solve_capturing(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, target: CaptureSelection | None
+) -> tuple[Model, Mapping[int, Mapping[RegimeName, FloatND]]]:
     """Solve the discrete toy, optionally capturing one regime-period."""
     if target is None:
         monkeypatch.delenv("LCM_CAPTURE_PERIOD", raising=False)
@@ -125,13 +136,17 @@ def _solve_capturing(*, monkeypatch, tmp_path, target: CaptureSelection | None):
     return model, solution
 
 
-def test_no_capture_is_written_without_the_target(*, monkeypatch, tmp_path):
+def test_no_capture_is_written_without_the_target(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The instrument costs nothing until a regime-period is named."""
     _solve_capturing(monkeypatch=monkeypatch, tmp_path=tmp_path, target=None)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_exactly_the_named_regime_period_is_captured(*, monkeypatch, tmp_path):
+def test_exactly_the_named_regime_period_is_captured(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Naming one regime-period writes one capture, not one per period."""
     _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
@@ -140,12 +155,15 @@ def test_exactly_the_named_regime_period_is_captured(*, monkeypatch, tmp_path):
     assert captures == ["working_life@1"]
 
 
-def test_a_capture_names_the_regime_period_and_age_it_holds(*, monkeypatch, tmp_path):
+def test_a_capture_names_the_regime_period_and_age_it_holds(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The capture is self-describing, so a directory of them can be read."""
     model, _ = _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
     )
     replay = replay_period(directory=tmp_path / "working_life@1")
+    assert model.ages is not None
     assert (replay.regime_name, replay.period, replay.age) == (
         "working_life",
         1,
@@ -154,8 +172,8 @@ def test_a_capture_names_the_regime_period_and_age_it_holds(*, monkeypatch, tmp_
 
 
 def test_replay_reproduces_the_value_function_of_the_full_solve(
-    *, monkeypatch, tmp_path
-):
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Re-running the captured kernel gives back the array the solve produced.
 
     This is what makes the harness usable as a stand-in for the full run: the
@@ -174,8 +192,8 @@ def test_replay_reproduces_the_value_function_of_the_full_solve(
 
 
 def test_replay_does_not_recapture_when_the_selector_remains_set(
-    *, monkeypatch, tmp_path
-):
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Replay reads a selected capture without writing into its directory."""
     _, solution = _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
@@ -193,7 +211,9 @@ def test_replay_does_not_recapture_when_the_selector_remains_set(
     )
 
 
-def test_replay_runs_one_kernel_and_no_others(*, monkeypatch, tmp_path, caplog):
+def test_replay_runs_one_kernel_and_no_others(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """Replay does not re-solve the periods above the captured one."""
     _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
@@ -210,7 +230,9 @@ def test_replay_runs_one_kernel_and_no_others(*, monkeypatch, tmp_path, caplog):
     assert len(executed) == 1
 
 
-def test_an_unknown_regime_period_is_refused(*, monkeypatch, tmp_path):
+def test_an_unknown_regime_period_is_refused(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A target that never runs produces no capture rather than an empty one."""
     _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@99"
@@ -219,7 +241,9 @@ def test_an_unknown_regime_period_is_refused(*, monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("target", ["working_life", "working_life@", "@1", "x@y"])
-def test_a_malformed_target_is_rejected_loudly(*, monkeypatch, tmp_path, target):
+def test_a_malformed_target_is_rejected_loudly(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, target: CaptureSelection
+) -> None:
     """A typo in the target must not read as "nothing to capture"."""
     monkeypatch.setenv("LCM_CAPTURE_PERIOD", target)
     monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
@@ -230,8 +254,8 @@ def test_a_malformed_target_is_rejected_loudly(*, monkeypatch, tmp_path, target)
 
 
 def test_a_malformed_target_is_rejected_before_kernel_compilation(
-    *, monkeypatch, tmp_path
-):
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Capture selection is validated before solve kernels are compiled."""
     monkeypatch.setenv("LCM_CAPTURE_PERIOD", "working_life")
     monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
@@ -253,8 +277,8 @@ def test_a_malformed_target_is_rejected_before_kernel_compilation(
 
 
 def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
-    *, monkeypatch, tmp_path
-):
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A regime whose continuation reads a gated edge replays to the solved `V_arr`.
 
     The source's kernel does not read its target's raw value function: it reads the
@@ -271,7 +295,7 @@ def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
         regime_id_class=EKLRegimeId,
         initial_nodes={0: ("single_f", "single_m")},
     )
-    params = {"discount_factor": 0.95, "delta_f": 0.5, "delta_m": 0.2}
+    params = {"discount_factor": 0.95}
     solution = model.solve(params=params, log_level="off").values
 
     replay = replay_period(directory=tmp_path / "single_f@0")
@@ -282,6 +306,13 @@ def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
     )
 
 
+class _SelectProgramsKwargs(TypedDict):
+    graph: Mapping[str, CoreProgram]
+    retain_replay: bool
+    selected_artifact_keys: frozenset[ArtifactKey]
+    collect_continuation_read_counts: NotRequired[bool]
+
+
 @pytest.mark.parametrize(
     ("retention", "retain_replay"),
     [
@@ -290,8 +321,12 @@ def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
     ],
 )
 def test_replay_lowers_the_scope_the_solve_dispatched(
-    *, monkeypatch, tmp_path, retention, retain_replay
-):
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    retention: ResultRetention,
+    retain_replay: bool,
+) -> None:
     """A replay selects the programs the captured solve dispatched for the regime.
 
     The solve dispatches a regime's replay-scoped programs only when the retention
@@ -311,7 +346,9 @@ def test_replay_lowers_the_scope_the_solve_dispatched(
     observed: list[tuple[bool, frozenset[ArtifactKey]]] = []
     real_select = period_replay.select_programs
 
-    def record_select(**kwargs):
+    def record_select(
+        **kwargs: Unpack[_SelectProgramsKwargs],
+    ) -> MappingProxyType[str, CoreProgram]:
         observed.append((kwargs["retain_replay"], kwargs["selected_artifact_keys"]))
         return real_select(**kwargs)
 
@@ -349,7 +386,11 @@ def test_is_period_capture_payload_names_a_missing_key(key: str) -> None:
         period_replay._is_period_capture_payload(payload)
 
 
-def _rewrite_capture(*, directory, mutate):
+def _rewrite_capture(
+    *,
+    directory: Path,
+    mutate: Callable[[dict[str, CaptureFixtureValue]], CaptureFixtureValue | None],
+) -> None:
     """Load, mutate, and rewrite one capture payload."""
     path = directory / period_replay._PAYLOAD_NAME
     with path.open("rb") as stream:
@@ -360,8 +401,8 @@ def _rewrite_capture(*, directory, mutate):
 
 
 def test_a_capture_records_the_tile_widths_the_solve_dispatched(
-    *, monkeypatch, tmp_path
-):
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The captured widths are the bootstrap widths of the unbudgeted solve."""
     model, _ = _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
@@ -372,9 +413,10 @@ def test_a_capture_records_the_tile_widths_the_solve_dispatched(
 
     regime = model._regimes["working_life"]
     space = regime.solution.state_action_space(
-        regime_params=model._process_params(get_params(n_periods=_N_PERIODS))[
-            "working_life"
-        ]
+        regime_params=regime_kernel_params(
+            model._process_params(get_params(n_periods=_N_PERIODS)),
+            regime_name="working_life",
+        )
     )
     action_extent = math.prod(space.actions_grid_shapes)
     cell_extent = math.prod(nodes.size for nodes in space.states.values())
@@ -389,7 +431,9 @@ def test_a_capture_records_the_tile_widths_the_solve_dispatched(
     }
 
 
-def test_a_capture_without_tile_widths_is_refused(*, monkeypatch, tmp_path):
+def test_a_capture_without_tile_widths_is_refused(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """Replay never plans widths itself, so a capture must state them."""
     _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
@@ -412,8 +456,12 @@ def test_a_capture_without_tile_widths_is_refused(*, monkeypatch, tmp_path):
     ids=["nonpositive-width", "wrong-core-names"],
 )
 def test_malformed_captured_tile_widths_are_refused(
-    *, monkeypatch, tmp_path, widths, error
-):
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    widths: dict[str, dict[str, int]],
+    error: type[Exception],
+) -> None:
     _solve_capturing(
         monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
     )
@@ -442,7 +490,7 @@ def test_public_solve_captures_adjacent_periods_for_fresh_model_replay(
     monkeypatch.setenv("LCM_LOG_KERNEL_ATTRIBUTION", "1")
     capture = PeriodCapture(
         directory=tmp_path,
-        periods=(("retirement", 1), ("working_life", 0)),
+        steps=(("retirement", 1), ("working_life", 0)),
         source_identity={"model": "tiny-public-model-v1"},
     )
     params = retirement_model.get_params(n_periods=_N_PERIODS)
@@ -458,7 +506,7 @@ def test_public_solve_captures_adjacent_periods_for_fresh_model_replay(
         period_capture=capture,
     )
     fresh = _make_public_capture_model(budget=budget)
-    for regime_name, period in capture.periods:
+    for regime_name, period in capture.steps:
         caplog.clear()
         replay = fresh.replay_period(
             directory=tmp_path / f"{regime_name}@{period}",
@@ -529,7 +577,7 @@ def test_public_interrupted_capture_has_inputs_without_a_reference(
     assert persistent_compilation_cache is False
     capture = PeriodCapture(
         directory=tmp_path,
-        periods=(("working_life", 0),),
+        steps=(("working_life", 0),),
         source_identity={"model": "tiny-public-model-v1"},
     )
     monkeypatch.setenv("LCM_LOG_KERNEL_ATTRIBUTION", "1")
@@ -644,7 +692,7 @@ def test_public_capture_from_separately_warmed_gpu_cache_requires_native_metadat
     logger.addFilter(interrupt)
     capture = PeriodCapture(
         directory=root / "capture",
-        periods=(("working_life", 0),),
+        steps=(("working_life", 0),),
         source_identity={"model": "tiny-public-model-v1"},
     )
     try:
@@ -681,7 +729,7 @@ def test_an_ungated_regime_in_a_gated_edge_model_replays_bit_for_bit(
     params = {"discount_factor": 0.9}
     capture = PeriodCapture(
         directory=tmp_path,
-        periods=(target,),
+        steps=(target,),
         source_identity={"model": "gated-edge-topology-v1"},
     )
     result = build_gated_edge_model(devices=(0,), sharded=()).solve(
@@ -704,10 +752,89 @@ def test_an_ungated_regime_in_a_gated_edge_model_replays_bit_for_bit(
     assert observed == (True, True, True)
 
 
+def _couple_capture_model() -> Model:
+    """The two-period work/leisure couple, a household of the members f and m."""
+    ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
+    return Model(
+        regimes=_make_couple_regimes(),
+        edges={"couple": {"couple_terminal": 0}},
+        ages=ages,
+        regime_id_class=CoupleRegimeId,
+        initial_nodes={ages.exact_values[0]: "couple"},
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+def _single_capture_model() -> Model:
+    """The public retirement fixture, a household of the one member `"self"`."""
+    return _make_public_capture_model()
+
+
+_MEMBER_AXIS_CAPTURES: dict[
+    str,
+    tuple[
+        Callable[[], Model],
+        dict[str, UserParamsNode],
+        tuple[tuple[RegimeName, int], ...],
+        int,
+    ],
+] = {
+    "couple": (
+        _couple_capture_model,
+        {"discount_factor": 0.95},
+        (("couple", 0), ("couple_terminal", 1)),
+        2,
+    ),
+    "single": (
+        _single_capture_model,
+        retirement_model.get_params(n_periods=_N_PERIODS),
+        (("retirement", 1), ("working_life", 0)),
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MEMBER_AXIS_CAPTURES))
+@pytest.mark.parametrize("persistent_compilation_cache", [False], indirect=True)
+def test_a_value_with_a_member_axis_replays_bit_for_bit(
+    *, tmp_path: Path, case: str, persistent_compilation_cache: bool
+) -> None:
+    """A regime whose value carries a member axis captures and replays exactly.
+
+    A fresh model's strict replay of each captured period returns the in-context
+    array, member axis included, and matches the completed reference.
+    """
+    assert jax.config.jax_enable_compilation_cache is persistent_compilation_cache
+    build, params, periods, n_members = _MEMBER_AXIS_CAPTURES[case]
+    capture = PeriodCapture(
+        directory=tmp_path, steps=periods, source_identity={"model": case}
+    )
+    result = build().solve(params=params, log_level="off", period_capture=capture)
+    fresh = build()
+    for regime_name, period in periods:
+        replay = fresh.replay_period(
+            directory=tmp_path / f"{regime_name}@{period}",
+            params=params,
+            source_identity=capture.source_identity,
+        )
+        expected = np.asarray(result.values[period][regime_name])
+        observed = (
+            np.shape(replay.value),
+            np.asarray(replay.value).dtype,
+            np.asarray(replay.value).tobytes() == expected.tobytes(),
+            replay.reference_matches,
+            replay.optimized_hlo_matches,
+        )
+        assert observed == (expected.shape, expected.dtype, True, True, True)
+        assert expected.shape[-1] == n_members
+
+
 _ATTRIBUTE_BACKEND_CONFIG = re.compile(r"backend_config=(\{[A-Za-z_]\w* = [^}]*\})")
 
 
-def _optimized_hlo_text(func, *args) -> str:
+def _optimized_hlo_text(
+    func: Callable[[jax.Array], PytreeValue], *args: jax.Array
+) -> str:
     """Print a jitted function's optimized HLO with the capture print options."""
     options = _hlo.HloPrintOptions.canonical()
     options.canonicalize_computations = True
@@ -728,7 +855,7 @@ def _optimized_hlo_text(func, *args) -> str:
     ],
 )
 def test_optimized_hlo_identity_retains_attribute_backend_configuration(
-    *, func
+    *, func: Callable[[jax.Array], PytreeValue]
 ) -> None:
     """Attribute-dictionary backend configurations survive canonicalization intact.
 
@@ -896,7 +1023,7 @@ def test_captured_admission_records_round_trip_as_read_only_views(
     monkeypatch.setattr(backward_induction, "_compile_all_functions", observe)
     capture = PeriodCapture(
         directory=tmp_path,
-        periods=(("working_life", 0),),
+        steps=(("working_life", 0),),
         source_identity={"model": "tiny-public-model-v1"},
     )
     _make_public_capture_model().solve(
@@ -971,3 +1098,25 @@ def _make_public_capture_model(
         ),
         initial_nodes=initial_nodes_of(model=base),
     )
+
+
+@pytest.mark.parametrize("version", [None, "1", "3"], ids=["missing", "older", "newer"])
+def test_replay_refuses_a_capture_written_in_another_format(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str | None
+) -> None:
+    """A capture of another format is refused before its payload is unpickled.
+
+    Its value arrays may lack the trailing member axis. The payload is removed,
+    so only the format check can produce the refusal.
+    """
+    _solve_capturing(
+        monkeypatch=monkeypatch, tmp_path=tmp_path, target="working_life@1"
+    )
+    directory = tmp_path / "working_life@1"
+    (directory / "format_version").unlink(missing_ok=True)
+    if version is not None:
+        (directory / "format_version").write_text(version, encoding="utf-8")
+    (directory / period_replay._PAYLOAD_NAME).unlink()
+
+    with pytest.raises(ValueError, match="written in another format"):
+        replay_period(directory=directory)

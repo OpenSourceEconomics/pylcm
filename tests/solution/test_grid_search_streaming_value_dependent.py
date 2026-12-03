@@ -20,7 +20,7 @@ from _lcm.execution.core_program import (
     materialize_core_program,
     resolve_core_program,
 )
-from _lcm.execution.output_layout import VALUE
+from _lcm.execution.output_layout import VALUE, StateAxesLeading
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
     ValueTransferKind,
@@ -31,7 +31,7 @@ from _lcm.regime_building.max_Q_over_a import (
     get_max_Q_over_a,
     get_streaming_max_Q_over_a,
 )
-from _lcm.solution.action_reduction import HARD_MAX_REDUCTION
+from _lcm.solution.action_reduction import COLLECTIVE_HARD_MAX_REDUCTION
 from _lcm.solution.backward_induction import (
     _build_continuation_templates,
     _edge_kwargs,
@@ -42,10 +42,11 @@ from _lcm.solution.grid_search import (
     _GridSearchPeriodKernel,
     _value_reads,
 )
+from _lcm.time import ModelTime
 from _lcm.typing import ArgumentTree, PytreeValue, ValueTemplate
 from lcm import Model
 from lcm.typing import BoolND, FloatND, RegimeName, UserParams
-from tests.simulation.test_aot_same_period_refs import _make_participation_model
+from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
 from tests.solution.test_gated_edge_fold_reads import (
     _model as _gated_full_topology_model,
 )
@@ -126,11 +127,6 @@ def _aligned_transfer_plan(
     return tuple(result)
 
 
-def _participation_case() -> Model:
-    """Build the same-period participation fixture."""
-    return _make_participation_model()
-
-
 def _consent_case() -> Model:
     """Build the state-gated consent topology, whose leg falls back to a single."""
     return _gated_full_topology_model()
@@ -147,28 +143,10 @@ def _consent_case() -> Model:
     ),
     [
         pytest.param(
-            _participation_case,
-            "couple",
-            {
-                "couple": {
-                    "koopmans_aggregator": {"discount_factor": 0.95},
-                },
-                "couple_terminal": {},
-                "single_f": {
-                    "koopmans_aggregator": {"discount_factor": 0.95},
-                },
-                "single_f_terminal": {},
-            },
-            (("single_f",), (), ()),
-            CoreExecutionDisposition.PLANNED,
-            None,
-            id="same-period-reference",
-        ),
-        pytest.param(
             _consent_case,
             "single_f",
-            {"discount_factor": 0.95, "delta_f": 0.5, "delta_m": 0.2},
-            ((), ("single_f_p1",), ("married",)),
+            {"discount_factor": 0.95},
+            (("single_f_p1",), ("married",)),
             CoreExecutionDisposition.PLANNED,
             None,
             id="edge-reference-and-gated-target",
@@ -180,7 +158,7 @@ def test_value_dependent_model_declares_its_required_program_disposition(
     model_factory: Callable[[], Model],
     regime_name: RegimeName,
     params: UserParams,
-    expected_channels: tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]],
+    expected_channels: tuple[tuple[str, ...], tuple[str, ...]],
     expected_disposition: CoreExecutionDisposition,
     expected_reason: str | None,
 ) -> None:
@@ -192,7 +170,6 @@ def test_value_dependent_model_declares_its_required_program_disposition(
     )
 
     assert (
-        builder.same_period_ref_regimes,
         builder.edge_reference_regimes,
         builder.edge_target_regimes,
     ) == expected_channels
@@ -227,8 +204,6 @@ def _observable_Q_and_F(
     *,
     choice: jax.Array,
     next_regime_to_V_arr: Mapping[RegimeName, jax.Array],
-    same_period_regime_to_V_arr: Mapping[RegimeName, jax.Array],
-    same_period_regime_to_params: Mapping[RegimeName, Mapping[str, jax.Array]],
     edge_reference_regime_to_V_arr: Mapping[RegimeName, jax.Array],
     edge_reference_regime_to_params: Mapping[RegimeName, Mapping[str, jax.Array]],
 ) -> tuple[jax.Array, jax.Array]:
@@ -236,8 +211,6 @@ def _observable_Q_and_F(
     value = (
         choice
         + next_regime_to_V_arr["target"][0]
-        + same_period_regime_to_V_arr["reference"][0]
-        + same_period_regime_to_params["reference"]["offset"]
         + edge_reference_regime_to_V_arr["outside"][0]
         + edge_reference_regime_to_params["outside"]["offset"]
     )
@@ -249,25 +222,25 @@ def _observable_route() -> tuple[
 ]:
     """Build a dense oracle and a non-production streamed reference program."""
     dense = get_max_Q_over_a(
-        Q_and_F=_observable_Q_and_F,
+        Q_and_F=with_member_axis(_observable_Q_and_F),
         batch_sizes={},
         action_names=("choice",),
         state_names=(),
+        members=SELF,
+        pareto_weights=SELF_PARETO_WEIGHTS,
     )
     streamed = get_streaming_max_Q_over_a(
-        Q_and_F=_observable_Q_and_F,
+        Q_and_F=with_member_axis(_observable_Q_and_F),
         batch_sizes={},
         action_names=("choice",),
         state_names=(),
+        members=SELF,
+        pareto_weights=SELF_PARETO_WEIGHTS,
     )
     arguments: Mapping[str, PytreeValue] = MappingProxyType(
         {
             "choice": jnp.asarray([0.0, 1.0, 2.0]),
             "next_regime_to_V_arr": {"target": jnp.asarray([10.0])},
-            "same_period_regime_to_V_arr": {"reference": jnp.asarray([20.0])},
-            "same_period_regime_to_params": {
-                "reference": {"offset": jnp.asarray(30.0)}
-            },
             "edge_reference_regime_to_V_arr": {"outside": jnp.asarray([40.0])},
             "edge_reference_regime_to_params": {
                 "outside": {"offset": jnp.asarray(50.0)}
@@ -285,20 +258,24 @@ def _observable_route() -> tuple[
                     coordinate_names=("choice",),
                     coordinate_extents=(3,),
                     canonical_order="c",
-                    reduction=HARD_MAX_REDUCTION,
+                    reduction=COLLECTIVE_HARD_MAX_REDUCTION,
                     width_keyword="_lcm_action_block_width",
                 ),
             ),
             value_reads=_value_reads(
                 regime_name="source",
+                ages=ModelTime(n_steps=2),
                 period=0,
                 target_regimes=("target",),
-                same_period_ref_regimes=("reference",),
                 edge_reference_regimes=("outside",),
                 edge_target_regimes=("target",),
             ),
         ),
-        output_roles=VALUE,
+        # The single's value and its dissolution flag.
+        output_roles=(
+            VALUE,
+            StateAxesLeading(state_names=(), dtype=jnp.bool_, shape=()),
+        ),
         disposition=CoreExecutionDisposition.PLANNED,
     )
     program = materialize_core_program(
@@ -342,9 +319,7 @@ def test_value_dependent_reference_matches_dense_eager_jit_and_aot(width: int) -
 def _consent_edge_kwargs() -> Mapping[str, Mapping[str, ValueTemplate]]:
     """Build the gated-edge kernel argument of the consent fixture's source regime."""
     model = _gated_full_topology_model()
-    flat_params = model._process_params(
-        {"discount_factor": 0.95, "delta_f": 0.5, "delta_m": 0.2}
-    )
+    flat_params = model._process_params({"discount_factor": 0.95})
     _next_V, _next_continuation, next_edges = _build_continuation_templates(
         regimes=model._regimes,
         flat_params=flat_params,

@@ -12,39 +12,38 @@ documentation and tests.
 
 ## Model and economic declarations
 
-| Public name                                                                                          | Canonical documentation                           |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| [`lcm.Model`](model_and_regime.md#api-model)                                                         | Model assembly and execution                      |
-| [`lcm.ModelDeclarations`](runtime_and_results.md#api-model-declarations)                             | Resolved model declarations                       |
-| [`lcm.FunctionDeclaration`](runtime_and_results.md#api-model-declarations)                           | Declared function signature and inputs            |
-| [`lcm.InitialNodes`](model_and_regime.md#api-initial-nodes)                                          | Explicit coordinates of admissible starts         |
-| [`lcm.CompositeState`](model_and_regime.md#api-composite-state)                                      | Reachable tuples of discrete member states        |
-| [`lcm.PeriodCandidate`](model_and_regime.md#api-period-candidate-lowering)                           | Exact primary ranked-width request                |
-| [`lcm.LoweredPeriodCandidate`](model_and_regime.md#api-period-candidate-lowering)                    | Immutable descriptors and raw unoptimized IR      |
-| [`lcm.Regime`](model_and_regime.md#api-regime)                                                       | General regime                                    |
-| [`lcm.Problem`](model_and_regime.md#api-problem)                                                     | Action problem several regimes may hold           |
-| [`lcm.Exit`](model_and_regime.md#api-current-exits)                                                  | The regime's current-period move                  |
-| [`lcm.ExitTarget`](model_and_regime.md#api-current-exits)                                            | Mapped destination policy and adjustment          |
-| [`lcm.Consent`](model_and_regime.md#api-current-exits)                                               | Strict formation consent                          |
-| [`lcm.Counterparty`](model_and_regime.md#api-current-exits)                                          | Counterparty Raw policy context                   |
-| [`lcm.Unilateral`](model_and_regime.md#api-current-exits)                                            | Dissolution unless every member is willing        |
-| [`lcm.Renegotiate`](model_and_regime.md#api-current-exits)                                           | Directional discrete adjustment before separation |
-| [`lcm.MutualConsent`](model_and_regime.md#api-current-exits)                                         | Dissolution only if every member is unwilling     |
-| [`lcm.Settlement`](model_and_regime.md#api-current-exits)                                            | Division shifted before a mutual-consent exit     |
-| [`lcm.ExecutionConfig`](runtime_and_results.md#execution-configuration)                              | Devices, budget, sharded states, widths, donation |
-| [`lcm.InvariantBlockSchedule`](runtime_and_results.md#execution-configuration)                       | Period- or block-major invariant schedule         |
-| [`lcm.ConsumptionSavingsRegime`](consumption_savings.md#api-consumption-savings-regime)              | One liquid margin                                 |
-| [`lcm.NestedConsumptionSavingsRegime`](consumption_savings.md#api-nested-consumption-savings-regime) | Liquid plus outer margin                          |
-| [`lcm.LiquidMargin`](consumption_savings.md#api-liquid-margin)                                       | Liquid roles                                      |
-| [`lcm.OuterContinuousMargin`](consumption_savings.md#api-outer-continuous-margin)                    | Outer roles                                       |
-| [`lcm.NetOfAdjustmentCost`](consumption_savings.md#api-liquid-margin)                                | Resources composition                             |
-| [`lcm.post_decision_lower_bound`](consumption_savings.md#api-post-decision-lower-bounds)             | Checkable borrowing bound                         |
-| [`lcm.outer_unchanged`](consumption_savings.md#api-outer-continuous-margin)                          | Identity no-adjustment sentinel                   |
-| [`lcm.cash_on_hand_with_subsidy`](case_pieces.md)                                                    | Supported case-piece fixed form                   |
-| [`lcm.liquid_law_from_resources`](consumption_savings.md)                                            | Conventional liquid law                           |
-| [`lcm.liquid_law_from_savings`](consumption_savings.md)                                              | Conventional savings-written liquid law           |
-| [`lcm.ExtremeValueTasteShocks`](model_and_regime.md#api-extreme-value-taste-shocks)                  | EV1 discrete-choice shocks                        |
-| [`lcm.EULER_GAMMA`](model_and_regime.md#api-euler-gamma)                                             | Mean of a standard Gumbel draw                    |
+| Public name                                                                                          | Canonical documentation                                            |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [`lcm.Model`](model_and_regime.md#api-model)                                                         | Model assembly and execution                                       |
+| [`lcm.ModelDeclarations`](runtime_and_results.md#api-model-declarations)                             | Resolved model declarations                                        |
+| [`lcm.FunctionDeclaration`](runtime_and_results.md#api-model-declarations)                           | Declared function signature and inputs                             |
+| [`lcm.InitialNodes`](model_and_regime.md#api-initial-nodes)                                          | Explicit coordinates of admissible starts                          |
+| [`lcm.CompositeState`](model_and_regime.md#api-composite-state)                                      | Reachable tuples of discrete member states                         |
+| [`lcm.PeriodCandidate`](model_and_regime.md#api-period-candidate-lowering)                           | Exact primary ranked-width request                                 |
+| [`lcm.LoweredPeriodCandidate`](model_and_regime.md#api-period-candidate-lowering)                    | Immutable descriptors and raw unoptimized IR                       |
+| [`lcm.Regime`](model_and_regime.md#api-regime)                                                       | General regime                                                     |
+| [`lcm.CompositionAction`](model_and_regime.md#api-current-exits)                                     | The members' decision on the composition                           |
+| [`lcm.Destination`](model_and_regime.md#api-current-exits)                                           | Destination regime and landing states of a member                  |
+| [`lcm.Consent`](model_and_regime.md#api-current-exits)                                               | Formation by consent                                               |
+| [`lcm.Counterparty`](model_and_regime.md#api-current-exits)                                          | The other agent at a formation                                     |
+| [`lcm.PCOnActions`](model_and_regime.md#api-current-exits)                                           | Unilateral divorce: participation constraints on actions           |
+| [`lcm.PCOnWeight`](model_and_regime.md#api-current-exits)                                            | Unilateral divorce: participation constraints on the Pareto weight |
+| [`lcm.MutualConsent`](model_and_regime.md#api-current-exits)                                         | Mutual consent divorce                                             |
+| [`lcm.Transfer`](model_and_regime.md#api-current-exits)                                              | Divorce transfer the members can shift                             |
+| [`lcm.ExecutionConfig`](runtime_and_results.md#execution-configuration)                              | Devices, budget, sharded states, widths, donation                  |
+| [`lcm.InvariantBlockSchedule`](runtime_and_results.md#execution-configuration)                       | Period- or block-major invariant schedule                          |
+| [`lcm.ConsumptionSavingsRegime`](consumption_savings.md#api-consumption-savings-regime)              | One liquid margin                                                  |
+| [`lcm.NestedConsumptionSavingsRegime`](consumption_savings.md#api-nested-consumption-savings-regime) | Liquid plus outer margin                                           |
+| [`lcm.LiquidMargin`](consumption_savings.md#api-liquid-margin)                                       | Liquid roles                                                       |
+| [`lcm.OuterContinuousMargin`](consumption_savings.md#api-outer-continuous-margin)                    | Outer roles                                                        |
+| [`lcm.NetOfAdjustmentCost`](consumption_savings.md#api-liquid-margin)                                | Resources composition                                              |
+| [`lcm.post_decision_lower_bound`](consumption_savings.md#api-post-decision-lower-bounds)             | Checkable borrowing bound                                          |
+| [`lcm.outer_unchanged`](consumption_savings.md#api-outer-continuous-margin)                          | Identity no-adjustment sentinel                                    |
+| [`lcm.cash_on_hand_with_subsidy`](case_pieces.md)                                                    | Supported case-piece fixed form                                    |
+| [`lcm.liquid_law_from_resources`](consumption_savings.md)                                            | Conventional liquid law                                            |
+| [`lcm.liquid_law_from_savings`](consumption_savings.md)                                              | Conventional savings-written liquid law                            |
+| [`lcm.ExtremeValueTasteShocks`](model_and_regime.md#api-extreme-value-taste-shocks)                  | EV1 discrete-choice shocks                                         |
+| [`lcm.EULER_GAMMA`](model_and_regime.md#api-euler-gamma)                                             | Mean of a standard Gumbel draw                                     |
 
 ## Graph inspection and regime analysis
 
@@ -52,10 +51,10 @@ documentation and tests.
 | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `lcm.graphs.digraph`, `Model.to_networkx`              | [Temporal regime graph](runtime_and_results.md#inspecting-the-temporal-regime-graph)                     |
 | `lcm.graphs.analyze_regime_structure`                  | [Typed regime-structure analysis](../user_guide/regime_checker.md#check-your-model)                      |
-| `lcm.graphs.LinearRegimeCostModel`                     | [Alternative linear objectives](../user_guide/regime_checker.md#compare-alternative-linear-cost-models)  |
+| `lcm.graphs.LinearRegimeCostModel`                     | [Alternative linear objectives](../user_guide/regime_checker.md#which-layout-is-recommended)             |
 | `lcm.graphs.RegimeAnalysisResult`                      | [Immutable result, recommendations and report writing](../user_guide/regime_checker.md#check-your-model) |
 | `lcm.graphs.RegimeCandidate`, `lcm.graphs.RegimeBlock` | [Direct candidate and computational-block inspection](../user_guide/regime_checker.md#check-your-model)  |
-| `lcm.graphs.StatusLane`                                | [Status splitting](../user_guide/regime_checker.md#status-splitting)                                     |
+| `lcm.graphs.StatusLane`                                | [Status splitting](../user_guide/regime_checker.md#read-the-result)                                      |
 | `lcm.graphs.RegimeCheck`, `lcm.graphs.RegimeCost`      | [Scoped checks and structural costs](../user_guide/regime_checker.md#read-the-result)                    |
 | `lcm.graphs.find_regimes`                              | [Dictionary compatibility helper](../user_guide/regime_checker.md#check-your-model)                      |
 
@@ -88,36 +87,34 @@ documentation and tests.
 
 ## Transitions, phases, and structured declarations
 
-| Public name                                                                    | Canonical documentation                  |
-| ------------------------------------------------------------------------------ | ---------------------------------------- |
-| [`lcm.StochasticTransition`](transitions.md#api-state-transitions)             | Stochastic transition wrapper            |
-| [`lcm.AdditiveShockTransition`](transitions.md#api-additive-shock-transitions) | Additive continuous-state shock law      |
-| [`lcm.Transition`](transitions.md#api-regime-transitions)                      | Graph edges with their regime law        |
-| [`lcm.ParticipationCheck`](model_and_regime.md#api-participation-checks)       | Incoming edge's participation rule       |
-| [`lcm.ParticipationRead`](model_and_regime.md#api-participation-reads)         | Typed projected participation comparison |
-| [`lcm.JointTransition`](transitions.md#api-joint-transitions)                  | Shared-draw joint law                    |
-| [`lcm.ByAge`](transitions.md#api-dated-regime-transitions)                     | Numerical laws by exact source age       |
-| [`lcm.AgeRange`](transitions.md#api-dated-regime-transitions)                  | Half-open age interval                   |
-| [`lcm.ByPeriod`](transitions.md#api-dated-regime-transitions)                  | Numerical laws by source period          |
-| [`lcm.PeriodRange`](transitions.md#api-dated-regime-transitions)               | Half-open period interval                |
-| [`lcm.Periods`](transitions.md#api-dated-regime-transitions)                   | Explicit source periods                  |
-| [`lcm.DeterministicTransition`](transitions.md#api-state-transitions)          | Deterministic transition wrapper         |
-| [`lcm.deterministic_transition`](transitions.md#api-state-transitions)         | Deterministic transition decorator       |
-| [`lcm.stochastic_transition`](transitions.md#api-state-transitions)            | Stochastic transition decorator          |
-| [`lcm.fixed_transition`](transitions.md#api-state-transitions)                 | Identity law                             |
-| [`lcm.AgeSpecializedFunction`](transitions.md#api-age-specialization)          | Age-varying function                     |
-| [`lcm.AgeSpecializedGrid`](transitions.md#api-age-specialization)              | Age-varying grid                         |
-| [`lcm.PeriodSpecializedFunction`](../user_guide/period_time.md)                | Period-varying function                  |
-| [`lcm.PeriodSpecializedGrid`](../user_guide/period_time.md)                    | Period-varying grid                      |
-| [`lcm.Phased`](transitions.md#api-solve-and-simulation-phases)                 | Solve/simulate variants                  |
-| [`lcm.Condition`](conditions.md)                                               | Structured Boolean expression            |
-| [`lcm.ref`](conditions.md#api-condition-syntax)                                | Named reference                          |
-| [`lcm.implies`](conditions.md#api-condition-syntax)                            | Conditional requirement                  |
-| [`lcm.case_boundary`](case_pieces.md#api-boundary-predicate)                   | Structured case boundary                 |
-| [`lcm.piece`](case_pieces.md#api-piece-formulas)                               | Piece decorator                          |
-| [`lcm.smooth_helper`](case_pieces.md#api-piece-formulas)                       | Reviewed smooth-helper attestation       |
-| [`lcm.affine_breakpoint`](piecewise_affine.md#api-affine-breakpoint)           | Schedule breakpoint                      |
-| [`lcm.piecewise_affine`](piecewise_affine.md)                                  | Piecewise-affine schedule                |
+| Public name                                                                    | Canonical documentation             |
+| ------------------------------------------------------------------------------ | ----------------------------------- |
+| [`lcm.StochasticTransition`](transitions.md#api-state-transitions)             | Stochastic transition wrapper       |
+| [`lcm.AdditiveShockTransition`](transitions.md#api-additive-shock-transitions) | Additive continuous-state shock law |
+| [`lcm.Transition`](transitions.md#api-regime-transitions)                      | Graph edges with their regime law   |
+| [`lcm.JointTransition`](transitions.md#api-joint-transitions)                  | Shared-draw joint law               |
+| [`lcm.ByAge`](transitions.md#api-dated-regime-transitions)                     | Numerical laws by exact source age  |
+| [`lcm.AgeRange`](transitions.md#api-dated-regime-transitions)                  | Half-open age interval              |
+| [`lcm.ByPeriod`](transitions.md#api-dated-regime-transitions)                  | Numerical laws by source period     |
+| [`lcm.PeriodRange`](transitions.md#api-dated-regime-transitions)               | Half-open period interval           |
+| [`lcm.Periods`](transitions.md#api-dated-regime-transitions)                   | Explicit source periods             |
+| [`lcm.DeterministicTransition`](transitions.md#api-state-transitions)          | Deterministic transition wrapper    |
+| [`lcm.deterministic_transition`](transitions.md#api-state-transitions)         | Deterministic transition decorator  |
+| [`lcm.stochastic_transition`](transitions.md#api-state-transitions)            | Stochastic transition decorator     |
+| [`lcm.fixed_transition`](transitions.md#api-state-transitions)                 | Identity law                        |
+| [`lcm.AgeSpecializedFunction`](transitions.md#api-age-specialization)          | Age-varying function                |
+| [`lcm.AgeSpecializedGrid`](transitions.md#api-age-specialization)              | Age-varying grid                    |
+| [`lcm.PeriodSpecializedFunction`](../user_guide/period_time.md)                | Period-varying function             |
+| [`lcm.PeriodSpecializedGrid`](../user_guide/period_time.md)                    | Period-varying grid                 |
+| [`lcm.Phased`](transitions.md#api-solve-and-simulation-phases)                 | Solve/simulate variants             |
+| [`lcm.Condition`](conditions.md)                                               | Structured Boolean expression       |
+| [`lcm.ref`](conditions.md#api-condition-syntax)                                | Named reference                     |
+| [`lcm.implies`](conditions.md#api-condition-syntax)                            | Conditional requirement             |
+| [`lcm.case_boundary`](case_pieces.md#api-boundary-predicate)                   | Structured case boundary            |
+| [`lcm.piece`](case_pieces.md#api-piece-formulas)                               | Piece decorator                     |
+| [`lcm.smooth_helper`](case_pieces.md#api-piece-formulas)                       | Reviewed smooth-helper attestation  |
+| [`lcm.affine_breakpoint`](piecewise_affine.md#api-affine-breakpoint)           | Schedule breakpoint                 |
+| [`lcm.piecewise_affine`](piecewise_affine.md)                                  | Piecewise-affine schedule           |
 
 ## Temporal parameters
 
@@ -227,14 +224,13 @@ surfaces remain outside that top-level namespace:
 
 ## Collective regimes and value-dependent choice
 
-| Public name                                                                            | Canonical documentation                                  |
-| -------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| [`lcm.CollectiveUtility`](collective_regimes.md#api-collective-utility)                | One utility per stakeholder, one action                  |
-| [`lcm.ParetoObjective`](collective_regimes.md#api-pareto-objective)                    | Weighted household objective                             |
-| [`lcm.ValueDependentConstraint`](collective_regimes.md#api-value-dependent-constraint) | Constraint that reads stakeholder values                 |
-| [`lcm.Gate`](collective_regimes.md#api-gate)                                           | Value-dependent branch on the transition into one target |
-| [`lcm.StakeholderRoute`](collective_regimes.md#api-stakeholder-route)                  | One source stakeholder's route across it                 |
-| [`lcm.ProjectedRegimeValue`](collective_regimes.md#api-projected-regime-value)         | Another regime's value, projected                        |
+| Public name                                                                    | Canonical documentation                                  |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| [`lcm.CollectiveUtility`](collective_regimes.md#api-collective-utility)        | One utility per member, one action                       |
+| [`lcm.ParetoObjective`](collective_regimes.md#api-pareto-objective)            | Pareto-weighted objective of the members                 |
+| [`lcm.Gate`](collective_regimes.md#api-gate)                                   | State-dependent branch on the transition into one target |
+| [`lcm.MemberRoute`](collective_regimes.md#api-member-route)                    | One source member's route across it                      |
+| [`lcm.ProjectedRegimeValue`](collective_regimes.md#api-projected-regime-value) | Another regime's value, projected                        |
 
 ## Solvers and configurations
 

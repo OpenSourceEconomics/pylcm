@@ -1,42 +1,34 @@
 """Small collective-regime models for the documentation.
 
-The first model isolates the household's shared argmax with stakeholder-specific
-values, declared as a single `CollectiveUtility`. The second adds same-period outside
-options through a current `Exit` participation rule, and a `ParticipationCheck`
-that reads actual participating-policy support. Either partner can leave, a
-partner exactly indifferent leaves, and a partner who leaves pays a divorce cost,
-as in the Eckstein-Keane-Lifshitz model. The state and action spaces remain
-hand-checkable.
+The first model isolates the couple's shared argmax with member-specific values,
+declared as a single `CollectiveUtility`. The second adds same-period outside options
+through the couple's own `CompositionAction`, with unilateral divorce with
+participation constraints on the actions (`PCOnActions`). Either partner can leave, a
+partner exactly indifferent leaves, and a partner who leaves pays a divorce cost, as in
+the Eckstein-Keane-Lifshitz model. The state and action spaces remain hand-checkable.
 
-The participation check belongs to the incoming married edge. Its admitted branch
-is the continuing collective regime; each stakeholder's fallback is that
-stakeholder's own singleton regime.
+The couple that separates is the regime that decides. The married couple lands in
+`married_with_participation`. Its composition action compares each member's value of
+staying, at every action of the couple, with the value of that member's own single
+regime minus the divorce cost. It keeps the best action both members accept. Where no
+action is accepted, both partners leave in that period.
 """
 
 import jax.numpy as jnp
 
 from lcm import (
     AgeGrid,
-    AgeRange,
-    ByAge,
     CollectiveUtility,
     DiscreteGrid,
     LinSpacedGrid,
     Model,
-    ParticipationCheck,
-    ParticipationRead,
-    ProjectedRegimeValue,
     Regime,
-    StakeholderRoute,
-    StochasticTransition,
-    Transition,
     categorical,
     fixed_transition,
 )
+from lcm.composition_actions import CompositionAction, Destination, PCOnActions
 from lcm.execution import ExecutionConfig
-from lcm.exits import Exit, ExitTarget, Unilateral
 from lcm.typing import (
-    BoolND,
     ContinuousState,
     DiscreteAction,
     FloatND,
@@ -47,7 +39,7 @@ from lcm_examples import with_lottery_contraction
 
 @categorical(ordered=True)
 class Work:
-    """Household labor choice."""
+    """Labor choice the members make together."""
 
     leisure: ScalarInt
     work: ScalarInt
@@ -74,10 +66,15 @@ class DissolutionRegimeId:
 
 _DISCOUNT_FACTOR = 0.95
 
-_SHARED_WAGE_GRID = LinSpacedGrid(start=8.0, stop=40.0, n_points=2)
-_DISSOLUTION_WAGE_GRID = LinSpacedGrid(start=1.0, stop=3.0, n_points=3)
+_SHARED_WAGE_GRID = LinSpacedGrid(
+    start=8.0, stop=40.0, n_points=2, off_grid="extrapolate"
+)
+_DISSOLUTION_WAGE_GRID = LinSpacedGrid(
+    start=1.0, stop=3.0, n_points=3, off_grid="extrapolate"
+)
 _MIDDLE_WAGE_LOWER = 1.5
 _MIDDLE_WAGE_UPPER = 2.5
+_EFFORT_COST = 0.25
 
 
 def get_params() -> dict[str, float]:
@@ -109,8 +106,8 @@ def _next_shared_wage(work: DiscreteAction) -> ContinuousState:
 def get_shared_decision_model() -> Model:
     """Build a two-period collective model with one shared labor choice.
 
-    Equal stakeholder weights select one household action. The value function keeps
-    both stakeholders' values at that common argmax.
+    Equal Pareto weights select one common action. The value function keeps
+    both members' values at that common argmax.
     """
     shared_utility = CollectiveUtility(
         utilities={"f": _shared_utility_f, "m": _shared_utility_m}
@@ -139,20 +136,16 @@ def get_shared_decision_model() -> Model:
     )
 
 
-def _probability_one(age: FloatND) -> FloatND:
-    return jnp.ones_like(age, dtype=float)
-
-
 def _identity_wage(wage: ContinuousState) -> ContinuousState:
     return wage
 
 
-def _zero_collective_utility(
+def _effort_cost_utility(
     *,
     wage: ContinuousState,
     work: DiscreteAction,
 ) -> FloatND:
-    return 0.0 * wage * work
+    return -_EFFORT_COST * work + 0.0 * wage
 
 
 def _participation_utility_f(
@@ -191,10 +184,6 @@ def _divorce_cost_m(wage: ContinuousState) -> FloatND:
     return -0.2 + 0.0 * wage
 
 
-def _has_policy_support(target_support: BoolND) -> BoolND:
-    return target_support
-
-
 def get_dissolution_model(
     *,
     execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
@@ -202,11 +191,10 @@ def get_dissolution_model(
 ) -> Model:
     """Build a three-period collective model with participation and dissolution.
 
-    At wage two, neither household action satisfies both participation constraints.
-    The participation check reads the couple's participating policy support on
-    landing, and routes each stakeholder to their own singleton fallback where it
-    is empty. `lottery_contraction` is passed to every regime's `GridSearch`
-    solver.
+    At wage two, no action of the couple satisfies both participation constraints, so
+    the couple's composition action sends each member to her or his own single regime
+    in period 1, paying the divorce cost. `lottery_contraction` is passed to every
+    regime's `GridSearch` solver.
     """
     single_f = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
@@ -225,70 +213,29 @@ def get_dissolution_model(
                 utilities={"f": _participation_utility_f, "m": _participation_utility_m}
             )
         },
-        exit=Exit(
-            targets={
-                "f": ExitTarget(
+        composition_action=CompositionAction(
+            destinations={
+                "f": Destination(
                     regime="single_f",
                     projection={"wage": _identity_wage},
                     utility_adjustment=_divorce_cost_f,
                 ),
-                "m": ExitTarget(
+                "m": Destination(
                     regime="single_m",
                     projection={"wage": _identity_wage},
                     utility_adjustment=_divorce_cost_m,
                 ),
             },
-            rule=Unilateral(tie="leave"),
+            rule=PCOnActions(tie="leave"),
         ),
     )
-    # The scheduled target is the continuing couple; support is queried only
-    # after landing there, before the household or its fallback acts.
-    married_law = ByAge(
-        cases={
-            AgeRange(exclusive_stop=1): {
-                "married_with_participation": StochasticTransition(
-                    func=_probability_one
-                )
-            }
-        }
-    )
-    married_participation = {
-        "married_with_participation": ParticipationCheck(
-            predicate=_has_policy_support,
-            reads={
-                "target_support": ParticipationRead(
-                    regime="married_with_participation",
-                    stakeholder="f",
-                    kind="Participating",
-                    field="support",
-                    projection={"wage": _identity_wage},
-                )
-            },
-            routes={
-                "f": StakeholderRoute(
-                    target_stakeholder="f",
-                    fallback=ProjectedRegimeValue(
-                        regime="single_f",
-                        projection={"wage": _identity_wage},
-                    ),
-                ),
-                "m": StakeholderRoute(
-                    target_stakeholder="m",
-                    fallback=ProjectedRegimeValue(
-                        regime="single_m",
-                        projection={"wage": _identity_wage},
-                    ),
-                ),
-            },
-        )
-    }
     married = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
         state_transitions={"wage": fixed_transition("wage")},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _zero_collective_utility, "m": _zero_collective_utility}
+                utilities={"f": _effort_cost_utility, "m": _effort_cost_utility}
             )
         },
     )
@@ -297,13 +244,13 @@ def get_dissolution_model(
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _zero_collective_utility, "m": _zero_collective_utility}
+                utilities={"f": _effort_cost_utility, "m": _effort_cost_utility}
             )
         },
     )
     return Model(
         edges={
-            "married": Transition(law=married_law, participation=married_participation),
+            "married": {"married_with_participation": 0},
             "married_with_participation": {"married_terminal": 1},
         },
         regimes=with_lottery_contraction(
@@ -319,7 +266,6 @@ def get_dissolution_model(
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=DissolutionRegimeId,
         initial_nodes={0: "married"},
-        description="Participation constraints and a participation check dissolution "
-        "decision.",
+        description="Participation constraints and a unilateral dissolution decision.",
         execution_config=execution_config,
     )

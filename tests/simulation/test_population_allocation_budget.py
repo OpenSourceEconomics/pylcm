@@ -14,7 +14,7 @@ import pytest
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import measure_buffer_footprint
-from _lcm.simulation.simulate import _compute_starting_periods, _initial_own_stakeholder
+from _lcm.simulation.simulate import _compute_starting_periods, _initial_own_member
 from _lcm.typing import FootprintTree
 from lcm import AgeGrid
 from lcm.exceptions import ExecutionPlanningError
@@ -38,7 +38,7 @@ def _memory(*, inputs: FootprintTree, budget: int) -> SimulationMemory:
     return SimulationMemory(
         budget_bytes=budget,
         devices=devices,
-        subject_devices=devices,
+        agent_devices=devices,
         operations=ProfiledSimulationOperations(),
         inputs=measure_buffer_footprint(tree=inputs),
     )
@@ -76,14 +76,14 @@ def test_default_roles_are_admitted_before_allocation(
         with pytest.raises(_UnadmittedAllocationError):
             jnp.zeros(3)
         with pytest.raises(ExecutionPlanningError):
-            _initial_own_stakeholder(
+            _initial_own_member(
                 initial_conditions=initial,
                 regimes=model._regimes,
                 regime_names_to_ids=model.regime_names_to_ids,
                 memory=memory,
             )
     generous = _memory(inputs=initial, budget=1_000_000)
-    actual = _initial_own_stakeholder(
+    actual = _initial_own_member(
         initial_conditions=initial,
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
@@ -137,5 +137,5 @@ def test_public_population_setup_uses_its_admitted_pure_bodies(
         seed=17,
         log_level="off",
     )
-    assert result.n_subjects == 1
+    assert result.n_agents == 1
     assert traced

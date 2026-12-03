@@ -2,8 +2,10 @@
 
 import dataclasses
 from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
 from types import MappingProxyType
-from typing import Unpack
+from typing import NotRequired, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -12,8 +14,10 @@ import pytest
 from numpy.testing import assert_array_almost_equal
 
 from _lcm import shock_nodes
+from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.execution.core_program import (
     CoreBuildContext,
+    MaterializedCoreProgram,
     core_program_graph,
     materialize_core_program,
 )
@@ -23,7 +27,7 @@ from _lcm.simulation import chunk_admission as admission
 from _lcm.simulation.chunk_planning import SimulationChunkProfile, _required_bytes
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.program_arguments import current_iid_arguments
-from _lcm.simulation.program_types import SUBJECT_WIDTH_KEYWORD
+from _lcm.simulation.program_types import AGENT_WIDTH_KEYWORD
 from _lcm.simulation.random_address import RandomAddress, draw_row_keys
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
@@ -63,16 +67,18 @@ from lcm.shocks import (
     GaussHermite,
     LogNormal,
     MonteCarlo,
+    NodeSet,
     Normal,
     Product,
+    Realisation,
     ShockGroup,
+    ShockGroupName,
     Uniform,
     UserNodes,
 )
 from lcm.taste_shocks import ExtremeValueTasteShocks
 from lcm.typing import ContinuousState, DiscreteAction, FloatND, ScalarInt, UserParams
 from tests.conftest import DECIMAL_PRECISION
-from tests.simulation import test_aot_same_period_refs as reference
 from tests.simulation._callback_types import ChunkProfileInputs
 from tests.solution import test_decoupled
 from tests.solution import test_gated_edge_stateless_target_solve as gated
@@ -159,7 +165,7 @@ def test_public_solve_integrates_the_nodewise_decision(
     expected, _ = finite_backward(mode="ev1" if ev1 else "hard")
     for period, name in enumerate(("first", "second", "last")):
         assert_array_almost_equal(
-            np.asarray(result.values[period][name]),
+            np.asarray(result.values[period][name])[..., 0],
             [float(expected[period, wealth][0]) for wealth in (0, 1)],
             decimal=DECIMAL_PRECISION,
         )
@@ -323,7 +329,9 @@ def test_fixed_group_root_cannot_bind_a_same_named_legacy_state() -> None:
         params={"alive": {"wealth": {"mu": 0.0}}}, log_level="off", runtime_checks=False
     )
     assert_array_almost_equal(
-        np.asarray(result.values[0]["alive"]), [1.0, 3.0], decimal=DECIMAL_PRECISION
+        np.asarray(result.values[0]["alive"])[..., 0],
+        [1.0, 3.0],
+        decimal=DECIMAL_PRECISION,
     )
 
 
@@ -366,7 +374,9 @@ def test_current_state_used_only_by_law_is_retained(*, broadcast: bool) -> None:
         runtime_checks=False,
     )
     assert_array_almost_equal(
-        np.asarray(result.values[0]["alive"]), [4.0, 16.0], decimal=DECIMAL_PRECISION
+        np.asarray(result.values[0]["alive"])[..., 0],
+        [4.0, 16.0],
+        decimal=DECIMAL_PRECISION,
     )
 
 
@@ -512,7 +522,9 @@ def test_only_law_helper_closure_uses_group_slots(*, helper: bool) -> None:
         params["alive"] = {"report": {"scale": 99.0}}
     result = model.solve(params=params, log_level="off", runtime_checks=False)
     assert_array_almost_equal(
-        np.asarray(result.values[0]["alive"]), [4.0, 16.0], decimal=DECIMAL_PRECISION
+        np.asarray(result.values[0]["alive"])[..., 0],
+        [4.0, 16.0],
+        decimal=DECIMAL_PRECISION,
     )
 
 
@@ -579,7 +591,7 @@ def test_law_callables_observe_value_grid_boundary(*, read_code: bool) -> None:
     )
     result = model.solve(params={}, log_level="off", runtime_checks=False)
     assert_array_almost_equal(
-        np.asarray(result.values[0]["alive"]),
+        np.asarray(result.values[0]["alive"])[..., 0],
         [100.0, 121.0 if read_code else 400.0],
         decimal=DECIMAL_PRECISION,
     )
@@ -698,7 +710,7 @@ def test_raw_indefinite_correlation_cannot_hide_in_active_rounding() -> None:
         )
 
 
-def _scalar_core(*, model: Model, params: UserParams):
+def _scalar_core(*, model: Model, params: UserParams) -> MaterializedCoreProgram:
     """Materialize the same declared core and operands used by public solve."""
 
     solution = model._regimes["alive"].solution
@@ -734,6 +746,14 @@ def test_native_node_banks_are_declared_dynamic_operands() -> None:
         )
 
 
+class _ResolveNodesKwargs(TypedDict):
+    group: ShockGroup
+    group_name: ShockGroupName
+    age: Fraction
+    coordinate_kind: str
+    array_writer: NotRequired[CanonicalArrayWriter | None]
+
+
 def test_resolved_rule_algorithm_is_part_of_native_model_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -742,7 +762,7 @@ def test_resolved_rule_algorithm_is_part_of_native_model_identity(
     first = _runtime_scale_model()
     resolve = shock_nodes.resolve_nodes
 
-    def changed_algorithm(**kwargs):
+    def changed_algorithm(**kwargs: Unpack[_ResolveNodesKwargs]) -> NodeSet:
         return replace(resolve(**kwargs), fingerprint="different-resolved-algorithm")
 
     monkeypatch.setattr(shock_nodes, "resolve_nodes", changed_algorithm)
@@ -900,7 +920,7 @@ def test_public_simulation_replays_fresh_addressed_physical_draws() -> None:
 def test_rbg_physical_replay_matches_scalar_addressed_draws(
     *, uniform: bool, width: int
 ) -> None:
-    """Every key keeps its scalar draw under native subject tiling."""
+    """Every key keeps its scalar draw under native agent tiling."""
 
     model = Model(
         regimes={
@@ -912,7 +932,7 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
         regime_id_class=_TerminalId,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={},
-        execution_config=ExecutionConfig(axis_widths={"subject": width}),
+        execution_config=ExecutionConfig(axis_widths={"agent": width}),
         shocks={
             "innovation": ShockGroup(
                 shocks={
@@ -938,7 +958,7 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
     )
     regime = model._regimes["alive"]
     program = regime.simulation.programs.decision[0]
-    output = jax.jit(program.function, static_argnames=(SUBJECT_WIDTH_KEYWORD,))(
+    output = jax.jit(program.function, static_argnames=(AGENT_WIDTH_KEYWORD,))(
         **{
             **current_iid_arguments(
                 regime=regime,
@@ -949,7 +969,7 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
             "period": jnp.int32(0),
             "age": jnp.int32(0),
             "next_regime_to_V_arr": {},
-            SUBJECT_WIDTH_KEYWORD: width,
+            AGENT_WIDTH_KEYWORD: width,
         }
     )
     expected = np.asarray(
@@ -1014,7 +1034,7 @@ def test_replay_reuses_physical_draw_for_decision_flow_and_transition() -> None:
     )
     params = {"discount_factor": 0.5}
     solution = model.solve(params=params, log_level="off", runtime_checks=False)
-    np.testing.assert_allclose(solution.values[0]["alive"], [-96.5, 103.5])
+    np.testing.assert_allclose(solution.values[0]["alive"][..., 0], [-96.5, 103.5])
     simulated = model.simulate(
         params=params,
         solution=solution,
@@ -1049,7 +1069,7 @@ def test_replay_reuses_physical_draw_for_decision_flow_and_transition() -> None:
 def test_all_period_node_banks_participate_in_native_budget_admission() -> None:
     """An individually small core cannot hide the model's retained support banks."""
 
-    def model(n_periods):
+    def model(n_periods: int) -> Model:
         regimes = {
             "alive": Regime(
                 functions={"utility": _squared_shock}, shocks=("innovation",)
@@ -1089,7 +1109,7 @@ def test_all_period_node_banks_participate_in_native_budget_admission() -> None:
         )
 
 
-def test_saved_replay_retains_its_physical_innovations(tmp_path) -> None:
+def test_saved_replay_retains_its_physical_innovations(tmp_path: Path) -> None:
     """A restored simulation has the exact physical data used by its native decision."""
 
     model = _runtime_scale_model()
@@ -1280,7 +1300,7 @@ def test_current_law_replay_uses_actual_carried_state(*, budgeted: bool) -> None
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={"alive": {"last": Periods(values=(0,))}},
         execution_config=ExecutionConfig(
-            device_memory_bytes=2**26, axis_widths={"subject": 1}
+            device_memory_bytes=2**26, axis_widths={"agent": 1}
         )
         if budgeted
         else ExecutionConfig(),
@@ -1295,7 +1315,7 @@ def test_current_law_replay_uses_actual_carried_state(*, budgeted: bool) -> None
     )
     params = {"discount_factor": 0.0}
     solution = model.solve(params=params, log_level="off", runtime_checks=False)
-    np.testing.assert_allclose(solution.values[0]["alive"], [1.0, 4.0])
+    np.testing.assert_allclose(solution.values[0]["alive"][..., 0], [1.0, 4.0])
     actual_years = jnp.asarray([2.0, 5.0])
     result = model.simulate(
         params=params,
@@ -1350,7 +1370,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={},
         execution_config=ExecutionConfig(
-            device_memory_bytes=2**27, axis_widths={"subject": 32}
+            device_memory_bytes=2**27, axis_widths={"agent": 32}
         ),
         shocks={
             "innovation": ShockGroup(
@@ -1452,8 +1472,8 @@ def test_solve_law_reads_carried_imputation_without_a_grid_axis() -> None:
     solution = model.solve(
         params={"discount_factor": 0.0}, log_level="off", runtime_checks=False
     )
-    np.testing.assert_allclose(solution.values[0]["alive"], [1.0, 2.0])
-    assert solution.values[0]["alive"].shape == (2,)
+    np.testing.assert_allclose(solution.values[0]["alive"][..., 0], [1.0, 2.0])
+    assert solution.values[0]["alive"].shape == (2, 1)
 
 
 def test_new_iid_policy_query_is_explicitly_deferred() -> None:
@@ -1584,7 +1604,6 @@ def test_null_joint_events_do_not_poison_native_values(poison: float) -> None:
         "gated source",
         "gated open target",
         "gated fallback",
-        "same-period",
     ],
 )
 def test_current_iid_refuses_actual_uncomposed_reader_intersections(
@@ -1610,21 +1629,14 @@ def test_current_iid_refuses_actual_uncomposed_reader_intersections(
                 device_memory_bytes=None,
             )
         )
-    elif channel.startswith("gated"):
-        base = gated._build_model(
-            gate=gated._closed_by_age, enable_jit=False, reads_value=False
-        )
+    else:
+        base = gated._build_model(gate=gated._closed_by_age, enable_jit=False)
         regime_id_class = gated.RegimeId
         target = {
             "gated source": "src",
             "gated open target": "stateless_target",
             "gated fallback": "stateless_fallback",
         }[channel]
-        execution = ExecutionConfig(device_memory_bytes=None)
-    else:
-        base = reference._make_participation_model()
-        regime_id_class = reference.ParticipationRegimeId
-        target = "single_f"
         execution = ExecutionConfig(device_memory_bytes=None)
     expected = "gated value channel" if channel.startswith("gated") else channel
     with pytest.raises(UnsupportedOperationError, match=f"Current IID.*{expected}"):
@@ -1712,7 +1724,7 @@ def test_exact_positive_correlation_cannot_publish_a_collapsed_active_pivot(
         )
     except ShockDeclarationError:
         return
-    assert float(result.values[0]["alive"]) > 0
+    assert float(result.values[0]["alive"][..., 0]) > 0
 
 
 @pytest.mark.coverage(
@@ -1736,7 +1748,7 @@ def test_public_group_correlation_cannot_label_a_collapsed_pivot_valid(
     if runtime:
         group = group.bind_correlation(correlation=matrix)
 
-    def evaluate():
+    def evaluate() -> Realisation:
         return group.transform(
             base_nodes=jnp.eye(3),
             params={"corr": jnp.asarray(matrix)} if runtime else {},
@@ -1756,9 +1768,7 @@ class _IslandId:
 
 
 def test_current_iid_preserves_an_unrelated_legacy_gated_component() -> None:
-    base = gated._build_model(
-        gate=gated._closed_by_age, enable_jit=False, reads_value=False
-    )
+    base = gated._build_model(gate=gated._closed_by_age, enable_jit=False)
     model = Model(
         regimes={
             **base.user_regimes,
@@ -1832,8 +1842,8 @@ def test_current_group_value_averages_the_legacy_state_value(law_name: str) -> N
         edges={},
     ).solve(params={}, log_level="off", runtime_checks=False)
     assert_array_almost_equal(
-        candidate.values[0]["alive"],
-        np.asarray(reference.values[0]["alive"])
+        candidate.values[0]["alive"][..., 0],
+        np.asarray(reference.values[0]["alive"])[..., 0]
         @ np.asarray(legacy.get_transition_probs()[0]),
         decimal=DECIMAL_PRECISION,
     )
@@ -1880,7 +1890,7 @@ def _sharded_flow(*, wealth: FloatND, eps: FloatND) -> FloatND:
 
 
 @pytest.mark.requires(min_devices=2, device="cpu")
-def test_current_iid_preserves_native_state_and_subject_sharding() -> None:
+def test_current_iid_preserves_native_state_and_agent_sharding() -> None:
     if len(jax.devices()) < 2:
         pytest.skip("Requires two visible CPU devices.")
     model = Model(
@@ -1908,7 +1918,9 @@ def test_current_iid_preserves_native_state_and_subject_sharding() -> None:
     )
     params = {"innovation": {"eps__sigma": 1.0}}
     solution = model.solve(params=params, log_level="off", runtime_checks=False)
-    np.testing.assert_allclose(solution.values[0]["alive"], np.arange(6) + 1.0)
+    np.testing.assert_allclose(
+        solution.values[0]["alive"], (np.arange(6) + 1.0)[:, np.newaxis]
+    )
     assert len(solution.values[0]["alive"].sharding.device_set) == 2
     replay = model.simulate(
         params=params,
@@ -1950,7 +1962,7 @@ def test_ordinary_native_consumers_read_the_published_physical_bits(
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={},
         enable_jit=compiled,
-        execution_config=ExecutionConfig(axis_widths={"subject": width}),
+        execution_config=ExecutionConfig(axis_widths={"agent": width}),
         shocks={
             "innovation": ShockGroup(
                 shocks={"eps": Normal(mu=1e20, sigma=1)},

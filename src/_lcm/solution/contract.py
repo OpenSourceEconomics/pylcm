@@ -63,7 +63,7 @@ from _lcm.engine import (
 from _lcm.grids import Grid
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.reachability import PhaseReachability
-from _lcm.regime_building.collective import ParetoWeights
+from _lcm.regime_building.collective import ParetoWeights, member_name
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
 from _lcm.time import TimeAxis
 from _lcm.transition_plans import SupportOrigin, TargetTransitionPlans
@@ -74,7 +74,6 @@ from _lcm.typing import (
     EconFunctionsMapping,
     FlatParams,
     FunctionName,
-    PeriodToRegimeToParticipationSurfaces,
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     PytreeValue,
@@ -126,25 +125,15 @@ from lcm.typing import Float1D, FloatND, UserFunction
 
 if TYPE_CHECKING:
     from _lcm.current_iid import CurrentIIDDrawPlan, CurrentIIDPlan
-    from _lcm.participation_queries import (
-        ParticipationPublication,
-        ParticipationQueryPlan,
-    )
     from _lcm.regime_building.finalize import FinalizedUserRegime
     from _lcm.regime_building.V import VInterpolationInfo
     from _lcm.regime_law import RegimeLaw
 
     type RegimeLawsMapping = Mapping[RegimeName, RegimeLaw]
-    type ParticipationQueriesMapping = Mapping[
-        int, Mapping[RegimeName, ParticipationQueryPlan]
-    ]
-    type ParticipationPublicationsMapping = Mapping[int, ParticipationPublication]
 
     type UserRegimesMapping = Mapping[RegimeName, FinalizedUserRegime]
     type RegimeToVInterpolationInfo = MappingProxyType[RegimeName, VInterpolationInfo]
 else:
-    ParticipationQueriesMapping = Mapping
-    ParticipationPublicationsMapping = Mapping
     # The innovation plan imports the solver facade through its law registry.
     type CurrentIIDPlan = object
     type CurrentIIDDrawPlan = object
@@ -154,6 +143,16 @@ else:
     UserRegimesMapping = Mapping
     RegimeLawsMapping = Mapping
     RegimeToVInterpolationInfo = MappingProxyType
+
+
+def one_member_utility_name(*, members: tuple[str, ...]) -> FunctionName:
+    """Name of the utility function of a regime's first member.
+
+    A solver of one member reads its utility under this name: `utility` for a
+    regime declared with a plain utility function, `utility_<member>` for a
+    regime declared with one member.
+    """
+    return member_name(base="utility", member=members[0])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -277,29 +276,6 @@ class SolverBuildContext:
     template yet; filled for the `declare_continuation_reads` call that follows
     once every regime is built.
     """
-    participation_queries: ParticipationQueriesMapping = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    """Actual next-date policy/value read graphs inside this source's Q/F."""
-
-    participation_surfaces: ParticipationQueriesMapping = field(
-        default_factory=lambda: MappingProxyType({}),
-        metadata={"fingerprint_omit_if_default": True},
-    )
-    """Participation plan whose stored surface each participation target's value reads.
-
-    Set only on the contexts a participation plan rebuilds an action problem from.
-    There the action problem's next-date participation checks read the source's stored
-    surface -- the plan's branches and decision operands, interpolated and
-    decided again at the landing -- instead of nesting another plan.
-    """
-
-    participation_publications: ParticipationPublicationsMapping = field(
-        default_factory=lambda: MappingProxyType({}),
-        metadata={"fingerprint_omit_if_default": True},
-    )
-    """Dated participation payload this regime publishes: borrowed values, surfaces."""
-
     scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None
     """Trusted scalar query pools prepared once before numerical kernel factories."""
 
@@ -486,8 +462,9 @@ class SolverBuildContext:
     has_taste_shocks: bool
     """Whether the regime declares EV1 taste shocks on its discrete actions."""
 
-    certainty_equivalent: CertaintyEquivalent | None
-    """Nonlinear certainty equivalent declared by the regime, if any.
+    certainty_equivalent: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None
+    """Nonlinear certainty equivalent declared by the regime, if any; a
+    collective regime's may be keyed by member.
 
     `GridSearch` consumes it via the compiled Q-and-F closures; solvers
     that exploit the linear-expectation structure of the continuation
@@ -520,17 +497,15 @@ class SolverBuildContext:
     continuation carrying the state. Empty when nothing is blocked.
     """
 
-    stakeholders: tuple[str, ...] | None = None
-    """Ordered stakeholder names for a collective regime, or `None` (singleton).
+    members: tuple[str, ...]
+    """The regime's members (`Regime.members`), the trailing axis of its value.
 
-    When set, the grid-search kernel reads off each
-    stakeholder's own value at the shared household argmax of the Pareto-weighted
-    scalarization, and the regime's value-function array gains a trailing
-    stakeholder axis.
+    The grid-search kernel reads off each member's own value at the shared
+    collective argmax of the Pareto-weighted scalarization.
     """
 
-    pareto_weights: ParetoWeights | None = None
-    """The household's Pareto weight evaluator; set together with `stakeholders`."""
+    pareto_weights: ParetoWeights
+    """The regime's Pareto weight evaluator, one weight per member."""
 
     edge_target_regimes: tuple[RegimeName, ...] = ()
     """Target regimes this regime reaches through a gated edge, or empty.
@@ -551,18 +526,6 @@ class SolverBuildContext:
     kernel — at the value of the period the source lands in. The rolled V
     mapping already carries that array; these names are what pick it out and
     thread each reference regime's OWN grid params beside it.
-    """
-
-    same_period_ref_regimes: tuple[RegimeName, ...] = ()
-    """Reference regimes whose SAME-period V this regime's kernels read.
-
-    Non-empty only for a collective regime declaring
-    `same_period_refs`. The grid-search kernel then accepts the extra call
-    argument `same_period_regime_to_V_arr` (the mapping of these regimes to
-    their current-period V arrays, supplied by the solve loop after solving
-    them earlier in the same period) and includes matching zero templates in
-    its lowering arguments. Empty for every other regime, whose kernel
-    signatures are unchanged.
     """
 
     def place_on_regime_devices[Template](self, *, template: Template) -> Template:
@@ -668,14 +631,6 @@ class BackwardInductionResult:
 
     auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
     """Addressed solver-defined inspection/persistence artifacts."""
-
-    participation_surfaces: PeriodToRegimeToParticipationSurfaces = MappingProxyType({})
-    """Stored participation surfaces, by period, publishing regime and payload leaf.
-
-    Participation replay rebuilds the same plans the solve priced with, so it reads
-    the same surfaces. Retained on the host beside the values, whatever the
-    retention, because every simulated participation price needs them.
-    """
 
 
 @runtime_checkable
@@ -921,7 +876,7 @@ def simulation_route(
     """Build the simulate-phase route a solver walks over whole candidates.
 
     Simulation is not a solver's pipeline. It walks the regime's DAG on each
-    subject's realized states and its realized action, so every name is
+    agent's realized states and its realized action, so every name is
     computable and the feasibility check sees a complete candidate — which is
     true of every solver shipped today, whatever it does when solving. One
     unrestricted site, at the simulation stage.

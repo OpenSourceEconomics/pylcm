@@ -1,8 +1,8 @@
 """User functions may return Python scalars where the engine expects arrays.
 
 A felicity (under grid search and every endogenous-grid family), a constraint,
-a next state, a regime-transition probability, a stochastic weight, an exit
-utility adjustment, exit availability, a gate or participation predicate, a
+a next state, a regime-transition probability, a stochastic weight, a composition action
+utility adjustment, composition action availability, a gate predicate, a
 fallback projection, a joint-transition output or probability, a current-IID
 law parameter and a borrowing floor may each return `0`, `0.0`, `True` or an
 array. Each solves and simulates to the same values as its array-returning
@@ -20,19 +20,18 @@ import pytest
 from lcm import (
     AgeGrid,
     ByAge,
+    CompositionAction,
+    Destination,
     DiscreteGrid,
-    Exit,
-    ExitTarget,
     Gate,
     InitialNodes,
     IrregSpacedGrid,
     JointTransition,
     LinSpacedGrid,
+    MemberRoute,
     Model,
-    ParticipationCheck,
     ProjectedRegimeValue,
     Regime,
-    StakeholderRoute,
     StochasticTransition,
     Transition,
     categorical,
@@ -40,9 +39,9 @@ from lcm import (
     post_decision_lower_bound,
     ref,
 )
-from lcm.collective import CollectiveUtility, ValueDependentConstraint
+from lcm.collective import CollectiveUtility
+from lcm.composition_actions import PCOnActions
 from lcm.exceptions import InvalidFunctionOutputError, InvalidValueFunctionError
-from lcm.exits import Unilateral
 from lcm.regime import StateTransitionEntry
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
 from lcm.transition import TransitionLaw
@@ -157,14 +156,14 @@ def _assert_values(*, model: Model, alive: np.ndarray, final: np.ndarray) -> Non
     values = model.solve(params=_PARAMS, log_level="off").values
     for got, expected in ((values[0]["alive"], alive), (values[1]["final"], final)):
         assert jnp.issubdtype(got.dtype, jnp.floating)
-        np.testing.assert_array_equal(np.asarray(got), expected)
+        np.testing.assert_array_equal(np.asarray(got)[..., 0], expected)
 
 
 def _simulated(model: Model) -> pd.DataFrame:
     return (
         model.simulate(params=_PARAMS, initial_conditions=_INITIAL, log_level="off")
         .to_dataframe()
-        .sort_values(["subject_id", "period"])
+        .sort_values(["agent_id", "period"])
         .reset_index(drop=True)
     )
 
@@ -229,7 +228,7 @@ def _integer_utility_m(work: DiscreteAction) -> FloatND:
 
 
 def test_integer_collective_felicities_match_their_float_twins() -> None:
-    """Integer-valued stakeholder felicities solve like their float spellings."""
+    """Integer-valued member felicities solve like their float spellings."""
     couple, couple_terminal = (
         make_stateless_collective_target_model()[0].user_regimes[name]
         for name in ("couple", "couple_terminal")
@@ -355,7 +354,7 @@ def test_constant_discrete_next_state_names_a_code(*, form: str) -> None:
     values = _health_model(health_law=next_health).solve(
         params=_PARAMS, log_level="off"
     )
-    np.testing.assert_array_equal(values.values[0]["alive"], [1.0, 1.0])
+    np.testing.assert_array_equal(values.values[0]["alive"][..., 0], [1.0, 1.0])
 
 
 @pytest.mark.parametrize("form", ["int_array", "float_array"])
@@ -373,7 +372,7 @@ def test_integer_stochastic_weights_match_their_float_twin(*, form: str) -> None
     model = _health_model(health_law=StochasticTransition(func=next_health))
     values = model.solve(params=_PARAMS, log_level="off").values
     assert jnp.issubdtype(values[0]["alive"].dtype, jnp.floating)
-    np.testing.assert_array_equal(values[0]["alive"], [1.0, 1.0])
+    np.testing.assert_array_equal(values[0]["alive"][..., 0], [1.0, 1.0])
 
 
 @categorical(ordered=False)
@@ -427,7 +426,7 @@ def test_constant_per_target_regime_probability(*, form: str) -> None:
     )
     values = model.solve(params=_BRANCH_PARAMS, log_level="off").values
     assert jnp.issubdtype(values[0]["alive"].dtype, jnp.floating)
-    np.testing.assert_array_equal(values[0]["alive"], [1.0, 2.0])
+    np.testing.assert_array_equal(values[0]["alive"][..., 0], [1.0, 2.0])
     df = (
         model.simulate(
             params=_BRANCH_PARAMS,
@@ -438,7 +437,7 @@ def test_constant_per_target_regime_probability(*, form: str) -> None:
             log_level="off",
         )
         .to_dataframe()
-        .sort_values(["subject_id", "period"])
+        .sort_values(["agent_id", "period"])
     )
     np.testing.assert_array_equal(df["regime_name"], ["alive", "final"] * 2)
 
@@ -457,7 +456,7 @@ def test_integer_regime_probability_vector(*, form: str) -> None:
 
     model = _regime_model(law=StochasticTransition(func=next_regime))
     values = model.solve(params=_BRANCH_PARAMS, log_level="off").values
-    np.testing.assert_array_equal(values[0]["alive"], [1.0, 2.0])
+    np.testing.assert_array_equal(values[0]["alive"][..., 0], [1.0, 2.0])
 
 
 @pytest.mark.parametrize("form", ["python_int", "int_array"])
@@ -471,7 +470,7 @@ def test_constant_deterministic_regime_code(*, form: str) -> None:
     values = _regime_model(law=next_regime).solve(
         params=_BRANCH_PARAMS, log_level="off"
     )
-    np.testing.assert_array_equal(values.values[0]["alive"], [1.0, 2.0])
+    np.testing.assert_array_equal(values.values[0]["alive"][..., 0], [1.0, 2.0])
 
 
 @pytest.mark.parametrize("form", ["python_float", "float_array"])
@@ -504,7 +503,7 @@ def _stay(*, wealth: FloatND) -> FloatND:
     return wealth
 
 
-def _exit_model(
+def _composition_action_model(
     *,
     adjustment: UserFunction,
     projection: UserFunction = _stay,
@@ -514,15 +513,15 @@ def _exit_model(
         regimes={
             "source": Regime(
                 functions={"utility": _source_utility},
-                exit=Exit(
-                    targets={
-                        "self": ExitTarget(
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
                             regime="target",
                             projection={"wealth": projection},
                             utility_adjustment=adjustment,
                         )
                     },
-                    rule=Unilateral(),
+                    rule=PCOnActions(),
                     available=available,
                 ),
             ),
@@ -537,16 +536,16 @@ def _exit_model(
 
 
 @pytest.mark.parametrize("form", _NUMBER_FORMS)
-def test_constant_exit_utility_adjustment(*, form: str) -> None:
+def test_constant_composition_action_utility_adjustment(*, form: str) -> None:
     """A zero adjustment leaves the outside option at the target's value."""
     raw = _constant(form=form, value=0)
 
     def adjustment() -> FloatND:
         return raw  # ty: ignore[invalid-return-type]
 
-    model = _exit_model(adjustment=adjustment)
+    model = _composition_action_model(adjustment=adjustment)
     values = model.solve(params={}, log_level="off")
-    np.testing.assert_array_equal(values.values[0]["source"], [1.0, 1.0, 2.0])
+    np.testing.assert_array_equal(values.values[0]["source"][..., 0], [1.0, 1.0, 2.0])
     df = model.simulate(
         params={},
         initial_conditions={
@@ -556,7 +555,7 @@ def test_constant_exit_utility_adjustment(*, form: str) -> None:
         },
         log_level="off",
     ).to_dataframe()
-    np.testing.assert_array_equal(df.sort_values("subject_id")["value"], [1.0, 2.0])
+    np.testing.assert_array_equal(df.sort_values("agent_id")["value"], [1.0, 2.0])
 
 
 def _floor_values(*, lower: UserFunction, handwritten: bool) -> FloatND:
@@ -606,8 +605,10 @@ def test_constant_borrowing_floor(
 @pytest.mark.parametrize(
     "form", ["python_int", "python_float", "int_array", "float_array"]
 )
-def test_constant_exit_projection_lands_on_its_float_node(*, form: str) -> None:
-    """Projecting every leaver to wealth `2` values the exit at the target's `2.0`."""
+def test_constant_composition_action_projection_lands_on_its_float_node(
+    *, form: str
+) -> None:
+    """Projecting every leaver to wealth `2` values leaving at the target's `2.0`."""
     raw = _constant(form=form, value=2)
 
     def projection() -> FloatND:
@@ -616,12 +617,12 @@ def test_constant_exit_projection_lands_on_its_float_node(*, form: str) -> None:
     def no_adjustment() -> FloatND:
         return jnp.asarray(0.0)
 
-    model = _exit_model(adjustment=no_adjustment, projection=projection)
+    model = _composition_action_model(adjustment=no_adjustment, projection=projection)
     values = model.solve(params={}, log_level="off").values
-    np.testing.assert_array_equal(values[0]["source"], [2.0, 2.0, 2.0])
+    np.testing.assert_array_equal(values[0]["source"][..., 0], [2.0, 2.0, 2.0])
 
 
-def test_boolean_exit_projection_is_refused() -> None:
+def test_boolean_composition_action_projection_is_refused() -> None:
     """A projection onto a continuous state returns a number, not a comparison."""
 
     def projection() -> FloatND:
@@ -630,7 +631,7 @@ def test_boolean_exit_projection_is_refused() -> None:
     def no_adjustment() -> FloatND:
         return jnp.asarray(0.0)
 
-    model = _exit_model(adjustment=no_adjustment, projection=projection)
+    model = _composition_action_model(adjustment=no_adjustment, projection=projection)
     with pytest.raises(
         InvalidFunctionOutputError,
         match=r"^The projection of state 'wealth' returned dtype 'bool'",
@@ -708,10 +709,10 @@ def _no_adjustment() -> FloatND:
 @pytest.mark.parametrize("value", [0, 1])
 @pytest.mark.parametrize("form", _BOOLEAN_FORMS)
 @pytest.mark.parametrize("reads_state", [False, True])
-def test_constant_exit_availability(
+def test_constant_composition_action_availability(
     *, value: int, form: str, reads_state: bool
 ) -> None:
-    """Availability `True` or `False` opens or closes the exit."""
+    """Availability `True` or `False` opens or closes the composition action."""
     raw = _constant(form=form, value=value)
 
     def constant() -> BoolND:
@@ -720,25 +721,25 @@ def test_constant_exit_availability(
     def by_state(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
         return raw  # ty: ignore[invalid-return-type]
 
-    model = _exit_model(
+    model = _composition_action_model(
         adjustment=_no_adjustment, available=by_state if reads_state else constant
     )
-    values = model.solve(params={}, log_level="off").values[0]["source"]
+    values = model.solve(params={}, log_level="off").values[0]["source"][..., 0]
     np.testing.assert_array_equal(values, [1.0, 1.0, 2.0] if value else [1.0] * 3)
 
 
 @pytest.mark.parametrize("form", ["python_int", "int_array", "float_array"])
-def test_numeric_exit_availability_is_refused(*, form: str) -> None:
+def test_numeric_composition_action_availability_is_refused(*, form: str) -> None:
     """An availability `1` is a number, not a Boolean, and is refused."""
     raw = _constant(form=form, value=1)
 
     def availability(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
         return raw  # ty: ignore[invalid-return-type]
 
-    model = _exit_model(adjustment=_no_adjustment, available=availability)
+    model = _composition_action_model(adjustment=_no_adjustment, available=availability)
     with pytest.raises(
         InvalidFunctionOutputError,
-        match=r"^Exit availability 'availability' returned dtype",
+        match=r"^Composition action availability 'availability' returned dtype",
     ):
         model.solve(params={}, log_level="off")
 
@@ -761,16 +762,13 @@ def _ten_plus_wealth(*, wealth: ContinuousState) -> FloatND:
     return wealth + 10.0
 
 
-def _gate_model(
-    *, predicate: UserFunction, fallback: UserFunction = _stay, gated: bool = False
-) -> Model:
-    route = StakeholderRoute(
+def _gate_model(*, predicate: UserFunction, fallback: UserFunction = _stay) -> Model:
+    route = MemberRoute(
         fallback=ProjectedRegimeValue(
             regime="fallback", projection={"wealth": fallback}
         )
     )
     gates = {"target": Gate(predicate=predicate, routes={"self": route})}
-    checks = {"target": ParticipationCheck(predicate=predicate, routes={"self": route})}
     return Model(
         regimes={
             "source": Regime(
@@ -792,8 +790,7 @@ def _gate_model(
             "source": Transition(
                 targets={"target": 40, "fallback": 40},
                 law=ByAge(cases={40: {"target": StochasticTransition(func=_certain)}}),
-                gates=gates if gated else {},
-                participation={} if gated else checks,
+                gates=gates,
             )
         },
     )
@@ -801,11 +798,11 @@ def _gate_model(
 
 def _gated_values(model: Model) -> np.ndarray:
     values = model.solve(params={"discount_factor": 1.0}, log_level="off").values
-    return np.asarray(values[0]["source"])
+    return np.asarray(values[0]["source"])[..., 0]
 
 
 def _gated_landings(model: Model) -> pd.DataFrame:
-    """Each subject's regime and wealth in the period after the gated edge."""
+    """Each agent's regime and wealth in the period after the gated edge."""
     frame = model.simulate(
         params={"discount_factor": 1.0},
         initial_conditions={
@@ -815,24 +812,20 @@ def _gated_landings(model: Model) -> pd.DataFrame:
         },
         log_level="off",
     ).to_dataframe()
-    landed = frame[frame["period"] == 1].sort_values("subject_id")
+    landed = frame[frame["period"] == 1].sort_values("agent_id")
     return landed[["regime_name", "wealth"]].reset_index(drop=True)
 
 
-_GATE_KINDS = pytest.mark.parametrize("gated", [False, True], ids=["check", "gate"])
-
-
-@_GATE_KINDS
 @pytest.mark.parametrize("value", [0, 1])
 @pytest.mark.parametrize("form", _BOOLEAN_FORMS)
-def test_constant_landing_predicate(*, gated: bool, value: int, form: str) -> None:
-    """A gate or participation predicate `True` or `False` admits or diverts."""
+def test_constant_landing_predicate(*, value: int, form: str) -> None:
+    """A gate predicate `True` or `False` admits or diverts."""
     raw = _constant(form=form, value=value)
 
     def predicate() -> BoolND:
         return raw  # ty: ignore[invalid-return-type]
 
-    model = _gate_model(predicate=predicate, gated=gated)
+    model = _gate_model(predicate=predicate)
     np.testing.assert_array_equal(
         _gated_values(model), [10.0, 11.0, 12.0] if value else [0.0, 1.0, 2.0]
     )
@@ -841,11 +834,10 @@ def test_constant_landing_predicate(*, gated: bool, value: int, form: str) -> No
     np.testing.assert_array_equal(landed["wealth"], [0.0, 1.0, 2.0])
 
 
-@_GATE_KINDS
 @pytest.mark.parametrize(
     "form", ["python_int", "python_float", "int_array", "float_array"]
 )
-def test_constant_gated_fallback_projection(*, gated: bool, form: str) -> None:
+def test_constant_gated_fallback_projection(*, form: str) -> None:
     """A fallback projecting every subject to wealth `2` lands there at 2.0."""
     raw = _constant(form=form, value=2)
 
@@ -855,7 +847,7 @@ def test_constant_gated_fallback_projection(*, gated: bool, form: str) -> None:
     def never() -> BoolND:
         return jnp.asarray(a=False)
 
-    model = _gate_model(predicate=never, fallback=projection, gated=gated)
+    model = _gate_model(predicate=never, fallback=projection)
     np.testing.assert_array_equal(_gated_values(model), [2.0] * 3)
     landed = _gated_landings(model)
     assert list(landed["regime_name"]) == ["fallback"] * 3
@@ -997,7 +989,7 @@ def _joint_landings(model: Model) -> pd.DataFrame:
 
 @pytest.mark.parametrize("form", _NUMBER_FORMS)
 def test_constant_joint_transition_output(*, form: str) -> None:
-    """A joint output `1` lands every subject on wealth 1.0."""
+    """A joint output `1` lands every agent on wealth 1.0."""
     raw = _constant(form=form, value=1)
 
     def wealth() -> FloatND:
@@ -1089,37 +1081,6 @@ def test_constant_current_iid_law_parameters(*, form: str) -> None:
     np.testing.assert_array_equal(np.asarray(values), 1.0)
 
 
-@pytest.mark.parametrize("form", _BOOLEAN_FORMS)
-def test_constant_value_dependent_constraint(*, form: str) -> None:
-    """A value-dependent predicate `True` admits every cell."""
-    raw = _constant(form=form, value=1)
-
-    def participation(*, Q_f: FloatND) -> BoolND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
-
-    base, params = make_stateless_collective_target_model()
-    couple = base.user_regimes["couple"]
-    model = Model(
-        regimes={
-            "couple": couple.replace(
-                constraints={
-                    **dict(couple.constraints),
-                    "participation": ValueDependentConstraint(predicate=participation),
-                }
-            ),
-            "couple_terminal": base.user_regimes["couple_terminal"],
-        },
-        ages=AGES,
-        regime_id_class=CoupleRegimeId,
-        initial_nodes={0: "couple"},
-        edges={"couple": {"couple_terminal": 0}},
-    )
-    values = model.solve(params=params, log_level="off").values
-    np.testing.assert_allclose(
-        values[0]["couple"], STATELESS_TARGET_V_PERIOD_0, rtol=1e-6
-    )
-
-
 # What each role refuses: a predicate refuses numbers, a discrete code refuses
 # floats and a float role refuses Booleans. Only the returned dtype is checked.
 
@@ -1193,16 +1154,15 @@ def test_numeric_constraint_is_refused(*, form: str) -> None:
         model.solve(params=_PARAMS, log_level="off")
 
 
-@_GATE_KINDS
 @pytest.mark.parametrize("form", ["python_int", "int_array"])
-def test_numeric_landing_predicate_is_refused(*, gated: bool, form: str) -> None:
-    """A gate or participation predicate `1` is refused rather than read as true."""
+def test_numeric_landing_predicate_is_refused(*, form: str) -> None:
+    """A gate predicate `1` is refused rather than read as true."""
     raw = _constant(form=form, value=1)
 
     def predicate() -> BoolND:
         return raw  # ty: ignore[invalid-return-type]
 
-    model = _gate_model(predicate=predicate, gated=gated)
+    model = _gate_model(predicate=predicate)
     with pytest.raises(
         InvalidFunctionOutputError,
         match=r"returned dtype 'int(32|64)', but must return a Boolean",
@@ -1234,16 +1194,16 @@ def test_boolean_discrete_next_state_names_codes_zero_and_one() -> None:
     values = _health_model(health_law=next_health).solve(
         params=_PARAMS, log_level="off"
     )
-    np.testing.assert_array_equal(values.values[0]["alive"], [1.0, 1.0])
+    np.testing.assert_array_equal(values.values[0]["alive"][..., 0], [1.0, 1.0])
 
 
-def test_boolean_exit_utility_adjustment_is_refused() -> None:
-    """An exit's utility adjustment is a number, not a comparison."""
+def test_boolean_composition_action_utility_adjustment_is_refused() -> None:
+    """A composition action's utility adjustment is a number, not a comparison."""
 
     def adjustment() -> FloatND:
         return True  # ty: ignore[invalid-return-type]
 
-    model = _exit_model(adjustment=adjustment)
+    model = _composition_action_model(adjustment=adjustment)
     with pytest.raises(
         InvalidFunctionOutputError, match="returned dtype 'bool', but must return a"
     ):
@@ -1284,33 +1244,6 @@ def test_numeric_constraint_under_endogenous_grids_is_refused() -> None:
 
     with pytest.raises(InvalidFunctionOutputError, match="must return a Boolean"):
         _constrained_nbegm_values(allowed)
-
-
-def test_numeric_value_dependent_constraint_is_refused() -> None:
-    """A value-dependent predicate `1` is a number, not a Boolean."""
-
-    def participation(*, Q_f: FloatND) -> BoolND:  # noqa: ARG001
-        return jnp.asarray(1)
-
-    base, params = make_stateless_collective_target_model()
-    couple = base.user_regimes["couple"]
-    model = Model(
-        regimes={
-            "couple": couple.replace(
-                constraints={
-                    **dict(couple.constraints),
-                    "participation": ValueDependentConstraint(predicate=participation),
-                }
-            ),
-            "couple_terminal": base.user_regimes["couple_terminal"],
-        },
-        ages=AGES,
-        regime_id_class=CoupleRegimeId,
-        initial_nodes={0: "couple"},
-        edges={"couple": {"couple_terminal": 0}},
-    )
-    with pytest.raises(InvalidFunctionOutputError, match="must return a Boolean"):
-        model.solve(params=params, log_level="off")
 
 
 @pytest.mark.parametrize(

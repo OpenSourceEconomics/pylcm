@@ -2267,7 +2267,7 @@ jobs:
             --junitxml="$pylcm_junit" \
             ${coverage_args[@]+"${coverage_args[@]}"}
           check_population "$pylcm_junit" no-skips
-      - name: Run tests/simulation/test_subject_parallel.py
+      - name: Run tests/simulation/test_agent_parallel.py
         # Unchained: its own step, its own fresh pytest process, its own JUnit
         # report and population guard. Never merged with a sibling -- equal
         # device count is not evidence of cache, environment or serial-group
@@ -2299,11 +2299,11 @@ jobs:
           if test "$PYLCM_CI_PRECISION" = "64"; then
             coverage_args=(--cov=./ --cov-append --cov-report=)
           fi
-          pylcm_junit=reports/junit-cpu-fp$PYLCM_CI_PRECISION-subject-parallel.xml
+          pylcm_junit=reports/junit-cpu-fp$PYLCM_CI_PRECISION-agent-parallel.xml
           JAX_NUM_CPU_DEVICES=8 JAX_PLATFORMS=cpu \
           XLA_FLAGS="${XLA_FLAGS:+$XLA_FLAGS }--xla_force_host_platform_device_count=8"\
             pixi run -e tests-cpu pytest \
-            tests/simulation/test_subject_parallel.py \
+            tests/simulation/test_agent_parallel.py \
             --precision="$PYLCM_CI_PRECISION" -p no:randomly \
             --policy-child --ci-policy=full --hardware-profile=cpu \
             --timeout=600 --timeout-method=thread -v -n 0 \
@@ -2311,7 +2311,7 @@ jobs:
             --junitxml="$pylcm_junit" \
             ${coverage_args[@]+"${coverage_args[@]}"}
           check_population "$pylcm_junit" no-skips
-      - name: Run tests/simulation/test_subject_parallel_runtime.py
+      - name: Run tests/simulation/test_agent_parallel_runtime.py
         # Unchained: its own step, its own fresh pytest process, its own JUnit
         # report and population guard. Never merged with a sibling -- equal
         # device count is not evidence of cache, environment or serial-group
@@ -2343,11 +2343,11 @@ jobs:
           if test "$PYLCM_CI_PRECISION" = "64"; then
             coverage_args=(--cov=./ --cov-append --cov-report=)
           fi
-          pylcm_junit=reports/junit-cpu-fp$PYLCM_CI_PRECISION-subject-parallel-runtime.xml
+          pylcm_junit=reports/junit-cpu-fp$PYLCM_CI_PRECISION-agent-parallel-runtime.xml
           JAX_NUM_CPU_DEVICES=8 JAX_PLATFORMS=cpu \
           XLA_FLAGS="${XLA_FLAGS:+$XLA_FLAGS }--xla_force_host_platform_device_count=8"\
             pixi run -e tests-cpu pytest \
-            tests/simulation/test_subject_parallel_runtime.py \
+            tests/simulation/test_agent_parallel_runtime.py \
             --precision="$PYLCM_CI_PRECISION" -p no:randomly \
             --policy-child --ci-policy=full --hardware-profile=cpu \
             --timeout=600 --timeout-method=thread -v -n 0 \
@@ -2355,7 +2355,7 @@ jobs:
             --junitxml="$pylcm_junit" \
             ${coverage_args[@]+"${coverage_args[@]}"}
           check_population "$pylcm_junit" no-skips
-      - name: Run tests/simulation/test_subject_parallel_model.py
+      - name: Run tests/simulation/test_agent_parallel_model.py
         # Unchained: its own step, its own fresh pytest process, its own JUnit
         # report and population guard. Never merged with a sibling -- equal
         # device count is not evidence of cache, environment or serial-group
@@ -2387,11 +2387,11 @@ jobs:
           if test "$PYLCM_CI_PRECISION" = "64"; then
             coverage_args=(--cov=./ --cov-append --cov-report=)
           fi
-          pylcm_junit=reports/junit-cpu-fp$PYLCM_CI_PRECISION-subject-parallel-model.xml
+          pylcm_junit=reports/junit-cpu-fp$PYLCM_CI_PRECISION-agent-parallel-model.xml
           JAX_NUM_CPU_DEVICES=8 JAX_PLATFORMS=cpu \
           XLA_FLAGS="${XLA_FLAGS:+$XLA_FLAGS }--xla_force_host_platform_device_count=8"\
             pixi run -e tests-cpu pytest \
-            tests/simulation/test_subject_parallel_model.py \
+            tests/simulation/test_agent_parallel_model.py \
             --precision="$PYLCM_CI_PRECISION" -p no:randomly \
             --policy-child --ci-policy=full --hardware-profile=cpu \
             --timeout=600 --timeout-method=thread -v -n 0 \
@@ -2629,9 +2629,8 @@ jobs:
   # The slow solution phase dominates both CPU precisions. Whole files are
   # assigned by decreasing observed per-precision weight into the lightest bin
   # (`shard_test_files.py --weights-leg`), preserving module-local compile reuse
-  # while balancing real cost rather than a hash. Per-precision shard counts
-  # leave room for the serial replay within the same 30-minute payload budget.
-  # Whole-file costs still set a lower bound under `--dist loadfile`. Each job keeps
+  # while balancing real cost rather than a hash. Whole-file costs still set a
+  # lower bound under `--dist loadfile`. Each job keeps
   # two xdist workers: increasing that inside a 16 GB runner has exhausted
   # memory, whereas separate runners provide real capacity.
   tests-slow-solution:
@@ -2787,14 +2786,6 @@ jobs:
             > reports/solution-shard-files.txt
           mapfile -t files < reports/solution-shard-files.txt
           test "${#files[@]}" -gt 0
-          pylcm_serial_replay=false
-          for pylcm_test_file in "${files[@]}"; do
-            if test "$pylcm_test_file" = \
-              tests/solution/test_participation_pricing_depth.py; then
-              pylcm_serial_replay=true
-            fi
-          done
-          echo "serial_replay=$pylcm_serial_replay" >> "$GITHUB_OUTPUT"
           coverage_args=()
           if test "$PYLCM_CI_PRECISION" = "64"; then
             coverage_args=(
@@ -2809,30 +2800,7 @@ jobs:
             --timeout=600 --timeout-method=thread -v --max-worker-restart=0 \
             --durations=25 \
             --junitxml="$pylcm_junit_report" \
-            -n 2 ${coverage_args[@]+"${coverage_args[@]}"} \
-            --deselect=tests/solution/test_participation_pricing_depth.py::test_a_saved_solution_replays_its_stored_participation_surfaces
-      - name: Run saved solution replay serially
-        if: always() && steps.solution_shard.outputs.serial_replay == 'true'
-        shell: bash {0}
-        run: |
-          set -euo pipefail
-          coverage_args=()
-          if test "$PYLCM_CI_PRECISION" = "64"; then
-            coverage_args=(
-              --cov=./
-              --cov-append
-              --cov-report="xml:reports/coverage-solution-$PYLCM_CI_SHARD.xml"
-            )
-          fi
-          # Keep the compiler's full CPU allocation for this archive round trip.
-          pixi run -e tests-cpu pytest \
-            --precision="$PYLCM_CI_PRECISION" -m slow \
-            --policy-child --ci-policy=full --hardware-profile=cpu \
-            --isolation-mode=fresh \
-            --timeout=600 --timeout-method=thread -n 0 -v \
-            --junitxml="reports/junit-replay-$PYLCM_CI_PRECISION.xml" \
-            ${coverage_args[@]+"${coverage_args[@]}"} \
-            tests/solution/test_participation_pricing_depth.py::test_a_saved_solution_replays_its_stored_participation_surfaces
+            -n 2 ${coverage_args[@]+"${coverage_args[@]}"}
       - name: Upload JUnit report and shard manifest
         if: always()
         uses: actions/upload-artifact@v7.0.2

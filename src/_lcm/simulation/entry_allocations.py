@@ -50,7 +50,6 @@ from _lcm.typing import (
     FlatRegimeParams,
     FootprintTree,
     InitialConditions,
-    PeriodToRegimeToParticipationSurfaces,
     PytreeByPeriod,
     PytreeValue,
     RegimeName,
@@ -59,7 +58,7 @@ from _lcm.typing import (
 from lcm.typing import Float1D, FloatND, Int1D
 
 # The replay inputs resolved from a solution, keyed by period and regime: values,
-# simulation policies, replay readers and participation surfaces, each `None` when
+# simulation policies and replay readers, each `None` when
 # the solution provides none; empty before any solution is resolved.
 if TYPE_CHECKING:
     type _ResolvedInputs = (
@@ -67,7 +66,6 @@ if TYPE_CHECKING:
             Mapping[int, Mapping[RegimeName, FloatND]] | None,
             Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None,
             Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None,
-            PeriodToRegimeToParticipationSurfaces | None,
         ]
         | tuple[()]
     )
@@ -247,7 +245,7 @@ class SimulationEntryAllocations:
             live = self.snapshot()
             arguments = place_simulation_arguments(
                 arguments={"solve_params": parameters},
-                subject_arg_names=(),
+                agent_arg_names=(),
                 value_reads=(),
                 devices=devices,
                 budget_bytes=self.budget_bytes,
@@ -311,7 +309,7 @@ class SimulationEntryAllocations:
                 live = self.snapshot()
                 copied = place_simulation_arguments(
                     arguments={"query_solve_params": values},
-                    subject_arg_names=(),
+                    agent_arg_names=(),
                     value_reads=(),
                     devices=devices,
                     budget_bytes=self.budget_bytes,
@@ -355,7 +353,7 @@ class SimulationEntryAllocations:
         budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))
         placed = place_simulation_arguments(
             arguments=MappingProxyType({name: canonical}),
-            subject_arg_names=(),
+            agent_arg_names=(),
             value_reads=(),
             devices=(self.devices[0],),
             budget_bytes=self.budget_bytes,
@@ -573,7 +571,7 @@ class SimulationEntryAllocations:
         memory = SimulationMemory(
             budget_bytes=self.budget_bytes,
             devices=resolve_budget_devices(execution_devices=self.devices, live=live),
-            subject_devices=(self.devices[0],),
+            agent_devices=(self.devices[0],),
             operations=self.operations,
             producers=self.operations,
             inputs=live,
@@ -599,10 +597,10 @@ class SimulationEntryAllocations:
         The canonical input mapping and earlier padded leaves remain owned for
         the whole loop. The caller publishes the returned mapping at handoff.
         """
-        original_n_subjects = len(next(iter(initial_conditions.values())))
-        if multiple <= 1 or original_n_subjects % multiple == 0:
-            return initial_conditions, original_n_subjects
-        pad = multiple - original_n_subjects % multiple
+        original_n_agents = len(next(iter(initial_conditions.values())))
+        if multiple <= 1 or original_n_agents % multiple == 0:
+            return initial_conditions, original_n_agents
+        pad = multiple - original_n_agents % multiple
         self._stages["initial"] = initial_conditions
         padded: dict[str, jax.Array] = {}
         for name, array in initial_conditions.items():
@@ -613,7 +611,7 @@ class SimulationEntryAllocations:
                     function=_pad_initial_leaf,
                     arguments={"array": array},
                     static_arguments={"pad": pad},
-                    subject_arg_names=(),
+                    agent_arg_names=(),
                     devices=(self.devices[0],),
                     live_footprint=self.snapshot,
                     budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
@@ -622,7 +620,7 @@ class SimulationEntryAllocations:
             )
             self._pending.append(result)
             padded[name] = result
-        return cast("InitialConditions", MappingProxyType(padded)), original_n_subjects
+        return cast("InitialConditions", MappingProxyType(padded)), original_n_agents
 
     def update_solution(
         self,

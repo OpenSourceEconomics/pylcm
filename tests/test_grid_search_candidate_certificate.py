@@ -21,11 +21,10 @@ publishes $-\\infty$ in the first sweep and a runner-up value in the second, so
 the sweep is sensitive to a dropped grid point wherever it is dropped — in the
 solver, in the product map, or upstream in the state-action space.
 
-The singleton, collective, and taste-shock reductions are separate code paths and
-all are swept. The native program graph selects streaming only for the ordinary
-hard-max production routes: collective and EV1 production remains deliberately dense,
-while their sealed streaming implementations are non-production references. The
-taste-shock sweep uses candidate-distinct deterministic noise
+Every regime is a household, a single one of one member. The hard-max and
+taste-shock reductions are separate code paths and both are swept. The native
+program graph selects streaming for the hard-max route; the taste-shock route is
+always dense. The taste-shock sweep uses candidate-distinct deterministic noise
 at the production draw seam, so it checks the continuous winner, the noisy
 discrete winner, the row-major flat index, and the returned unshocked value.
 `test_dropping_one_candidate_is_visible_to_the_sweep` masks one cell inside the
@@ -40,19 +39,19 @@ by `Q_and_F` are followed route by route into the full reducers and publication.
 The standard-library AST
 proof rejects any extra assignment, branch, slice, index, mask, `where`, rank,
 gap, support-size, shape, or axis transformation. The collective path permits
-only the independently checked split of the trailing stakeholder axis and pins
-the shared scalarization, argmax, and gather implementations exactly. The three
-taste-shock routes additionally pin masking, continuous reduction, the reference
-streamed branch-hard-max then dynamically bound log-sum-exp composition,
-per-discrete-cell mean-zero Gumbel noise, and flat-index reconstruction, including the
-deep shared helper bodies. The construction and correctness of Q/F values
+only the independently checked split of the trailing member axis and pins
+the shared scalarization, argmax, and gather implementations exactly. The two
+taste-shock routes additionally pin masking, the decider's continuous reduction
+that carries every member's value, the discrete log-sum-exp and zero-safe member
+means, per-discrete-cell mean-zero Gumbel noise, and flat-index reconstruction,
+including the deep shared helper bodies. The construction and correctness of Q/F values
 and feasibility—including user DAGs, constraints, transitions, interpolation,
 and continuation arithmetic—is outside this certificate
 and remains owned by its dedicated semantic tests.
 
 The executable sweep remains deliberately finite: two action grids, six
 candidates, six strict winner orderings, and all 63 nonempty feasibility masks on
-the ordinary and collective routes; the taste-shock routes use singleton,
+the hard-max routes; the taste-shock routes use one-candidate,
 intermediate, spread, and full supports for every winning candidate. It is an
 executable sanity check, not the universal proof. The modeller's grid
 specification and off-grid discretization error remain outside the claim.
@@ -83,7 +82,7 @@ from _lcm.simulation import taste_stream as taste_stream_module
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.solution import action_streaming as action_streaming_module
 from _lcm.solution import grid_search as grid_search_module
-from _lcm.solution.action_reduction import HardMaxResult
+from _lcm.solution.collective_action_reduction import CollectiveHardMaxResult
 from _lcm.typing import ArtifactPayload, PRNGKeyND, PytreeValue, QAndFArg
 from lcm import (
     AgeGrid,
@@ -163,8 +162,8 @@ class _KernelOutputArguments(TypedDict, closed=True):
 class _TasteKeyArguments(TypedDict, closed=True):
     key: PRNGKeyND
     address_words: tuple[int, ...]
-    subject_slice: slice
-    original_n_subjects: int
+    agent_slice: slice
+    original_n_agents: int
     memory: SimulationMemory | None
     period: NotRequired[int]
 
@@ -179,6 +178,16 @@ class _EvaluateBlockArguments(TypedDict, closed=True):
     n_actions: int
     block_width: int
     block_offsets: jax.Array
+    n_members: int
+
+
+class _HouseholdFoldArguments(TypedDict, closed=True):
+    """The household arguments the streamed fold builder forwards unchanged."""
+
+    block_width: int
+    members: tuple[str, ...]
+    weights: Mapping[str, FloatND | float]
+    publishes_identity: bool
 
 
 class _EvaluateBlock(Protocol):
@@ -427,7 +436,7 @@ def test_feasibility_summary_rejects_changed_native_values() -> None:
     assert _feasibility_summary_errors(ast.parse(changed))
 
 
-def test_build_period_kernels_passes_the_whole_action_name_tuple():
+def test_build_period_kernels_passes_the_whole_action_name_tuple() -> None:
     """Both solve builders receive the state-action space's own action names.
 
     Anything that filtered, sliced or rebuilt the tuple here would shrink the
@@ -459,7 +468,7 @@ def test_build_period_kernels_passes_the_whole_action_name_tuple():
     assert entries["action_names"] == "action_names"
 
 
-def test_native_argument_builder_splats_the_whole_action_mapping():
+def test_native_argument_builder_splats_the_whole_action_mapping() -> None:
     """The sole lowering/runtime builder splats the complete action mapping."""
     tree = _parse("src/_lcm/solution/grid_search.py")
     builder = _definition(tree=tree, qualname="_GridSearchArgumentBuilder.__call__")
@@ -467,7 +476,7 @@ def test_native_argument_builder_splats_the_whole_action_mapping():
     assert "state_action_space.actions" in _splatted_chains(node=builder)
 
 
-def test_period_kernel_runtime_uses_the_declared_argument_builder():
+def test_period_kernel_runtime_uses_the_declared_argument_builder() -> None:
     """Runtime calls the exact builder stored in the native program declaration."""
     tree = _parse("src/_lcm/solution/grid_search.py")
     kernel = _definition(tree=tree, qualname="_GridSearchPeriodKernel.__call__")
@@ -479,7 +488,7 @@ def test_period_kernel_runtime_uses_the_declared_argument_builder():
     )
 
 
-def test_actions_are_product_mapped_over_the_whole_action_tuple():
+def test_actions_are_product_mapped_over_the_whole_action_tuple() -> None:
     """`Q_and_F` is product-mapped over the action-name tuple itself."""
     tree = _parse("src/_lcm/regime_building/max_Q_over_a.py")
     builder = _definition(tree=tree, qualname="get_max_Q_over_a")
@@ -488,7 +497,7 @@ def test_actions_are_product_mapped_over_the_whole_action_tuple():
     assert _chain(_keyword(call=call, name="variables")) == "action_names"
 
 
-def test_the_action_product_map_is_unbatched():
+def test_the_action_product_map_is_unbatched() -> None:
     """Every action axis carries batch size 0, so no chunk boundary can drop one.
 
     Batching splits an axis into blocks; a block-shaped reduction that missed a
@@ -508,41 +517,14 @@ def test_the_action_product_map_is_unbatched():
 
 
 @pytest.mark.parametrize(
-    ("kernel", "reducer"),
-    [
-        ("_HardMaxQOverA.__call__", "max"),
-        ("_HardMaxArgmaxQOverA.__call__", "argmax_and_max"),
-    ],
-)
-def test_the_singleton_reduction_covers_every_action_axis(*, kernel: str, reducer: str):
-    """The singleton value is a full reduction: masked, and over no named axis.
-
-    A reduction with no `axis=` covers the whole action product. An `axis=` here
-    would leave some action axis unsearched and change the published rank, and
-    `where=F_arr` is what makes the mask remove infeasible candidates only —
-    never representable ones. Solve and simulate reduce with different callables
-    and each owes the obligation separately.
-    """
-    tree = _parse("src/_lcm/regime_building/max_Q_over_a.py")
-    node = _definition(tree=tree, qualname=kernel)
-    reductions = [
-        call
-        for call in _calls_named(node=node, name=reducer)
-        if _chain(_keyword(call=call, name="where")) == "F_arr"
-    ]
-
-    assert [_keyword(call=call, name="axis") for call in reductions] == [None]
-
-
-@pytest.mark.parametrize(
     "kernel", ["_HardMaxQOverA.__call__", "_HardMaxArgmaxQOverA.__call__"]
 )
 def test_the_collective_reduction_treats_every_feasibility_axis_as_an_action(
     kernel: str,
-):
+) -> None:
     """Both collective reductions scalarize over `tuple(range(F_arr.ndim))`.
 
-    The feasibility array carries one axis per action and no stakeholder axis,
+    The feasibility array carries one axis per action and no member axis,
     so its full rank *is* the action product. Reducing over a prefix of it would
     hand the household an argmax taken over part of its choice set.
     """
@@ -559,46 +541,54 @@ def test_the_collective_reduction_treats_every_feasibility_axis_as_an_action(
     assert assigned == ["tuple(range(F_arr.ndim))"]
 
 
-def test_the_taste_shock_reduction_covers_every_action_axis():
-    """Continuous axes are maximized out and every remaining axis is smoothed.
+def test_the_taste_shock_reduction_covers_every_action_axis() -> None:
+    """Continuous axes are maximized out and every discrete cell is smoothed.
 
-    With taste shocks the discrete axes are aggregated by `logsum` rather than
-    by `max`, but the candidate set is unchanged: the continuous axes run from
-    the first non-discrete axis to the last, and the smoothing runs over all of
-    what is left.
+    With taste shocks the decider's discrete cells are aggregated by `logsum`
+    rather than by `max`, but the candidate set is unchanged: the continuous
+    cells span every axis from the first non-discrete one to the last, the
+    discrete cells every axis before it, and the smoothing runs over all
+    discrete cells.
     """
-    tree = _parse("src/_lcm/regime_building/max_Q_over_a.py")
-    kernel = _definition(tree=tree, qualname="_SmoothedMaxQOverA.__call__")
+    tree = _parse("src/_lcm/regime_building/collective.py")
+    choice = _definition(tree=tree, qualname="decider_choice")
     assigned = {
         target.id: ast.unparse(child.value)
-        for child in ast.walk(kernel)
+        for child in ast.walk(choice)
         if isinstance(child, ast.Assign)
         for target in child.targets
-        if isinstance(target, ast.Name) and target.id == "continuous_axes"
+        if isinstance(target, ast.Name)
+        and target.id in {"n_discrete_cells", "n_continuous_cells"}
     }
-    smoothing = _calls_named(node=kernel, name="logsum_and_softmax")[0]
+    expected = _definition(tree=tree, qualname="decider_expected_values")
+    smoothing = _calls_named(node=expected, name="logsum_and_softmax")[0]
     axes = _keyword(call=smoothing, name="axes")
 
     assert (
-        assigned["continuous_axes"],
+        assigned,
         ast.unparse(axes) if axes is not None else None,
     ) == (
-        "tuple(range(self.n_discrete_action_axes, Q_arr.ndim))",
-        "tuple(range(Qc.ndim))",
+        {
+            "n_discrete_cells": "math.prod(feasibility.shape[:n_discrete_action_axes])",
+            "n_continuous_cells": (
+                "math.prod(feasibility.shape[n_discrete_action_axes:])"
+            ),
+        },
+        "(0,)",
     )
 
 
-def test_no_obligation_rests_on_an_undeclared_source():
+def test_no_obligation_rests_on_an_undeclared_source() -> None:
     """The AST-derived obligations equal the generated inventory exactly."""
     parsed = set(derive_source_paths(Path(__file__)))
 
     assert parsed == set(CERTIFIED_SOURCES)
 
 
-def test_q_and_f_arrays_reach_full_reducers_without_candidate_transformation():
+def test_q_and_f_arrays_reach_full_reducers_without_candidate_transformation() -> None:
     """The universal bound is a route-local data-flow proof, not a value sample.
 
-    Literal parses add the shared singleton and collective reducer definitions to
+    Literal parses add the shared hard-max and taste-shock reducer definitions to
     the same generated source inventory as the route builders. The verifier then
     requires exact source arrays at each reducer and rejects any non-allowlisted
     statement in the certified corridor.
@@ -694,13 +684,13 @@ def test_action_grid_admission_has_a_literal_inventory_obligation() -> None:
     assert isinstance(_parse("src/_lcm/simulation/action_grids.py"), ast.Module)
 
 
-def test_eager_dependencies_are_literal_certificate_obligations():
+def test_eager_dependencies_are_literal_certificate_obligations() -> None:
     """Include the live eager placement and physical-layout dependencies."""
     assert isinstance(_parse("src/_lcm/execution/eager_core.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/execution/runtime_sharding.py"), ast.Module)
 
 
-def test_copy_and_chunk_dependencies_are_literal_certificate_obligations():
+def test_copy_and_chunk_dependencies_are_literal_certificate_obligations() -> None:
     """Inventory each new live dependency in the reviewed copy/profile corridor."""
     assert isinstance(
         _parse("src/_lcm/execution/abstract_program_inputs.py"), ast.Module
@@ -733,7 +723,7 @@ def test_copy_and_chunk_dependencies_are_literal_certificate_obligations():
     assert isinstance(_parse("src/lcm/_solver_api/stores.py"), ast.Module)
 
 
-def test_native_value_dependencies_are_literal_certificate_obligations():
+def test_native_value_dependencies_are_literal_certificate_obligations() -> None:
     """The exact single-array native reader participates in budgeted value replay."""
     assert isinstance(_parse("src/_lcm/solution/native_values.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/persistence/solution.py"), ast.Module)
@@ -742,7 +732,7 @@ def test_native_value_dependencies_are_literal_certificate_obligations():
 _STRUCTURAL_BLUEPRINT_SOURCE = "src/_lcm/solution/structural_blueprints.py"
 
 
-def test_structural_blueprint_store_is_a_certified_corridor_source():
+def test_structural_blueprint_store_is_a_certified_corridor_source() -> None:
     """Warm solves bind stored blueprints only through a sealed store and key."""
     assert isinstance(_parse("src/_lcm/solution/structural_blueprints.py"), ast.Module)
     result = verify_direct_candidate_flow(repo_root=_SRC_ROOT.parent)
@@ -757,7 +747,9 @@ def test_structural_blueprint_store_is_a_certified_corridor_source():
         "structural_blueprint:schema_drops_dtype",
     ],
 )
-def test_structural_blueprint_mutation_is_rejected(*, tmp_path: Path, mutation: str):
+def test_structural_blueprint_mutation_is_rejected(
+    *, tmp_path: Path, mutation: str
+) -> None:
     """A mutated blueprint store or key derivation fails the direct-flow proof."""
     root = _SRC_ROOT.parent
     spec = supplemental_direct_flow_mutation_specs(repo_root=root)[mutation]
@@ -862,7 +854,7 @@ def test_unresealed_counter_reservation_mutation_fails_the_byte_seal(
     )
 
 
-def test_streamed_reducer_sources_are_literal_certificate_obligations():
+def test_streamed_reducer_sources_are_literal_certificate_obligations() -> None:
     """The generated inventory owns every live streamed transport helper."""
     assert isinstance(_parse("src/_lcm/execution/core_program.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/execution/value_transfer.py"), ast.Module)
@@ -873,9 +865,6 @@ def test_streamed_reducer_sources_are_literal_certificate_obligations():
     assert isinstance(_parse("src/_lcm/solution/action_reduction.py"), ast.Module)
     assert isinstance(
         _parse("src/_lcm/solution/collective_action_reduction.py"), ast.Module
-    )
-    assert isinstance(
-        _parse("src/_lcm/solution/logsumexp_action_reduction.py"), ast.Module
     )
     assert isinstance(_parse("src/_lcm/solution/period_replay.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/programs.py"), ast.Module)
@@ -907,26 +896,22 @@ def test_streamed_reducer_sources_are_literal_certificate_obligations():
     assert isinstance(_parse("src/_lcm/execution/workspace_planning.py"), ast.Module)
 
 
-def test_direct_flow_certificate_names_every_supported_route():
+def test_direct_flow_certificate_names_every_supported_route() -> None:
     """The universal proof names every dense and streamed choice route."""
     result = verify_direct_candidate_flow(repo_root=_SRC_ROOT.parent)
 
     assert set(result["routes"]) == {
-        "singleton_solve",
-        "singleton_streamed_solve",
-        "singleton_action_partitioned_solve",
-        "singleton_simulate",
         "collective_solve",
         "collective_streamed_solve",
+        "collective_action_partitioned_solve",
         "collective_simulate",
         "taste_shock_solve",
-        "taste_shock_streamed_solve",
         "taste_shock_simulate",
         "finite_policy_simulate",
     }
 
 
-def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
+def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() -> None:
     """Synchronized controls attack both taste corridors and their deep helpers."""
     names = set(direct_flow_mutation_specs(repo_root=_SRC_ROOT.parent))
     required = {
@@ -981,7 +966,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         "taste_shock_simulate:attribute_with_signature",
         "taste_shock_solve:attribute_q_and_f",
         "taste_shock_simulate:attribute_q_and_f",
-        "singleton_simulate:attribute_argmax_and_max",
         "collective_solve:attribute_collective_readout",
         "collective_simulate:attribute_collective_argmax",
         "solve:attribute_productmap",
@@ -1064,17 +1048,14 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         "streaming_width_builder:collision_validation_removed",
         "streaming_provider:co_map_route_disabled",
         "streaming_provider:co_map_reference_guard_bypassed",
-        "streaming_classifier:collective_ev1_admitted",
         "streaming_classifier:ev1_without_discrete_action_admitted",
         "streaming_classifier:jit_disabled_gate_reintroduced",
         "streaming_classifier:trivial_product_admitted",
         "streaming_classifier:category_suffix_selected",
         "streaming_classifier:ev1_reason_changed",
-        "streaming_classifier:collective_reason_changed",
         "streaming_classifier:ev1_gate_bypassed",
-        "streaming_classifier:collective_resource_gate_bypassed",
         "streaming_classifier:ev1_precedes_trivial_product",
-        "streaming_classifier:collective_precedes_co_map",
+        "streaming_classifier:household_sent_dense",
         "streaming_co_map:inner_state_reincluded",
         "streaming_co_map:state_order_reversed",
         "streaming_co_map:continuation_axes_broadcast",
@@ -1082,25 +1063,7 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         "streaming_co_map:layout_validation_bypassed",
         "streaming_dispatch:bypass_compiled_core",
         "streaming_collective:builder_dissolution_inverted",
-        "streaming_collective:builder_stakeholder_axis_sliced",
-        "streaming_ev1:runtime_scale_constant",
-        "streaming_ev1:scale_signature_dropped",
-        "streaming_ev1:published_value_negated",
-        "streaming_ev1:scale_rebound",
-        "streaming_ev1:continuous_extent_changed",
-        "streaming_ev1:skip_last_block",
-        "streaming_ev1:admit_padded_tail",
-        "streaming_ev1:admit_padded_branch_tail",
-        "streaming_ev1:branch_identity_shifted",
-        "streaming_ev1:branch_transition_ignored",
-        "streaming_ev1:branch_value_negated",
-        "streaming_ev1:last_branch_not_flushed",
-        "streaming_ev1:reverse_block_order",
-        "streaming_logsumexp:filter_first_branch",
-        "streaming_logsumexp:ignore_right_partial",
-        "streaming_logsumexp:scale_dropped_at_finalize",
-        "streaming_logsumexp:semantic_key_changed",
-        "streaming_logsumexp:bind_negates_scale",
+        "streaming_collective:builder_member_axis_sliced",
         "terminal_wrapper:native_graph_dropped",
         "terminal_wrapper:native_graph_filtered",
         "terminal_wrapper:duplicate_legacy_authority",
@@ -1110,17 +1073,13 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         "streaming_resolver:arguments_filtered",
         "streaming_resolver:specialization_drops_axes",
         "streaming_resolver:output_roles_dropped",
-        "streaming_blocks:skip_last_block",
         "streaming_blocks:admit_padded_tail",
         "streaming_blocks:block_local_action_ids",
         "streaming_blocks:reverse_coordinate_decode",
-        "streaming_hard_max:filter_last_identity",
         "streaming_collective_blocks:skip_last_block",
-        "streaming_collective_blocks:admit_padded_tail",
+        "streaming_collective_blocks:feasibility_mask_dropped",
         "streaming_collective_blocks:block_local_action_ids",
-        "streaming_collective_blocks:objective_uses_first_stakeholder",
-        "streaming_hard_max:ignore_right_partial",
-        "streaming_hard_max:signed_zero_normalization_bypassed",
+        "streaming_collective_blocks:objective_uses_first_member",
         "streaming_hard_max:semantic_key_changed",
         "native_graph:solve_collection_bypasses_central_validator",
         "native_graph:materialized_program_filtered",
@@ -1130,7 +1089,7 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         "streaming_collective_hard_max:ignore_right_partial",
         "streaming_collective_hard_max:signed_zero_normalization_bypassed",
         "streaming_collective_hard_max:semantic_key_changed",
-        "streaming_collective_hard_max:stakeholder_gather_decoupled",
+        "streaming_collective_hard_max:member_gather_decoupled",
         "streaming_collective_hard_max:winner_identity_shifted",
         "native_graph:aot_resolved_arguments_bypassed",
         "native_graph:specialization_dropped",
@@ -1140,7 +1099,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         "period_replay:shared_resolver_bypassed",
         "value_access:grid_reachable_targets_dropped",
         "value_access:grid_gated_kind_bypassed",
-        "value_access:grid_same_period_shifted",
         "value_access:grid_edge_reference_omitted",
         "value_access:grid_program_declarations_dropped",
         "value_access:grid_consumer_path_rebound",
@@ -1187,9 +1145,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         f"streaming_collective_blocks:candidate_index_{index}"
         for index in range(len(_CANDIDATES))
     )
-    required.update(
-        f"streaming_ev1:candidate_index_{index}" for index in range(len(_CANDIDATES))
-    )
 
     assert required <= names
     # Independent literals make both cardinality and family identity part of this
@@ -1199,10 +1154,10 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
         for name in names
         if not name.startswith(("simulation_adapter:", "public_shell:"))
     }
-    assert len(original_names) == 377
+    assert len(original_names) == 327
     assert (
         hashlib.sha256(("\n".join(sorted(original_names)) + "\n").encode()).hexdigest()
-        == "b6df15e5f213d0ddbc5eebb690ae1718f519c0d1fa75b7f1e8aed53b76028128"
+        == "66d817f877b0ef3da4269807395d1ea96a20c8d03daef3df49e88b43eefda0bc"
     )
     historical_names = {
         name
@@ -1213,21 +1168,21 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate():
             ("simulation_adapter:initial_physical_", "public_shell:")
         )
     }
-    assert len(historical_names) == 395
+    assert len(historical_names) == 345
     assert (
         hashlib.sha256(
             ("\n".join(sorted(historical_names)) + "\n").encode()
         ).hexdigest()
-        == "2f1f0e0a6ce13bc16159eb8f154cb230e9912ccae149cef245c1b531c8ec03e9"
+        == "beec45a5615b3b5e9f48bfa84169d60aa238955c3f27021e6020e7fff336bdd3"
     )
-    assert len(names) == 412
+    assert len(names) == 362
     assert (
         hashlib.sha256(("\n".join(sorted(names)) + "\n").encode()).hexdigest()
-        == "39b2e6f7ea82047c1b09c454bbe353fb2cc1a89d81a588b5bd8a91f3ee02bb76"
+        == "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
     )
 
 
-def test_certified_sources_are_read_as_utf_8_whatever_the_platform_default_is():
+def test_certified_sources_are_read_as_utf_8_whatever_the_platform_default_is() -> None:
     """The structural reads name their encoding rather than taking the locale's.
 
     House style puts literal `—`, `→` and `μ` in source files, and a platform
@@ -1257,7 +1212,9 @@ def test_certified_sources_are_read_as_utf_8_whatever_the_platform_default_is():
     assert set(recorded) == {"utf-8"}
 
 
-def test_certified_source_hashes_ignore_checkout_newline_convention(tmp_path: Path):
+def test_certified_source_hashes_ignore_checkout_newline_convention(
+    tmp_path: Path,
+) -> None:
     """LF and CRLF worktrees represent the same sealed Python source."""
     source = tmp_path / "source.py"
     source.write_bytes(b"def f():\n    return 1\n")
@@ -1272,7 +1229,7 @@ def test_certified_source_hashes_ignore_checkout_newline_convention(tmp_path: Pa
 
 def test_direct_flow_source_seals_ignore_checkout_newline_convention(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     """A Windows CRLF checkout satisfies the same direct-flow source seals."""
     original = Path.read_bytes
     certified = set(CERTIFIED_SOURCES)
@@ -1374,24 +1331,24 @@ def _peaked_utility(
 def _utility_f(
     *, wealth: ContinuousState, work: DiscreteAction, consumption: ContinuousAction
 ) -> FloatND:
-    """First stakeholder's own value of a candidate."""
+    """First member's own value of a candidate."""
     return wealth + consumption + 10.0 * work
 
 
 def _utility_m(
     *, wealth: ContinuousState, work: DiscreteAction, consumption: ContinuousAction
 ) -> FloatND:
-    """Second stakeholder's own value of the same candidate."""
+    """Second member's own value of the same candidate."""
     return wealth + 2.0 * consumption + 5.0 * work
 
 
 def _zero_f() -> FloatND:
-    """First stakeholder's terminal payoff."""
+    """First member's terminal payoff."""
     return jnp.array(0.0)
 
 
 def _zero_m() -> FloatND:
-    """Second stakeholder's terminal payoff."""
+    """Second member's terminal payoff."""
     return jnp.array(0.0)
 
 
@@ -1413,7 +1370,7 @@ def _build_model(
     constraints: Mapping[str, Callable[..., BoolND]],
     terminal_utility: Callable[..., FloatND] | CollectiveUtility,
     taste_shocks: bool = False,
-    subject_width: int | None = None,
+    agent_width: int | None = None,
 ) -> Model:
     """Build the one-decision model the sweeps solve.
 
@@ -1422,7 +1379,7 @@ def _build_model(
         constraints: The acting regime's constraints.
         terminal_utility: The terminal regime's utility declaration.
         taste_shocks: Whether the acting singleton declares EV1 taste shocks.
-        subject_width: Optional explicit forward subject width.
+        agent_width: Optional explicit forward agent width.
 
     Returns:
         The built model.
@@ -1449,7 +1406,7 @@ def _build_model(
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=RegimeId,
         execution_config=ExecutionConfig(
-            axis_widths={} if subject_width is None else {"subject": subject_width}
+            axis_widths={} if agent_width is None else {"agent": agent_width}
         ),
         initial_nodes={0: "acting"},
         edges={"acting": {"done": 0}},
@@ -1487,7 +1444,7 @@ def _dedup_terminal_utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _build_dedup_collision_model(*, subject_width: int | None = None) -> Model:
+def _build_dedup_collision_model(*, agent_width: int | None = None) -> Model:
     """Build same-shaped regimes whose runtime argmax partials must remain distinct."""
     wealth_grid = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)
 
@@ -1511,7 +1468,7 @@ def _build_dedup_collision_model(*, subject_width: int | None = None) -> Model:
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=DedupRegimeId,
         execution_config=ExecutionConfig(
-            axis_widths={} if subject_width is None else {"subject": subject_width}
+            axis_widths={} if agent_width is None else {"agent": agent_width}
         ),
         initial_nodes={0: ("left", "right")},
         edges={"left": {"done": 0}, "right": {"done": 0}},
@@ -1526,7 +1483,7 @@ def _dedup_params(model: Model) -> _ModelParams:
     return params
 
 
-def _simulate_dedup_model(*, model: Model, params: _ModelParams):
+def _simulate_dedup_model(*, model: Model, params: _ModelParams) -> pd.DataFrame:
     """Run both same-shaped decision regimes through the public runtime path."""
     result = model.simulate(
         params=_supplied_params(params=params),
@@ -1540,7 +1497,7 @@ def _simulate_dedup_model(*, model: Model, params: _ModelParams):
         log_level="debug",
     )
     frame = result.to_dataframe(use_categorical_codes=True)
-    return frame[frame["period"] == 0].sort_values("subject_id")
+    return frame[frame["period"] == 0].sort_values("agent_id")
 
 
 def _solve_acting(
@@ -1555,7 +1512,7 @@ def _solve_acting(
         function_name: Params key of the function reading the two targets.
 
     Returns:
-        The acting regime's period-0 value array.
+        The acting regime's period-0 value array, with its member axis last.
     """
     params = _mutable_params_template(model=model)
     params["acting"][function_name]["target_work"] = work
@@ -1588,7 +1545,7 @@ def unique_maximizer_model() -> Model:
 
 @pytest.fixture(scope="module")
 def collective_model() -> Model:
-    """A two-stakeholder model whose params name the one admissible candidate."""
+    """A two-member model whose params name the one admissible candidate."""
     return _build_model(
         utility=CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m}),
         constraints={"only_target": _only_target},
@@ -1630,7 +1587,7 @@ def masked_taste_shock_runtime_model() -> Model:
 
 @pytest.fixture(scope="module")
 def masked_collective_model() -> Model:
-    """Collective model with the same strict ordering for both stakeholders."""
+    """Collective model with the same strict ordering for both members."""
     utility = CollectiveUtility(utilities={"f": _ranked_utility, "m": _ranked_utility})
     return _build_model(
         utility=utility,
@@ -1642,7 +1599,7 @@ def masked_collective_model() -> Model:
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_every_declared_candidate_can_be_the_only_feasible_one(
     *, unique_feasible_model: Model, work: float, consumption: float
-):
+) -> None:
     """Constraining the search to one candidate publishes that candidate's value.
 
     A candidate the search never evaluates leaves the feasibility mask empty,
@@ -1655,13 +1612,17 @@ def test_every_declared_candidate_can_be_the_only_feasible_one(
         function_name="only_target",
     )
 
-    aaae(V_arr, _WEALTH_VALUES + consumption + 10.0 * work, decimal=DECIMAL_PRECISION)
+    aaae(
+        V_arr[..., 0],
+        _WEALTH_VALUES + consumption + 10.0 * work,
+        decimal=DECIMAL_PRECISION,
+    )
 
 
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_every_declared_candidate_can_win_the_maximization(
     *, unique_maximizer_model: Model, work: float, consumption: float
-):
+) -> None:
     """With everything feasible, the search finds whichever candidate peaks.
 
     The utility peaks at exactly zero on the named candidate and is strictly
@@ -1675,14 +1636,14 @@ def test_every_declared_candidate_can_win_the_maximization(
         function_name="utility",
     )
 
-    aaae(V_arr, _WEALTH_VALUES, decimal=DECIMAL_PRECISION)
+    aaae(V_arr[..., 0], _WEALTH_VALUES, decimal=DECIMAL_PRECISION)
 
 
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_every_declared_candidate_can_be_the_household_choice(
     *, collective_model: Model, work: float, consumption: float
-):
-    """The collective reduction reads each stakeholder's own value at the candidate.
+) -> None:
+    """The collective reduction reads each member's own value at the candidate.
 
     The collective path scalarizes and argmaxes on its own code, so exhausting
     the action product there is a separate obligation from the singleton case.
@@ -1714,7 +1675,7 @@ def _simulate_acting(
         function_name: Params key of the function reading the two targets.
 
     Returns:
-        Mapping of each action name to its published value, one entry per subject.
+        Mapping of each action name to its published value, one entry per agent.
     """
     params = _mutable_params_template(model=model)
     params["acting"][function_name]["target_work"] = work
@@ -1739,7 +1700,7 @@ def _simulate_acting(
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_simulation_routes_to_every_declared_candidate(
     *, unique_feasible_model: Model, work: float, consumption: float
-):
+) -> None:
     """Simulation publishes the one candidate the constraint admits.
 
     Simulation maximizes with `get_argmax_and_max_Q_over_a`, a different callable from
@@ -1763,7 +1724,7 @@ def test_simulation_routes_to_every_declared_candidate(
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_simulation_routes_a_household_to_every_declared_candidate(
     *, collective_model: Model, work: float, consumption: float
-):
+) -> None:
     """The collective simulate reduction reaches every candidate too.
 
     `collective_argmax_and_readout` is a third reduction, distinct from both the
@@ -1789,9 +1750,9 @@ def _params_for_mask(
     params = _mutable_params_template(model=model)
     for name, feasible in zip(_MASK_PARAMETER_NAMES, mask, strict=True):
         params["acting"]["candidate_mask"][name] = float(feasible)
-    for stakeholder in _utility_keys(model):
+    for member in _utility_keys(model):
         for name, rank in zip(_RANK_PARAMETER_NAMES, ranks, strict=True):
-            params["acting"][stakeholder][name] = float(rank)
+            params["acting"][member][name] = float(rank)
     params["acting"]["koopmans_aggregator"]["discount_factor"] = 0.5
     if "taste_shocks" in params["acting"]:
         params["acting"]["taste_shocks"]["scale"] = _TASTE_SCALE
@@ -1799,7 +1760,7 @@ def _params_for_mask(
 
 
 def _utility_keys(model: Model) -> tuple[str, ...]:
-    """Name the params keys carrying the ranked utility, one per stakeholder."""
+    """Name the params keys carrying the ranked utility, one per member."""
     params = _mutable_params_template(model=model)
     return tuple(
         key
@@ -1846,14 +1807,14 @@ def _period_zero_action_views(
     raw = {name: raw_period.actions[name].tolist() for name in action_names}
 
     frame = result.to_dataframe(use_categorical_codes=True)
-    frame = frame[frame["period"] == 0].sort_values("subject_id")
+    frame = frame[frame["period"] == 0].sort_values("agent_id")
     ordinary = {name: frame[name].to_numpy().tolist() for name in action_names}
 
     enriched_frame = result.to_dataframe(
         additional_targets=["utility"], use_categorical_codes=True
     )
     enriched_frame = enriched_frame[enriched_frame["period"] == 0].sort_values(
-        "subject_id"
+        "agent_id"
     )
     enriched = {name: enriched_frame[name].to_numpy().tolist() for name in action_names}
     return raw, ordinary, enriched
@@ -1893,7 +1854,7 @@ def _ranked_materialization_model() -> Model:
 def test_dropping_a_discrete_grid_code_changes_every_public_candidate_view(
     *,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     """The discrete-grid materializer is behaviorally live before Q_and_F."""
     baseline = _simulate_materialization_case(model=_ranked_materialization_model())
     original = DiscreteGrid.to_jax
@@ -1919,7 +1880,7 @@ def test_dropping_a_discrete_grid_code_changes_every_public_candidate_view(
 def test_dropping_a_linear_grid_point_changes_every_public_candidate_view(
     *,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     """The continuous-grid materializer is behaviorally live before Q_and_F."""
     baseline = _simulate_materialization_case(model=_ranked_materialization_model())
     original = LinSpacedGrid.to_jax
@@ -2030,7 +1991,7 @@ def test_public_runtime_action_points_reach_every_candidate_view(
     *,
     point_source: Literal["array", "series", "fixed"],
     target_choice: float,
-):
+) -> None:
     """Array, Series, and fixed public points all complete the candidate menu."""
     observed = _simulate_runtime_action_model(
         point_source=point_source,
@@ -2051,7 +2012,7 @@ def _reference_for_mask(
 
 def test_singleton_solve_matches_reference_over_every_nonempty_feasibility_mask(
     masked_singleton_model: Model,
-):
+) -> None:
     """Singleton solve agrees with the scalar oracle on every mask and ordering.
 
     Sweeping the ordering as well as the mask puts each candidate in the winning
@@ -2065,12 +2026,12 @@ def test_singleton_solve_matches_reference_over_every_nonempty_feasibility_mask(
             observed = _solve_mask_case(
                 model=masked_singleton_model, mask=mask, ranks=ranks
             )
-            aaae(observed, _WEALTH_VALUES + value, decimal=DECIMAL_PRECISION)
+            aaae(observed[..., 0], _WEALTH_VALUES + value, decimal=DECIMAL_PRECISION)
 
 
 def test_singleton_simulate_matches_reference_over_every_nonempty_feasibility_mask(
     masked_singleton_model: Model,
-):
+) -> None:
     """Singleton simulation agrees with the scalar oracle on every mask and ordering."""
     for ranks in _RANK_VECTORS:
         for mask in _NONEMPTY_FEASIBILITY_MASKS:
@@ -2178,7 +2139,7 @@ def _simulate_taste_mask_case(
     return {name: period_0[name].to_numpy().tolist() for name in period_0.columns}
 
 
-def test_runtime_dedup_keeps_same_shaped_regime_reducers_distinct():
+def test_runtime_dedup_keeps_same_shaped_regime_reducers_distinct() -> None:
     """Different bound Q/F objects cannot share one compiled argmax program."""
     model = _build_dedup_collision_model()
     period_0 = _simulate_dedup_model(model=model, params=_dedup_params(model))
@@ -2189,7 +2150,7 @@ def test_runtime_dedup_keeps_same_shaped_regime_reducers_distinct():
 
 def test_collapsing_plain_callable_dedup_keys_changes_the_published_candidate(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     """The synchronized dedup-key defect is visible on the public runtime path."""
     model = _build_dedup_collision_model()
     params = _dedup_params(model)
@@ -2215,7 +2176,7 @@ def test_collapsing_plain_callable_dedup_keys_changes_the_published_candidate(
         log_level="debug",
     )
     frame = result.to_dataframe(use_categorical_codes=True)
-    period_0 = frame[frame["period"] == 0].sort_values("subject_id")
+    period_0 = frame[frame["period"] == 0].sort_values("agent_id")
 
     observed = list(
         zip(
@@ -2227,9 +2188,9 @@ def test_collapsing_plain_callable_dedup_keys_changes_the_published_candidate(
     assert observed != [(0, 1.0), (1, 3.0)]
 
 
-def test_padded_heterogeneous_candidates_remain_subject_aligned():
-    """Padding and trimming preserve each subject's selected candidate."""
-    model = _build_dedup_collision_model(subject_width=2)
+def test_padded_heterogeneous_candidates_remain_agent_aligned() -> None:
+    """Padding and trimming preserve each agent's selected candidate."""
+    model = _build_dedup_collision_model(agent_width=2)
     result = model.simulate(
         params=_supplied_params(params=_dedup_params(model)),
         initial_conditions={
@@ -2245,19 +2206,19 @@ def test_padded_heterogeneous_candidates_remain_subject_aligned():
     assert raw.actions["consumption"].tolist() == [1.0, 3.0, 1.0]
 
     period_0 = result.to_dataframe(use_categorical_codes=True)
-    period_0 = period_0[period_0["period"] == 0].sort_values("subject_id")
+    period_0 = period_0[period_0["period"] == 0].sort_values("agent_id")
     assert period_0["work"].to_numpy().tolist() == [0, 1, 0]
     assert period_0["consumption"].to_numpy().tolist() == [1.0, 3.0, 1.0]
 
     enriched = result.to_dataframe(
         additional_targets=["utility"], use_categorical_codes=True
     )
-    enriched = enriched[enriched["period"] == 0].sort_values("subject_id")
+    enriched = enriched[enriched["period"] == 0].sort_values("agent_id")
     assert enriched["work"].to_numpy().tolist() == [0, 1, 0]
     assert enriched["consumption"].to_numpy().tolist() == [1.0, 3.0, 1.0]
 
 
-def test_additional_targets_preserve_unbatched_selected_candidates():
+def test_additional_targets_preserve_unbatched_selected_candidates() -> None:
     """Computed targets cannot overwrite an already published action column."""
     model = _build_dedup_collision_model()
     result = model.simulate(
@@ -2277,7 +2238,7 @@ def test_additional_targets_preserve_unbatched_selected_candidates():
     frame = result.to_dataframe(
         additional_targets=["utility"], use_categorical_codes=True
     )
-    period_0 = frame[frame["period"] == 0].sort_values("subject_id")
+    period_0 = frame[frame["period"] == 0].sort_values("agent_id")
     assert period_0["work"].to_numpy().tolist() == [0, 1, 0]
     assert period_0["consumption"].to_numpy().tolist() == [1.0, 3.0, 1.0]
 
@@ -2354,11 +2315,11 @@ def _simulate_zero_weight_fold(model: Model) -> tuple[list[int], list[int], list
     )
     raw = result.raw_results["src"][0].actions["work"].tolist()
     frame = result.to_dataframe(use_categorical_codes=True)
-    frame = frame[frame["period"] == 0].sort_values("subject_id")
+    frame = frame[frame["period"] == 0].sort_values("agent_id")
     enriched = result.to_dataframe(
         additional_targets=["utility"], use_categorical_codes=True
     )
-    enriched = enriched[enriched["period"] == 0].sort_values("subject_id")
+    enriched = enriched[enriched["period"] == 0].sort_values("agent_id")
     return (
         raw,
         frame["work"].to_numpy().tolist(),
@@ -2366,7 +2327,7 @@ def _simulate_zero_weight_fold(model: Model) -> tuple[list[int], list[int], list
     )
 
 
-def test_zero_weight_fold_average_preserves_the_public_candidate():
+def test_zero_weight_fold_average_preserves_the_public_candidate() -> None:
     """The zero-mass shock nodes contribute nothing to the selected policy."""
     observed = _simulate_zero_weight_fold(_build_zero_weight_fold_model())
     assert observed == ([1], [1], [1])
@@ -2375,7 +2336,7 @@ def test_zero_weight_fold_average_preserves_the_public_candidate():
 def test_negating_kernel_output_reverses_the_public_candidate(
     *,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     """The solved-value transport into backward induction is behaviorally live."""
     model = _build_zero_weight_fold_model()
     baseline = _simulate_zero_weight_fold(model)
@@ -2395,22 +2356,22 @@ def test_negating_kernel_output_reverses_the_public_candidate(
     assert shifted == ([0], [0], [0])
 
 
-_RNG_N_SUBJECTS = 20
-_RNG_SUBJECT_BATCH_SIZE = 7
+_RNG_N_AGENTS = 20
+_RNG_AGENT_BATCH_SIZE = 7
 _RNG_RANKS = (2.0, 1.0, 0.0, 2.0, 1.0, 0.0)
 _RNG_MASK = tuple(True for _ in _CANDIDATES)
 
 
 def _simulate_seeded_taste_routing(*, model: Model) -> tuple[list[int], list[int]]:
-    """Publish raw and DataFrame choices for one fixed subject-key stream."""
+    """Publish raw and DataFrame choices for one fixed agent-key stream."""
     result = model.simulate(
         params=_supplied_params(
             params=_params_for_mask(model=model, mask=_RNG_MASK, ranks=_RNG_RANKS)
         ),
         initial_conditions={
-            "age": jnp.zeros(_RNG_N_SUBJECTS),
-            "wealth": jnp.ones(_RNG_N_SUBJECTS),
-            "regime_id": jnp.full(_RNG_N_SUBJECTS, RegimeId.acting),
+            "age": jnp.zeros(_RNG_N_AGENTS),
+            "wealth": jnp.ones(_RNG_N_AGENTS),
+            "regime_id": jnp.full(_RNG_N_AGENTS, RegimeId.acting),
         },
         log_level="debug",
         seed=409,
@@ -2419,12 +2380,12 @@ def _simulate_seeded_taste_routing(*, model: Model) -> tuple[list[int], list[int
     frame = result.to_dataframe(
         additional_targets=["utility"], use_categorical_codes=True
     )
-    period_0 = frame[frame["period"] == 0].sort_values("subject_id")
+    period_0 = frame[frame["period"] == 0].sort_values("agent_id")
     return raw, period_0["work"].to_numpy().tolist()
 
 
-def test_seeded_taste_keys_preserve_subject_identity_across_batching():
-    """A fixed subject keeps its taste draw under chunking and runtime dispatch."""
+def test_seeded_taste_keys_preserve_agent_identity_across_batching() -> None:
+    """A fixed agent keeps its taste draw under chunking and runtime dispatch."""
     unbatched, chunked = (
         _simulate_seeded_taste_routing(
             model=_build_model(
@@ -2432,10 +2393,10 @@ def test_seeded_taste_keys_preserve_subject_identity_across_batching():
                 constraints={"candidate_mask": _candidate_mask},
                 terminal_utility=lambda: jnp.array(0.0),
                 taste_shocks=True,
-                subject_width=width,
+                agent_width=width,
             )
         )
-        for width in (None, _RNG_SUBJECT_BATCH_SIZE)
+        for width in (None, _RNG_AGENT_BATCH_SIZE)
     )
 
     assert unbatched == chunked
@@ -2445,14 +2406,14 @@ def test_seeded_taste_keys_preserve_subject_identity_across_batching():
 
 def test_reassigning_taste_keys_changes_the_public_candidate(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     """The synchronized key-permutation attack is behaviorally live."""
     model = _build_model(
         utility=_ranked_utility,
         constraints={"candidate_mask": _candidate_mask},
         terminal_utility=lambda: jnp.array(0.0),
         taste_shocks=True,
-        subject_width=_RNG_SUBJECT_BATCH_SIZE,
+        agent_width=_RNG_AGENT_BATCH_SIZE,
     )
     baseline = _simulate_seeded_taste_routing(model=model)
     original = taste_stream_module.generate_taste_shock_keys
@@ -2473,7 +2434,7 @@ def test_reassigning_taste_keys_changes_the_public_candidate(
 
 def test_taste_shock_solve_matches_reference_for_every_candidate_and_support(
     masked_taste_shock_model: Model,
-):
+) -> None:
     """The logsum retains every candidate over singleton through full supports."""
     covered: set[int] = set()
     for ranks in _RANK_VECTORS:
@@ -2486,7 +2447,7 @@ def test_taste_shock_solve_matches_reference_for_every_candidate_and_support(
                 model=masked_taste_shock_model, mask=mask, ranks=ranks
             )
             aaae(
-                observed,
+                observed[..., 0],
                 _WEALTH_VALUES + solved,
                 decimal=DECIMAL_PRECISION,
             )
@@ -2495,7 +2456,7 @@ def test_taste_shock_solve_matches_reference_for_every_candidate_and_support(
 
 def test_taste_shock_simulate_matches_reference_for_every_candidate_and_support(
     masked_taste_shock_model: Model,
-):
+) -> None:
     """Seeded Gumbel-max preserves every flat index and its unshocked value."""
     covered: set[int] = set()
     for ranks in _RANK_VECTORS:
@@ -2520,7 +2481,7 @@ def test_taste_shock_simulate_matches_reference_for_every_candidate_and_support(
 
 def test_taste_shock_runtime_simulation_preserves_the_selected_flat_index(
     masked_taste_shock_runtime_model: Model,
-):
+) -> None:
     """Runtime simulation publishes the selected candidate."""
     mask = (False, False, False, False, True, False)
     ranks = (-3.0, -2.0, -1.0, 0.0, 2.0, 1.0)
@@ -2540,7 +2501,7 @@ def test_taste_shock_runtime_simulation_preserves_the_selected_flat_index(
 
 def test_taste_shock_simulation_applies_candidate_distinct_noise(
     masked_taste_shock_model: Model,
-):
+) -> None:
     """Controlled noise can move the discrete winner while preserving its Q value."""
     mask = (True, False, False, False, True, False)
     ranks = (2.0, 0.0, -1.0, -2.0, 1.5, -3.0)
@@ -2562,8 +2523,8 @@ def test_taste_shock_simulation_applies_candidate_distinct_noise(
 
 def test_collective_solve_matches_reference_over_every_nonempty_feasibility_mask(
     masked_collective_model: Model,
-):
-    """Collective solve selects the same strict winner for both stakeholders."""
+) -> None:
+    """Collective solve selects the same strict winner for both members."""
     for ranks in _RANK_VECTORS:
         for mask in _NONEMPTY_FEASIBILITY_MASKS:
             _index, value, _work, _consumption = _reference_for_mask(
@@ -2581,8 +2542,8 @@ def test_collective_solve_matches_reference_over_every_nonempty_feasibility_mask
 @pytest.mark.slow
 def test_collective_simulate_matches_reference_over_every_nonempty_feasibility_mask(
     masked_collective_model: Model,
-):
-    """Collective simulation agrees on action and each stakeholder's value."""
+) -> None:
+    """Collective simulation agrees on action and each member's value."""
     for ranks in _RANK_VECTORS:
         for mask in _NONEMPTY_FEASIBILITY_MASKS:
             _index, value, work, consumption = _reference_for_mask(
@@ -2618,16 +2579,16 @@ def _simulation_fold_masking_the_last_action_cell(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
     action_names: tuple[ActionName, ...],
-    block_width: int,
-) -> Callable[..., HardMaxResult]:
+    **fold_arguments: Unpack[_HouseholdFoldArguments],
+) -> Callable[..., CollectiveHardMaxResult]:
     """Build the simulation fold with one candidate hidden; leave solve unchanged.
 
     The simulation module owns the patched builder binding. The solve module keeps
     its original builder, and terminal folds without actions pass through untouched.
     """
     return cast(
-        "Callable[..., HardMaxResult]",
-        action_streaming_module.build_streaming_max_Q_over_a(
+        "Callable[..., CollectiveHardMaxResult]",
+        action_streaming_module.build_streaming_collective_max_Q_over_a(
             Q_and_F=(
                 functools.partial(
                     _q_and_f_masking_the_last_action_cell, Q_and_F=Q_and_F
@@ -2636,17 +2597,17 @@ def _simulation_fold_masking_the_last_action_cell(
                 else Q_and_F
             ),
             action_names=action_names,
-            block_width=block_width,
+            **fold_arguments,
         ),
     )
 
 
-def test_masking_the_only_simulate_candidate_raises():
+def test_masking_the_only_simulate_candidate_raises() -> None:
     """Hiding the sole feasible candidate triggers the native empty-action guard."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
             simulation_programs_module,
-            "build_streaming_max_Q_over_a",
+            "build_streaming_collective_max_Q_over_a",
             _simulation_fold_masking_the_last_action_cell,
         )
         model = _build_model(
@@ -2665,7 +2626,7 @@ def test_masking_the_only_simulate_candidate_raises():
             )
 
 
-def test_masking_one_simulate_candidate_leaves_the_others_alone():
+def test_masking_one_simulate_candidate_leaves_the_others_alone() -> None:
     """The simulate mask removes one cell, not the simulation.
 
     A broken simulate reduction could refuse every candidate and make the
@@ -2674,7 +2635,7 @@ def test_masking_one_simulate_candidate_leaves_the_others_alone():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
             simulation_programs_module,
-            "build_streaming_max_Q_over_a",
+            "build_streaming_collective_max_Q_over_a",
             _simulation_fold_masking_the_last_action_cell,
         )
         model = _build_model(
@@ -2742,7 +2703,7 @@ def _solve_with_the_last_action_cell_dropped(
         )
 
 
-def test_dropping_one_candidate_is_visible_to_the_sweep():
+def test_dropping_one_candidate_is_visible_to_the_sweep() -> None:
     """Hiding one cell of the action product turns the sweep red on that cell.
 
     Without this the sweep's green would only say that nothing raised. The
@@ -2756,7 +2717,7 @@ def test_dropping_one_candidate_is_visible_to_the_sweep():
     assert bool(jnp.all(jnp.isneginf(V_arr)))
 
 
-def test_dropping_one_candidate_leaves_every_other_candidate_alone():
+def test_dropping_one_candidate_leaves_every_other_candidate_alone() -> None:
     """The mask removes one cell, not the solve.
 
     A patch that broke the search outright would publish `-inf` everywhere and
@@ -2768,13 +2729,13 @@ def test_dropping_one_candidate_leaves_every_other_candidate_alone():
     )
 
     aaae(
-        V_arr,
+        V_arr[..., 0],
         _WEALTH_VALUES + _CONSUMPTION_VALUES[0] + 10.0 * _WORK_VALUES[0],
         decimal=DECIMAL_PRECISION,
     )
 
 
-def test_solve_completion_owner_is_a_literal_certificate_dependency():
+def test_solve_completion_owner_is_a_literal_certificate_dependency() -> None:
     """Authenticate the live owner in the solve transport certificate inventory."""
     assert isinstance(_parse("src/_lcm/execution/pending_work.py"), ast.Module)
 
@@ -2832,8 +2793,8 @@ _S02_IMPORTED_HELPERS = (
     ("src/_lcm/solution/continuation_reads.py", "continuation_leaf_reads"),
     ("src/_lcm/solution/feasibility.py", "reduce_bound_input_status"),
     ("src/_lcm/utils/dispatchers.py", "_map_with_bound_summary"),
-    ("src/_lcm/simulation/subject_parallel.py", "shard_subject_function"),
-    ("src/_lcm/simulation/subject_parallel.py", "_evaluate_local_subjects"),
+    ("src/_lcm/simulation/agent_parallel.py", "shard_agent_function"),
+    ("src/_lcm/simulation/agent_parallel.py", "_evaluate_local_agents"),
     ("src/_lcm/solution/kernel_output.py", "consume_kernel_output"),
 )
 
@@ -2892,7 +2853,7 @@ def test_s02_query_status_sources_have_literal_inventory_obligations() -> None:
     assert isinstance(_parse("src/_lcm/egm/outer_envelope.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/egm/query_data.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/regime_building/Q_and_F.py"), ast.Module)
-    assert isinstance(_parse("src/_lcm/simulation/subject_parallel.py"), ast.Module)
+    assert isinstance(_parse("src/_lcm/simulation/agent_parallel.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/solution/egm.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/solution/kernel_output.py"), ast.Module)
 
@@ -3247,8 +3208,8 @@ _CURRENT_IID_ADAPTER_MUTATIONS = (
     (
         "omit_solve_status",
         "src/_lcm/current_iid.py",
-        "return jnp.sum(terms), jnp.any(support & empty), ~valid",
-        "return jnp.sum(terms), jnp.any(support & empty), False",
+        "return jnp.sum(terms, axis=0), jnp.any(support & empty), ~valid",
+        "return jnp.sum(terms, axis=0), jnp.any(support & empty), False",
     ),
     (
         "omit_replay_status",

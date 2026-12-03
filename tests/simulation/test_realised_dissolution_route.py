@@ -1,20 +1,20 @@
-"""A dissolution participation check is decided at the state a household realises.
+"""The decision to stay or to separate is made at the state a couple realises.
 
-The participation reads the target's Participating policy support: whether the target
-regime has a feasible action at the state the household lands on. A landing between two
-nodes can have no feasible action even though both nodes do, and a landing next to an
-empty node can have one, so the support is queried at the realised landing itself rather
-than interpolated from the grid nodes. A household left with no feasible action takes
-its participation check's dissolution route in that same period instead of aborting the
-simulation.
+The composition action keeps the best action every member accepts, so it asks whether
+the regime has such an action at the state the household lands on. A landing between two
+nodes can have none even though both nodes do, and a landing next to an empty node can
+have one, so the composition action decides at the realised landing itself rather than
+interpolating from the grid nodes. A household left with no accepted action takes its
+own composition action in that same period instead of aborting the simulation.
 
-The model is the smallest one with that geometry. A source regime carries the
-household's wage unchanged into a two-stakeholder `pair` regime whose wage grid
-has nodes 1 and 3. Under the pair's dissolution exit rule the wife participates
-only when her pair payoff strictly beats her outside option of 0.5, and her pair
-payoff is a function of the wage alone, so whether `pair` has a feasible action
-at a wage is a scalar inequality that the reference below evaluates by
-enumerating both actions directly.
+The model is the smallest one with that geometry. A two-member source regime carries the
+household's wage unchanged into a two-member `pair` regime whose wage grid has nodes 1
+and 3. Under the pair's dissolution composition action rule the wife accepts an action
+only when her pair payoff strictly beats her outside option of 0.5, and her pair payoff
+is a function of the wage alone, so whether `pair` keeps the household at a wage is a
+scalar inequality that the reference below evaluates by enumerating both actions
+directly. Every simulated row is the husband, whose composition action leads to
+`alone_m`.
 """
 
 import logging
@@ -34,17 +34,15 @@ from lcm import (
     ExecutionConfig,
     Gate,
     IrregSpacedGrid,
+    MemberRoute,
     Model,
-    ParticipationCheck,
-    ParticipationRead,
     ProjectedRegimeValue,
     Regime,
-    StakeholderRoute,
     Transition,
     categorical,
 )
+from lcm.composition_actions import CompositionAction, Destination, PCOnActions
 from lcm.exceptions import OffGridStateError
-from lcm.exits import Exit, ExitTarget, Unilateral
 from lcm.result import SimulationResult
 from lcm.solver_api import SolutionResult
 from lcm.transition import StochasticTransition
@@ -86,10 +84,6 @@ def _ramp(wage: FloatND | np.floating) -> FloatND | np.floating:
 _PAYOFFS = {"bowl": _bowl, "ramp": _ramp}
 
 
-def _to_pair(age: FloatND) -> FloatND:
-    return jnp.ones_like(age, dtype=float)
-
-
 def _u_source(wage: ContinuousState) -> FloatND:
     return 0.0 * wage
 
@@ -99,18 +93,18 @@ def _keep_wage(wage: ContinuousState) -> ContinuousState:
 
 
 def _pair_f_bowl(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    return _bowl(wage) + 0.0 * work
+    return _bowl(wage) - 0.25 * work
 
 
 def _pair_f_ramp(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    return _ramp(wage) + 0.0 * work
+    return _ramp(wage) - 0.25 * work
 
 
 _PAIR_F = {"bowl": _pair_f_bowl, "ramp": _pair_f_ramp}
 
 
 def _pair_m(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    return 0.0 * wage + 0.0 * work
+    return 0.0 * wage - 0.25 * work
 
 
 def _outside_f(wage: ContinuousState) -> FloatND:
@@ -125,10 +119,6 @@ def _identity(wage: ContinuousState) -> ContinuousState:
     return wage
 
 
-def _has_policy_support(pair_support: BoolND) -> BoolND:
-    return pair_support
-
-
 def _double(wage: ContinuousState) -> ContinuousState:
     return 2.0 * wage
 
@@ -140,43 +130,20 @@ def _build_model(
     execution_config: ExecutionConfig | None = None,
     fallback_grid: IrregSpacedGrid | None = None,
     fallback_projection: Callable[[ContinuousState], ContinuousState] = _identity,
+    projection_f: Callable[[ContinuousState], ContinuousState] = _identity,
 ) -> Model:
     wage_grid = IrregSpacedGrid(points=np.array([1.0, 3.0]))
     return Model(
-        edges={
-            "source": Transition(
-                targets={"pair": 0, "alone_m": 0},
-                law=ByAge(cases={0: {"pair": StochasticTransition(func=_to_pair)}}),
-                participation={
-                    "pair": ParticipationCheck(
-                        predicate=_has_policy_support,
-                        reads={
-                            "pair_support": ParticipationRead(
-                                regime="pair",
-                                stakeholder="f",
-                                kind="Participating",
-                                field="support",
-                                projection={"wage": _identity},
-                            )
-                        },
-                        routes={
-                            "only": StakeholderRoute(
-                                target_stakeholder="f",
-                                fallback=ProjectedRegimeValue(
-                                    regime="alone_m",
-                                    projection={"wage": fallback_projection},
-                                ),
-                            )
-                        },
-                    )
-                },
-            )
-        },
+        edges={"source": {"pair": 0}},
         regimes={
             "source": Regime(
                 states={"wage": wage_grid},
                 state_transitions={"wage": _keep_wage},
-                functions={"utility": _u_source},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"f": _u_source, "m": _u_source}
+                    )
+                },
             ),
             "pair": Regime(
                 states={"wage": wage_grid},
@@ -186,16 +153,17 @@ def _build_model(
                         utilities={"f": _PAIR_F[payoff_name], "m": _pair_m}
                     )
                 },
-                exit=Exit(
-                    targets={
-                        "f": ExitTarget(
-                            regime="alone_f", projection={"wage": _identity}
+                composition_action=CompositionAction(
+                    destinations={
+                        "f": Destination(
+                            regime="alone_f", projection={"wage": projection_f}
                         ),
-                        "m": ExitTarget(
-                            regime="alone_m", projection={"wage": _identity}
+                        "m": Destination(
+                            regime="alone_m",
+                            projection={"wage": fallback_projection},
                         ),
                     },
-                    rule=Unilateral(tie="leave"),
+                    rule=PCOnActions(tie="leave"),
                 ),
             ),
             "alone_f": Regime(
@@ -246,7 +214,7 @@ def _working_dtype() -> type[np.floating]:
 def _landings(*, payoff_name: str) -> np.ndarray:
     """Landings at, next to, and between the nodes, and around the boundary.
 
-    The participation boundary is where the wife's payoff equals 0.5. Each
+    The acceptance boundary is where the wife's payoff equals 0.5. Each
     boundary point is represented in the working format and flanked by its
     three representable neighbours on either side, so the reference and the
     simulation are compared on both sides of a structural decision without any
@@ -280,39 +248,38 @@ def _simulate(
 ) -> tuple[SolutionResult, pd.DataFrame]:
     model = _build_model(payoff_name=payoff_name, enable_jit=enable_jit)
     solution = model.solve(params=_PARAMS, log_level="off")
-    n_subjects = wages.shape[0]
+    n_agents = wages.shape[0]
     result = model.simulate(
         params=_PARAMS,
         initial_conditions={
             "wage": jnp.asarray(wages),
-            "age": jnp.zeros(n_subjects),
+            "age": jnp.zeros(n_agents),
             "regime_id": jnp.full(
-                n_subjects, model.regime_names_to_ids["source"], jnp.int32
+                n_agents, model.regime_names_to_ids["source"], jnp.int32
             ),
+            "own_member": jnp.full(n_agents, model.member_names_to_ids["m"], jnp.int32),
         },
         solution=solution,
         log_level="off",
         seed=0,
     )
-    return solution, result.to_dataframe().query("period == 1").sort_values(
-        "subject_id"
-    )
+    return solution, result.to_dataframe().query("period == 1").sort_values("agent_id")
 
 
 def test_simulate_routes_an_empty_landing_between_feasible_nodes_to_the_fallback() -> (
     None
 ):
-    """A household landing at wage 2 has no feasible pair action and takes its route.
+    """A couple landing at wage 2 accepts no pair action, so its members separate.
 
-    Both nodes of the cell around wage 2 are feasible, but at wage 2 the wife's
-    payoff is 0 and no action satisfies her participation constraint.
+    Both nodes of the cell around wage 2 keep the household, but at wage 2 the
+    wife's payoff is 0 and she accepts no action.
     """
     _, panel = _simulate(payoff_name="bowl", wages=np.array([2.0]))
     assert panel["regime_name"].tolist() == ["alone_m"]
 
 
 def test_simulate_carries_the_projected_state_into_the_fallback() -> None:
-    """The fallback leg's identity projection keeps the realised wage."""
+    """The composition action target's identity projection keeps the realised wage."""
     _, panel = _simulate(payoff_name="bowl", wages=np.array([2.0]))
     assert panel["wage"].tolist() == [2.0]
 
@@ -344,33 +311,8 @@ def test_generated_landings_reach_both_sides_of_the_boundary(
     }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="A participation fallback is not recorded in `dissolution_fallbacks`.",
-)
-def test_every_dissolution_route_is_recorded_with_its_state_and_route() -> None:
-    """The rerouted household is recorded with subject, period, state and route."""
-    model = _build_model(payoff_name="bowl")
-    solution = model.solve(params=_PARAMS, log_level="off")
-    result = model.simulate(
-        params=_PARAMS,
-        initial_conditions={
-            "wage": jnp.array([3.0, 2.0]),
-            "age": jnp.zeros(2),
-            "regime_id": jnp.full(2, model.regime_names_to_ids["source"], jnp.int32),
-        },
-        solution=solution,
-        log_level="off",
-        seed=0,
-    )
-    assert [
-        (r.subject_id, r.period, r.regime, dict(r.state), r.source, r.fallback)
-        for r in result.dissolution_fallbacks
-    ] == [(1, 1, "pair", {"wage": 2.0}, "source", "alone_m")]
-
-
 def _clip_state_fallback_model() -> Model:
-    """`alone_m` clips its wage to `[1, 3]`; the route doubles the realised wage."""
+    """`alone_m` clips wage to `[1, 3]`; the projection doubles the realised wage."""
     return _build_model(
         payoff_name="bowl",
         fallback_grid=IrregSpacedGrid(
@@ -390,6 +332,7 @@ def _simulate_at_wage_two(
             "wage": jnp.array([2.0]),
             "age": jnp.zeros(1),
             "regime_id": jnp.full(1, model.regime_names_to_ids["source"], jnp.int32),
+            "own_member": jnp.full(1, model.member_names_to_ids["m"], jnp.int32),
         },
         solution=solution,
         log_level=log_level,
@@ -406,10 +349,51 @@ def test_a_rerouted_state_follows_the_fallback_grid_clip_rule() -> None:
     ]
 
 
+def _plus_five(wage: ContinuousState) -> ContinuousState:
+    return wage + 5.0
+
+
+def test_each_member_lands_under_its_own_destination_grid_rule() -> None:
+    """At wage 2 the wife lands uncapped at 7 and the husband capped at 3.
+
+    Her composition action adds 5 on `alone_f`'s `extrapolate` grid, his doubles the
+    wage on `alone_m`'s `clip_state` grid: each landing follows its own destination's
+    rule.
+    """
+    model = _build_model(
+        payoff_name="bowl",
+        fallback_grid=IrregSpacedGrid(
+            points=np.array([1.0, 2.0, 3.0]), off_grid="clip_state"
+        ),
+        fallback_projection=_double,
+        projection_f=_plus_five,
+    )
+    result = model.simulate(
+        params=_PARAMS,
+        initial_conditions={
+            "wage": jnp.array([2.0, 2.0]),
+            "age": jnp.zeros(2),
+            "regime_id": jnp.full(2, model.regime_names_to_ids["source"], jnp.int32),
+            "own_member": jnp.asarray(
+                [model.member_names_to_ids["f"], model.member_names_to_ids["m"]],
+                dtype=jnp.int32,
+            ),
+        },
+        solution=model.solve(params=_PARAMS, log_level="off"),
+        log_level="off",
+        seed=0,
+    )
+    panel = result.to_dataframe().query("period == 1").sort_values("agent_id")
+    assert list(zip(panel["regime_name"], panel["wage"], strict=True)) == [
+        ("alone_f", 7.0),
+        ("alone_m", 3.0),
+    ]
+
+
 def test_debug_transition_counts_name_the_regime_a_rerouted_household_acted_in(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The household rerouted at period 1 acted in `alone_m`, then stays there."""
+    """The couple that separates at period 1 acted in `alone_m`, then stays there."""
     with caplog.at_level(logging.DEBUG, logger="lcm"):
         _simulate_at_wage_two(model=_clip_state_fallback_model(), log_level="debug")
     transition_lines = [
@@ -431,7 +415,7 @@ def _bend_middle_up(wage: ContinuousState) -> ContinuousState:
 
 
 def test_an_off_grid_rerouted_state_is_refused_at_the_period_it_acts_in() -> None:
-    """Wage 2 is empty in `pair` at period 1; its route lands off `alone_m`'s grid."""
+    """Wage 2 is empty in `pair` at period 1; leaving lands off `alone_m`'s grid."""
     model = _build_model(
         payoff_name="bowl",
         fallback_grid=IrregSpacedGrid(
@@ -482,7 +466,7 @@ def _gated_entry_into_x(
             "x": Gate(
                 predicate=_always_open,
                 routes={
-                    "only": StakeholderRoute(
+                    "only": MemberRoute(
                         fallback=ProjectedRegimeValue(
                             regime=fallback, projection={"wage": projection}
                         )
@@ -576,7 +560,7 @@ def test_a_mixed_batch_reaches_each_fallback_at_its_own_clipped_state() -> None:
         _simulate_two_sources()
         .to_dataframe()
         .query("period == 1")
-        .sort_values("subject_id")
+        .sort_values("agent_id")
     )
     assert list(zip(rows["regime_name"], rows["wage"], strict=True)) == [
         ("x", 1.0),

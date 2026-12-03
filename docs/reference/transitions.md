@@ -97,33 +97,32 @@ and the derived targets. A law over all targets — a function, a
 `DeterministicTransition`, a full-vector `StochasticTransition`, or a `ByAge` with any
 such case — names none, so it requires `targets`.
 
-`gates={target: Gate(...)}` makes the transition into a target value-dependent: the law
+`gates={target: Gate(...)}` makes the transition into a target state-dependent: the law
 supplies the probability of reaching the target as for any other destination, and the
 target's [`Gate`](collective_regimes.md#api-gate) decides whether a row stays there or
 takes its route's fallback. One gate per target holds at every age the target is reached
 and in both phases; a gate is never wrapped in `ByAge` or `Phased`. Two routes of one
 gate may name the same fallback regime in a phase only when their fallbacks there name
-the same stakeholder and the same projection function for every state, and none of those
+the same member and the same projection function for every state, and none of those
 functions reads a parameter, so that both routes write the same row.
 
-`roles={target: stakeholder}` is the plain edge from a singleton source into a
-collective target: a row taking it continues as that stakeholder of the target, and its
-continuation value toward the target is the target's value for that stakeholder. Like a
-gate, a role holds at every age the target is reached and in both phases. A row that
-lands where the target has no feasible action raises `NoFeasibleActionError`, as on any
-plain edge; a `Gate` is what sends such a row elsewhere. `Model(...)` raises a
-`ModelInitializationError` naming the source, the target and the role for
+`roles={target: member}` is the plain edge from a singleton source into a collective
+target: a row taking it continues as that member of the target, and its continuation
+value toward the target is the target's value for that member. Like a gate, a role holds
+at every age the target is reached and in both phases. A row that lands where the target
+has no feasible action raises `NoFeasibleActionError`, as on any plain edge; a `Gate` is
+what sends such a row elsewhere. `Model(...)` raises a `ModelInitializationError` naming
+the source, the target and the role for
 
-- a target that is not collective, or a role it has no stakeholder of;
+- a target that is not collective, or a role it has no member of;
 - a source that is itself collective;
 - a target the transition never reaches;
-- a target that also has a gate or a participation check.
+- a target that also has a gate.
 
-A singleton source reaching a collective target with neither a role, a gate nor a
-participation check is refused. A role is lowered into the always-open gate whose
-fallback is the target itself in the same role, so its source has the scope of a gated
-source: `GridSearch`, no taste shocks, no `Decoupled` aggregator and a certainty
-equivalent that aggregates linearly.
+A singleton source reaching a collective target with neither a role nor a gate is
+refused. A role is lowered into the always-open gate whose fallback is the target itself
+in the same role, so its source has the scope of a gated source: `GridSearch`, no taste
+shocks, no `Decoupled` aggregator and a certainty equivalent that aggregates linearly.
 
 The targetless factories `@deterministic_transition()` and `@stochastic_transition()`
 produce the same wrappers for state and regime laws and preserve DAG signatures.
@@ -150,7 +149,7 @@ supply graph-selected cells without declaring topology themselves. Terminal regi
 no outgoing edges. A law that differs between the phases is phased inside one
 `Transition`, `Transition(targets=..., law=Phased(solve=..., simulate=...))`, on targets
 both phases share. `Model(edges=Phased(solve={...}, simulate={...}))` gives the model
-different perceived and realized edges, each phase's mapping with its own `Transition`;
+different perceived and actual edges, each phase's mapping with its own `Transition`;
 state handoffs stay phase-specific on the source regime. A lone edge in one phase,
 paired with a per-target probability mapping in the other, counts as a probability-one
 cell for its destination.
@@ -165,8 +164,7 @@ path of an edge-declared callable is its declaration path under `params["edges"]
 ```text
 params["edges"][source][arg]                       # a law over all targets
 params["edges"][source][target][arg]               # a per-target cell, gated or not
-params["edges"][source][target]["predicate"][arg]  # the target's Gate or ParticipationCheck
-params["edges"][source][target]["reads"][read][state][arg]  # a ParticipationRead projection
+params["edges"][source][target]["predicate"][arg]  # the target's Gate
 params["edges"][source][target]["routes"][route]["fallback"][state][arg]
 params["edges"][source][target]["routes"][route]["fallback"]["solve" | "simulate"][state][arg]
 ```
@@ -258,11 +256,10 @@ Transition-local joint lotteries are currently implemented only by `GridSearch`.
 Selecting an EGM-family solver for a regime that declares one is rejected when the model
 is built.
 
-Use `Phased` around the entire `JointTransition` for perceived and realized variants;
-both variants keep the same output names and support size. When both supports are
-literal, they must also have the same pytree structure, leaf event shapes, and dtypes.
-Support values, probability functions, and output-law implementations may differ between
-phases.
+Use `Phased` around the entire `JointTransition` for perceived and actual variants; both
+variants keep the same output names and support size. When both supports are literal,
+they must also have the same pytree structure, leaf event shapes, and dtypes. Support
+values, probability functions, and output-law implementations may differ between phases.
 
 ### What each part may read
 
@@ -352,7 +349,7 @@ select the already-resolved period objects and never call `build(age)`.
 `Phased(solve=..., simulate=...)` is the outermost wrapper for declarations that may
 differ by phase:
 
-- `Model.edges` accepts perceived and realized source–destination topology, each phase
+- `Model.edges` accepts perceived and actual source–destination topology, each phase
   with its own `Transition` laws; ordinary per-target mappings may declare different
   solve and simulate target keys, and a `Transition` law may itself be `Phased` with
   matching transition forms;
@@ -366,16 +363,16 @@ differ by phase:
 Constraints, actions and derived categoricals are phase-invariant and reject `Phased`.
 Ordinary nested phase wrappers and wrappers inside per-target transition mappings are
 invalid. Structured declarations own two additional, explicit seams:
-`CollectiveUtility.utilities[stakeholder]` may hold a phase-specific utility, and a
-`StakeholderRoute` may use a phase-specific `fallback`. These field-specific seams and
-the whole-joint-kernel seam above are not permission to place `Phased` arbitrarily
-inside mappings.
+`CollectiveUtility.utilities[member]` may hold a phase-specific utility, and a
+`MemberRoute` may use a phase-specific `fallback`. These field-specific seams and the
+whole-joint-kernel seam above are not permission to place `Phased` arbitrarily inside
+mappings.
 
 A carried state is derived during backward induction, so it adds no solve-grid axis, but
 is seeded and evolved as a genuine simulation state. Its law of motion still belongs in
 `state_transitions`.
 
-Decisions use the solve law, while realized transitions use the simulate law. Every
+Decisions use the solve law, while actual transitions use the simulate law. Every
 simulation-visited node is solved with its own perceived continuation dependencies;
 value-only nodes do not create realized visits. Each phase supplies valid probabilities
 and state handoffs for its own edges. Use outer `Phased` state-transition mappings when

@@ -1,6 +1,6 @@
 """A binding cell ceiling on a collective model narrows the tile and nothing else.
 
-The model is the two-stakeholder couple of `tests.collective_fixtures` over a
+The model is the two-member couple of `tests.collective_fixtures` over a
 wage grid wide enough that the planner's own choice exceeds the ceiling, so
 the ceiling binds rather than sitting inactive above the selected width. Each
 solve's dispatched widths and compiler reservations are read from the planner
@@ -19,7 +19,7 @@ from lcm import ExecutionConfig, LinSpacedGrid, Model
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactRef, SolutionResult
 from lcm.typing import RegimeName, UserParams
-from tests.collective_fixtures import AGES, CoupleRegimeId, make_two_stakeholder_model
+from tests.collective_fixtures import AGES, CoupleRegimeId, make_two_member_model
 from tests.solution._candidate_census import Census, CensusRecorder, Triple
 
 
@@ -48,8 +48,8 @@ _TERMINAL: Triple = ("couple_terminal", 1, "main")
 def _model(
     *, n_wage: int = _N_WAGE, **execution: Unpack[_ModelExecutionOptions]
 ) -> tuple[Model, UserParams]:
-    """Build the two-stakeholder couple over an `n_wage`-point wage grid."""
-    base, params = make_two_stakeholder_model()
+    """Build the two-member couple over an `n_wage`-point wage grid."""
+    base, params = make_two_member_model()
     grid = LinSpacedGrid(start=8.0, stop=40.0, n_points=n_wage)
     regimes = {
         name: regime.replace(states={"wage": grid})
@@ -163,84 +163,6 @@ def test_ceiling_leaves_every_published_collective_array_bitwise_unchanged(
     assert _bytes(bounded) == _bytes(unbounded)
 
 
-def _non_float_bytes_and_float_masks(
-    result: SolutionResult,
-) -> dict[_PublishedArrayKey, tuple[tuple[int, ...], np.dtype[np.generic], bytes]]:
-    """Shape, dtype and finite mask of float arrays; raw bytes of every other array."""
-    out: dict[
-        _PublishedArrayKey, tuple[tuple[int, ...], np.dtype[np.generic], bytes]
-    ] = {}
-    for key, array in _published_arrays(result).items():
-        if np.issubdtype(array.dtype, np.floating):
-            out[key] = (array.shape, array.dtype, np.isfinite(array).tobytes())
-        else:
-            out[key] = (array.shape, array.dtype, array.tobytes())
-    return out
-
-
-def _max_ulp_over_finite_floats(*, left: SolutionResult, right: SolutionResult) -> int:
-    """Largest ULP distance between two results' finite float entries."""
-    worst = 0
-    right_arrays = _published_arrays(right)
-    for key, a in _published_arrays(left).items():
-        if not np.issubdtype(a.dtype, np.floating):
-            continue
-        b = right_arrays[key]
-        mask = np.isfinite(a) & np.isfinite(b)
-        if mask.any():
-            worst = max(
-                worst,
-                int(
-                    np.max(
-                        np.testing.assert_array_max_ulp(
-                            a[mask], b[mask], maxulp=np.iinfo(np.int32).max
-                        )
-                    )
-                ),
-            )
-    return worst
-
-
-def test_budgeted_full_extent_arm_matches_the_ceiling_arm_outside_float_values(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Both arms publish the same shapes, dtypes, finite masks and non-float arrays."""
-    unbounded, _ = _solve(monkeypatch=monkeypatch)
-    bounded, _ = _solve(
-        monkeypatch=monkeypatch, axis_width_ceilings={"cell": _CELL_CEILING}
-    )
-
-    assert _non_float_bytes_and_float_masks(
-        bounded
-    ) == _non_float_bytes_and_float_masks(unbounded)
-
-
-def test_budgeted_full_extent_arm_stays_within_fma_rounding_of_the_ceiling_arm(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Every finite published value differs from the ceiling arm by at most 2 ulp.
-
-    One fused versus unfused multiply-add moves a value by one ulp; the bound
-    leaves one more for that difference carried into the next period's
-    continuation value, and rejects anything larger.
-    """
-    unbounded, _ = _solve(monkeypatch=monkeypatch)
-    bounded, _ = _solve(
-        monkeypatch=monkeypatch, axis_width_ceilings={"cell": _CELL_CEILING}
-    )
-
-    assert _max_ulp_over_finite_floats(left=bounded, right=unbounded) <= 2
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "The full-extent cell tile the budget admits lowers `u + beta * V` with a "
-        "fused multiply-add on the CPU backend, while the ceiling-bound tile "
-        "rounds the product first, so the continuation period differs by one ulp "
-        "on some cells; both arms compute the same equation."
-    ),
-)
 def test_budgeted_full_extent_arm_agrees_bitwise_with_the_ceiling_arm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -253,10 +175,10 @@ def test_budgeted_full_extent_arm_agrees_bitwise_with_the_ceiling_arm(
     assert _bytes(bounded) == _bytes(unbounded)
 
 
-def test_ceiling_publishes_a_stakeholder_value_for_every_wage_point(
+def test_ceiling_publishes_a_member_value_for_every_wage_point(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tiling narrower keeps the (wage, stakeholder) shape of the stored value."""
+    """Tiling narrower keeps the (wage, member) shape of the stored value."""
     bounded, _ = _solve(
         monkeypatch=monkeypatch, axis_width_ceilings={"cell": _CELL_CEILING}
     )

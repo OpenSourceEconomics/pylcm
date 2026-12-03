@@ -18,19 +18,28 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
 
     A regime is terminal if none of its cells has a successor. Its kind is its
     stage, solver, operators (aggregator, certainty equivalent, Pareto
-    objective), stakeholders and exit (rule, tie, comparison, renegotiation,
-    settlement, targets with roles, observed shocks, availability), so a
+    objective), members in their order, composition action (rule, tie, Pareto
+    weight state, transfer, destinations with roles, observed shocks,
+    availability) and the own-state list of a composition action whose Pareto
+    weight moves (the Pareto weight state and the nodes of its grid), so a
     collective regime never pools with a single-agent one and regimes with
-    different exits never pool; its law is its taste-shock declaration. It has a
-    discrete choice if it has a categorical action coordinate.
+    different composition actions or unequal lists never pool; its law is its
+    taste-shock declaration. It has a discrete choice if it has a categorical
+    action coordinate. Nonterminal regimes of one kind that declare an action on
+    unequal grids (kind and category values, or the declared grid of a
+    continuous action) are split by that grid, so regimes pool only if the grids
+    of every action they share are equal.
     """
     domains = declarations["domains"]
     kinds: dict[str, Record] = {}
+    grids: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for cell in declarations["cells"]:
         operators = cell.get("operators", {})
+        lists = {name: domains[cell["states"][name]].get("values", cell["states"][name])
+                 for name in cell.get("renegotiated_states", [])}
         key = canonical([cell.get("stage"), cell.get("solver_identity"),
                          {k: v for k, v in operators.items() if k != "taste_shocks"},
-                         cell.get("stakeholders"), cell.get("exit_identity")])
+                         cell.get("members"), cell.get("composition_action_identity"), lists])
         record = kinds.setdefault(cell["regime"], {
             "terminal": True, "key": key, "taste_shocks": operators.get("taste_shocks"),
             "discrete_choice": False})
@@ -39,6 +48,17 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
         record["terminal"] = record["terminal"] and cell["terminal"]
         record["discrete_choice"] = record["discrete_choice"] or any(
             domains[did].get("kind") == "categorical" for did in cell["actions"].values())
+        for name, did in cell["actions"].items():
+            grids[cell["regime"]][name].add(canonical([domains[did].get("kind"), domains[did].get("values", did)]))
+    seen: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for regime, record in kinds.items():
+        if not record["terminal"]:
+            for name, grid in grids[regime].items():
+                seen[record["key"], name].add(canonical(sorted(grid)))
+    split = {regime: {name: sorted(grid) for name, grid in grids[regime].items() if len(seen[record["key"], name]) > 1}
+             for regime, record in kinds.items()}
+    for regime, record in kinds.items():
+        record["key"] = canonical([record["key"], split[regime]])
     return kinds
 
 
@@ -71,9 +91,9 @@ def dense_regimes(kinds: Mapping[str, Record]) -> list[tuple[str, ...]]:
     return sorted(groups)
 
 
-def stakeholder_count(cell: Record) -> int:
-    """A collective regime stores one value and one action value per stakeholder."""
-    return len(cell.get("stakeholders") or ()) or 1
+def member_count(cell: Record) -> int:
+    """A collective regime stores one value and one action value per member."""
+    return len(cell.get("members") or ()) or 1
 
 
 type Point = tuple[tuple[str, int], ...]
@@ -317,7 +337,7 @@ class LayoutProblem:
         The block keeps the union of its fibres' coordinates. A status is
         charged by the values it takes on the block's fibres in any period; an
         ordinary coordinate by its whole grid; the regime label of a pooled dense
-        regime by the regimes present; a collective regime by its stakeholders,
+        regime by the regimes present; a collective regime by its members,
         each of which has its own value and action values. No action value is excluded: pylcm
         establishes no infeasible values, so N is empty.
         """
@@ -336,8 +356,8 @@ class LayoutProblem:
                 grids[name] = max(self._size(c["states"][name]) for c in cells if name in c["states"])
         action_grids = {name: max(self._size(c["actions"][name]) for c in cells if name in c["actions"])
                         for name in sorted(actions)}
-        # Members of one dense regime share their stakeholders (`regime_kinds`).
-        rows = prod([len(g) if isinstance(g, list) else g for g in grids.values()]) * stakeholder_count(cells[0])
+        # Members of one dense regime share their member axis (`regime_kinds`).
+        rows = prod([len(g) if isinstance(g, list) else g for g in grids.values()]) * member_count(cells[0])
         storage = len(periods) * rows
         # Infeasible values (Supplement :289-294) under the fill rule: at a member
         # without action j every value but the first is infeasible. A block in
@@ -417,7 +437,7 @@ class LayoutProblem:
     def original_count(self) -> int:
         """The count of the model as written: each original regime on its own grids."""
         return sum(prod(self._size(d) for d in c["states"].values()) * prod(self._size(d) for d in c["actions"].values())
-                   * stakeholder_count(c) for c in self.cells.values())
+                   * member_count(c) for c in self.cells.values())
 
     def dense_count(self) -> int:
         """ev^0 (:851-859): each dense regime charges its whole grid in every active period.
@@ -428,7 +448,7 @@ class LayoutProblem:
         total = 0
         for members in self.dense:
             cells = [c for c in self.cells.values() if c["regime"] in members]
-            rows = (len(members) if len(members) > 1 else 1) * stakeholder_count(cells[0])
+            rows = (len(members) if len(members) > 1 else 1) * member_count(cells[0])
             for kind in ("states", "actions"):
                 for name in sorted({n for c in cells for n in c[kind]}):
                     domains = [self.domains[c[kind][name]] for c in cells if name in c[kind]]

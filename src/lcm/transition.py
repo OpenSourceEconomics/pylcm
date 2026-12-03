@@ -27,11 +27,10 @@ from _lcm.beartype_conf import REGIME_CONF
 from _lcm.dtypes import as_canonical_float, name_of
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
-from _lcm.time import ModelTime, TimeAxis, coordinate_kind
+from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
 from _lcm.typing import EconFunctionArg, PytreeValue, StateName
 from lcm.collective import Gate
 from lcm.exceptions import RegimeInitializationError
-from lcm.participation import ParticipationCheck
 from lcm.phased import Phased
 from lcm.typing import (
     AgeLabel,
@@ -78,7 +77,7 @@ class AgeRange:
 
 @dataclass(frozen=True, kw_only=True)
 class PeriodRange:
-    """The computational periods in `[start, exclusive_stop)`."""
+    """The periods in `[start, exclusive_stop)`."""
 
     start: int | None = None
     """Inclusive first period, or `None` for the horizon's start."""
@@ -102,7 +101,7 @@ class PeriodRange:
 
 @dataclass(frozen=True, kw_only=True)
 class Periods:
-    """Explicit computational period positions in a graph declaration."""
+    """Explicit periods in a graph declaration."""
 
     values: tuple[int, ...]
     """Zero-based period positions; no age-to-period interpretation is inferred."""
@@ -226,11 +225,11 @@ class Transition:
     outgoing edge; the edge is the law there. It must select every age with more
     than one. With derived targets, an age no case selects has no edge.
 
-    `gates` makes the transition into a target value-dependent: the law still
+    `gates` makes the transition into a target state-dependent: the law still
     supplies the probability of reaching it, and the target's `Gate` decides
     whether a row stays there or takes its route's fallback. `roles` is the
     plain edge from a singleton source into a collective target: it names the
-    stakeholder the arriving row becomes.
+    member the arriving row becomes.
     """
 
     targets: Mapping[RegimeName, AgeSelector | PeriodSelector] | None = None
@@ -250,27 +249,22 @@ class Transition:
     gates: Mapping[RegimeName, Gate] = field(
         default_factory=lambda: MappingProxyType({})
     )
-    """One `Gate` per value-dependent destination, keyed by that destination."""
-
-    participation: Mapping[RegimeName, ParticipationCheck] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
-    """Typed participation checks attached to actual scheduled incoming edges."""
+    """One `Gate` per gated destination, keyed by that destination."""
 
     roles: Mapping[RegimeName, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
-    """The stakeholder a row continues as, per collective target of a singleton source.
+    """The member a row continues as, per collective target of a singleton source.
 
     `roles={"couple": "f"}` declares that a row moving from this singleton source
-    into the collective target `couple` continues there as its stakeholder `f`:
+    into the collective target `couple` continues there as its member `f`:
     its continuation value toward `couple` is the target's value for `f`, and a
     simulated row entering `couple` carries the role `f`. The role holds wherever
     the edge fires, at every age a `ByAge` case reaches the target and in both
     phases. A row landing where the target has no feasible action raises
     `NoFeasibleActionError`, as on any plain edge.
 
-    A target takes a role, a `Gate` or a `ParticipationCheck`, never two of them.
+    A target takes a role or a `Gate`, never both.
     """
 
     def __post_init__(self) -> None:
@@ -297,15 +291,7 @@ class Transition:
             object.__setattr__(self, "targets", MappingProxyType(dict(self.targets)))
         object.__setattr__(self, "law", snapshot_transition_containers(self.law))
         object.__setattr__(self, "gates", MappingProxyType(dict(self.gates)))
-        object.__setattr__(
-            self, "participation", MappingProxyType(dict(self.participation))
-        )
         object.__setattr__(self, "roles", MappingProxyType(dict(self.roles)))
-        if self.gates.keys() & self.participation.keys():
-            raise RegimeInitializationError(
-                "A scheduled target cannot declare both a Gate and a "
-                "ParticipationCheck."
-            )
 
 
 @overload
@@ -779,7 +765,7 @@ class AgeSpecializedGrid[Coordinate: (int, float) = float](_AgeSpecialized[Coord
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True)
 class PeriodSpecializedFunction(AgeSpecializedFunction[int]):
-    """Bind a function at an integer computational period.
+    """Bind a function at an integer period.
 
     ``build(period)`` and ``signature(period)`` follow the same determinism,
     signature and deduplication contracts as ``AgeSpecializedFunction``.
@@ -797,7 +783,7 @@ class PeriodSpecializedFunction(AgeSpecializedFunction[int]):
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True)
 class PeriodSpecializedGrid(AgeSpecializedGrid[int]):
-    """Bind a continuous-state grid at an integer computational period.
+    """Bind a continuous-state grid at an integer period.
 
     Shape invariance, signature verification and interpolation support follow
     ``AgeSpecializedGrid``. This declaration is valid only in a period model.
@@ -968,6 +954,19 @@ class ByAge:
             raise RegimeInitializationError(
                 "ByPeriod requires a period model; ByAge requires an age model."
             )
+        if isinstance(ages, ModelTime) and ages.n_stages > 1:
+            # Selectors name periods; every stage of a period takes its law.
+            by_period = ByAge.resolve(self, ages.economic).law_by_period
+            return ResolvedSchedule(
+                ages=ages,
+                law_by_period=MappingProxyType(
+                    {
+                        step * ages.n_stages + stage: law
+                        for step, law in by_period.items()
+                        for stage in range(ages.n_stages)
+                    }
+                ),
+            )
         period_by_age = _period_by_age(ages)
         if self._until is not None:
             law_by_period = _resolve_until(
@@ -976,23 +975,23 @@ class ByAge:
         else:
             law_by_period = {}
             for selector, law in self._cases:
-                periods = _select_periods(
+                steps = _select_periods(
                     selector=selector, ages=ages, period_by_age=period_by_age
                 )
-                if not periods:
+                if not steps:
                     raise RegimeInitializationError(
                         f"`ByAge` selector {selector!r} selects no age of the model."
                     )
-                overlap = sorted(set(periods) & set(law_by_period))
+                overlap = sorted(set(steps) & set(law_by_period))
                 if overlap:
                     raise RegimeInitializationError(
                         f"`ByAge` selector {selector!r} overlaps another case at "
                         f"age(s) {[ages.exact_values[p] for p in overlap]}."
                     )
-                law_by_period.update(dict.fromkeys(periods, law))
+                law_by_period.update(dict.fromkeys(steps, law))
             if self._default is not None:
-                for period in range(ages.n_periods):
-                    law_by_period.setdefault(period, self._default)
+                for step in range(step_count(ages)):
+                    law_by_period.setdefault(step, self._default)
         return ResolvedSchedule(
             ages=ages,
             law_by_period=MappingProxyType(dict(sorted(law_by_period.items()))),
@@ -1000,10 +999,10 @@ class ByAge:
 
 
 class ByPeriod(ByAge):
-    """Select transition laws by zero-based computational period.
+    """Select transition laws by zero-based period.
 
     Integer keys, integer tuples, ranges, PeriodRange and Periods declare periods.
-    A stage advances one computational slot, without implying elapsed calendar time.
+    Every stage of a period takes the period's law.
     """
 
     @classmethod
@@ -1187,10 +1186,11 @@ def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:
 
 
 def _period_by_age(ages: TimeAxis) -> Mapping[AgeLabel, int]:
-    """Map each exact coordinate of `ages` to its computational period."""
-    return MappingProxyType(
-        {age: period for period, age in enumerate(ages.exact_values)}
-    )
+    """Map each exact coordinate of `ages` to its first step."""
+    period_by_age: dict[AgeLabel, int] = {}
+    for period, age in enumerate(ages.exact_values):
+        period_by_age.setdefault(age, period)
+    return MappingProxyType(period_by_age)
 
 
 def _select_periods(

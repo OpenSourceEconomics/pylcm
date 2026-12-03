@@ -18,14 +18,9 @@ from _lcm.execution.reductions import (
     OuterCandidateAccumulator,
     WeightedExpectationResult,
 )
-from _lcm.solution.action_reduction import HARD_MAX_REDUCTION, HardMaxResult
 from _lcm.solution.collective_action_reduction import (
     COLLECTIVE_HARD_MAX_REDUCTION,
     CollectiveHardMaxResult,
-)
-from _lcm.solution.logsumexp_action_reduction import (
-    LOGSUMEXP_REDUCTION,
-    LogSumExpResult,
 )
 from lcm.typing import BoolND, FloatND, Int1D, IntND
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
@@ -35,8 +30,7 @@ from tests.solution._reduced_maximum_probe import (
 
 _N_STATES = 3
 _N_ACTIONS = 10
-_N_STAKEHOLDERS = 2
-_SCALE = 0.5
+_N_MEMBERS = 2
 _PARTITIONS = ((4, 4, 2), (3, 3, 3, 1))
 
 
@@ -60,12 +54,10 @@ def _values() -> FloatND:
     return values
 
 
-def _stakeholder_values() -> FloatND:
-    """Return per-stakeholder values distinct across actions and stakeholders."""
+def _member_values() -> FloatND:
+    """Return per-member values distinct across actions and members."""
     rng = np.random.default_rng(seed=20260908)
-    drawn = jnp.asarray(
-        rng.integers(0, 9, size=(_N_STATES, _N_ACTIONS, _N_STAKEHOLDERS))
-    )
+    drawn = jnp.asarray(rng.integers(0, 9, size=(_N_STATES, _N_ACTIONS, _N_MEMBERS)))
     values = drawn.astype(jnp.zeros(()).dtype)
     assert bool(jnp.isfinite(values).all())
     return values
@@ -87,116 +79,28 @@ def _action_ids() -> Int1D:
     return jnp.arange(_N_ACTIONS, dtype=jnp.int32)
 
 
-def _dense_hard_max(
-    *, values: FloatND, feasible: BoolND
-) -> tuple[np.ndarray, np.ndarray]:
-    """Scan the whole axis once, keeping the smallest identity among equals."""
-    observed = np.asarray(values)
-    live = np.asarray(feasible)
-    best_value = np.full(_N_STATES, -np.inf, dtype=observed.dtype)
-    best_identity = np.full(_N_STATES, -1, dtype=np.int32)
-    for state in range(_N_STATES):
-        for position in range(_N_ACTIONS):
-            if not live[state, position]:
-                continue
-            candidate = observed[state, position]
-            if best_identity[state] == -1 or candidate > best_value[state]:
-                best_value[state] = candidate
-                best_identity[state] = position
-    return best_value, best_identity
-
-
-def _folded_hard_max(*, partition: tuple[int, ...]) -> HardMaxResult:
-    """Fold the action axis in the blocks one partition cuts."""
-    values, feasible, action_ids = _values(), _feasible(), _action_ids()
-    accumulator = HARD_MAX_REDUCTION.initialize(value_template=jnp.zeros(_N_STATES))
-    for start, stop in _blocks(partition=partition):
-        accumulator = HARD_MAX_REDUCTION.add(
-            accumulator=accumulator,
-            values=values[:, start:stop],
-            feasible=feasible[:, start:stop],
-            action_ids=action_ids[start:stop],
-        )
-    return HARD_MAX_REDUCTION.finalize(accumulator=accumulator)
-
-
-@pytest.mark.parametrize("partition", _PARTITIONS, ids=("width-four", "width-three"))
-def test_hard_max_block_fold_matches_the_dense_maximum(
-    *, partition: tuple[int, ...]
-) -> None:
-    """Blockwise hard max publishes the maximum a single pass would."""
-    expected, _identity = _dense_hard_max(values=_values(), feasible=_feasible())
-
-    aaae(
-        np.asarray(_folded_hard_max(partition=partition).best_value),
-        expected,
-        decimal=DECIMAL_PRECISION,
-    )
-
-
-@pytest.mark.parametrize("partition", _PARTITIONS, ids=("width-four", "width-three"))
-def test_hard_max_block_fold_selects_the_dense_winner_identity(
-    *, partition: tuple[int, ...]
-) -> None:
-    """The winning global identity is the one a single pass selects, exactly."""
-    _value, expected = _dense_hard_max(values=_values(), feasible=_feasible())
-
-    np.testing.assert_array_equal(
-        np.asarray(_folded_hard_max(partition=partition).best_global_action_id),
-        expected,
-    )
-
-
-def _dense_logsumexp(*, values: FloatND) -> np.ndarray:
-    """Sum the unshifted exponential mass over the whole axis at once."""
-    observed = np.asarray(values)
-    scale = observed.dtype.type(_SCALE)
-    return scale * np.log(np.exp(observed / scale).sum(axis=-1))
-
-
-def _folded_logsumexp(*, partition: tuple[int, ...]) -> LogSumExpResult:
-    """Fold the branch axis at one scale in the blocks a partition cuts."""
-    values = _values()
-    scale = jnp.asarray(_SCALE, dtype=values.dtype)
-    accumulator = LOGSUMEXP_REDUCTION.initialize(value_template=jnp.zeros(_N_STATES))
-    for start, stop in _blocks(partition=partition):
-        accumulator = LOGSUMEXP_REDUCTION.add(
-            accumulator=accumulator,
-            values=values[:, start:stop],
-            scale=scale,
-        )
-    return LOGSUMEXP_REDUCTION.finalize(accumulator=accumulator, scale=scale)
-
-
-@pytest.mark.parametrize("partition", _PARTITIONS, ids=("width-four", "width-three"))
-def test_logsumexp_block_fold_matches_the_dense_smoothed_maximum(
-    *, partition: tuple[int, ...]
-) -> None:
-    """Blockwise log-sum-exp agrees with one unshifted pass to a few ULP."""
-    assert_agrees_to_ulp(
-        got=np.asarray(_folded_logsumexp(partition=partition).smoothed_value),
-        expected=_dense_logsumexp(values=_values()),
-        n_ulp=16,
-    )
-
-
 def _dense_collective(
-    *, objectives: FloatND, stakeholder_values: FloatND, feasible: BoolND
+    *, objectives: FloatND, member_values: FloatND, feasible: BoolND
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Scan the whole axis once for the household winner and its readouts."""
+    """Scan the whole axis once for the household winner and its readouts.
+
+    Ties in the objective go to the larger value of the first member, then of
+    the second, then to the smallest identity.
+    """
     observed = np.asarray(objectives)
-    own = np.asarray(stakeholder_values)
+    own = np.asarray(member_values)
     live = np.asarray(feasible)
     best_objective = np.full(_N_STATES, -np.inf, dtype=observed.dtype)
     best_identity = np.full(_N_STATES, -1, dtype=np.int32)
-    best_own = np.zeros((_N_STATES, _N_STAKEHOLDERS), dtype=own.dtype)
+    best_own = np.zeros((_N_STATES, _N_MEMBERS), dtype=own.dtype)
     for state in range(_N_STATES):
         for position in range(_N_ACTIONS):
             if not live[state, position]:
                 continue
-            candidate = observed[state, position]
-            if best_identity[state] == -1 or candidate > best_objective[state]:
-                best_objective[state] = candidate
+            candidate = (observed[state, position], *own[state, position])
+            incumbent = (best_objective[state], *best_own[state])
+            if best_identity[state] == -1 or candidate > incumbent:
+                best_objective[state] = candidate[0]
                 best_identity[state] = position
                 best_own[state] = own[state, position]
     return best_objective, best_identity, best_own
@@ -204,16 +108,16 @@ def _dense_collective(
 
 def _folded_collective(*, partition: tuple[int, ...]) -> CollectiveHardMaxResult:
     """Fold the collective action axis in the blocks one partition cuts."""
-    objectives, own, feasible = _values(), _stakeholder_values(), _feasible()
+    objectives, own, feasible = _values(), _member_values(), _feasible()
     action_ids = _action_ids()
     accumulator = COLLECTIVE_HARD_MAX_REDUCTION.initialize(
-        stakeholder_template=jnp.zeros((_N_STATES, _N_STAKEHOLDERS))
+        member_template=jnp.zeros((_N_STATES, _N_MEMBERS))
     )
     for start, stop in _blocks(partition=partition):
         accumulator = COLLECTIVE_HARD_MAX_REDUCTION.add(
             accumulator=accumulator,
             objectives=objectives[:, start:stop],
-            stakeholder_values=own[:, start:stop, :],
+            member_values=own[:, start:stop, :],
             feasible=feasible[:, start:stop],
             action_ids=action_ids[start:stop],
         )
@@ -227,7 +131,7 @@ def test_collective_block_fold_matches_the_dense_household_objective(
     """Blockwise collective choice publishes the objective a single pass would."""
     expected, _identity, _own = _dense_collective(
         objectives=_values(),
-        stakeholder_values=_stakeholder_values(),
+        member_values=_member_values(),
         feasible=_feasible(),
     )
 
@@ -245,7 +149,7 @@ def test_collective_block_fold_selects_the_dense_winner_identity(
     """The household winner's global identity is the dense one, exactly."""
     _objective, expected, _own = _dense_collective(
         objectives=_values(),
-        stakeholder_values=_stakeholder_values(),
+        member_values=_member_values(),
         feasible=_feasible(),
     )
 
@@ -256,18 +160,18 @@ def test_collective_block_fold_selects_the_dense_winner_identity(
 
 
 @pytest.mark.parametrize("partition", _PARTITIONS, ids=("width-four", "width-three"))
-def test_collective_block_fold_reads_stakeholder_values_at_the_winner(
+def test_collective_block_fold_reads_member_values_at_the_winner(
     *, partition: tuple[int, ...]
 ) -> None:
-    """Every stakeholder's value is read at the one action the household picks."""
+    """Every member's value is read at the one action the household picks."""
     _objective, _identity, expected = _dense_collective(
         objectives=_values(),
-        stakeholder_values=_stakeholder_values(),
+        member_values=_member_values(),
         feasible=_feasible(),
     )
 
     aaae(
-        np.asarray(_folded_collective(partition=partition).best_stakeholder_values),
+        np.asarray(_folded_collective(partition=partition).best_member_values),
         expected,
         decimal=DECIMAL_PRECISION,
     )
@@ -528,7 +432,9 @@ def test_hard_max_with_carry_publishes_the_empty_state_of_an_infeasible_cell() -
     )
 
 
-def test_hard_max_with_carry_identity_is_not_matched_against_a_reduced_maximum():
+def test_hard_max_with_carry_identity_is_not_matched_against_a_reduced_maximum() -> (
+    None
+):
     """The winning candidate and its value come out of one reduction."""
     values = jnp.array([[-1650.6389, -14.865698, -14.989168, -7401.933]])
 

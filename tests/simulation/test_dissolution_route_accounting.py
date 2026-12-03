@@ -39,12 +39,11 @@ from lcm import (
     ExecutionConfig,
     Gate,
     IrregSpacedGrid,
+    MemberRoute,
     Model,
     ProjectedRegimeValue,
     Regime,
-    StakeholderRoute,
     Transition,
-    ValueDependentConstraint,
     categorical,
 )
 from lcm.transition import StochasticTransition
@@ -62,10 +61,10 @@ from lcm.typing import (
 def _outcome_arrays(*, outcome: RerouteOutcome) -> FootprintTree:
     return (
         outcome.states,
-        outcome.subject_regime_ids,
-        outcome.own_stakeholder,
-        outcome.new_subject_regime_ids,
-        outcome.new_own_stakeholder,
+        outcome.agent_regime_ids,
+        outcome.own_member,
+        outcome.new_agent_regime_ids,
+        outcome.new_own_member,
         outcome.entered_through,
         outcome.rerouted,
         outcome.fallback_ids,
@@ -95,7 +94,7 @@ def test_a_held_reroute_outcome_measures_every_array_field(
     model = _build_model(
         payoff_name="bowl",
         execution_config=ExecutionConfig(
-            devices=(0,), axis_widths={"subject": 2}, device_memory_bytes=2**30
+            devices=(0,), axis_widths={"agent": 2}, device_memory_bytes=2**30
         ),
     )
     solution = model.solve(params=_PARAMS, log_level="off")
@@ -121,7 +120,7 @@ def _budgeted_model() -> Model:
     return _build_model(
         payoff_name="bowl",
         execution_config=ExecutionConfig(
-            devices=(0,), axis_widths={"subject": 2}, device_memory_bytes=2**30
+            devices=(0,), axis_widths={"agent": 2}, device_memory_bytes=2**30
         ),
     )
 
@@ -153,17 +152,17 @@ def _record_entry_operations(
         memory: SimulationMemory | None,
         function: Callable[..., T],
         arguments: Mapping[ReferenceName, PytreeValue],
-        subject_arg_names: tuple[ReferenceName, ...] = (),
+        agent_arg_names: tuple[ReferenceName, ...] = (),
         static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
-        subject_outputs: bool = False,
+        agent_outputs: bool = False,
     ) -> T:
         result = original_run(
             memory=memory,
             function=function,
             arguments=arguments,
-            subject_arg_names=subject_arg_names,
+            agent_arg_names=agent_arg_names,
             static_arguments=static_arguments,
-            subject_outputs=subject_outputs,
+            agent_outputs=agent_outputs,
         )
         if function in (empty_gated_entries, record_open_entries):
             name = "empty" if function is empty_gated_entries else "record"
@@ -249,7 +248,6 @@ class Work:
 class RegimeId:
     source: ScalarInt
     pair: ScalarInt
-    alone_f: ScalarInt
     alone_m: ScalarInt
 
 
@@ -276,22 +274,18 @@ def _keep_wage(wage: ContinuousState) -> ContinuousState:
 
 
 def _pair_f_bowl(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    return _bowl(wage) + 0.0 * work
+    return _bowl(wage) - 0.25 * work
 
 
 def _pair_f_ramp(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    return _ramp(wage) + 0.0 * work
+    return _ramp(wage) - 0.25 * work
 
 
 _PAIR_F = {"bowl": _pair_f_bowl, "ramp": _pair_f_ramp}
 
 
 def _pair_m(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    return 0.0 * wage + 0.0 * work
-
-
-def _outside_f(wage: ContinuousState) -> FloatND:
-    return _OUTSIDE_OPTION_F + 0.0 * wage
+    return 0.0 * wage - 0.25 * work
 
 
 def _outside_m(wage: ContinuousState) -> FloatND:
@@ -302,8 +296,17 @@ def _identity(wage: ContinuousState) -> ContinuousState:
     return wage
 
 
-def _participation_f(*, Q_f: FloatND, V_alone_f: FloatND) -> BoolND:
-    return Q_f > V_alone_f
+def _bowl_beats_outside(wage: ContinuousState) -> BoolND:
+    return jnp.asarray(_bowl(wage) > _OUTSIDE_OPTION_F)
+
+
+def _ramp_beats_outside(wage: ContinuousState) -> BoolND:
+    return jnp.asarray(_ramp(wage) > _OUTSIDE_OPTION_F)
+
+
+# The wife's terminal payoff against her constant outside option, as a mask on the
+# wage the couple holds.
+_PAIR_F_FEASIBLE = {"bowl": _bowl_beats_outside, "ramp": _ramp_beats_outside}
 
 
 def _open_onto_pair(wage: ContinuousState) -> BoolND:
@@ -328,8 +331,8 @@ def _build_model(
                     "pair": Gate(
                         predicate=_open_onto_pair,
                         routes={
-                            "only": StakeholderRoute(
-                                target_stakeholder="f",
+                            "only": MemberRoute(
+                                target_member="f",
                                 fallback=ProjectedRegimeValue(
                                     regime="alone_m",
                                     projection={"wage": fallback_projection},
@@ -354,19 +357,7 @@ def _build_model(
                         utilities={"f": _PAIR_F[payoff_name], "m": _pair_m}
                     )
                 },
-                constraints={
-                    "participation_f": ValueDependentConstraint(
-                        predicate=_participation_f,
-                        references={
-                            "V_alone_f": ProjectedRegimeValue(
-                                regime="alone_f", projection={"wage": _identity}
-                            )
-                        },
-                    )
-                },
-            ),
-            "alone_f": Regime(
-                states={"wage": wage_grid}, functions={"utility": _outside_f}
+                constraints={"participation_f": _PAIR_F_FEASIBLE[payoff_name]},
             ),
             "alone_m": Regime(
                 states={"wage": wage_grid if fallback_grid is None else fallback_grid},
@@ -386,6 +377,5 @@ def _build_model(
 _PARAMS = {
     "source": {"koopmans_aggregator": {"discount_factor": 1.0}},
     "pair": {},
-    "alone_f": {},
     "alone_m": {},
 }

@@ -34,7 +34,6 @@ from lcm.typing import FloatND, RegimeName
 
 if TYPE_CHECKING:
     from _lcm.solution.artifacts import OwnedSolutionView
-    from lcm._solver_api.entries import _LazyEntry
     from lcm.model import _ResolvedSolution
 
     type _SolutionValuesInput = Mapping[int, Mapping[RegimeName, FloatND]] | ValueStore
@@ -44,11 +43,6 @@ if TYPE_CHECKING:
     # that model's instance and the parameter fingerprint it consumed under. The
     # model fills this memo as it consumes the result, so it is a mutable dict.
     type _ConsumedViews = dict[tuple[str, str], _ResolvedSolution]
-    # Stored participation surfaces by period, publishing regime and leaf name: arrays
-    # for a solve in this process, lazy archive entries for a loaded result.
-    type _ParticipationSurfaces = Mapping[
-        int, Mapping[RegimeName, Mapping[str, FloatND | _LazyEntry]]
-    ]
 else:
     # The public static contract stays precise above. At runtime the package-wide
     # beartype claw must not traverse these mappings: a ValueStore can contain lazy
@@ -62,8 +56,6 @@ else:
     # The resolved replay inputs are defined by the model, which imports the solver
     # API.
     type _ConsumedViews = object
-    # Lazy archive entries validate on explicit materialization, as values do.
-    type _ParticipationSurfaces = object
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -72,7 +64,13 @@ class SolutionResult:
     """Labelled value functions, retained artifacts, and omission records."""
 
     values: _SolutionValuesInput
-    """Value function of every solved cell, keyed by period then regime."""
+    """Value function of every solved cell, keyed by step then regime.
+
+    A step is one stage of one period: `step = period * n_stages + position of
+    the regime's stage`. `Model.period_of_step` and `Model.stage_of_step` give
+    the period and stage of a step, and `Model.step_of` the step of a period and
+    regime. Without `stages` the step is the period.
+    """
     metadata: SolutionMetadata
     """Identity, retention, and schema facts of the solve."""
     retained_continuations: ArtifactStore = field(default_factory=ArtifactStore)
@@ -108,16 +106,6 @@ class SolutionResult:
     )
     """Validated engine views keyed by the consuming model and parameters, so a
     result from elsewhere is validated and materialized once per consumer."""
-    _participation_surfaces: _ParticipationSurfaces = field(
-        default=MappingProxyType({}),
-        init=False,
-        repr=False,
-        compare=False,
-    )
-    """Stored participation surfaces that participation replay reads, persisted beside
-    the values;
-    empty for a model without nested participation checks and for any
-    `dataclasses.replace` copy."""
 
     def __post_init__(self) -> None:
         for field_name, store in (
@@ -154,11 +142,14 @@ class SolutionResult:
     def value(
         self,
         *,
-        period: int,
+        step: int,
         regime: RegimeName,
     ) -> _FloatValueBoundary:
-        """Return one value-function array by its explicit coordinates."""
-        return self.values[period][regime]
+        """Return one value-function array by its step and regime.
+
+        `Model.step_of(period=..., regime_name=...)` gives the step of a period.
+        """
+        return self.values[step][regime]
 
     def save(self, *, path: Path) -> Path:
         """Persist this complete result atomically to a versioned archive."""
@@ -169,14 +160,14 @@ class SolutionResult:
     def value_array(
         self,
         *,
-        period: int,
+        step: int,
         regime: RegimeName,
         use_categorical_codes: bool = False,
     ) -> xr.DataArray:
         """Return one value-function array with its state coordinates, named `V`.
 
         Dimensions follow the stored value schema's axis order, including a
-        trailing `stakeholder` dimension for collective values; a regime without
+        trailing `member` dimension for collective values; a regime without
         states yields a zero-dimensional array. Coordinates are the resolved
         process and period-specific grid nodes used by this solve. By default, a
         category-class state carries its labels as an (ordered) categorical index
@@ -201,8 +192,8 @@ class SolutionResult:
         on its device until it is converted. Select coordinates with `.sel`
         before converting to a table to keep the conversion small.
         """
-        value = self.value(period=period, regime=regime)
-        schema = self.metadata.value_schemas[period, regime]
+        value = self.value(step=step, regime=regime)
+        schema = self.metadata.value_schemas[step, regime]
         if "V" in schema.axis_names or len(set(schema.axis_names)) != len(
             schema.axis_names
         ):
@@ -235,7 +226,7 @@ class SolutionResult:
     def value_frame(
         self,
         *,
-        period: int,
+        step: int,
         regime: RegimeName,
         use_categorical_codes: bool = False,
     ) -> pd.DataFrame:
@@ -245,13 +236,13 @@ class SolutionResult:
         in the same order and with the same coordinates and categorical labels,
         followed by `V`.
 
-        This explicit call materializes one row per grid point and stakeholder,
+        This explicit call materializes one row per grid point and member,
         so large grids produce large frames; select a slice of `value_array`
         first to convert only part of it. For values between nodes, use
         `Model.lookup_policy`, which uses simulation's interpolation.
         """
         array = self.value_array(
-            period=period,
+            step=step,
             regime=regime,
             use_categorical_codes=use_categorical_codes,
         )

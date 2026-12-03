@@ -57,14 +57,14 @@ def _abstract[Leaf](leaf: Leaf) -> Leaf | jax.ShapeDtypeStruct:
 def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A real continuation-reading decision profiles before any subject upload."""
+    """A real continuation-reading decision profiles before any agent upload."""
     model = get_model(
         n_periods=2,
         wealth_grid=LinSpacedGrid(start=1, stop=3, n_points=3),
         consumption_grid=LinSpacedGrid(start=1, stop=3, n_points=3),
         # The unbudgeted dispatch is the reference the abstract compile reproduces.
         execution_config=ExecutionConfig(
-            axis_widths={"subject": 3, "action_product": 2}, device_memory_bytes=None
+            axis_widths={"agent": 3, "action_product": 2}, device_memory_bytes=None
         ),
     )
     params = get_params(n_periods=2)
@@ -98,7 +98,7 @@ def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
     runtime = SimulationRuntime(
         execution=observed_runtime.execution,
         enable_jit=True,
-        subject_devices=observed_runtime.subject_devices,
+        agent_devices=observed_runtime.agent_devices,
     )
     arguments = call["arguments"]
     assert isinstance(arguments, Mapping)
@@ -118,8 +118,8 @@ def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
             program=call["program"],
             arguments=abstract_arguments,
             period=call["period"],
-            n_subjects=call["n_subjects"],
-            widths={"action_product": 2, "subject": 3},
+            n_agents=call["n_agents"],
+            widths={"action_product": 2, "agent": 3},
         )
     assert isinstance(compiled.executable, jax.stages.Compiled)
     assert compiler_peak_bytes(compiled=compiled.executable, widths=compiled.widths) > 0
@@ -158,7 +158,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
         profile = prepare(
             function=_lookup_values_from_indices,
             arguments=jax.tree.map(_abstract, arguments),
-            subject_arg_names=("flat_indices",),
+            agent_arg_names=("flat_indices",),
             devices=devices,
         )
     assert profile.peak_bytes == compiler_peak_bytes(
@@ -168,7 +168,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     actual = operations.dispatch(
         function=_lookup_values_from_indices,
         arguments=arguments,
-        subject_arg_names=("flat_indices",),
+        agent_arg_names=("flat_indices",),
         devices=devices,
         live_footprint=lambda: measure_buffer_footprint(tree=arguments),
         budget_devices=devices,
@@ -219,47 +219,47 @@ def test_abstract_host_operands_cannot_bypass_placement_guards(
                         }
                     ),
                 },
-                subject_arg_names=("flat_indices",),
+                agent_arg_names=("flat_indices",),
                 devices=(device,),
             )
     assert not operations.cache
 
 
-def _entry_argument_metadata(value: ArgumentTree) -> Hashable:
+def _argument_metadata(value: ArgumentTree) -> Hashable:
     """Compare named leaf metadata separately from compiler container structure."""
     if isinstance(value, Mapping):
-        return tuple(
-            (name, _entry_argument_metadata(value[name])) for name in sorted(value)
-        )
+        return tuple((name, _argument_metadata(value[name])) for name in sorted(value))
     if isinstance(value, tuple | list):
-        return tuple(_entry_argument_metadata(item) for item in value)
+        return tuple(_argument_metadata(item) for item in value)
     if value is None:
         return None
     assert isinstance(value, jax.Array | jax.ShapeDtypeStruct)
-    return value.shape, str(value.dtype), value.weak_type, value.sharding
+    # A typed PRNG key array carries no weak type; its abstract stand-in reads False.
+    weak_type = getattr(value, "weak_type", False)
+    return value.shape, str(value.dtype), weak_type, value.sharding
 
 
 @pytest.mark.slow
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
-def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR0915 - keep one real profile-to-dispatch witness together
+def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa: PLR0915 - keep one real profile-to-dispatch witness together
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A real entry dispatch reuses the exact profiled executable and report."""
+    """A real exit dispatch reuses the exact profiled executable and report."""
     model = household.get_model(
         n_periods=3,
         wealth_n_points=3,
         consumption_n_points=2,
         execution_config=ExecutionConfig(
-            axis_widths={"query_cell": 1, "subject": 4},
+            axis_widths={"query_cell": 1, "agent": 4},
             device_memory_bytes=2**31,
         ),
     )
     assert all(
-        model._regimes[name].simulation.exit_queries
+        model._regimes[name].simulation.composition_queries
         for name in ("couple", "single_f", "single_m")
     )
     params = household.get_params()
-    initial = household.get_initial_conditions(n_subjects=4, model=model)
+    initial = household.get_initial_conditions(n_agents=4, model=model)
     solution = model.solve(params=params, log_level="off", max_compilation_workers=1)
     profiles: dict[
         tuple[int, int, tuple[tuple[str, int], ...]],
@@ -305,7 +305,7 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
         self: SimulationRuntime, **call: Unpack[RuntimePreparation]
     ) -> CompiledSimulationProgram:
         program = call["program"]
-        if planning[0] and program.name.startswith("simulate_participation_entry:"):
+        if planning[0] and program.name == "simulate_exit_full":
             with monkeypatch.context() as guard:
                 guard.setattr(jax, "device_put", _forbid_allocation)
                 guard.setattr(
@@ -316,7 +316,7 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
                 compiled = prepare(self, **call)
         else:
             compiled = prepare(self, **call)
-        if planning[0] and program.name.startswith("simulate_participation_entry:"):
+        if planning[0] and program.name == "simulate_exit_full":
             assert isinstance(compiled.executable, jax.stages.Compiled)
             assert compiled.memory is not None
             assert compiled.memory.records
@@ -326,7 +326,7 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
             record = (
                 cast("tuple[Hashable, ...]", keys[0]),
                 compiled,
-                _entry_argument_metadata(call["arguments"]),
+                _argument_metadata(call["arguments"]),
             )
             assert identity not in profiles or profiles[identity] == record
             profiles[identity] = record
@@ -337,23 +337,19 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
         self: SimulationRuntime,
         *,
         program: MaterializedCoreProgram,
-        n_subjects: int,
+        n_agents: int,
         widths: Mapping[str, int],
         abstract_inputs: bool = False,
     ) -> CompiledSimulationProgram:
-        if (
-            not planning[0]
-            and not checked
-            and program.name.startswith("simulate_participation_entry:")
-        ):
+        if not planning[0] and not checked and program.name == "simulate_exit_full":
             assert profiles
             identity = id(self), id(program.function), tuple(widths.items())
             assert identity in profiles, (
-                "Real entry needs its same-runtime/function/width profile"
+                "Real exit needs its same-runtime/function/width profile"
             )
             profiled_key, profiled, metadata = profiles[identity]
-            assert n_subjects == 4
-            assert dict(widths) == {"subject": 4}
+            assert n_agents == 4
+            assert dict(widths) == {"agent": 4}
             holders = program.arguments["_holders"]
             assert isinstance(holders, jax.Array)
             assert holders.shape == (4,)
@@ -364,11 +360,11 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
             finite = wealth[np.isfinite(wealth)]
             assert finite.size
             assert np.unique(finite).size > 1
-            assert _entry_argument_metadata(program.arguments) == metadata
+            assert _argument_metadata(program.arguments) == metadata
             key = cast(
                 "tuple[Hashable, ...]",
                 _simulation_lowering_key(
-                    runtime=self, program=program, n_subjects=n_subjects, widths=widths
+                    runtime=self, program=program, n_agents=n_agents, widths=widths
                 ),
             )
             assert key[0] == profiled_key[0]
@@ -385,14 +381,14 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
             }
             cached = self.cache.get(key)
             assert cached is profiled, (
-                f"Profiled entry missing at actual dispatch: {program.name}; "
+                f"Profiled exit missing at actual dispatch: {program.name}; "
                 f"holders={np.asarray(holders).tolist()}; "
                 f"different argument trees={differences}"
             )
             reused = compile_candidate(
                 self,
                 program=program,
-                n_subjects=n_subjects,
+                n_agents=n_agents,
                 widths=widths,
                 abstract_inputs=abstract_inputs,
             )
@@ -404,7 +400,7 @@ def test_profiled_participation_entry_reuses_actual_dispatch_key(  # noqa: PLR09
         return compile_candidate(
             self,
             program=program,
-            n_subjects=n_subjects,
+            n_agents=n_agents,
             widths=widths,
             abstract_inputs=abstract_inputs,
         )

@@ -1,4 +1,4 @@
-"""Forward simulation work covers exactly the pairs a subject can occupy.
+"""Forward simulation work covers exactly the pairs an agent can occupy.
 
 Budgeted simulation profiles forward units before dispatching them. Every model
 below solves some `(period, regime)` pairs only for their value. Those pairs must
@@ -33,7 +33,6 @@ from lcm.typing import (
     UserInitialConditions,
     UserParams,
 )
-from tests.test_demand_worklists import GatedId, _gated_model
 
 _DISCOUNT = 0.5
 
@@ -73,7 +72,7 @@ def _config(*, budgeted: bool) -> ExecutionConfig:
     if not budgeted:
         return ExecutionConfig()
     return ExecutionConfig(
-        devices=(0,), axis_widths={"subject": 2}, device_memory_bytes=2**30
+        devices=(0,), axis_widths={"agent": 2}, device_memory_bytes=2**30
     )
 
 
@@ -151,21 +150,6 @@ def _multi_root_model(*, budgeted: bool) -> Model:
     )
 
 
-def _gated_value_only_model(*, budgeted: bool) -> Model:
-    """A participation read is solved by value only; the solve fallback is queried."""
-    model = _gated_model(phased_fallback=True)
-    if not budgeted:
-        return model
-    return Model(
-        edges=model.edges,
-        regimes=model.user_regimes,
-        ages=model.ages,
-        regime_id_class=GatedId,
-        initial_nodes={40: "source"},
-        execution_config=_config(budgeted=True),
-    )
-
-
 def _initial(
     *, model: Model, starts: tuple[tuple[float, str], ...]
 ) -> UserInitialConditions:
@@ -207,7 +191,7 @@ class _ForwardProfileInputs(TypedDict):
         int, forward_profiles.Mapping[str, forward_profiles.jax.Array]
     ]
     ages: forward_profiles.TimeAxis
-    n_subjects: int
+    n_agents: int
     widths: forward_profiles.Mapping[str, int]
     columns: forward_profiles.Mapping[str, forward_profiles.jax.ShapeDtypeStruct]
     ordinary_key: forward_profiles.jax.ShapeDtypeStruct
@@ -222,17 +206,19 @@ class _RegimeSimulationInputs(TypedDict):
     regime: simulate.Regime
     regimes: simulate.Mapping[simulate.RegimeName, simulate.Regime]
     value_owner: simulate.PeriodSimulationReads
-    subject_devices: tuple[simulate.jax.Device, ...]
+    agent_devices: tuple[simulate.jax.Device, ...]
     memory: simulate.SimulationMemory | None
     base_state_action_space: simulate.StateActionSpace
     base_state_action_spaces: simulate.Mapping[
         simulate.RegimeName, simulate.StateActionSpace
     ]
     period: int
+    ages: simulate.TimeAxis
+    reported_period: int
     age: simulate.ScalarInt | simulate.ScalarFloat
     states: simulate.StatesPerRegime
-    subject_regime_ids: simulate.Int1D
-    new_subject_regime_ids: simulate.Int1D
+    agent_regime_ids: simulate.Int1D
+    new_agent_regime_ids: simulate.Int1D
     period_to_regime_to_V_arr: simulate.MappingProxyType[
         int, simulate.MappingProxyType[simulate.RegimeName, simulate.FloatND]
     ]
@@ -242,11 +228,11 @@ class _RegimeSimulationInputs(TypedDict):
     realization_targets_next_period: tuple[simulate.RegimeName, ...]
     key: simulate.PRNGKeyND
     logger: simulate.logging.Logger
-    n_subjects: int
-    subject_slice: slice | simulate.SubjectRows
-    original_n_subjects: NotRequired[int | None]
-    own_stakeholder: simulate.Int1D
-    new_own_stakeholder: simulate.Int1D
+    n_agents: int
+    agent_slice: slice | simulate.AgentRows
+    original_n_agents: NotRequired[int | None]
+    own_member: simulate.Int1D
+    new_own_member: simulate.Int1D
     gated_edge_fold_age: NotRequired[float | None]
     sim_policy: NotRequired[
         simulate.EGMSimPolicy
@@ -299,21 +285,6 @@ _CASES: Mapping[str, _ForwardCase] = {
         "source_values": (0.5, 2.25),
         "paths": {"realized": 1, "end": 2},
     },
-    "gated_value_only_references": {
-        "build": _gated_value_only_model,
-        "starts": ((40.0, "source"),),
-        "params": {"discount_factor": 0.9},
-        "forward": {(0, "source"), (1, "target"), (1, "fallback")},
-        # The participation check prices the `priced` solve leg by a query, not a stored
-        # value.
-        "value_only": {(1, "reference")},
-        # It is terminal and reads its utility `w`.
-        "value_only_values": {(1, "reference"): (0.0, 1.0)},
-        "source_values": None,
-        # The participation check compares equal values, so every subject takes the
-        # fallback.
-        "paths": {"source": 0, "fallback": 1},
-    },
 }
 
 
@@ -337,11 +308,13 @@ def test_budgeted_forward_units_are_exactly_the_visited_pairs(
     for (period, name), expected_values in spec["value_only_values"].items():
         # The value-only pair's solved value stays published.
         np.testing.assert_allclose(
-            np.asarray(solution.values[period][name]), expected_values, rtol=1e-6
+            np.asarray(solution.values[period][name])[..., 0],
+            expected_values,
+            rtol=1e-6,
         )
     if spec["source_values"] is not None:
         np.testing.assert_allclose(
-            np.asarray(solution.values[0]["source"]),
+            np.asarray(solution.values[0]["source"])[..., 0],
             spec["source_values"],
             rtol=1e-6,
         )

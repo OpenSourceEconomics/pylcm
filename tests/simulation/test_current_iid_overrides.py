@@ -15,16 +15,10 @@ from lcm import (
     DiscreteGrid,
     ExecutionConfig,
     InitialNodes,
-    LinSpacedGrid,
     Model,
-    ParticipationCheck,
-    ParticipationRead,
     Periods,
-    ProjectedRegimeValue,
     Regime,
     SimulationResult,
-    StakeholderRoute,
-    Transition,
     categorical,
 )
 from lcm.exceptions import (
@@ -35,16 +29,13 @@ from lcm.exceptions import (
 from lcm.shocks import (
     BaseInnovations,
     Discrete,
-    GaussHermite,
     MonteCarlo,
     Normal,
     PhysicalValues,
-    Product,
     ShockGroup,
     Uniform,
 )
 from lcm.typing import BoolND, FloatND, IntND, ScalarInt
-from tests.conftest import DECIMAL_PRECISION
 from tests.test_shock_overrides import _keys, _plan
 
 
@@ -90,7 +81,7 @@ def _model(*, budgeted: bool = False, group: ShockGroup | None = None) -> Model:
         },
         regime_id_class=_Regimes,
         execution_config=ExecutionConfig(
-            axis_widths={"subject": 2},
+            axis_widths={"agent": 2},
             device_memory_bytes=2**27 if budgeted else None,
         ),
     )
@@ -149,8 +140,8 @@ def test_public_entry_is_dated_and_path_tag_takes_precedence() -> None:
         runtime_checks=False,
     ).to_dataframe()
     for row, period in enumerate(initial["period"]):
-        # Result rows preserve caller subject identity despite late entry/chunks.
-        selected = frame.loc[(frame["subject_id"] == row) & (frame["period"] == period)]
+        # Result rows preserve caller agent identity despite late entry/chunks.
+        selected = frame.loc[(frame["agent_id"] == row) & (frame["period"] == period)]
         np.testing.assert_array_equal(selected["eps"], values[row])
     baseline = model.simulate(
         params={"discount_factor": 0.5, "risk": {"eps__sigma": 2.0}},
@@ -163,9 +154,9 @@ def test_public_entry_is_dated_and_path_tag_takes_precedence() -> None:
     ).to_dataframe()
     for row, entry in enumerate(initial["period"]):
         np.testing.assert_array_equal(
-            frame.loc[(frame["subject_id"] == row) & (frame["period"] > entry), "eps"],
+            frame.loc[(frame["agent_id"] == row) & (frame["period"] > entry), "eps"],
             baseline.loc[
-                (baseline["subject_id"] == row) & (baseline["period"] > entry), "eps"
+                (baseline["agent_id"] == row) & (baseline["period"] > entry), "eps"
             ],
         )
     overridden = model.simulate(
@@ -308,10 +299,10 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
 @pytest.mark.coverage(
     backends=("cpu", "gpu-small", "gpu-large"), precisions="representative"
 )
-def test_subject_vmap_keeps_inactive_inverse_arithmetic_and_gradients_safe(
+def test_agent_vmap_keeps_inactive_inverse_arithmetic_and_gradients_safe(
     *, uniform: bool, mixed: bool
 ) -> None:
-    """A subject mask protects unread tiny scales even after vmap batching."""
+    """An agent mask protects unread tiny scales even after vmap batching."""
     group = ShockGroup(
         shocks={
             "x": Uniform(start=0, stop=None) if uniform else Normal(mu=0, sigma=None)
@@ -480,7 +471,7 @@ def test_public_complete_correlated_frame_keeps_supplied_bits(
         runtime_checks=runtime_checks,
     )
     for period in range(3):
-        rows = frame.query("period == @period").sort_values("subject_id")
+        rows = frame.query("period == @period").sort_values("agent_id")
         np.testing.assert_array_equal(rows["eps"], eps[:, period])
         np.testing.assert_array_equal(rows["action"], eps[:, period] > 0)
 
@@ -572,7 +563,7 @@ def test_unread_path_prefix_does_not_consume_invalid_values() -> None:
     np.testing.assert_array_equal(
         frame["eps"],
         paths[
-            frame["subject_id"].to_numpy(dtype=int), frame["period"].to_numpy(dtype=int)
+            frame["agent_id"].to_numpy(dtype=int), frame["period"].to_numpy(dtype=int)
         ],
     )
 
@@ -640,7 +631,7 @@ def test_discrete_override_labels_codes_and_saved_raw_values(
         edges={"alive": {"done": Periods(values=(0,))}},
         regime_id_class=_OfferRegime,
         execution_config=ExecutionConfig(
-            axis_widths={"subject": 2}, device_memory_bytes=2**27
+            axis_widths={"agent": 2}, device_memory_bytes=2**27
         ),
     )
     assert model.reachability.visited_nodes == frozenset({(0, "alive"), (1, "done")})
@@ -671,7 +662,7 @@ def test_discrete_override_labels_codes_and_saved_raw_values(
     assert isinstance(labels["eps"].dtype, pd.CategoricalDtype)
     assert tuple(labels["eps"].cat.categories) == ("unavailable", "offered")
     assert labels["eps"].cat.ordered is ordered
-    rows = codes["subject_id"].to_numpy()
+    rows = codes["agent_id"].to_numpy()
     periods = codes["period"].to_numpy()
     np.testing.assert_array_equal(codes["eps"], expected[rows, periods])
     np.testing.assert_array_equal(codes["action"], codes["eps"])
@@ -701,201 +692,3 @@ def test_discrete_override_labels_codes_and_saved_raw_values(
         np.testing.assert_array_equal(
             loaded.raw_results[regime_name][period].shocks["eps"], values
         )
-
-
-@categorical(ordered=False)
-class _ParticipationRegimes:
-    source: ScalarInt
-    target: ScalarInt
-    fallback: ScalarInt
-
-
-@categorical(ordered=True)
-class _ParticipationBinary:
-    low: ScalarInt
-    high: ScalarInt
-
-
-def _participation_source(*, x: FloatND, source_signal: FloatND) -> FloatND:
-    return x + 0.0 * source_signal
-
-
-def _participation_target(*, x: FloatND, offer: IntND, choice: IntND) -> FloatND:
-    return x + offer + choice * (2.0 * offer - 1.0)
-
-
-def _participation_fallback(*, x: FloatND) -> FloatND:
-    return x - 2.0
-
-
-def _participation_double(*, x: FloatND) -> FloatND:
-    return 2.0 * x
-
-
-def _participation_identity(*, x: FloatND) -> FloatND:
-    return x
-
-
-def _participation_accept(*, x: FloatND, V_target: FloatND) -> BoolND:
-    return V_target > x + 0.5
-
-
-def _participation_model(*, observed: bool) -> Model:
-    return Model(
-        regimes={
-            "source": Regime(
-                states={"x": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
-                state_transitions={"x": _participation_double},
-                functions={"utility": _participation_source},
-                shocks=("source_noise",),
-            ),
-            "target": Regime(
-                states={"x": LinSpacedGrid(start=2.0, stop=6.0, n_points=3)},
-                functions={"utility": _participation_target},
-                actions={"choice": DiscreteGrid(category_class=_ParticipationBinary)},
-                shocks=("target_offer",),
-            ),
-            "fallback": Regime(
-                states={"x": LinSpacedGrid(start=2.0, stop=6.0, n_points=3)},
-                functions={"utility": _participation_fallback},
-            ),
-        },
-        shocks={
-            "source_noise": ShockGroup(
-                shocks={"source_signal": Normal(mu=0, sigma=1)},
-                nodes=Product(source_signal=GaussHermite(3)),
-            ),
-            "target_offer": ShockGroup(
-                shocks={
-                    "offer": Discrete(categories=_ParticipationBinary, probs=(0.5, 0.5))
-                }
-            ),
-        },
-        n_periods=2,
-        initial_nodes=InitialNodes(by_period={0: "source"}),
-        regime_id_class=_ParticipationRegimes,
-        edges={
-            "source": Transition(
-                targets={
-                    "target": Periods(values=(0,)),
-                    "fallback": Periods(values=(0,)),
-                },
-                law="target",
-                participation={
-                    "target": ParticipationCheck(
-                        predicate=_participation_accept,
-                        observes=("offer",) if observed else (),
-                        reads={
-                            "V_target": ParticipationRead(
-                                regime="target",
-                                kind="Raw",
-                                projection={"x": _participation_identity},
-                            )
-                        },
-                        routes={
-                            "self": StakeholderRoute(
-                                fallback=ProjectedRegimeValue(
-                                    regime="fallback",
-                                    projection={"x": _participation_identity},
-                                )
-                            )
-                        },
-                    )
-                },
-            )
-        },
-    )
-
-
-def _participation_initial() -> dict[str, jax.Array]:
-    return {
-        "period": jnp.zeros(3, dtype=jnp.int32),
-        "regime_id": jnp.zeros(3, dtype=jnp.int32),
-        "x": jnp.asarray([3.0, 1.0, 2.0]),
-    }
-
-
-@pytest.mark.coverage(backends=("cpu",), precisions="both")
-def test_incoming_participation_history_refuses_a_missing_consumed_period() -> None:
-    """The incoming-only target consumes its offer at the landing date."""
-    model = _participation_model(observed=True)
-    with pytest.raises(InvalidSimulationInputError, match=r"offer.*cover period 1"):
-        model.simulate(
-            params={"discount_factor": 0.5},
-            initial_conditions=_participation_initial(),
-            shock_paths={"offer": BaseInnovations(values=jnp.asarray([0.25]))},
-            seed=17,
-            log_level="off",
-            runtime_checks=False,
-        )
-
-
-@pytest.mark.parametrize("observed", [False, True])
-@pytest.mark.coverage(backends=("cpu",), precisions="both")
-def test_incoming_participation_history_keeps_rows_and_declared_information(
-    *, observed: bool
-) -> None:
-    """Low supplied offers affect observed consent, but never hidden pricing."""
-    frame = (
-        _participation_model(observed=observed)
-        .simulate(
-            params={"discount_factor": 0.5},
-            initial_conditions=_participation_initial(),
-            shock_paths={
-                "offer": PhysicalValues(
-                    values=jnp.asarray([[1, 0], [0, 1], [1, 0]], dtype=jnp.int32)
-                )
-            },
-            seed=17,
-            log_level="off",
-            runtime_checks=False,
-        )
-        .to_dataframe(use_categorical_codes=True)
-    )
-    source = frame.loc[frame["period"] == 0].sort_values("subject_id")
-    np.testing.assert_array_almost_equal(
-        source["value"],
-        [6.0, 2.0, 4.0] if observed else [6.5, 2.5, 4.5],
-        decimal=DECIMAL_PRECISION,
-    )
-    landed = frame.loc[frame["period"] == 1].sort_values("subject_id")
-    np.testing.assert_array_equal(landed["subject_id"], [0, 1, 2])
-    np.testing.assert_array_equal(landed["x"], [6.0, 2.0, 4.0])
-    expected = ["fallback", "target", "fallback"] if observed else ["target"] * 3
-    np.testing.assert_array_equal(landed["regime_name"], expected)
-    kept = landed.loc[landed["regime_name"] == "target"]
-    offers = np.asarray([0, 1, 0])[kept["subject_id"].to_numpy(dtype=int)]
-    np.testing.assert_array_equal(kept["offer"], offers)
-    np.testing.assert_array_equal(kept["choice"], offers)
-    np.testing.assert_array_almost_equal(
-        landed["value"],
-        [4.0, 4.0, 2.0] if observed else [6.0, 4.0, 4.0],
-        decimal=DECIMAL_PRECISION,
-    )
-
-
-@pytest.mark.coverage(backends=("cpu",), precisions="both")
-def test_unread_participation_history_prefix_preserves_fresh_target_draws() -> None:
-    """A source-only input must not replace later target named draws."""
-    model = _participation_model(observed=True)
-    frames = [
-        model.simulate(
-            params={"discount_factor": 0.5},
-            initial_conditions=_participation_initial(),
-            shock_paths=paths,
-            seed=17,
-            log_level="off",
-            runtime_checks=False,
-        ).to_dataframe(use_categorical_codes=True)
-        for paths in (
-            None,
-            {"source_signal": BaseInnovations(values=jnp.asarray([123.0]))},
-        )
-    ]
-    landed = frames[0].loc[frames[0]["period"] == 1].sort_values("subject_id")
-    np.testing.assert_array_equal(landed["subject_id"], [0, 1, 2])
-    np.testing.assert_array_equal(landed["x"], [6.0, 2.0, 4.0])
-    assert_frame_equal(
-        frames[0].loc[frames[0]["period"] == 1],
-        frames[1].loc[frames[1]["period"] == 1],
-    )

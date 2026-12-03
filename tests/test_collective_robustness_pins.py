@@ -2,69 +2,34 @@
 
 Each test pins one property a user meets through the documented API: a
 declaration that stays immutable, a mapping every regime-shaped object carries,
-a saved artifact that fails by naming what it lacks, a kernel that does not
-collapse an array when it has nothing to reduce, a coordinate that never blends
-two categories, a declaration rejected where the user can still act on it, and
-the two names an edge cannot be declared without.
+a saved artifact that fails by naming what it lacks, a tie the household breaks
+by its members rather than by its action grid, a coordinate that never blends two
+categories, and the two names an edge cannot be declared without.
 """
 
-from pathlib import Path
-from types import MappingProxyType
-
-import cloudpickle
 import jax.numpy as jnp
 import pytest
 from numpy.testing import assert_array_equal
 
 import lcm
-from _lcm.regime_building.argmax import argmax_and_max
-from _lcm.regime_building.collective import _gather_along_actions
 from _lcm.regime_building.V import _get_identity_coordinate
 from lcm import (
-    AgeGrid,
-    AgeRange,
-    ByAge,
     CollectiveUtility,
     DiscreteGrid,
-    LinSpacedGrid,
-    Model,
     ParetoObjective,
     Regime,
-    Transition,
-    categorical,
-    fixed_transition,
 )
-from lcm.collective import ProjectedRegimeValue, StakeholderRoute
+from lcm.collective import MemberRoute
 from lcm.exceptions import PyLCMError
-from lcm.participation import ParticipationCheck
-from lcm.result import SimulationResult
-from lcm.transition import StochasticTransition
-from lcm.typing import BoolND, ContinuousState, DiscreteAction, FloatND, ScalarInt
+from lcm.typing import DiscreteAction, FloatND
 from tests.collective_fixtures import (
     Work,
-    make_couple_initial_conditions,
-    make_two_stakeholder_model,
+    make_tied_shares_model,
 )
 from tests.mock_regime import MockRegime
 
-# Lifecycle of the gated-edge model: the source is active at age 0, both
-# terminal regimes from age 1 on.
-GATE_AGES = AgeGrid(start=0, inclusive_stop=2, step="Y")
 
-# The gated-edge model's only state.
-GATE_WAGE_GRID = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)
-
-
-@categorical(ordered=False)
-class GateRegimeId:
-    """Regime ids of the model whose participation reads a dissolution flag."""
-
-    source: ScalarInt  # code 0
-    target: ScalarInt  # code 1
-    fallback: ScalarInt  # code 2
-
-
-def test_regime_weights_keep_the_values_they_were_declared_with():
+def test_regime_weights_keep_the_values_they_were_declared_with() -> None:
     """A regime's Pareto weights are its own; the declaring dict cannot rewrite them."""
     declared_weights = {"f": 0.25, "m": 0.75}
     regime = Regime(
@@ -84,45 +49,38 @@ def test_regime_weights_keep_the_values_they_were_declared_with():
     assert objective.weights == {"f": 0.25, "m": 0.75}
 
 
-def test_mock_regime_carries_no_gated_edges():
+def test_mock_regime_carries_no_gated_edges() -> None:
     """A regime-shaped object carries no gated edges: they live on the source's law."""
     assert not hasattr(MockRegime(), "gated_edges")
 
 
-def test_saved_collective_result_lacking_stakeholder_metadata_names_the_field(
-    tmp_path: Path,
-):
-    """Reading a saved collective result fails by naming the metadata it lacks.
+@pytest.mark.parametrize("action_order", [("a", "b"), ("b", "a")])
+def test_tied_household_solve_and_simulation_follow_the_members_not_the_grid(
+    *, action_order: tuple[str, str]
+) -> None:
+    """A tie in the objective goes to the first member's best action.
 
-    A result written without the per-regime stakeholder mapping cannot say
-    which columns a collective regime's value splits into, so reading it back
-    reports `regime_to_stakeholders` as the missing field.
+    Every feasible split of the unit ties at objective `1/2`; `f` is declared
+    first and values `a`, so the household takes `a = 1` and publishes
+    `V = (1, 0)`, whichever of the two actions is declared first.
     """
-    model, params = make_two_stakeholder_model()
-    result = model.simulate(
-        params=params,
-        initial_conditions=make_couple_initial_conditions(n_subjects=2),
+    model = make_tied_shares_model(action_order=action_order)
+
+    solution = model.solve(params={}, log_level="off")
+    simulated = model.simulate(
+        params={},
+        initial_conditions={
+            "period": jnp.zeros(1, dtype=jnp.int32),
+            "regime_id": jnp.zeros(1, dtype=jnp.int32),
+        },
         log_level="off",
-    )
-    directory = tmp_path / "result"
-    result.save(directory=directory)
-    _drop_stakeholder_metadata(directory=directory)
+    ).to_dataframe()
 
-    with pytest.raises(PyLCMError, match="regime_to_stakeholders"):
-        SimulationResult.load(directory=directory).to_dataframe()
+    assert_array_equal(solution.values[0]["couple"], [1.0, 0.0])
+    assert_array_equal(simulated[["a", "b", "value_f", "value_m"]], [[1, 0, 1, 0]])
 
 
-def test_gather_at_the_household_argmax_over_no_action_axis_keeps_every_cell():
-    """With no action axis to reduce, every cell's value is its own gathered value."""
-    q = jnp.asarray([[1.0, 2.0], [3.0, 4.0]])
-    argmax_flat, _ = argmax_and_max(a=q, axis=(), initial=-jnp.inf)
-
-    gathered = _gather_along_actions(q=q, argmax_flat=argmax_flat, action_axes=())
-
-    assert_array_equal(gathered, q)
-
-
-def test_non_integral_categorical_coordinate_is_rejected():
+def test_non_integral_categorical_coordinate_is_rejected() -> None:
     """A value between two categories is not a state, so reading V there fails.
 
     A genuine categorical axis holds one value per category, and a coordinate
@@ -135,107 +93,15 @@ def test_non_integral_categorical_coordinate_is_rejected():
         find_coordinate(health=jnp.asarray(0.5))
 
 
-def test_participation_reading_a_dissolution_flag_is_rejected_at_build():
-    """A participation check reading `D_target` is rejected while it is declared.
-
-    No regime publishes a dissolution flag for a participation check to read, and no
-    argument to `solve` or `simulate` can supply one; a decision about whether
-    the target can act reads its typed policy support instead.
-    """
-    with pytest.raises((PyLCMError, NotImplementedError), match="D_target"):
-        Model(
-            regimes=_make_singleton_target_dissolution_gate_regimes(),
-            ages=GATE_AGES,
-            regime_id_class=GateRegimeId,
-            initial_nodes={0: "source"},
-            edges={"source": _make_dissolution_gate_transition()},
-        )
-
-
-def test_the_route_type_is_exported_and_the_edge_type_is_not():
+def test_the_route_type_is_exported_and_the_edge_type_is_not() -> None:
     """A route is written; an edge is derived, so only the route is public.
 
     The comparison needs the defining module's object on one side, which is why
-    this module imports `StakeholderRoute` from `lcm.collective`: reading both
+    this module imports `MemberRoute` from `lcm.collective`: reading both
     sides off `lcm` would compare the name against itself and pin nothing.
     """
-    assert getattr(lcm, "StakeholderRoute", None) is StakeholderRoute
+    assert getattr(lcm, "MemberRoute", None) is MemberRoute
     assert not hasattr(lcm, "GatedEdge")
-
-
-def _drop_stakeholder_metadata(*, directory: Path) -> None:
-    """Rewrite a saved result's metadata payload without its stakeholder mapping.
-
-    Args:
-        directory: Directory `SimulationResult.save` wrote to.
-
-    """
-    path = directory / "metadata.pkl"
-    with path.open("rb") as fh:
-        metadata = cloudpickle.load(fh)
-    del metadata.result_metadata.__dict__["regime_to_stakeholders"]
-    with path.open("wb") as fh:
-        cloudpickle.dump(metadata, fh)
-
-
-def _make_singleton_target_dissolution_gate_regimes() -> MappingProxyType[str, Regime]:
-    """Build regimes whose participation reads a singleton target's dissolution flag.
-
-    Returns:
-        Immutable mapping of the three regime names to regimes: the gated
-        `source`, the singleton `target` its edge routes into, and the
-        `fallback` the closed branch reads.
-
-    """
-    source = Regime(
-        states={"wage": GATE_WAGE_GRID},
-        state_transitions={"wage": fixed_transition("wage")},
-        actions={"work": DiscreteGrid(category_class=Work)},
-        functions={"utility": _wage_utility},
-    )
-    target = Regime(
-        states={"wage": GATE_WAGE_GRID},
-        functions={"utility": _terminal_wage_utility},
-    )
-    fallback = Regime(
-        states={"wage": GATE_WAGE_GRID},
-        functions={"utility": _fallback_wage_utility},
-    )
-    return MappingProxyType({"source": source, "target": target, "fallback": fallback})
-
-
-def _make_dissolution_gate_transition() -> Transition:
-    """Build the source's transition: a dissolution-read participation check at age 0.
-
-    Returns:
-        The `Transition` choosing between `target`, through a participation reading
-        the target's dissolution flag, and the never-entered `fallback`.
-
-    """
-    return Transition(
-        targets={"target": 0, "fallback": 0},
-        law=ByAge(
-            cases={
-                AgeRange(exclusive_stop=1): {
-                    "target": StochasticTransition(func=_enters_target),
-                    "fallback": StochasticTransition(func=_never_entered),
-                }
-            }
-        ),
-        participation={
-            "target": ParticipationCheck(
-                predicate=_no_dissolution,
-                routes={
-                    "only": StakeholderRoute(
-                        fallback=ProjectedRegimeValue(
-                            regime="fallback",
-                            projection={"wage": _identity_wage},
-                        ),
-                    )
-                },
-            )
-        },
-    )
 
 
 def _wife_payoff(work: DiscreteAction) -> FloatND:
@@ -246,38 +112,3 @@ def _wife_payoff(work: DiscreteAction) -> FloatND:
 def _husband_payoff(work: DiscreteAction) -> FloatND:
     """Husband's payoff: 5 for her leisure, nothing otherwise."""
     return 5.0 * (1.0 - work)
-
-
-def _no_dissolution(D_target: BoolND) -> BoolND:
-    """Participation check accepted exactly where the target has not dissolved."""
-    return ~D_target
-
-
-def _identity_wage(wage: ContinuousState) -> ContinuousState:
-    """Projection onto the fallback regime's own wage state."""
-    return wage
-
-
-def _wage_utility(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
-    """Source payoff: the wage when working, nothing otherwise."""
-    return wage * work
-
-
-def _terminal_wage_utility(wage: ContinuousState) -> FloatND:
-    """Target payoff: the wage itself."""
-    return wage
-
-
-def _fallback_wage_utility(wage: ContinuousState) -> FloatND:
-    """Fallback payoff: a tenth of the wage."""
-    return 0.1 * wage
-
-
-def _enters_target() -> FloatND:
-    """Regime transition: the source enters `target` with probability one."""
-    return jnp.asarray(1.0)
-
-
-def _never_entered() -> FloatND:
-    """Regime transition: `fallback` is reached through the edge, never directly."""
-    return jnp.asarray(0.0)

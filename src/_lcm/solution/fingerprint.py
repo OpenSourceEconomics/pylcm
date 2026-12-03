@@ -57,7 +57,7 @@ from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.value_adapter import AdaptedBuild, ValueAdapter
 from _lcm.regime_law import RegimeLaw
-from _lcm.time import TimeAxis, coordinate_kind
+from _lcm.time import ModelTime, Stages, TimeAxis, coordinate_kind, step_count
 from _lcm.typing import (
     DataclassInstance,
     FlatEdgeParams,
@@ -93,6 +93,7 @@ from lcm.typing import (
     ContinuousState,
     DiscreteAction,
     DiscreteState,
+    UserAge,
     UserParams,
 )
 
@@ -228,6 +229,25 @@ _TRUSTED_TERMINAL_OBJECT_TYPES = (
     # functions it adapts, mean their user function and grids, their fields;
     # an output-role wrapper means its user function and role.
     | frozenset({ValueAdapter, AdaptedBuild, InRole})
+)
+# A fingerprint hashes the names of declaration types and fields. These keep the
+# literal `stakeholder` names they are hashed under until the single-member and
+# collective engine paths merge, so a model's durable fingerprint does not move
+# with the vocabulary.
+_DURABLE_TYPE_NAMES = MappingProxyType(
+    {"lcm.collective.MemberRoute": "lcm.collective.StakeholderRoute"}
+)
+_DURABLE_FIELD_NAMES = MappingProxyType(
+    {
+        ("lcm.collective.MemberRoute", "target_member"): "target_stakeholder",
+        ("lcm.collective.ProjectedRegimeValue", "member"): "stakeholder",
+    }
+)
+# Every regime declaration was hashed with these two empty slots, so they stay in
+# its record at their empty values and no model's durable fingerprint moves.
+_DURABLE_EMPTY_REGIME_FIELDS = (
+    ("value_constraints", MappingProxyType({})),
+    ("same_period_refs", MappingProxyType({})),
 )
 
 
@@ -812,6 +832,20 @@ _MISSING: Final = _Missing.MISSING
 type BindingRecorder = Callable[[SealedBinding], None]
 
 
+def _clock_record(
+    ages: TimeAxis,
+) -> tuple[UserAge | str | tuple[UserAge | str, ...] | Stages, ...]:
+    """Return the clock's identity: its coordinates and, in a staged model, stages."""
+    record = (
+        tuple(ages.exact_values)
+        if coordinate_kind(ages) == "age"
+        else ("period", step_count(ages))
+    )
+    if isinstance(ages, ModelTime) and ages.stages:
+        return (record, ages.stages)
+    return record
+
+
 def fingerprint_model_declarations(
     *,
     ages: TimeAxis,
@@ -828,9 +862,7 @@ def fingerprint_model_declarations(
     return _semantic_fingerprint(
         (
             ("pylcm-model-declarations", 1),
-            tuple(ages.exact_values)
-            if coordinate_kind(ages) == "age"
-            else ("period", ages.n_periods),
+            _clock_record(ages),
             {name: int(code) for name, code in regime_names_to_ids.items()},
             {
                 name: _project_user_regime_declaration(regime, law=laws[name])
@@ -857,7 +889,7 @@ def fingerprint_model_structure(
 
     No parameter vector reaches this record: it carries period and regime
     topology (the solved and the visited periods of every regime, but not the
-    declared starts that produced them), state and action names, stakeholders,
+    declared starts that produced them), state and action names, members,
     solver and replay identities, artifact descriptors, per-period state axes, the user
     declaration's callable semantics, and the regimes' own fixed parameters.
     Concrete grid support and canonical solution parameters belong to
@@ -874,10 +906,8 @@ def fingerprint_model_structure(
         regimes=regimes,
     )
     record = (
-        ("pylcm-model-structure", 8),
-        tuple(ages.exact_values)
-        if coordinate_kind(ages) == "age"
-        else ("period", ages.n_periods),
+        ("pylcm-model-structure", 9),
+        _clock_record(ages),
         {name: int(regime_id) for name, regime_id in regime_names_to_ids.items()},
         {
             name: {
@@ -891,7 +921,8 @@ def fingerprint_model_structure(
                 ),
                 "state_names": regime.solution.state_names,
                 "action_names": regime.solution.action_names,
-                "stakeholders": regime.stakeholders,
+                # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
+                "stakeholders": regime.members,
                 "solver_identity": user_regimes[name].solver.identity,
                 "replay_identity": (
                     None
@@ -1101,8 +1132,11 @@ def _project_user_regime_declaration(
         fields = vars(regime).items()
     elif dataclasses.is_dataclass(regime) and not isinstance(regime, type):
         fields = (
-            (declaration.name, getattr(regime, declaration.name))
-            for declaration in dataclasses.fields(cast("DataclassInstance", regime))
+            *(
+                (declaration.name, getattr(regime, declaration.name))
+                for declaration in dataclasses.fields(cast("DataclassInstance", regime))
+            ),
+            *_DURABLE_EMPTY_REGIME_FIELDS,
         )
     else:
         msg = "A model fingerprint requires a dataclass user-regime declaration."
@@ -1120,19 +1154,19 @@ def _project_user_regime_declaration(
             "type": f"{declaration_type.__module__}.{declaration_type.__qualname__}",
             "fields": MappingProxyType(
                 {
-                    name: (
+                    # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
+                    ("stakeholders" if name == "members" else name): (
                         _project_transition_slot_to_solve(value)
                         if name in _TRANSITION_SLOTS
                         else value
                     )
                     for name, value in all_fields
-                    if name not in {"description", "problem"}
+                    if name != "description"
                     # An empty reporting declaration adds no semantic facts to
                     # the pre-existing feature-free model identity.
                     and not (
                         name in {"output_only_functions", "shocks"} and value == ()
                     )
-                    and not (name == "participation" and not value)
                 }
             ),
         }
@@ -2338,9 +2372,10 @@ class _SemanticHasher:
         self.frame(label="module-reference-end")
 
     def _visit_dataclass(self, value: DataclassInstance) -> None:
+        type_name = f"{type(value).__module__}.{type(value).__qualname__}"
         self.frame(
             label="dataclass-start",
-            payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
+            payload=_DURABLE_TYPE_NAMES.get(type_name, type_name).encode(),
         )
         for declaration in dataclasses.fields(value):
             # An optional field left at its default hashes like its absence, so
@@ -2352,7 +2387,10 @@ class _SemanticHasher:
                 )
             ):
                 continue
-            self.frame(label="field", payload=declaration.name.encode())
+            field_name = _DURABLE_FIELD_NAMES.get(
+                (type_name, declaration.name), declaration.name
+            )
+            self.frame(label="field", payload=field_name.encode())
             self.visit(value=getattr(value, declaration.name))
         # Exact pylcm declarations have their implementation sealed by the
         # separately checked pylcm version; their fully traversed fields carry
