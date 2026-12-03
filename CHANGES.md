@@ -1937,6 +1937,11 @@ unchanged. The solvers keep the derivative rules they use themselves.
 
 ### Fixes
 
+- Points supplied through params for `IrregSpacedGrid(n_points=...)` are checked before
+  any solve or simulate work: an array that is not one-dimensional, does not hold
+  exactly `n_points` values, or is not finite and strictly ascending raises
+  `InvalidParamsError` naming `params.<regime>.<name>.points`.
+
 - The marginal a brute (`GridSearch`) child publishes to an endogenous-grid parent is
   one-sided next to a feasibility boundary. A central difference straddling an
   infeasible state said nothing, so the first feasible state above a borrowing
