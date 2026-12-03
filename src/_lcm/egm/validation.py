@@ -85,6 +85,7 @@ from _lcm.typing import (
     StateName,
     StateOrActionName,
 )
+from _lcm.user_regime_validation import inherits_shipped_form
 from _lcm.utils.functools import array_result
 from lcm.consumption_savings_regime import _DIRECT_RESOURCES_FUNCTION
 from lcm.exceptions import (
@@ -92,7 +93,7 @@ from lcm.exceptions import (
     ModelInitializationError,
 )
 from lcm.grids import IrregSpacedGrid
-from lcm.koopmans_aggregation import _is_additive_aggregator
+from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
 from lcm.regime import ActionEntry, StateEntry, StateTransitionEntry
 from lcm.regime import Regime as UserRegime
@@ -193,7 +194,9 @@ def fail_if_custom_koopmans_aggregator(
 
     """
     solve_W = user_regime.get_koopmans_aggregator(phase="solve")
-    if solve_W is not None and not _is_additive_aggregator(solve_W):
+    if solve_W is not None and not inherits_shipped_form(
+        obj=solve_W, form=LinearAggregator, methods=("__call__",)
+    ):
         msg = (
             f"Regime '{regime_name}' declares a custom solve-phase Koopmans "
             f"aggregator, {type(solve_W).__name__}. The {solver_name} solver "

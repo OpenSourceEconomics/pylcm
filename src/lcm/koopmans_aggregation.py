@@ -24,10 +24,9 @@ at exponent `1 - 1/psi`, the other the continuation lottery at exponent
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from _lcm.power_mean import weighted_power_mean_of_pair
-from lcm.typing import FloatND, UserFunction
+from lcm.typing import FloatND
 
 __all__ = ["CESAggregator", "KoopmansAggregator", "LinearAggregator"]
 
@@ -85,21 +84,6 @@ class LinearAggregator(KoopmansAggregator):
 
         """
         return utility + discount_factor * CE
-
-
-def _is_additive_aggregator(
-    aggregator: UserFunction | MappingProxyType[str, UserFunction] | None,
-) -> bool:
-    """Whether `aggregator` computes `utility + discount_factor * CE`.
-
-    True for a `LinearAggregator` and for a subclass that inherits its
-    `__call__`. A subclass that defines its own `__call__` is a different
-    aggregator, whatever its base class.
-    """
-    return (
-        isinstance(aggregator, LinearAggregator)
-        and type(aggregator).__call__ is LinearAggregator.__call__
-    )
 
 
 @dataclass(frozen=True, kw_only=True)

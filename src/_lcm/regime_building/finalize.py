@@ -45,7 +45,10 @@ from _lcm.regime_building.value_adapter import (
 )
 from _lcm.regime_law import RegimeLaws
 from _lcm.typing import EconFunctionArg, FunctionName, RegimeName
-from _lcm.user_regime_validation import _validate_completeness
+from _lcm.user_regime_validation import (
+    _validate_completeness,
+    inherits_shipped_form,
+)
 from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
@@ -59,7 +62,7 @@ from lcm.consumption_savings_regime import (
 from lcm.decoupled import KoopmansDeclaration
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.grids import DiscreteGrid
-from lcm.koopmans_aggregation import _is_additive_aggregator
+from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, StateEntry, StateTransitionEntry
 from lcm.regime import Regime as UserRegime
@@ -98,7 +101,9 @@ def _linking(
     """
     if not crossing:
         return link_stages
-    if not _is_additive_aggregator(koopmans_aggregator):
+    if not inherits_shipped_form(
+        obj=koopmans_aggregator, form=LinearAggregator, methods=("__call__",)
+    ):
         raise ModelInitializationError(
             f"The edges of '{regime_name}' land in its period at some ages and in "
             "the next period at others; the model's Koopmans aggregator must then "

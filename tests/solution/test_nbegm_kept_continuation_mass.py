@@ -14,6 +14,8 @@ Its survival law sends mass to `alive` with probability 0.9 until
   certainty equivalent.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -44,6 +46,7 @@ from lcm.typing import (
     ContinuousAction,
     ContinuousState,
     FloatND,
+    IntND,
     ScalarInt,
     UserFunction,
     UserParams,
@@ -125,6 +128,7 @@ def _build_model(
     certainty_equivalent: str,
     lost_mass: bool,
     koopmans_aggregator: UserFunction | None = None,
+    power_mean: PowerMean | None = None,
 ) -> Model:
     """Build the stochastic-survival Epstein-Zin model over ages 20, 25 and 30."""
     alive_law = ByAge.until(
@@ -154,7 +158,9 @@ def _build_model(
         if certainty_equivalent == "power"
         else None,
         certainty_equivalent=(
-            PowerMean() if certainty_equivalent == "power" else LinearExpectation()
+            (power_mean or PowerMean())
+            if certainty_equivalent == "power"
+            else LinearExpectation()
         ),
         solver=solver,
         liquid=LiquidMargin(
@@ -338,6 +344,63 @@ def test_nbegm_accepts_a_ces_aggregator_subclass_without_its_own_call() -> None:
         certainty_equivalent="power",
         lost_mass=False,
         koopmans_aggregator=_RenamedCESAggregator(),
+    )
+    assert isinstance(model, Model)
+
+
+class _ExpectedValuePowerMean(PowerMean):
+    """The expected value at every risk aversion: not the mean it subclasses."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: Mapping[str, FloatND],
+    ) -> FloatND:
+        del params
+        return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: Mapping[str, FloatND],
+    ) -> FloatND:
+        return self.aggregate(
+            values=values,
+            weights=coefficients * jnp.exp2(shifts.astype(coefficients.dtype)),
+            params=params,
+        )
+
+
+class _RenamedPowerMean(PowerMean):
+    """The power mean under another class name."""
+
+
+def test_nbegm_refuses_a_power_mean_subclass_with_its_own_aggregation() -> None:
+    """A `PowerMean` subclass that redefines both reductions is refused."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"(?s)NBEGM.*_ExpectedValuePowerMean.*aggregate",
+    ):
+        _build_model(
+            solver=NBEGM(savings_grid=_SAVINGS_GRID, envelope_arithmetic="ordinary"),
+            certainty_equivalent="power",
+            lost_mass=False,
+            power_mean=_ExpectedValuePowerMean(),
+        )
+
+
+def test_nbegm_accepts_a_power_mean_subclass_without_its_own_aggregation() -> None:
+    """A `PowerMean` subclass that inherits both reductions is the power mean."""
+    model = _build_model(
+        solver=NBEGM(savings_grid=_SAVINGS_GRID, envelope_arithmetic="ordinary"),
+        certainty_equivalent="power",
+        lost_mass=False,
+        power_mean=_RenamedPowerMean(),
     )
     assert isinstance(model, Model)
 

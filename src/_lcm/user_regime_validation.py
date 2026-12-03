@@ -52,7 +52,11 @@ from lcm.composition_actions import (
 from lcm.decoupled import Decoupled
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
-from lcm.koopmans_aggregation import CESAggregator, _is_additive_aggregator
+from lcm.koopmans_aggregation import (
+    CESAggregator,
+    KoopmansAggregator,
+    LinearAggregator,
+)
 from lcm.phased import Phased
 from lcm.solvers import NBEGM, NNBEGM, GridSearch
 from lcm.transition import (
@@ -1405,7 +1409,9 @@ def _expected_utility_aggregator_errors(regime: Regime) -> tuple[str, ...]:
     ):
         return ()
     solve_W = regime.get_koopmans_aggregator(phase="solve")
-    if solve_W is None or _is_additive_aggregator(solve_W):
+    if solve_W is None or inherits_shipped_form(
+        obj=solve_W, form=LinearAggregator, methods=("__call__",)
+    ):
         return ()
     msg = (
         f"{type(regime.solver).__name__} without a nonlinear "
@@ -1478,18 +1484,22 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
         # equivalent in concrete values, so only the endogenous-grid routes
         # are narrowed.
         solver_name = type(regime.solver).__name__
-        if not isinstance(regime.certainty_equivalent, PowerMean):
+        if not inherits_shipped_form(
+            obj=regime.certainty_equivalent,
+            form=PowerMean,
+            methods=("aggregate", "aggregate_scaled"),
+        ):
             error_messages.append(
                 f"{solver_name} implements the recursive certainty "
                 f"equivalent for `PowerMean` only, got "
-                f"{type(regime.certainty_equivalent).__name__}. Use "
-                f"`certainty_equivalent=PowerMean()` or solve the regime with "
-                f"GridSearch()."
+                f"{type(regime.certainty_equivalent).__name__}; a subclass "
+                "with its own `aggregate` or `aggregate_scaled` is a different "
+                "mean. Use `certainty_equivalent=PowerMean()` or solve the "
+                "regime with GridSearch()."
             )
         aggregator = regime.koopmans_aggregator
-        if (
-            not isinstance(aggregator, CESAggregator)
-            or type(aggregator).__call__ is not CESAggregator.__call__
+        if not inherits_shipped_form(
+            obj=aggregator, form=CESAggregator, methods=("__call__",)
         ):
             error_messages.append(
                 f"{solver_name} with a `certainty_equivalent` requires the "
@@ -2044,12 +2054,10 @@ def _is_plain_linear_expectation(
     continuation solver would otherwise accept and silently replace by expected
     utility.
     """
-    mean_type = type(certainty_equivalent)
-    return (
-        isinstance(certainty_equivalent, LinearExpectation)
-        and _method_owner(mean_type=mean_type, name="aggregate") is LinearExpectation
-        and _method_owner(mean_type=mean_type, name="aggregate_scaled")
-        is LinearExpectation
+    return inherits_shipped_form(
+        obj=certainty_equivalent,
+        form=LinearExpectation,
+        methods=("aggregate", "aggregate_scaled"),
     )
 
 
@@ -2080,8 +2088,8 @@ def _scaled_capability_errors(
     and an explicit override of both is the author's own business.
     """
     mean_type = type(certainty_equivalent)
-    ordinary_owner = _method_owner(mean_type=mean_type, name="aggregate")
-    scaled_owner = _method_owner(mean_type=mean_type, name="aggregate_scaled")
+    ordinary_owner = _method_owner(of=mean_type, name="aggregate")
+    scaled_owner = _method_owner(of=mean_type, name="aggregate_scaled")
     remedy = (
         f"Implement `aggregate_scaled` on `{mean_type.__name__}` so it reduces "
         "the lottery with its scales still present, or use one of the shipped "
@@ -2110,6 +2118,40 @@ def _scaled_capability_errors(
     return ()
 
 
-def _method_owner(*, mean_type: type[CertaintyEquivalent], name: str) -> type:  # noqa: PAN006 - an MRO entry may be any class, a mixin included
-    """Return the most-derived class in `mean_type`'s MRO that defines `name`."""
-    return next(klass for klass in mean_type.__mro__ if name in vars(klass))
+def inherits_shipped_form(
+    *,
+    obj: UserFunction
+    | Phased
+    | Decoupled
+    | CertaintyEquivalent
+    | Mapping[str, UserFunction | Phased | CertaintyEquivalent]
+    | None,
+    form: type[KoopmansAggregator | CertaintyEquivalent],
+    methods: tuple[str, ...],
+) -> bool:
+    """Whether `obj` is an instance of `form` that still uses `form`'s `methods`.
+
+    A solver that computes a shipped form itself may accept a subclass only
+    when it overrides none of the methods that state the form: a subclass that
+    redefines one is a different object under the shipped form's name.
+
+    Args:
+        obj: The user-supplied object, e.g. an aggregator or certainty
+            equivalent.
+        form: The shipped class the solver computes.
+        methods: The names of the methods that state the form.
+
+    Returns:
+        True if `obj` is an instance of `form` and every name in `methods`
+        resolves to the class that defines it for `form`.
+
+    """
+    return isinstance(obj, form) and all(
+        _method_owner(of=type(obj), name=name) is _method_owner(of=form, name=name)
+        for name in methods
+    )
+
+
+def _method_owner(*, of: type, name: str) -> type:  # noqa: PAN006 - an MRO entry may be any class, a mixin included
+    """Return the most-derived class in `of`'s MRO that defines `name`."""
+    return next(klass for klass in of.__mro__ if name in vars(klass))
