@@ -59,6 +59,10 @@ class Factor:
     key: Any = (
         None  # shared_draws: equal keys mean equal tables (one build serves both)
     )
+    # a process weight pylcm extends beyond the outer nodes (`EdgeRows`):
+    # (neighbour row fn, distance fn, in_solve); applied as w + d * (w - neighbour)
+    # in a decision (simulated states leave the nodes), in a solve where in_solve
+    extend: Any = None
 
     @property
     def full_scope(self) -> tuple[str, ...]:

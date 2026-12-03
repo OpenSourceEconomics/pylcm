@@ -50,11 +50,12 @@ class Weight:
     coord: jax.Array | None = None
     pinned: bool = False  # discrete target grid: the coordinate names one node
     n: int = 0  # nodes of the read's axis
+    signed: bool = False  # an extended process row: entries may be negative
 
     @property
     def support(self) -> jax.Array:
         w = self.dense()
-        return (w != 0) if self.interp else (w > 0)
+        return (w != 0) if (self.interp or self.signed) else (w > 0)
 
     def dense(self) -> jax.Array:
         """Dense read weights over the nodes (only for the brute-force contraction)."""
@@ -110,6 +111,25 @@ def reduce(t: Table, axes_out: tuple[str, ...], semiring) -> Table:
     return Table(out, kept, feas)
 
 
+def argmax(t: Table, axes_out: tuple[str, ...]):
+    """`reduce`'s max with its argument: (kept axes, {reduced axis: index table}).
+
+    The reduced axes are flattened in the table's axis order and the first maximal
+    entry wins, the entry `jnp.max` returns; an all-infeasible cell gives index 0.
+    """
+    kept = [i for i, a in enumerate(t.axes) if a in axes_out]
+    red = [i for i, a in enumerate(t.axes) if a not in axes_out]
+    v = t.value if t.feas is None else jnp.where(t.feas, t.value, -jnp.inf)
+    v = jnp.transpose(v, kept + red)
+    sizes = v.shape[len(kept) :]
+    flat = jnp.argmax(v.reshape(v.shape[: len(kept)] + (-1,)), axis=-1)
+    idx = jnp.unravel_index(flat, sizes)
+    return (
+        tuple(t.axes[i] for i in kept),
+        {t.axes[r]: ix for r, ix in zip(red, idx, strict=True)},
+    )
+
+
 def _scale(semiring):
     return (
         semiring.scale_value() if hasattr(semiring, "scale_value") else semiring.scale
@@ -131,7 +151,15 @@ def combine(a: Table, b: Table, semiring) -> Table:
 
 
 def stay_switch(
-    g: Table, action: str, state: str, d: Table, order, grid_a, grid_l
+    g: Table,
+    action: str,
+    state: str,
+    d: Table,
+    order,
+    grid_a,
+    grid_l,
+    *,
+    with_argmax: bool = False,
 ) -> Table:
     """max_a [g(a, l) + [a != l] d] = max(g(l, l), max_{a != l} g(a, l) + d), exactly.
 
@@ -169,7 +197,26 @@ def stay_switch(
         if stay_f is None
         else jnp.broadcast_to(expand(stay_f, kept, axes), switch.value.shape),
     )
-    return combine(stay_b, switch, _MAX)
+    out = combine(stay_b, switch, _MAX)
+    if not with_argmax:
+        return out
+    # the action attaining it: the stay action (a = l) unless switching is strictly
+    # better, then the best a != l; on a tie both attain the max and stay is taken
+    _, sw_arg = argmax(Table(g.value, g.axes, sw_f), kept)
+    stay_idx = jnp.argmax(grid_a[:, None] == grid_l[None, :], axis=0)  # over l
+    stay_idx = expand(stay_idx, (state,), axes)
+    va = (
+        jnp.where(stay_b.feas, stay_b.value, -jnp.inf)
+        if stay_b.feas is not None
+        else stay_b.value
+    )
+    vb = (
+        jnp.where(switch.feas, switch.value, -jnp.inf)
+        if switch.feas is not None
+        else switch.value
+    )
+    pick = jnp.where(va >= vb, stay_idx, expand(sw_arg[action], kept, axes))
+    return out, (axes, {action: jnp.broadcast_to(pick, out.value.shape)})
 
 
 class _Max:
@@ -201,7 +248,7 @@ def contract(weights: list[Weight], x: ETable, out_axes: tuple[str, ...]) -> ETa
     """sum over the axes not in `out_axes` of prod(weights) * x, with support tracking."""
     if len(weights) == 1 and weights[0].coord is not None:
         return read_along(weights[0], x, out_axes)
-    weights = [Weight(w.dense(), w.axes, w.interp) for w in weights]
+    weights = [Weight(w.dense(), w.axes, w.interp, signed=w.signed) for w in weights]
     letters = {}
     for t in [*weights, x]:
         for a in t.axes:
@@ -247,7 +294,11 @@ def mix_weights(weights: list[Weight], out_axes: tuple[str, ...]) -> Weight:
         r = reads[0]
         k_axis = r.axes[-1]
         rest = tuple(a for a in out_axes if a != k_axis)
-        others = [Weight(w.dense(), w.axes, w.interp) for w in weights if w is not r]
+        others = [
+            Weight(w.dense(), w.axes, w.interp, signed=w.signed)
+            for w in weights
+            if w is not r
+        ]
         letters = {}
         for a in (*r.axes, *(a for w in others for a in w.axes)):
             letters.setdefault(a, string.ascii_letters[len(letters)])
@@ -276,7 +327,9 @@ def mix_weights(weights: list[Weight], out_axes: tuple[str, ...]) -> Weight:
         val = jnp.moveaxis(val, 0, out_axes.index(k_axis))
         weights = others
     else:
-        weights = [Weight(w.dense(), w.axes, w.interp) for w in weights]
+        weights = [
+            Weight(w.dense(), w.axes, w.interp, signed=w.signed) for w in weights
+        ]
         letters = {}
         for w in weights:
             for a in w.axes:

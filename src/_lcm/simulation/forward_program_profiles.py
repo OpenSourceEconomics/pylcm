@@ -1,5 +1,6 @@
 """Lower the actual forward families from retained metadata, without populations."""
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -40,6 +41,7 @@ from _lcm.simulation.program_arguments import (
 )
 from _lcm.simulation.programs import PROFILED_POLICY_ROUTES
 from _lcm.simulation.random_address import scalar_draw_axis
+from _lcm.simulation.replay_inputs import PreparedReplayReader
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.shock_paths import (
     parse_supplied_shock_argument,
@@ -125,6 +127,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     wave: CompilationWave | None = None,
     current_iid_override_schema: CurrentIIDOverrideSchema = (),
     prepared_decision: PreparedDecisionProfile | None = None,
+    replay_reader: PreparedReplayReader | None = None,
 ) -> Mapping[str, ForwardProgramProfile]:
     """Bind one actual current carrier to its decision, transition and route.
 
@@ -153,12 +156,18 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             raise ExecutionPlanningError(
                 "Forward key profiles require placed scalar PRNG descriptors."
             )
+    external = regime.simulation.external_replay_route is not None
     if (
-        regime.simulation.replay_route.policy_applicable
+        not external
+        and regime.simulation.replay_route.policy_applicable
         and regime.simulation.replay_route.consumer_route not in PROFILED_POLICY_ROUTES
-    ) or regime.simulation.external_replay_route is not None:
+    ):
         raise ExecutionPlanningError(
             "Forward profiles require compiled decision routes."
+        )
+    if external and replay_reader is None:
+        raise ExecutionPlanningError(
+            "Profiling an external replay route requires its prepared reader."
         )
     if set(columns) != set(regime.simulation.state_names) or any(
         not isinstance(leaf, jax.ShapeDtypeStruct)
@@ -291,6 +300,44 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             arguments=MappingProxyType(decoder_arguments),
         )
         actions = decoded.executable.out_info
+    elif external:
+        # The reader's actions, one per agent in each action grid's dtype: known
+        # without compiling, so the transitions lower from them in a wave too.
+        action_dtypes = tuple(
+            (action, jnp.asarray(base.actions[action]).dtype.name)
+            for action in base.action_names
+        )
+        actions = MappingProxyType(
+            {
+                action: jax.ShapeDtypeStruct(
+                    (n_agents,), np.dtype(dtype), sharding=agent
+                )
+                for action, dtype in action_dtypes
+            }
+        )
+        if wave is None:
+            profiles["external_replay"] = _profile_external_replay(
+                runtime=runtime,
+                regime=regime,
+                period=period,
+                replay_reader=cast("PreparedReplayReader", replay_reader),
+                action_names=base.action_names,
+                action_dtypes=action_dtypes,
+                states=current,
+                canonical_states=states,
+                actions=actions,
+                next_values=_shared_tree(tree=next_values, devices=devices),
+                flat_params=_shared_tree(tree=flat_params, devices=devices),
+                params=params,
+                age=age,
+                references=_shared_tree(tree=references, devices=devices),
+                n_agents=n_agents,
+                agent=agent,
+                devices=devices,
+                n_combinations=math.prod(
+                    int(np.shape(nodes)[0]) for nodes in base.discrete_actions.values()
+                ),
+            )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
         actions, _, _ = cast(
             "_FiniteDecisionOutput",
@@ -551,6 +598,73 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             wave=wave,
         )
     return MappingProxyType(profiles)
+
+
+def _profile_external_replay(
+    *,
+    runtime: SimulationRuntime,
+    regime: Regime,
+    period: int,
+    replay_reader: PreparedReplayReader,
+    action_names: tuple[ActionName, ...],
+    action_dtypes: tuple[tuple[ActionName, str], ...],
+    states: Mapping[str, jax.ShapeDtypeStruct],
+    canonical_states: Mapping[str, jax.ShapeDtypeStruct],
+    actions: Mapping[ActionName, jax.ShapeDtypeStruct],
+    next_values: Mapping[RegimeName, ShapeDtypePytree],
+    flat_params: ShapeDtypePytree,
+    params: ShapeDtypePytree,
+    age: jax.ShapeDtypeStruct,
+    references: ShapeDtypePytree,
+    n_agents: int,
+    agent: jax.sharding.Sharding,
+    devices: tuple[jax.Device, ...],
+    n_combinations: int,
+) -> ForwardProgramProfile:
+    """Profile an external route's reader and its canonical scoring, as dispatched.
+
+    The reader is built from the preflighted snapshot it runs from; its decision
+    and the engine's scoring of it are one producer over abstract agent operands.
+    """
+    # The dispatch module imports the complete chunk-profile constructor.
+    from _lcm.simulation.simulate import external_replay_operation  # noqa: PLC0415
+
+    route = replay_reader.route
+    reader = route.build_reader(
+        snapshot=replay_reader.snapshot, context=replay_reader.context
+    )
+    arguments: dict[str, ShapeDtypePytree] = {
+        "states": MappingProxyType(dict(states)),
+        "canonical_states": MappingProxyType(dict(canonical_states)),
+        "fallback_actions": MappingProxyType(dict(actions)),
+        "next_regime_to_V_arr": next_values,
+        "flat_params": flat_params,
+        "regime_params": params,
+        "age": age,
+        "in_regime": jax.ShapeDtypeStruct((n_agents,), jnp.bool_, sharding=agent),
+        "referenced_value_kwargs": references,
+    }
+    if regime.has_taste_shocks:
+        arguments["taste_shock_noise"] = jax.ShapeDtypeStruct(
+            (n_agents, n_combinations), canonical_float_dtype(), sharding=agent
+        )
+    producer = runtime.operations.prepare_producer(
+        function=external_replay_operation(
+            reader=reader,
+            reads_inputs=bool(getattr(route, "reads_replay_inputs", False)),
+            regime=regime,
+            period=period,
+            action_names=action_names,
+            action_dtypes=action_dtypes,
+        ),
+        arguments=arguments,
+        devices=devices,
+    )
+    return ForwardProgramProfile(
+        executable=producer.executable,
+        memory=producer.memory,
+        arguments=MappingProxyType(arguments),
+    )
 
 
 def _profile_finite_decision(

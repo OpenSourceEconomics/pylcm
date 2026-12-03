@@ -11,6 +11,7 @@ import functools
 import inspect
 import itertools
 import logging
+import math
 import time
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields, replace
@@ -60,6 +61,10 @@ from _lcm.params.edges import regime_kernel_params
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.collective import landing_member_index
+from _lcm.regime_building.max_Q_over_a import (
+    TASTE_SHOCK_SCALE_PARAM,
+    draw_taste_shock_noise,
+)
 from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.regime_building.Q_and_F import (
     EDGE_REF_PARAMS_ARG,
@@ -255,7 +260,12 @@ from lcm.exceptions import (
 )
 from lcm.grids import DiscreteGrid
 from lcm.result import SimulationResult
-from lcm.solver_api import SIMULATION_POLICY, ActionOutput, ReplayReader
+from lcm.solver_api import (
+    SIMULATION_POLICY,
+    ActionOutput,
+    ReplayInputs,
+    ReplayReader,
+)
 from lcm.typing import (
     Bool1D,
     BoolND,
@@ -1763,6 +1773,7 @@ def _referenced_value_kwargs(
 
 def _read_external_replay(
     *,
+    replay_inputs: ReplayInputs | None = None,
     reader: ReplayReader,
     regime_name: RegimeName,
     regime: Regime,
@@ -1784,9 +1795,17 @@ def _read_external_replay(
         }
     )
     try:
-        replay_output = reader(
-            states=MappingProxyType(dict(states)),
-            fallback_actions=fallback_actions,
+        replay_output = (
+            reader(
+                states=MappingProxyType(dict(states)),
+                fallback_actions=fallback_actions,
+            )
+            if replay_inputs is None
+            else reader(
+                states=MappingProxyType(dict(states)),
+                fallback_actions=fallback_actions,
+                inputs=replay_inputs,
+            )
         )
     except Exception as error:
         raise InvalidSimulationInputError(
@@ -1831,7 +1850,74 @@ def _read_external_replay(
             "External replay reader returned an infeasible action for at least "
             f"one agent at ({period}, {regime_name!r})."
         )
+    if not state_action_space.states:
+        # A regime without states has one value for every agent: the canonical Q
+        # carries no agent axis (only the members axis), so give it one.
+        value = jnp.broadcast_to(value, (n_agents, *jnp.shape(value)))
     return optimal_actions, value
+
+
+def external_replay_operation(
+    *,
+    reader: ReplayReader,
+    reads_inputs: bool,
+    regime: Regime,
+    period: int,
+    action_names: tuple[ActionName, ...],
+    action_dtypes: tuple[tuple[ActionName, str], ...],
+) -> Callable[..., tuple[Mapping[ActionName, FloatND | IntND], FloatND, BoolND]]:
+    """The external reader's decision and its canonical scoring, as one producer.
+
+    What `_read_external_replay` runs for one chunk, without its host checks, so
+    budgeted simulation can compile and profile it over abstract agent operands.
+    """
+    dtypes = dict(action_dtypes)
+
+    def operation(
+        *,
+        states: Mapping[StateName, FloatND | IntND],
+        canonical_states: Mapping[StateName, FloatND | IntND],
+        fallback_actions: Mapping[ActionName, FloatND | IntND],
+        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        flat_params: FlatParams,
+        regime_params: FlatRegimeParams,
+        age: FloatND | IntND,
+        in_regime: BoolND,
+        referenced_value_kwargs: QAndFKwargs,
+        taste_shock_noise: FloatND | None = None,
+    ) -> tuple[Mapping[ActionName, FloatND | IntND], FloatND, BoolND]:
+        n_agents = in_regime.shape[0]
+        kwargs = {}
+        if reads_inputs:
+            kwargs["inputs"] = ReplayInputs(
+                period=period,
+                age=age,
+                next_regime_to_V_arr=next_regime_to_V_arr,
+                flat_params=flat_params,
+                taste_shock_noise=taste_shock_noise,
+            )
+        output = reader(states=states, fallback_actions=fallback_actions, **kwargs)
+        actions = {
+            name: jnp.broadcast_to(
+                jnp.asarray(output.actions[name]).astype(dtypes[name]), (n_agents,)
+            )
+            for name in action_names
+        }
+        value, feasible = _canonical_Q_at_actions(
+            candidate_actions=actions,
+            regime=regime,
+            canonical_states=canonical_states,
+            action_names=action_names,
+            next_regime_to_V_arr=MappingProxyType(dict(next_regime_to_V_arr)),
+            flat_params=regime_params,
+            period=period,
+            age=age,
+            referenced_value_kwargs=referenced_value_kwargs,
+            active_agents=in_regime,
+        )
+        return MappingProxyType(actions), value, feasible
+
+    return operation
 
 
 def _canonicalize_external_replay_actions(
@@ -2315,7 +2401,47 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         )
         nested_fallback = None
     elif built_reader is not None:
+        replay_inputs = None
+        if getattr(replay_route, "reads_replay_inputs", False):
+            taste_shock_noise = None
+            if regime.has_taste_shocks:
+                if isinstance(agent_slice, AgentRows):
+                    raise ExecutionPlanningError(
+                        "Grouped simulation does not cover taste shocks."
+                    )
+                # The same keys and draw as grid recomputation: one draw per
+                # discrete-action combination and agent.
+                _, gumbel_keys = prepare_decision_taste_keys(
+                    key=key,
+                    taste_key=taste_key,
+                    taste_address=taste_address,
+                    n_agents=n_agents,
+                    agent_slice=agent_slice,
+                    original_n_agents=original_n_agents,
+                    memory=memory,
+                    period=period,
+                )
+                n_combinations = math.prod(
+                    int(jnp.shape(nodes)[0])
+                    for nodes in state_action_space.discrete_actions.values()
+                )
+                scale = regime_kernel_params(flat_params, regime_name=regime_name)[
+                    TASTE_SHOCK_SCALE_PARAM
+                ]
+                taste_shock_noise = jax.vmap(
+                    lambda k: draw_taste_shock_noise(
+                        key=k, shape=(n_combinations,), scale=scale
+                    )
+                )(gumbel_keys)
+            replay_inputs = ReplayInputs(
+                period=period,
+                age=jnp.asarray(age),
+                next_regime_to_V_arr=next_regime_to_V_arr,
+                flat_params=flat_params,
+                taste_shock_noise=taste_shock_noise,
+            )
         optimal_actions, V_arr = _read_external_replay(
+            replay_inputs=replay_inputs,
             reader=built_reader,
             regime_name=regime_name,
             regime=regime,
@@ -5484,8 +5610,16 @@ def _evaluate_canonical_Q_at_actions(
                 "Pointwise integrity requires keyword-only parameter bindings."
             )
         owner = owner.func
+    # A state the solve prunes (no decision function reads it) is still carried in
+    # simulation; the period's Q_and_F does not accept it.
+    accepted = inspect.signature(function).parameters
+    takes_any = any(p.kind is p.VAR_KEYWORD for p in accepted.values())
     evaluated = function(
-        **canonical_states,
+        **{
+            name: value
+            for name, value in canonical_states.items()
+            if takes_any or name in accepted
+        },
         **{name: jnp.asarray(candidate_actions[name]) for name in action_names},
         next_regime_to_V_arr=next_regime_to_V_arr,
         **referenced_value_kwargs,

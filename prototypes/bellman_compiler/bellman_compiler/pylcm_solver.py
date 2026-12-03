@@ -30,6 +30,19 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from lcm.solver_api import (
+    ActionOutput,
+    ArtifactAuthority,
+    ArtifactChannel,
+    ArtifactDescriptor,
+    ArtifactKey,
+    LeafAuthority,
+    LeafDescriptor,
+    PersistencePolicy,
+    ReplayMode,
+    ReplayRouteIdentity,
+    ReplayRouteRequirements,
+)
 from lcm.solvers import (
     CoreBuildContext,
     CoreExecutionDisposition,
@@ -37,7 +50,9 @@ from lcm.solvers import (
     CoreProgram,
     KernelOutput,
     OutputRole,
+    ProgramScope,
     SolutionKernels,
+    StateAxesLeading,
     ValueArtifactAddress,
     ValueArtifactKind,
     ValueConsumerAddress,
@@ -54,6 +69,17 @@ from .frontend import (
 )
 
 CORE = "main"
+REPLAY = "replay"
+
+# Simulation decides with the solve's own plan (`FactoredReplayRoute`). pylcm wants a
+# replay route to read at least one artifact the solve retains: a 0-d marker, whose
+# authority another process can check, so a saved solution replays too.
+DECISION_KEY = ArtifactKey(
+    type_id="bellman_compiler.factored_decision", schema_version=1
+)
+ROUTE_IDENTITY = ReplayRouteIdentity(
+    route_id="bellman_compiler.factored_decision", route_version=1
+)
 
 
 # --------------------------------------------------------------------------- deciding
@@ -413,6 +439,14 @@ class _LazyGroupProgram:
                 f"{self.group.plan.admission}"
             )
 
+    def decisions(self):
+        """The group's decision program (built once, after the group is admitted)."""
+        if getattr(self, "_decisions", None) is None:
+            self._decisions = codegen.decision_program(
+                self.group.plan, memory_budget=self.solver.memory_budget // 4
+            )
+        return self._decisions
+
     def __call__(self, **kwargs):
         if self.group is None:
             # pylcm calls this while tracing its program, where every JAX operation
@@ -528,8 +562,160 @@ class _Kernel:
             period=period,
             ages=ages,
         )
+        if REPLAY in compiled_cores:
+            # simulation will replay this period: the value and the decision marker
+            arguments = self.programs[REPLAY].argument_builder(context)
+            value, marker = compiled_cores[REPLAY](**arguments)
+            return KernelOutput(value=value, replay={DECISION_KEY: marker})
         arguments = self.programs[CORE].argument_builder(context)
         return KernelOutput(value=compiled_cores[CORE](**arguments))
+
+
+class _WithMarker:
+    """The group's program, also returning the decision marker (the replay program)."""
+
+    def __init__(self, lazy):
+        self.lazy = lazy
+        self.__name__ = f"{lazy.__name__}_replay"
+
+    def __call__(self, **kwargs):
+        value = self.lazy(**kwargs)
+        return value, jnp.zeros((), dtype=value.dtype)
+
+
+def _marker_authority(marker) -> ArtifactAuthority:
+    """The 0-d decision marker: its exact layout, checkable without the solve."""
+    dtype = str(marker.dtype)
+    return ArtifactAuthority(
+        descriptor=ArtifactDescriptor(
+            key=DECISION_KEY,
+            channel=ArtifactChannel.REPLAY,
+            persistence=PersistencePolicy.MODEL_VERIFIABLE,
+            payload_type_id="jax.Array",
+            leaf_descriptors=(
+                LeafDescriptor(path=(), shape=(), dtype=dtype, axis_names=()),
+            ),
+            required_for=frozenset({ROUTE_IDENTITY}),
+            required=True,
+        ),
+        payload_runtime_type=jax.Array,
+        template=marker,
+        leaves={
+            (): LeafAuthority(
+                path=(), runtime_type=jax.Array, shape=(), dtype=dtype, axis_names=()
+            )
+        },
+        consumer_route=ROUTE_IDENTITY,
+        required=True,
+    )
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class FactoredReplayRoute:
+    """Simulation decides with the solve's plan: the actions attaining its V.
+
+    pylcm hands the reader the stored next-period values and the parameters
+    (`ReplayInputs`); the reader runs the period's decision program
+    (`codegen.decision_program`) at the agents' states. On the grid its V is the
+    solve's, so the action is the solve's argmax there, ties included.
+    """
+
+    plugin: object  # the solver's SolverIdentity
+    lazies: dict  # period -> _LazyGroupProgram of the period's group
+
+    reads_replay_inputs = True
+
+    @property
+    def identity(self):
+        return ROUTE_IDENTITY
+
+    @property
+    def plugin_identity(self):
+        return self.plugin
+
+    @property
+    def replay_mode(self):
+        return ReplayMode.EXACT_REPLAY
+
+    @property
+    def payload_type(self):
+        return jax.Array
+
+    @property
+    def policy_applicable(self) -> bool:
+        return True
+
+    @property
+    def policy_required(self) -> bool:
+        return True
+
+    @property
+    def consumer_route(self) -> str:
+        return ROUTE_IDENTITY.route_id
+
+    def requirements(self, *, context):
+        del context
+        return ReplayRouteRequirements(required_artifacts=frozenset({DECISION_KEY}))
+
+    def validate(self, *, snapshot, context):
+        marker = snapshot.artifacts[DECISION_KEY]
+        if np.shape(marker) != ():
+            msg = f"decision marker of {context.regime_name} is not a scalar"
+            raise ValueError(msg)
+
+    def build_reader(self, *, snapshot, context):
+        del snapshot
+        return _DecisionReader(
+            lazy=self.lazies[context.step],
+            nodes=MappingProxyType(
+                {**dict(context.state_nodes), **dict(context.action_nodes)}
+            ),
+        )
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class _DecisionReader:
+    """One period's decisions: the group's plan at the agents' states."""
+
+    lazy: object
+    nodes: MappingProxyType
+
+    def __call__(self, *, states, fallback_actions, inputs=None):
+        if inputs is None:
+            msg = "the factored replay reader needs pylcm's ReplayInputs"
+            raise TypeError(msg)
+        if not fallback_actions:
+            return ActionOutput(actions={})  # no action to choose
+        lazy = self.lazy
+        if lazy.group is None:
+            # a solution loaded without solving here: lower and admit the group as
+            # the solve did, from the parameters' shapes
+            shapes = jax.tree.map(
+                lambda x: (
+                    jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype)
+                    if hasattr(x, "dtype") or np.isscalar(x)
+                    else x
+                ),
+                dict(inputs.flat_params),
+            )
+            _run_outside_trace(lazy._compile, shapes)
+        program = lazy.decisions()
+        V_next = {
+            t: codegen.without_members_axis(v, lazy.v_rank[t], t)
+            for t, v in inputs.next_regime_to_V_arr.items()
+            if t in lazy.v_rank
+        }
+        n = int(np.shape(next(iter(fallback_actions.values())))[0])
+        actions, _ = program(
+            states=states,
+            nodes=self.nodes,
+            next_regime_to_V_arr=V_next,
+            flat_params=inputs.flat_params,
+            period=inputs.period,
+            n_agents=n,
+            taste_shock_noise=inputs.taste_shock_noise,
+        )
+        return ActionOutput(actions=actions)
 
 
 def _value_reads(regime: str, period: int, targets) -> tuple:
@@ -561,6 +747,15 @@ def build_factored_kernels(solver, build) -> SolutionKernels | None:
                 flush=True,
             )
         return None
+    # simulation decides with this regime's plan (taste shocks: pylcm hands the reader
+    # its noise); current shocks are realised by pylcm and not handed over yet, so a
+    # regime with them keeps GridSearch's replay
+    route = (
+        None
+        if any(build.current_iid_plans.values())
+        else FactoredReplayRoute(plugin=solver.identity, lazies={})
+    )
+    marker = jnp.zeros((), dtype=jnp.zeros(()).dtype)
     groups: dict = {}
     for period in build.regimes_to_active_periods[regime]:
         targets = _targets(build, period)
@@ -572,6 +767,7 @@ def build_factored_kernels(solver, build) -> SolutionKernels | None:
         lazy = _LazyGroupProgram(
             solver=solver, build=build, periods=periods, targets=targets
         )
+        with_marker = _WithMarker(lazy)  # one callable for the group, as `lazy`
         for period in periods:
             program = CoreProgram(
                 name=CORE,
@@ -584,13 +780,40 @@ def build_factored_kernels(solver, build) -> SolutionKernels | None:
                 disposition=CoreExecutionDisposition.DENSE,
                 disposition_reason="factored_plan_owns_its_loops",
             )
-            kernels[period] = _Kernel(
-                programs=MappingProxyType({CORE: program}), lazy=lazy
-            )
+            programs = {CORE: program}
+            if route is not None:
+                # the values-only program, replaced by the replay one when the solve
+                # is to be simulated
+                program = dataclasses.replace(program, scope=ProgramScope.VALUES_ONLY)
+                programs[CORE] = program
+                programs[REPLAY] = dataclasses.replace(
+                    program,
+                    name=REPLAY,
+                    function=with_marker,
+                    output_roles=(
+                        OutputRole.VALUE,
+                        StateAxesLeading(state_names=(), dtype=marker.dtype, shape=()),
+                    ),
+                    scope=ProgramScope.REPLAY,
+                    retained_artifact_keys=(DECISION_KEY,),
+                    retained_artifact_payload_types={DECISION_KEY: jax.Array},
+                    replaces_program=CORE,
+                )
+                route.lazies[period] = lazy
+            kernels[period] = _Kernel(programs=MappingProxyType(programs), lazy=lazy)
             keys[period] = ("factored_grid_search", regime, tuple(periods))
+    if route is None:
+        return SolutionKernels(
+            period_kernels=MappingProxyType(kernels),
+            period_group_keys=MappingProxyType(keys),
+        )
     return SolutionKernels(
         period_kernels=MappingProxyType(kernels),
         period_group_keys=MappingProxyType(keys),
+        replay_route=route,
+        artifact_authorities=MappingProxyType(
+            {DECISION_KEY: _marker_authority(marker)}
+        ),
     )
 
 

@@ -3,11 +3,12 @@
 A small, self-contained prototype of the factored solver proposed in EP-01 (`pylcm_ideas/ep-01-bellman-compiler.md`). It compiles a pylcm regime into a
 plan of small dense steps instead of the brute-force search over states × actions × draws, and checks every result against `GridSearch`.
 
-It is a prototype: it lives outside `src/` and changes nothing in pylcm. It runs two ways:
+It is a prototype: it lives outside `src/`. Its simulation reads decision inputs pylcm hands to replay readers that ask for them
+(`ReplayInputs`, an extension of pylcm's solver API made alongside it); everything else uses pylcm as it is. It runs two ways:
 
 - **As a pylcm solver**: `Regime(..., solver=FactoredGridSearch())`, solved by `model.solve()` like `GridSearch`
-  (`bellman_compiler/pylcm_solver.py`). `FactoredGridSearch` subclasses `GridSearch`, so pylcm treats it as shipped: a regime the IR
-  cannot lower gets GridSearch's own kernels, and simulation replays decisions as for GridSearch. At `Model(...)` the solver decides
+  (`bellman_compiler/pylcm_solver.py`). `FactoredGridSearch` subclasses `GridSearch`: a regime the IR cannot lower gets GridSearch's own
+  kernels, and `model.simulate()` decides with the solve's own plan (see *Simulation*). At `Model(...)` the solver decides
   per regime and builds one program per period group; when pylcm first lowers a program inside `model.solve()`, the program lowers the
   IR from pylcm's build context (on a thread of its own, outside pylcm's trace), plans it, compiles its candidate schedules and admits
   one by XLA's memory analysis. Regimes with shocks, age/period-specialized declarations, or targets whose state grid comes from the
@@ -163,6 +164,27 @@ GridSearch's own V′, one period agrees to 2.2e-16 with the joint read and to 2
 weights). Over the full backward induction these one-ulp differences grow to 2.1e-11 (joint, `disable_rules=("split_reads",)`, 6.2 s) and 4.2e-11
 (split, the cost model's choice, 2.6 s).
 
+## Simulation: decisions from the solve's plan
+
+`model.simulate()` decides with the plan that produced V, so a simulated action is the one that attained the solve's maximum, not
+GridSearch's recomputation of it (which rounds differently and can turn near-ties). Each regime's kernels carry a replay route
+(`FactoredReplayRoute`); pylcm calls its reader at the agents' states with `ReplayInputs`: the stored next-period values, the
+engine's parameters and, under taste shocks, the noise of every discrete combination drawn from pylcm's own keys.
+
+- **Decision mode** (`codegen.emit(plan, decide=True)`, `codegen.decision_program`): every max and stay/switch step keeps its argmax
+  (first index, as `jnp.max`), and the actions are read back from the outermost max inwards. Under taste shocks the logsum steps keep
+  the discrete axes: the conditional values plus the noise give the drawn discrete choice, the back-pointers the continuous actions.
+- **At an agent's state**: the plan runs on one-point state grids, vmapped over agents in blocks sized by XLA's memory analysis.
+  Reads that index V' by a current state look it up (discrete states, process nodes) or interpolate (a continuous identity law).
+  Process states leave their nodes in simulation; pylcm's linear extension of the continuation beyond the outer nodes
+  (`EdgeRows`: `w + d (w - neighbour)`, `d = 0` on the nodes) applies to the weights.
+- **Exactness**: on the grid the decision run reproduces the solve's V bit for bit (jitted; un-jitted it differs in the last bit),
+  and on Mahler-Yum its actions equal the solve's argmax at all 3.5 M grid states. Simulated through `model.simulate()` with the
+  default `ExecutionConfig` (memory admission profiles the reader), tiny, mortality, Epstein-Zin, Mahler-Yum and the taste-shock toy
+  take the same actions as GridSearch's replay in every agent-period (34,555).
+- **Persistence**: each period retains a 0-d marker artifact (`MODEL_VERIFIABLE`); a solution saved in one process and loaded in a
+  fresh one simulates with the same actions (Epstein-Zin, the taste-shock toy, Mahler-Yum with fixed parameters).
+
 ## Coverage of pylcm's building blocks
 
 `bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves the
@@ -211,4 +233,8 @@ Still on the fallback: joint transitions and joint-normal processes (structured 
 - Of the aggregators, `LinearAggregator` and `CESAggregator` are lowered; custom aggregators, `Decoupled` and a nonlinear certainty
   equivalent together with current or taste shocks use the fallback.
 - The brute-force plan is the same computation as `GridSearch`, not the same kernel, so it agrees to rounding rather than bit for bit.
+- Simulation: regimes with current-period shocks keep GridSearch's replay (pylcm does not hand their realisations to a replay reader
+  yet). A solution loaded from disk simulates through our route only with `ExecutionConfig(device_memory_bytes=None)`: pylcm's
+  memory admission does not account for an external route's artifacts in a loaded solution. Taste shocks with several discrete
+  actions are not verified on a model.
 - Results, coverage and timings in this README and in `results.txt` / `coverage.md` were produced on one machine (RTX 3050 8 GB, 15 GB RAM).

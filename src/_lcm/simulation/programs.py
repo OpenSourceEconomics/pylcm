@@ -568,18 +568,23 @@ def budgeted_simulation_programs_ready(
 
     Requirements derive from `forward_regimes_by_period`, the inventory profiling
     and dispatch walk. A unit needs compiled programs, an in-graph decision route
+    (an external route's reader counts: it is profiled with the engine's scoring)
     and the gate stages it folds; a registered regime no agent can occupy owes
     nothing, so its declaration never vetoes admission. Chunk admission and the
     simulation loop both ask this one question.
     """
     return enable_jit and all(
         gated_simulation_programs_ready(regime=regime, period=step, n_steps=n_steps)
-        and not (
-            regime.simulation.replay_route.policy_applicable
-            and regime.simulation.replay_route.consumer_route
-            not in PROFILED_POLICY_ROUTES
+        and (
+            # an external route's reader is profiled with its scoring
+            # (`forward_program_profiles._profile_external_replay`)
+            regime.simulation.external_replay_route is not None
+            or not (
+                regime.simulation.replay_route.policy_applicable
+                and regime.simulation.replay_route.consumer_route
+                not in PROFILED_POLICY_ROUTES
+            )
         )
-        and regime.simulation.external_replay_route is None
         for step, active in enumerate(
             forward_regimes_by_period(regimes=regimes, n_steps=n_steps)
         )

@@ -15,8 +15,10 @@ only the default aggregator `W = utility + discount_factor * E[V']` is supported
 """
 
 import dataclasses
+import functools
 import inspect
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import dags
 import jax
@@ -499,10 +501,21 @@ def regime_functions(
                 raw[f"weight_{target}__{law}"] = s.functions[f"weight_{target}__{law}"]
             else:
                 raw[f"{law}@{target}"] = f
-    return {
-        k: _bind(f, fname=k, regime=regime, ctx=ctx, dag_names=dag_names | set(fed))
-        for k, f in raw.items()
-    }
+    out = {}
+    for k, f in raw.items():
+        bind = functools.partial(
+            _bind, fname=k, regime=regime, ctx=ctx, dag_names=dag_names | set(fed)
+        )
+        out[k] = bound = bind(f)
+        rows = getattr(f, "edge_rows", None)
+        if rows is not None:
+            # pylcm's extension beyond a process's outer nodes, bound like the weight
+            bound.edge_rows = SimpleNamespace(
+                neighbour=bind(rows.neighbour),
+                distance=bind(rows.distance),
+                in_solve=rows.in_solve,
+            )
+    return out
 
 
 def _dtype(regime: RegimeContext, name: str):
@@ -1018,6 +1031,17 @@ def _lower(
                     law=wname.split("__", 1)[1],
                 )
                 fid = f"w{n_w}"
+                rows = getattr(funcs[wname], "edge_rows", None)
+                extend = None
+                if rows is not None:
+                    # pylcm extends the continuation beyond the process's outer
+                    # nodes with the neighbour row and the distance (`EdgeRows`)
+                    nb, dist = f"edge_neighbour__{wname}", f"edge_distance__{wname}"
+                    extend = (
+                        composed(nb, {nb: rows.neighbour}, block=target),
+                        composed(dist, {dist: rows.distance}, block=target),
+                        bool(rows.in_solve),
+                    )
                 factors.append(
                     Factor(
                         fid,
@@ -1029,6 +1053,7 @@ def _lower(
                         block=target,
                         facts=tuple(bodies[wname].describe()),
                         bodies=(wname,),
+                        extend=extend,
                     )
                 )
                 ir.exact_scopes[fid] = scope(wname, target)

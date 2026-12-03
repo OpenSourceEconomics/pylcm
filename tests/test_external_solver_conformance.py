@@ -31,6 +31,7 @@ from lcm import (
     AgeSpecializedGrid,
     ByAge,
     DiscreteGrid,
+    ExecutionConfig,
     LinSpacedGrid,
     Model,
     Phased,
@@ -58,6 +59,7 @@ from lcm.solver_api import (
     LoadState,
     OmissionReason,
     PersistencePolicy,
+    ReplayInputs,
     ReplayModelContext,
     ReplayRouteRequirements,
     ReplayRouteSnapshot,
@@ -457,9 +459,11 @@ def _model(
     carried_state: bool = False,
     action_grid: LinSpacedGrid | DiscreteGrid = _ACTION_GRID,
     utility: UserFunction = _utility,
+    execution_config: ExecutionConfig | None = None,
 ) -> Model:
     """Build the same tiny lifecycle around any solver under comparison."""
     return Model(
+        **({} if execution_config is None else {"execution_config": execution_config}),
         regimes={
             "active": Regime(
                 states={
@@ -2622,3 +2626,104 @@ def test_declared_value_reads_feed_the_core_the_stored_next_values() -> None:
             expected,
             decimal=DECIMAL_PRECISION,
         )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _InputsReader:
+    """Decide as the reference reader and record the inputs the engine hands over."""
+
+    reader: Callable[..., ActionOutput]
+    seen: list
+
+    def __call__(
+        self,
+        *,
+        states: Mapping[StateName, jax.Array],
+        fallback_actions: Mapping[ActionName, jax.Array],
+        inputs: ReplayInputs,
+    ) -> ActionOutput:
+        """Record `inputs`, then return the reference decision."""
+        self.seen.append(inputs)
+        return self.reader(states=states, fallback_actions=fallback_actions)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _InputsRoute(ReferenceReplayRoute):
+    """A reference route that asks for the engine's decision inputs."""
+
+    seen: list = dataclasses.field(default_factory=list, compare=False)
+    reads_replay_inputs = True
+
+    def build_reader(
+        self,
+        *,
+        snapshot: ReplayRouteSnapshot,
+        context: SimulationBuildContext,
+    ) -> _InputsReader:
+        """Wrap the reference reader so it records its inputs."""
+        return _InputsReader(
+            reader=super().build_reader(snapshot=snapshot, context=context),
+            seen=self.seen,
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _InputsSolver(ReferenceSolver):
+    """Reference solver whose route reads `ReplayInputs`."""
+
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
+        """Replace only the replay route."""
+        kernels = super().build_period_kernels(context=context)
+        route = cast("ReferenceReplayRoute", kernels.replay_route)
+        return dataclasses.replace(
+            kernels, replay_route=_InputsRoute(selected_action=route.selected_action)
+        )
+
+
+def test_route_reading_inputs_gets_stored_values_and_parameters() -> None:
+    """An opted-in reader gets the period, the stored next values and the params."""
+    model = _model(solver=_InputsSolver())
+    solution = _solve(model=model)
+    panel = model.simulate(
+        params=_PARAMS,
+        initial_conditions=_initial_conditions(),
+        solution=solution,
+        log_level="off",
+    ).to_dataframe()
+
+    route = model._regimes["active"].simulation.external_replay_route
+    assert isinstance(route, _InputsRoute)
+    seen = {inputs.period: inputs for inputs in route.seen}
+    assert set(seen) == set(range(_N_PERIODS))
+    for period, inputs in seen.items():
+        assert isinstance(inputs, ReplayInputs)
+        assert inputs.taste_shock_noise is None
+        assert "active" in inputs.flat_params
+        for target, value in inputs.next_regime_to_V_arr.items():
+            np.testing.assert_array_equal(
+                np.asarray(value), np.asarray(solution.values[period + 1][target])
+            )
+    # the decision itself is the reference reader's
+    np.testing.assert_array_equal(
+        panel.query("regime_name == 'active'")["consumption"],
+        np.full(2 * _N_PERIODS, 0.5),
+    )
+
+
+def test_budgeted_simulation_profiles_an_external_route() -> None:
+    """Memory admission profiles an external reader instead of refusing the run."""
+    model = _model(
+        solver=ReferenceSolver(),
+        execution_config=ExecutionConfig(device_memory_bytes=2**30),
+    )
+    panel = model.simulate(
+        params=_PARAMS,
+        initial_conditions=_initial_conditions(),
+        solution=_solve(model=model),
+        log_level="off",
+    ).to_dataframe()
+
+    np.testing.assert_array_equal(
+        panel.query("regime_name == 'active'")["consumption"],
+        np.full(2 * _N_PERIODS, 0.5),
+    )

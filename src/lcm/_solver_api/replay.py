@@ -152,6 +152,40 @@ class ActionOutput:
         object.__setattr__(self, "actions", MappingProxyType(dict(self.actions)))
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReplayInputs:
+    """What the engine decides with, handed to a reader whose route asks for it.
+
+    A route that sets `reads_replay_inputs = True` receives these as the reader's
+    `inputs` argument. Its decision can then be recomputed at each agent's state
+    from the stored solution and the parameters, as grid recomputation decides,
+    without retaining a copy of either: the values are the ones the engine stores
+    and the parameters the ones the simulation runs under.
+    """
+
+    period: int
+    """Period the decision is made in."""
+
+    age: FloatND | IntND
+    """Age of that period."""
+
+    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    """The stored next-period values this regime's decision reads, by target regime,
+    in the engine's layout (a trailing axis of each target's members)."""
+
+    flat_params: Mapping[str, object]
+    """The engine's flat parameters (regimes and edges), as solve kernels get them."""
+
+    taste_shock_noise: FloatND | None = None
+    """Per agent, the additive EV1 taste-shock noise of every discrete-action
+    combination (flattened in action order), drawn from the simulation's taste
+    stream exactly as grid recomputation draws it; `None` without taste shocks."""
+
+    def __post_init__(self) -> None:
+        values = MappingProxyType(dict(self.next_regime_to_V_arr))
+        object.__setattr__(self, "next_regime_to_V_arr", values)
+
+
 @runtime_checkable
 class ReplayReader(Protocol):
     """JAX-transformable reader built from a validated replay snapshot."""
@@ -165,7 +199,9 @@ class ReplayReader(Protocol):
         """Return each named action as a scalar or per-agent-broadcastable array.
 
         ``states`` contains the regime's full per-agent simulation state, including
-        any carried-only states omitted from ``SimulationBuildContext``.
+        any carried-only states omitted from ``SimulationBuildContext``. A reader
+        whose route declares ``reads_replay_inputs = True`` is also called with
+        ``inputs``, a :class:`ReplayInputs`.
         """
         ...
 

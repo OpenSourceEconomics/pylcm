@@ -23,6 +23,7 @@ from . import tables as T
 from .planner import (
     EVAL_CHUNK,  # points per block when a factor is evaluated over a large product
     BellmanPlan,
+    Schedule,
     Step,
 )
 
@@ -87,24 +88,70 @@ def _slice_obj(obj, blocks):
                 obj.pinned,
                 obj.n,
             )
-        return T.Weight(_slice(obj.w, obj.axes, blocks), obj.axes, obj.interp)
+        return T.Weight(
+            _slice(obj.w, obj.axes, blocks), obj.axes, obj.interp, signed=obj.signed
+        )
     return obj
 
 
-def emit(plan: BellmanPlan, *, debug_env: bool = False):
+def emit(plan: BellmanPlan, *, debug_env: bool = False, decide: bool = False):
     """Return `fn(period, V_next) -> V` for the plan's regime and period group.
 
     `debug_env`: return every step's table instead of V (unlooped plans; debugging).
+    `decide`: return the actions that attain V instead (see `decision_program`): every
+    max step keeps its argmax, and the actions are read back from the outermost max
+    inwards. The state grids are then one agent's states (length 1 each).
     """
+    if decide:
+        unsupported = decision_unsupported(plan)
+        if unsupported:
+            raise NotImplementedError(unsupported)
+        # one agent at a time: no loops (they only block the same arithmetic)
+        plan = BellmanPlan(plan.ir, plan.steps, plan.decisions, plan.order, Schedule())
     ir = plan.ir
     order = tuple(ir.vars)
     sched = plan.schedule
+    # actions reduced by a smoothed max (taste shocks): drawn in a decision
+    drawn = tuple(a for a in ir.actions if ir.semiring_of(a).name != "max")
     depth = plan.placement()
     consumers: dict = {}
     for s in plan.steps:
         for i in s.inputs:
             consumers.setdefault(i, []).append(s.id)
-    full_grids = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
+    # numpy, made jax arrays at each call: an array made while some caller traces
+    # (the first call may run inside one) belongs to that trace, and a later trace
+    # reusing this closure would take it as an input JAX does not account for
+    full_grids = {v: np.asarray(var.values) for v, var in ir.vars.items()}
+
+    def _at_agent(arr, axes, grids, *, interpolate):
+        """An array indexed by current states, at one agent's states.
+
+        On the solve's grid a plain current-state axis is the state's own grid. An
+        agent's state is a node for discrete states and for processes (a table's
+        rows: the node itself) but may lie between nodes for a continuous state read
+        by an identity law: there V' is interpolated linearly, as on the grid.
+        """
+        for i, a in enumerate(axes):
+            if a not in ir.states:
+                continue
+            nodes, x = jnp.asarray(full_grids[a]), jnp.asarray(grids[a])
+            var = ir.vars[a]
+            if var.discrete or not interpolate:
+                k = jnp.argmin(jnp.abs(nodes[:, None] - x[None, :]), axis=0)
+                arr = jnp.take(arr, k, axis=i)
+                continue
+            lo = jnp.clip(
+                jnp.searchsorted(nodes, x, side="right") - 1, 0, nodes.size - 2
+            )
+            u = (x - nodes[lo]) / (nodes[lo + 1] - nodes[lo])
+            a_lo, a_hi = jnp.take(arr, lo, axis=i), jnp.take(arr, lo + 1, axis=i)
+            shape = [1] * arr.ndim
+            shape[i] = -1
+            u = u.reshape(shape)
+            arr = jnp.where(
+                u == 0, a_lo, jnp.where(u == 1, a_hi, (1 - u) * a_lo + u * a_hi)
+            )
+        return arr
 
     def run_step(s: Step, env, grids, blocks, period, V_next):
         if s.kind == "build":
@@ -211,11 +258,17 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             if sched.stream and sched.stream[0] == s.id:
                 return _streamed_max(s, ins, ir, order, sched.stream[1])
             t = T.add(ins, order)
+            if decide and ir.semiring_of(s.reduces[0]).name != "max":
+                # taste shocks: the discrete choice is a draw over the conditional
+                # values, so keep the discrete axes (see `_draw_discrete`)
+                return t
+            if decide:
+                env[s.id + "#arg"] = T.argmax(t, s.axes)
             return T.reduce(t, s.axes, ir.semiring_of(s.reduces[0]))
         if s.kind == "stay_switch":
             g = T.add([env[i] for i in s.extra["g"]], order)
             d = env[s.extra["d"]]
-            return T.stay_switch(
+            out = T.stay_switch(
                 g,
                 s.reduces[0],
                 s.extra["state"],
@@ -223,7 +276,11 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
                 order,
                 grids[s.reduces[0]],
                 grids[s.extra["state"]],
+                with_argmax=decide,
             )
+            if decide:
+                out, env[s.id + "#arg"] = out
+            return out
         if s.kind == "outer_sum":
             t = T.add([env[i] for i in s.extra["parts"]], order)
             v = T.final(t, order)  # infeasible -> -inf
@@ -240,6 +297,8 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
             )
         if s.kind == "final":
             t = T.add(ins, order) if ins else T.Table(jnp.zeros(()), ())
+            if decide and drawn:
+                return t  # the conditional values over the discrete actions
             v = T.final(t, order)
             axes = t.axes
             shape = tuple(grids[a].shape[0] for a in ir.states)
@@ -252,6 +311,8 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
         f = s.extra["factor"]
         if f.kind == "read":
             arr = _slice(jnp.asarray(V_next[f.block]), f.read_axes, blocks)
+            if decide:
+                arr = _at_agent(arr, f.read_axes, grids, interpolate=True)
             if not f.coords:
                 return T.etable(arr, f.read_axes)
             # joint read of every interpolated axis, as GridSearch: one map_coordinates
@@ -271,7 +332,10 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
         if f.kind == "weight" and f.table is not None:
             axes = f.full_scope
             table = f.table() if callable(f.table) else f.table
-            return T.Weight(_slice(jnp.asarray(table), axes, blocks), axes)
+            table = _slice(jnp.asarray(table), axes, blocks)
+            if decide:
+                table = _at_agent(table, axes, grids, interpolate=False)
+            return T.Weight(table, axes)
         scope = tuple(a for a in s.axes if a != f.out_var)
         val = _evaluate(f.fn, scope, grids, period)
         if f.kind == "mask":
@@ -287,6 +351,13 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
                     ir.vars[f.out_var].size,
                 )
             if f.out_var is not None:
+                if f.extend is not None and (decide or f.extend[2]):
+                    # beyond the outer nodes, pylcm's linear extension of the
+                    # continuation: w + d * (w - neighbour) (d = 0 between nodes)
+                    nb = _evaluate(f.extend[0], scope, grids, period)
+                    dist = _evaluate(f.extend[1], scope, grids, period)
+                    val = val + jnp.asarray(dist)[..., None] * (val - nb)
+                    return T.Weight(val, scope + (f.out_var,), f.interp, signed=True)
                 return T.Weight(val, scope + (f.out_var,), f.interp)
             return T.Weight(val, scope)
         return T.Table(val.astype(jnp.float64), scope)
@@ -347,18 +418,231 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False):
 
     grid_names = ir.states + ir.actions
 
-    def fn(*, period, age, next_regime_to_V_arr, flat_params, **grids):
+    def fn(
+        *,
+        period,
+        age,
+        next_regime_to_V_arr,
+        flat_params,
+        taste_shock_noise=None,
+        **grids,
+    ):
         """The CoreProgram-style inputs: grids, next-period values, flat params, period.
 
         `age` is accepted for the same layout; functions read it as `ages[period]`.
         """
         del age
-        g = {**full_grids, **{k: jnp.asarray(grids[k]) for k in grid_names}}
+        g = {
+            **{v: jnp.asarray(x) for v, x in full_grids.items()},
+            **{k: jnp.asarray(grids[k]) for k in grid_names},
+        }
         with P.runtime(flat_params):
             env = run(0, list(plan.steps), {}, g, {}, period, next_regime_to_V_arr)
+        if decide and drawn:
+            chosen, value = _draw_discrete(ir, env["V"], g, drawn, taste_shock_noise)
+            return _backtrack(plan, env, g, chosen), value
+        if decide:
+            # the actions, and the value they attain (the same run's V)
+            v = env["V"].value
+            return _backtrack(plan, env, g), (v.reshape(()) if v.size == 1 else v)
         return env if debug_env else env["V"].value
 
     return fn
+
+
+def decision_unsupported(plan: BellmanPlan) -> str | None:
+    """Why a plan's decisions cannot be read back by `emit(..., decide=True)`."""
+    for s in plan.steps:
+        if s.kind == "outer_sum":
+            return f"{s.kind} step {s.id}: current shocks are drawn in the simulation"
+    return None
+
+
+def _draw_discrete(ir, table, grids, drawn, noise):
+    """The drawn discrete choice: argmax of conditional value plus taste noise.
+
+    As pylcm's replay: the conditional values (the continuous actions maxed out,
+    -inf where infeasible) flattened over the discrete actions in action order, one
+    noise draw per combination. One agent (one-point state grids). Returns the chosen
+    index of every drawn action and the conditional value of the combination.
+    """
+    if noise is None:
+        msg = "a taste-shock decision needs the simulation's taste-shock noise"
+        raise ValueError(msg)
+    v = (
+        table.value
+        if table.feas is None
+        else jnp.where(table.feas, table.value, -jnp.inf)
+    )
+    sizes = tuple(int(jnp.shape(grids[a])[0]) for a in drawn)
+    v = T.expand(v, table.axes, ir.states + drawn)
+    v = jnp.broadcast_to(v, v.shape[: len(ir.states)] + sizes).reshape(-1)
+    flat = jnp.argmax(v + jnp.reshape(noise, (-1,)))
+    idx = jnp.unravel_index(flat, sizes)
+    shape = (1,) * len(ir.states)
+    return (
+        {a: jnp.reshape(i, shape) for a, i in zip(drawn, idx, strict=True)},
+        v[flat],
+    )
+
+
+def _backtrack(plan: BellmanPlan, env, grids, chosen=None) -> dict:
+    """The actions attaining V: each max step's argmax at the actions already chosen.
+
+    A max step's output keeps the actions eliminated after it, so reading the steps
+    from the last one back, every action an argmax table is indexed by is chosen.
+    The result is over the state grids (one point each for an agent).
+    """
+    ir = plan.ir
+    sizes = [int(jnp.shape(grids[s])[0]) for s in ir.states]
+
+    def state_index(a):
+        k = ir.states.index(a)
+        shape = [1] * len(sizes)
+        shape[k] = sizes[k]
+        return jnp.arange(sizes[k]).reshape(shape)
+
+    chosen = dict(chosen or {})
+    for s in reversed([s for s in plan.steps if s.kind in ("max", "stay_switch")]):
+        if s.id + "#arg" not in env:
+            continue  # a smoothed max: its actions were drawn
+        kept, idx = env[s.id + "#arg"]
+        sel = []
+        for a in kept:
+            if a in ir.actions:
+                sel.append(chosen[a])
+            else:  # a state axis (or a broadcast one of size 1)
+                sel.append(state_index(a) if a in ir.states else 0)
+        for a, table in idx.items():
+            table = jnp.broadcast_to(
+                table,
+                tuple(
+                    sizes[ir.states.index(k)] if k in ir.states else t
+                    for k, t in zip(kept, table.shape, strict=True)
+                ),
+            )
+            chosen[a] = table[tuple(sel)]
+    shape = tuple(sizes)
+    return {
+        a: jnp.broadcast_to(jnp.asarray(grids[a])[chosen[a]], shape) for a in ir.actions
+    }
+
+
+_NOISE = "taste_shock_noise~"  # an agent's noise row, mapped beside its states
+
+
+def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
+    """`fn(states, nodes, next_regime_to_V_arr, flat_params, period) -> (actions, V)`.
+
+    The plan evaluated at each agent's states (one-point state grids, vmapped over
+    agents) with every max step's argmax kept: the actions that attain the plan's V
+    there, ties broken as the max steps break them (the first index).
+    """
+    fn = emit(plan, decide=True)
+    ir = plan.ir
+
+    def one(state_values, nodes, V_next, flat_params, period):
+        # the solve's grids and dtypes (pylcm's nodes): a simulated state may arrive
+        # wider (int64 for int32), and the IR's own copy of a grid is numpy's
+        grids = {
+            s: jnp.asarray(state_values[s], dtype=jnp.asarray(nodes[s]).dtype)[None]
+            for s in ir.states
+        }
+        actions, value = fn(
+            period=jnp.asarray(period, jnp.int32),  # as the solve passes it
+            age=None,
+            next_regime_to_V_arr=V_next,
+            flat_params=flat_params,
+            taste_shock_noise=state_values.get(_NOISE),
+            **grids,
+            **{a: jnp.asarray(nodes[a]) for a in ir.actions},
+        )
+        return {a: x.reshape(()) for a, x in actions.items()}, value.reshape(())
+
+    # compiled, as the solve is: XLA's fusion rounds like the solve's program, so the
+    # decision run reproduces the solve's V bit for bit (un-jitted, op by op, it can
+    # differ in the last bit and turn a tie within one ulp)
+    one_raw, one = one, jax.jit(one)
+
+    def decide(
+        *,
+        states,
+        nodes,
+        next_regime_to_V_arr,
+        flat_params,
+        period,
+        n_agents=None,
+        taste_shock_noise=None,
+    ):
+        """(actions, value) per agent: the chosen actions and the V they attain.
+
+        `nodes`: the regime's state and action grids as the solve had them.
+        `taste_shock_noise`: per agent, the noise of every discrete combination
+        (taste shocks: the discrete choice is a draw).
+        """
+        if not ir.states and taste_shock_noise is None:
+            # a regime without states decides once, for every agent alike
+            out, value = one({}, nodes, next_regime_to_V_arr, flat_params, period)
+            shape = () if n_agents is None else (n_agents,)
+            return (
+                {a: jnp.broadcast_to(v, shape) for a, v in out.items()},
+                jnp.broadcast_to(value, shape),
+            )
+        xs = {s: jnp.asarray(states[s]) for s in ir.states}
+        if taste_shock_noise is not None:
+            xs[_NOISE] = jnp.asarray(taste_shock_noise)  # one row per agent
+        n = int(next(iter(xs.values())).shape[0])
+        # inside a caller's trace (pylcm profiles and runs the reader compiled) the
+        # caller's jit compiles this too: no jit or compile of our own there
+        traced = any(
+            isinstance(leaf, jax.core.Tracer)
+            for leaf in jax.tree.leaves((xs, next_regime_to_V_arr, flat_params))
+        )
+        width = _agent_block(xs, nodes, next_regime_to_V_arr, flat_params, period)
+        width = max(1, min(n, width))
+        fn = one_raw if traced else one
+        # agents in blocks (each block vmapped): one agent's tables times the block
+        # must fit the budget; the arithmetic per agent is the same in any block
+        return jax.lax.map(
+            lambda x: fn(x, nodes, next_regime_to_V_arr, flat_params, period),
+            xs,
+            batch_size=width,
+        )
+
+    def _abstract(tree):
+        return jax.tree.map(
+            lambda x: jax.ShapeDtypeStruct(jnp.shape(x), jnp.result_type(x)), tree
+        )
+
+    def _agent_block(xs, nodes, V_next, flat_params, period):
+        key = str(_abstract((nodes, V_next, flat_params)))
+        if key not in widths:
+            # one agent's program, lowered from shapes only (also inside a trace)
+            spec = {
+                s: jax.ShapeDtypeStruct(jnp.shape(x)[1:], jnp.result_type(x))
+                for s, x in xs.items()
+            }
+            mem = (
+                jax.jit(one_raw)
+                .lower(
+                    spec,
+                    _abstract(nodes),
+                    _abstract(V_next),
+                    _abstract(flat_params),
+                    period,
+                )
+                .compile()
+                .memory_analysis()
+            )
+            per_agent = max(
+                1, int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem else 1
+            )
+            widths[key] = memory_budget // per_agent
+        return widths[key]
+
+    widths: dict = {}
+
+    return decide
 
 
 def _merge(x, i):

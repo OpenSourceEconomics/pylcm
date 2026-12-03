@@ -147,6 +147,12 @@ def retained_artifact_authority_buffers(
     return tuple(collector.arrays.values())
 
 
+def _is_registered_pytree_node(value: object) -> bool:
+    """Whether `value` is a container JAX flattens by a registration of its type."""
+    _, treedef = jax.tree.flatten(value)
+    return not jax.tree_util.treedef_is_leaf(treedef)
+
+
 @dataclass(kw_only=True)
 class _RetainedBuffers:
     """One transient traversal; no array-bearing state escapes except its result."""
@@ -215,6 +221,10 @@ class _RetainedBuffers:
         elif type(value) in _PAYLOAD_RECORDS:
             for descriptor in fields(cast("_PayloadRecord", value)):
                 self.collect(getattr(value, descriptor.name))
+        elif _is_registered_pytree_node(value):
+            # A solver plugin's payload: a JAX pytree its artifact authority
+            # validated, read through JAX's own registration, not its fields.
+            self.collect(jax.tree.leaves(value))
         else:
             self.collect_reader(value)
 
