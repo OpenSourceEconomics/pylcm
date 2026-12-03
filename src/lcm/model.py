@@ -1571,12 +1571,13 @@ class Model:
         validate_time_declarations(regimes=merged_regimes, laws=laws, ages=self._time)
         validate_regimes(regimes=merged_regimes, laws=laws)
         validate_composition_action_targets(regimes=merged_regimes, laws=laws)
-        linked = validate_stages(
+        linked, without_utility = validate_stages(
             regimes=merged_regimes,
             laws=laws,
             edges=graph_edges,
             time=self._time,
             shocks=shocks,
+            koopmans_aggregator=koopmans_aggregator,
         )
         # What each regime declares before demand prunes any: a declared law
         # reads these as variables at every horizon, never as parameters, and a
@@ -1722,6 +1723,7 @@ class Model:
             value_grids_by_regime=value_grids_by_regime,
             adapters=adapters,
             linked=linked,
+            without_utility=without_utility,
         )
         # The process states whose node position each regime's readers take,
         # so a supplied value off those nodes is refused before it is read.
