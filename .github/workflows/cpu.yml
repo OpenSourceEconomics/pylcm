@@ -123,7 +123,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1.13.0
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -261,7 +261,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1.13.0
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -377,7 +377,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -525,7 +525,7 @@ jobs:
       - uses: prefix-dev/setup-pixi@v0.11.3
         if: steps.campaign.outputs.run == 'true'
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -628,7 +628,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -694,7 +694,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -815,7 +815,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -936,7 +936,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -1095,7 +1095,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1.13.0
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -1224,7 +1224,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -2007,7 +2007,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -2559,7 +2559,7 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1.13.0
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -2732,7 +2732,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -2866,7 +2866,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -2915,7 +2915,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -3002,7 +3002,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: prefix-dev/setup-pixi@v0.11.3
         with:
-          pixi-version: v0.83.0
+          pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true

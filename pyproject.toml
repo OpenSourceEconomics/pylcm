@@ -148,7 +148,7 @@ asv-run = { args = [ { arg = "bench", default = "." } ], cmd = 'git status --por
 # the PR comparison table lists HEAD's benchmarks only, so it shows no row for it.
 asv-run-and-pr-comment = { depends-on = [
   { task = "asv-run", args = [ "^(?!.*AcaBaselineDebugLog)" ] },
-  "asv-pr-comment"
+  "asv-pr-comment",
 ] }
 asv-run-and-publish-main = { depends-on = [ "asv-run", "asv-publish" ] }
 grid-search-pair = "python -m benchmarks.grid_search_pair"
