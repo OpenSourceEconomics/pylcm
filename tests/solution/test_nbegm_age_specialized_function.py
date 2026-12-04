@@ -35,7 +35,7 @@ def _utility_with_bonus[**P](
     return AgeSpecializedFunction(build=build, signature=lambda age: age)
 
 
-def test_egm_uses_the_utility_of_each_period_with_the_same_target():
+def test_egm_uses_the_utility_of_each_period_with_the_same_target() -> None:
     """Plain EGM does not reuse one age's core across a signature change."""
     solver = EGM(savings_grid=test_egm_solver._SAVINGS_GRID)
     baseline = (
@@ -66,7 +66,7 @@ def test_egm_uses_the_utility_of_each_period_with_the_same_target():
     )
 
 
-def test_nbegm_uses_the_utility_of_each_period_with_the_same_target():
+def test_nbegm_uses_the_utility_of_each_period_with_the_same_target() -> None:
     """A current utility level enters only the age whose function declares it."""
     baseline = (
         nbegm_medicaid_toy.build_model(
@@ -101,7 +101,7 @@ def test_nbegm_uses_the_utility_of_each_period_with_the_same_target():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_nnbegm_resolves_functions_before_rewriting_keeper_and_adjuster_pools():
+def test_nnbegm_resolves_functions_before_rewriting_keeper_and_adjuster_pools() -> None:
     """Both nested branches retain the current period's concrete utility."""
     baseline = (
         n_nbegm_toy.build_model(variant="n_nbegm", n_periods=4)

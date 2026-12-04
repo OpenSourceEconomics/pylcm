@@ -38,7 +38,7 @@ def _solve(
     ).values
 
 
-def test_nbegm_matches_brute_with_per_kind_discount_every_age():
+def test_nbegm_matches_brute_with_per_kind_discount_every_age() -> None:
     """With a distinct discount factor per `kind` slice, the schedule solve equals
     brute in both slices, kink and all."""
     nbegm = _solve(variant="nbegm")

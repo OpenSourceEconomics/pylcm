@@ -104,7 +104,14 @@ def _witness(
     }
 
 
-def _exact_value_at(*, x_left, x_right, v_left, v_right, query) -> Fraction:
+def _exact_value_at(
+    *,
+    x_left: float | np.floating,
+    x_right: float | np.floating,
+    v_left: float | np.floating,
+    v_right: float | np.floating,
+    query: float | np.floating,
+) -> Fraction:
     """The affine link's value at `query` in exact rational arithmetic."""
     left = Fraction(*float(x_left).as_integer_ratio())
     right = Fraction(*float(x_right).as_integer_ratio())

@@ -67,7 +67,7 @@ def test_width_keyword_selector_covers_every_runtime_namespace(
     seen: list[SolverBuildContext] = []
     original = processing.SolverBuildContext
 
-    def spy(**kwargs):
+    def spy(**kwargs) -> SolverBuildContext:  # noqa: ANN003, RUF100 - forwards every SolverBuildContext field verbatim; no keyword type mirrors them
         context = original(**kwargs)
         seen.append(context)
         return context

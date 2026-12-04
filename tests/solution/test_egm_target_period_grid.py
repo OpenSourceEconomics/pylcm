@@ -62,7 +62,9 @@ def _closed_form_consumption(next_nodes: tuple[float, ...]) -> np.ndarray:
         (1.0, 2.5, 6.0),
     ],
 )
-def test_next_period_arrays_are_read_on_the_next_period_grid(next_nodes):
+def test_next_period_arrays_are_read_on_the_next_period_grid(
+    next_nodes: tuple[float, float, float],
+) -> None:
     """Consumption matches the closed form for any next-period grid."""
     next_grid = jnp.asarray(next_nodes)
     savings_grid = jnp.asarray(_SAVINGS_GRID)
@@ -86,7 +88,7 @@ def test_next_period_arrays_are_read_on_the_next_period_grid(next_nodes):
     )
 
 
-def test_a_moved_next_period_grid_changes_the_policy():
+def test_a_moved_next_period_grid_changes_the_policy() -> None:
     """A different next-period grid yields a different policy, all else equal.
 
     Without this the test above would still pass if `next_liquid_grid` were ignored

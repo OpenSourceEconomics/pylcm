@@ -18,17 +18,23 @@ import numpy as np
 import pytest
 
 from _lcm.egm.step_core import _compute_constrained_candidates
+from lcm.typing import FloatND
 
 N_CONSTRAINED = 20
 CONSTRAINED_RATIO = 1.6237766
 
 
-def _utility_of_action(action):
+def _utility_of_action(action: FloatND) -> FloatND:
     """CRRA felicity at `gamma = 2`, so a near-zero action blows up."""
     return -1.0 / action
 
 
-def _candidates(*, first_endogenous_point, publish_resources, borrowing_limit):
+def _candidates(
+    *,
+    first_endogenous_point: float,
+    publish_resources: list[float],
+    borrowing_limit: float,
+) -> tuple[FloatND, FloatND]:
     return _compute_constrained_candidates(
         first_endogenous_point=jnp.asarray(first_endogenous_point),
         publish_resources=jnp.asarray(publish_resources),
@@ -50,8 +56,8 @@ def _candidates(*, first_endogenous_point, publish_resources, borrowing_limit):
     ],
 )
 def test_degenerate_span_yields_no_constrained_candidates(
-    *, case, first_endogenous_point, publish_resources
-):
+    *, case: str, first_endogenous_point: float, publish_resources: list[float]
+) -> None:
     """A degenerate constrained interval contributes only dead candidates."""
     actions, values = _candidates(
         first_endogenous_point=first_endogenous_point,
@@ -63,7 +69,7 @@ def test_degenerate_span_yields_no_constrained_candidates(
     assert np.isnan(np.asarray(values)).all(), case
 
 
-def test_a_positive_span_still_samples_the_constrained_segment():
+def test_a_positive_span_still_samples_the_constrained_segment() -> None:
     """A genuine constrained interval keeps its geometrically spaced candidates."""
     actions, values = _candidates(
         first_endogenous_point=2.01,

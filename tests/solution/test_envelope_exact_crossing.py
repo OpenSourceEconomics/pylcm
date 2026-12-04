@@ -14,8 +14,10 @@ piecewise-linear correspondence.
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 
 from _lcm.egm.upper_envelope import fues, rfc
+from lcm.typing import Float1D, ScalarInt
 from tests.solution._envelope_oracle import exact_envelope
 
 # Two branches sampled on the shared grid R = (10, 11, 12):
@@ -31,7 +33,11 @@ _MARGINAL = jnp.array([1 / 3, 1 / 3, 1 / 3, 2.0, 2.0, 2.0])
 _N_REFINED = 20
 
 
-def _kept(refine_output):
+def _kept(
+    refine_output: tuple[Float1D, Float1D, Float1D, ScalarInt],
+) -> tuple[
+    npt.NDArray[np.floating], npt.NDArray[np.floating], npt.NDArray[np.floating]
+]:
     """Return the non-NaN (grid, policy, value) prefix of a refinement output."""
     grid, policy, value, _ = refine_output
     grid = np.asarray(grid)
@@ -39,7 +45,7 @@ def _kept(refine_output):
     return grid[keep], np.asarray(policy)[keep], np.asarray(value)[keep]
 
 
-def test_fues_retains_equal_value_crossing_on_grid_node():
+def test_fues_retains_equal_value_crossing_on_grid_node() -> None:
     """FUES keeps both branch copies at an on-grid crossing, like RFC does.
 
     The refined envelope is `grid = [10, 11, 11, 12]` with the left branch
@@ -60,7 +66,7 @@ def test_fues_retains_equal_value_crossing_on_grid_node():
     np.testing.assert_allclose(policy, [3.0, 3.0, 0.5, 0.5])
 
 
-def test_fues_matches_rfc_at_on_grid_crossing():
+def test_fues_matches_rfc_at_on_grid_crossing() -> None:
     """FUES and RFC publish the same refined envelope at the on-grid crossing."""
     fues_grid, fues_policy, fues_value = _kept(
         fues.refine_envelope(
@@ -86,7 +92,7 @@ def test_fues_matches_rfc_at_on_grid_crossing():
     np.testing.assert_allclose(fues_value, rfc_value)
 
 
-def test_fues_envelope_value_matches_oracle_across_crossing():
+def test_fues_envelope_value_matches_oracle_across_crossing() -> None:
     """The FUES envelope value equals the host oracle on both sides of the kink.
 
     On the grid nodes the published value is the branch maximum; the oracle

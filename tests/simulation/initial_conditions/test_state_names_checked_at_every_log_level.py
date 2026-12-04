@@ -101,7 +101,7 @@ def _simulate(initial_conditions: UserInitialConditions) -> None:
     )
 
 
-def test_simulate_rejects_an_unknown_state_with_logging_off():
+def test_simulate_rejects_an_unknown_state_with_logging_off() -> None:
     """A state no regime has raises and names the key, as a DataFrame column would."""
     with pytest.raises(
         InvalidInitialConditionsError, match=r"Unknown initial states: \['hlth'\]"

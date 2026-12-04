@@ -88,7 +88,7 @@ def test_mutating_the_actual_guard_changes_its_result() -> None:
     _, guard = _read_api_function(api, config["api_guard"])
 
     class RemoveRaise(ast.NodeTransformer):
-        def visit_Raise(self, node):
+        def visit_Raise(self, node: ast.Raise) -> ast.Pass:
             return ast.copy_location(ast.Pass(), node)
 
     guard = RemoveRaise().visit(guard)

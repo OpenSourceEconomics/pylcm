@@ -18,6 +18,7 @@ from fractions import Fraction
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import (
     UNRESOLVED_STATUS,
@@ -30,7 +31,13 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 _HONEST_VERDICTS = (-1, UNRESOLVED_STATUS)
 
 
-def _sign_for_exponents(*, dtype, jax_dtype, large_exp: int, small_exp: int) -> int:
+def _sign_for_exponents(
+    *,
+    dtype: type[np.float32 | np.float64],
+    jax_dtype: DTypeLike,
+    large_exp: int,
+    small_exp: int,
+) -> int:
     """Certified sign of `A - B` where B is much narrower than A.
 
     Both links rise from `-0.5` to `0.5` across their own span, so at half of B's
@@ -53,7 +60,7 @@ def _sign_for_exponents(*, dtype, jax_dtype, large_exp: int, small_exp: int) -> 
     )
 
 
-def _working_dtypes():
+def _working_dtypes() -> tuple[type[np.float32 | np.float64], DTypeLike]:
     """The numpy/jax dtype pair matching the configured working precision."""
     return (np.float64, jnp.float64) if X64_ENABLED else (np.float32, jnp.float32)
 
@@ -92,7 +99,11 @@ def test_no_width_ratio_is_certified_into_a_tie() -> None:
     ],
 )
 def test_a_collapsed_width_is_unresolved_rather_than_tied(
-    *, dtype, jax_dtype, large_exp, small_exp
+    *,
+    dtype: type[np.float32 | np.float64],
+    jax_dtype: DTypeLike,
+    large_exp: int,
+    small_exp: int,
 ) -> None:
     """Where the shared scaling flattens the narrow link, the sign is unresolved.
 
@@ -209,8 +220,8 @@ def test_ordinary_width_ratios_still_resolve_strictly() -> None:
 
 def _flat_gap_signs(
     *,
-    dtype,
-    jax_dtype,
+    dtype: type[np.float32 | np.float64],
+    jax_dtype: DTypeLike,
     half_widths: np.ndarray,
     wide_exponent: int,
     wide_is_above: bool,
@@ -286,8 +297,8 @@ def test_a_flat_gap_keeps_its_strict_sign_at_every_width_ratio(
 
 def _adjacent_neighbour_signs(
     *,
-    dtype,
-    jax_dtype,
+    dtype: type[np.float32 | np.float64],
+    jax_dtype: DTypeLike,
     separations: np.ndarray,
     offsets: np.ndarray,
     narrow_is_above: bool,

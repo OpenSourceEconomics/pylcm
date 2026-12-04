@@ -19,6 +19,7 @@ from lcm import (
     Transition,
     outer_unchanged,
 )
+from lcm.typing import ContinuousState
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 from tests.test_models import negm_kinked_toy
 
@@ -26,7 +27,7 @@ _PARAMS = {"discount_factor": 0.95, "alive": {}}
 _FINAL_AGE_ALIVE = 20 + (negm_kinked_toy.N_PERIODS - 2) * 5
 
 
-def keep_illiquid(illiquid):
+def keep_illiquid(illiquid: ContinuousState) -> ContinuousState:
     """Named identity used only to test equivalence with the sentinel."""
     return illiquid
 

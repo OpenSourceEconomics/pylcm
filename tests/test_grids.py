@@ -3,10 +3,11 @@ import functools
 import itertools
 import math
 import pickle
+from collections.abc import Callable
 from dataclasses import make_dataclass
 from fractions import Fraction
 from types import MappingProxyType
-from typing import cast
+from typing import TypedDict, cast
 
 import jax
 import jax.numpy as jnp
@@ -17,7 +18,7 @@ from numpy.testing import assert_array_almost_equal as aaae
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids import categorical, validate_category_class
 from _lcm.grids.categorical import _validate_discrete_grid, get_category_codes
-from _lcm.grids.continuous import _validate_continuous_grid
+from _lcm.grids.continuous import ContinuousGrid, _validate_continuous_grid
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.simulation import initial_conditions
 from _lcm.typing import DataclassInstance
@@ -62,53 +63,53 @@ class _Category:
     b: ScalarInt
 
 
-def test_get_category_codes_returns_each_category_code():
+def test_get_category_codes_returns_each_category_code() -> None:
     """Each category of a validated class maps to its integer code, in order."""
     codes = get_category_codes(_Category)
     assert [(name, int(code)) for name, code in codes.items()] == [("a", 0), ("b", 1)]
 
 
-def test_get_category_codes_returns_a_read_only_mapping():
+def test_get_category_codes_returns_a_read_only_mapping() -> None:
     """The category codes come back read-only."""
     assert type(get_category_codes(_Category)) is MappingProxyType
 
 
-def test_validate_discrete_grid_empty():
+def test_validate_discrete_grid_empty() -> None:
     category_class = _make_dc("Category")
     error_msg = "category_class must have at least one field"
     with pytest.raises(GridInitializationError, match=error_msg):
         _validate_discrete_grid(category_class)
 
 
-def test_validate_discrete_grid_non_unique():
+def test_validate_discrete_grid_non_unique() -> None:
     category_class = _make_dc("Category", ("a", jnp.int32(1)), ("b", jnp.int32(1)))
     error_msg = "Field values of the category_class must be unique."
     with pytest.raises(GridInitializationError, match=error_msg):
         _validate_discrete_grid(category_class)
 
 
-def test_validate_discrete_grid_non_consecutive_unordered():
+def test_validate_discrete_grid_non_consecutive_unordered() -> None:
     category_class = _make_dc("Category", ("a", jnp.int32(1)), ("b", jnp.int32(0)))
     error_msg = "Field values of the category_class must be consecutive integers"
     with pytest.raises(GridInitializationError, match=error_msg):
         _validate_discrete_grid(category_class)
 
 
-def test_validate_discrete_grid_non_consecutive_jumps():
+def test_validate_discrete_grid_non_consecutive_jumps() -> None:
     category_class = _make_dc("Category", ("a", jnp.int32(0)), ("b", jnp.int32(2)))
     error_msg = "Field values of the category_class must be consecutive integers"
     with pytest.raises(GridInitializationError, match=error_msg):
         _validate_discrete_grid(category_class)
 
 
-def test_validate_category_class_valid():
+def test_validate_category_class_valid() -> None:
     """A valid category class yields no error messages."""
     category_class = _make_dc("Category", ("a", jnp.int32(0)), ("b", jnp.int32(1)))
     errors = validate_category_class(category_class)
     assert errors == ()
 
 
-def test_validate_category_class_non_consecutive():
+def test_validate_category_class_non_consecutive() -> None:
     """Non-consecutive values should return error."""
     category_class = _make_dc("Category", ("a", jnp.int32(0)), ("b", jnp.int32(2)))
     errors = validate_category_class(category_class)
@@ -116,7 +117,7 @@ def test_validate_category_class_non_consecutive():
     assert "consecutive integers" in errors[0]
 
 
-def test_validate_category_class_not_starting_at_zero():
+def test_validate_category_class_not_starting_at_zero() -> None:
     """Values not starting at 0 should return error."""
     category_class = _make_dc("Category", ("a", jnp.int32(1)), ("b", jnp.int32(2)))
     errors = validate_category_class(category_class)
@@ -124,7 +125,7 @@ def test_validate_category_class_not_starting_at_zero():
     assert "consecutive integers starting from 0" in errors[0]
 
 
-def test_discrete_grid_creation():
+def test_discrete_grid_creation() -> None:
     category_class = _make_dc(
         "Category",
         ("a", jnp.int32(0)),
@@ -135,7 +136,7 @@ def test_discrete_grid_creation():
     assert np.allclose(grid.to_jax(), np.arange(3))
 
 
-def test_discrete_grid_accepts_category_class_as_legacy_positional_argument():
+def test_discrete_grid_accepts_category_class_as_legacy_positional_argument() -> None:
     """The long-standing public constructor form remains supported."""
     category_class = _make_dc(
         "Category",
@@ -148,7 +149,7 @@ def test_discrete_grid_accepts_category_class_as_legacy_positional_argument():
     assert grid.categories == ("a", "b")
 
 
-def test_discrete_grid_invalid_category_class():
+def test_discrete_grid_invalid_category_class() -> None:
     category_class = _make_dc("Category", ("a", jnp.int32(0)), ("b", "wrong_type"))
     with pytest.raises(
         GridInitializationError,
@@ -157,7 +158,7 @@ def test_discrete_grid_invalid_category_class():
         DiscreteGrid(category_class=category_class)
 
 
-def test_discrete_grid_ordered_true():
+def test_discrete_grid_ordered_true() -> None:
     @categorical(ordered=True)
     class OrderedCat:
         low: ScalarInt
@@ -168,7 +169,7 @@ def test_discrete_grid_ordered_true():
     assert grid.ordered is True
 
 
-def test_discrete_grid_ordered_false():
+def test_discrete_grid_ordered_false() -> None:
     @categorical(ordered=False)
     class UnorderedCat:
         a: ScalarInt
@@ -181,7 +182,7 @@ def test_discrete_grid_ordered_false():
 # @categorical: ScalarInt annotation contract
 
 
-def test_categorical_error_lists_all_offending_fields():
+def test_categorical_error_lists_all_offending_fields() -> None:
     """The error message names every field with a wrong annotation."""
     with pytest.raises(CategoricalDefinitionError, match=r"`x: int`.*`y: str`"):
         # `x: int` / `y: str` MUST stay — both are rejected cases under test.
@@ -197,13 +198,13 @@ class _LaborSupply:
     retire: ScalarInt
 
 
-def test_categorical_class_is_a_dataclass_of_its_categories():
+def test_categorical_class_is_a_dataclass_of_its_categories() -> None:
     """A `@categorical` class is a dataclass whose fields are its categories."""
     names = [field.name for field in dataclasses.fields(_LaborSupply)]
     assert names == ["work", "retire"]
 
 
-def test_categorical_class_attr_is_scalar_int():
+def test_categorical_class_attr_is_scalar_int() -> None:
     """Class-level access returns a 0-d int32 jax scalar."""
 
     @categorical(ordered=False)
@@ -217,7 +218,7 @@ def test_categorical_class_attr_is_scalar_int():
     assert int(Cat.second) == 1
 
 
-def test_categorical_instance_attr_is_scalar_int():
+def test_categorical_instance_attr_is_scalar_int() -> None:
     """Instance-level access also returns a 0-d int32 jax scalar."""
 
     @categorical(ordered=False)
@@ -232,7 +233,7 @@ def test_categorical_instance_attr_is_scalar_int():
     assert int(instance.second) == 1
 
 
-def test_validate_continuous_grid_negative_n_points():
+def test_validate_continuous_grid_negative_n_points() -> None:
     error_msg = "n_points must be an int greater than 0 but is -1"
     with pytest.raises(GridInitializationError, match=error_msg):
         _validate_continuous_grid(
@@ -240,7 +241,7 @@ def test_validate_continuous_grid_negative_n_points():
         )
 
 
-def test_validate_continuous_grid_start_greater_than_stop():
+def test_validate_continuous_grid_start_greater_than_stop() -> None:
     error_msg = "start must be less than stop"
     with pytest.raises(GridInitializationError, match=error_msg):
         _validate_continuous_grid(
@@ -248,17 +249,17 @@ def test_validate_continuous_grid_start_greater_than_stop():
         )
 
 
-def test_linspace_grid_creation():
+def test_linspace_grid_creation() -> None:
     grid = LinSpacedGrid(start=1, stop=5, n_points=5)
     assert np.allclose(grid.to_jax(), np.linspace(1, 5, 5))
 
 
-def test_linspace_grid_invalid_start():
+def test_linspace_grid_invalid_start() -> None:
     with pytest.raises(GridInitializationError, match="start must be less than stop"):
         LinSpacedGrid(start=1, stop=0, n_points=10)
 
 
-def test_logspace_grid_creation():
+def test_logspace_grid_creation() -> None:
     grid = LogSpacedGrid(start=1, stop=10, n_points=3)
     assert np.allclose(grid.to_jax(), np.logspace(np.log10(1), np.log10(10), 3))
 
@@ -300,22 +301,22 @@ def test_singleton_logspace_grid_has_zero_derivative_when_bounds_share_a_log(
     np.testing.assert_array_equal(derivative, np.zeros(3))
 
 
-def test_logspace_grid_invalid_start():
+def test_logspace_grid_invalid_start() -> None:
     with pytest.raises(GridInitializationError, match="start must be less than stop"):
         LogSpacedGrid(start=1, stop=0, n_points=10)
 
 
-def test_logspace_grid_rejects_zero_start():
+def test_logspace_grid_rejects_zero_start() -> None:
     with pytest.raises(GridInitializationError, match="log-spaced grid"):
         LogSpacedGrid(start=0, stop=10, n_points=5)
 
 
-def test_logspace_grid_rejects_negative_start():
+def test_logspace_grid_rejects_negative_start() -> None:
     with pytest.raises(GridInitializationError, match="log-spaced grid"):
         LogSpacedGrid(start=-1.0, stop=10, n_points=5)
 
 
-def test_validate_continuous_grid_rejects_nan_start():
+def test_validate_continuous_grid_rejects_nan_start() -> None:
     with pytest.raises(GridInitializationError, match="start must be finite"):
         _validate_continuous_grid(
             start=jnp.asarray(float("nan")),
@@ -324,7 +325,7 @@ def test_validate_continuous_grid_rejects_nan_start():
         )
 
 
-def test_validate_continuous_grid_rejects_inf_stop():
+def test_validate_continuous_grid_rejects_inf_stop() -> None:
     with pytest.raises(GridInitializationError, match="stop must be finite"):
         _validate_continuous_grid(
             start=jnp.asarray(1.0),
@@ -358,17 +359,17 @@ def test_irreg_spaced_grid_keeps_adjacent_representable_points() -> None:
     np.testing.assert_array_equal(grid.get_coordinate(grid.to_jax()), [0.0, 1.0])
 
 
-def test_irreg_spaced_grid_rejects_nan_points():
+def test_irreg_spaced_grid_rejects_nan_points() -> None:
     with pytest.raises(GridInitializationError, match="must be finite"):
         IrregSpacedGrid(points=np.array([1.0, float("nan"), 3.0]))
 
 
-def test_irreg_spaced_grid_rejects_inf_points():
+def test_irreg_spaced_grid_rejects_inf_points() -> None:
     with pytest.raises(GridInitializationError, match="must be finite"):
         IrregSpacedGrid(points=np.array([1.0, 2.0, float("inf")]))
 
 
-def test_replace_mixin():
+def test_replace_mixin() -> None:
     grid = LinSpacedGrid(start=1, stop=5, n_points=5)
     new_grid = grid.replace(start=0)
     assert new_grid.start == 0
@@ -376,18 +377,18 @@ def test_replace_mixin():
     assert new_grid.n_points == 5
 
 
-def test_irreg_spaced_grid_creation():
+def test_irreg_spaced_grid_creation() -> None:
     grid = IrregSpacedGrid(points=np.array([1.0, 2.0, 5.0, 10.0]))
     assert np.allclose(grid.to_jax(), np.array([1.0, 2.0, 5.0, 10.0]))
     assert grid.n_points == 4
 
 
-def test_irreg_spaced_grid_invalid_too_few_points():
+def test_irreg_spaced_grid_invalid_too_few_points() -> None:
     with pytest.raises(GridInitializationError, match="at least 2 elements"):
         IrregSpacedGrid(points=np.array([1.0]))
 
 
-def test_irreg_spaced_grid_invalid_not_ascending():
+def test_irreg_spaced_grid_invalid_not_ascending() -> None:
     with pytest.raises(GridInitializationError, match="strictly ascending order"):
         IrregSpacedGrid(points=np.array([1.0, 3.0, 2.0]))
 
@@ -423,7 +424,7 @@ def _create_equivalent_grid(
 @pytest.mark.parametrize("grid_type", ["IrregSpacedGrid", "PiecewiseLinSpacedGrid"])
 def test_linspaced_coordinates_match_other_grid_types(
     *, start: float, stop: float, n_points: int, grid_type: str
-):
+) -> None:
     """LinSpacedGrid coordinates should match equivalent grids of other types."""
     lin_grid = LinSpacedGrid(start=start, stop=stop, n_points=n_points)
     other_grid = _create_equivalent_grid(grid_type=grid_type, lin_grid=lin_grid)
@@ -458,7 +459,7 @@ def test_linspaced_coordinates_match_other_grid_types(
         )
 
 
-def test_lin_spaced_grid_get_coordinate_with_array():
+def test_lin_spaced_grid_get_coordinate_with_array() -> None:
     grid = LinSpacedGrid(start=1, stop=2, n_points=6)
     values = jnp.array([1.0, 1.2, 1.5])
     coords = grid.get_coordinate(values)
@@ -466,7 +467,7 @@ def test_lin_spaced_grid_get_coordinate_with_array():
     aaae(coords, expected, decimal=DECIMAL_PRECISION)
 
 
-def test_log_spaced_grid_get_coordinate_with_array():
+def test_log_spaced_grid_get_coordinate_with_array() -> None:
     grid = LogSpacedGrid(start=1, stop=100, n_points=7)
     points = grid.to_jax()
     mid = (float(points[1]) + float(points[2])) / 2
@@ -474,7 +475,7 @@ def test_log_spaced_grid_get_coordinate_with_array():
     aaae(coords, jnp.array([1.5]), decimal=DECIMAL_PRECISION)
 
 
-def test_irreg_spaced_grid_get_coordinate_with_array():
+def test_irreg_spaced_grid_get_coordinate_with_array() -> None:
     grid = IrregSpacedGrid(points=np.array([0.0, 1.0, 3.0, 6.0]))
     values = jnp.array([0.5, 3.0, 4.5])
     coords = grid.get_coordinate(values)
@@ -482,7 +483,7 @@ def test_irreg_spaced_grid_get_coordinate_with_array():
     aaae(coords, expected, decimal=DECIMAL_PRECISION)
 
 
-def test_piecewise_lin_spaced_grid_get_coordinate_with_array():
+def test_piecewise_lin_spaced_grid_get_coordinate_with_array() -> None:
     grid = PiecewiseLinSpacedGrid(
         start=0,
         stop=10,
@@ -495,7 +496,7 @@ def test_piecewise_lin_spaced_grid_get_coordinate_with_array():
     aaae(coords, expected, decimal=DECIMAL_PRECISION)
 
 
-def test_piecewise_log_spaced_grid_get_coordinate_with_array():
+def test_piecewise_log_spaced_grid_get_coordinate_with_array() -> None:
     grid = PiecewiseLogSpacedGrid(
         start=1,
         stop=100,
@@ -509,7 +510,7 @@ def test_piecewise_log_spaced_grid_get_coordinate_with_array():
     aaae(coords, expected, decimal=DECIMAL_PRECISION)
 
 
-def test_discrete_grid_rejects_batch_size_combined_with_distributed():
+def test_discrete_grid_rejects_batch_size_combined_with_distributed() -> None:
     """Retired execution keywords cannot enter a discrete grid declaration."""
     with pytest.raises(TypeError, match="batch_size"):
         DiscreteGrid(
@@ -519,7 +520,7 @@ def test_discrete_grid_rejects_batch_size_combined_with_distributed():
         )
 
 
-def test_discrete_grid_has_no_execution_properties():
+def test_discrete_grid_has_no_execution_properties() -> None:
     """The outcome definition carries no private or public execution settings."""
     grid = DiscreteGrid(
         category_class=_make_dc("_OK", ("a", jnp.int32(0)), ("b", jnp.int32(1))),
@@ -567,25 +568,27 @@ def test_discrete_grid_has_no_execution_properties():
         ),
     ],
 )
-def test_continuous_grid_rejects_distributed_true(make_grid):
+def test_continuous_grid_rejects_distributed_true(
+    make_grid: Callable[[], ContinuousGrid],
+) -> None:
     """Every continuous grid constructor refuses the retired placement keyword."""
     with pytest.raises(TypeError, match="distributed"):
         make_grid()
 
 
-def test_value_grid_codes_index_the_declared_values():
+def test_value_grid_codes_index_the_declared_values() -> None:
     """A value grid's codes are `0..n-1` in the order of its values."""
     grid = DiscreteGrid(values=np.array([0, 20, 40]))
     assert grid.codes == (0, 1, 2)
 
 
-def test_value_grid_keeps_the_declared_values():
+def test_value_grid_keeps_the_declared_values() -> None:
     """`values` returns the declared numbers as Python scalars."""
     grid = DiscreteGrid(values=np.array([0, 20, 40], dtype=np.int64))
     assert grid.values == (0, 20, 40)
 
 
-def test_value_grid_refuses_a_non_array_container():
+def test_value_grid_refuses_a_non_array_container() -> None:
     """`values` is a NumPy or JAX array; the error names the type and the spelling."""
     with pytest.raises(
         GridInitializationError,
@@ -605,38 +608,46 @@ def test_value_grid_refuses_a_non_array_container():
     ],
 )
 def test_value_grid_labels_its_categories_with_the_python_scalar_repr(
-    *, values, expected
-):
+    *, values: np.ndarray | jax.Array, expected: tuple[str, ...]
+) -> None:
     """Each category label is the `repr` of the declared Python scalar."""
     assert DiscreteGrid(values=values).categories == expected
 
 
-def test_value_grid_is_ordered():
+def test_value_grid_is_ordered() -> None:
     """Strictly ascending values give an ordered grid."""
     assert DiscreteGrid(values=np.array([0.0, 0.5])).ordered is True
 
 
-def test_category_grid_has_no_values():
+def test_category_grid_has_no_values() -> None:
     """A grid declared with a category class carries no values."""
     assert DiscreteGrid(category_class=_Category).values is None
 
 
-def test_value_grid_to_jax_returns_int32_codes():
+def test_value_grid_to_jax_returns_int32_codes() -> None:
     """The engine representation of a value grid stays its int32 codes."""
     codes = DiscreteGrid(values=np.array([0, 20, 40])).to_jax()
     assert (codes.dtype, codes.tolist()) == (jnp.int32, [0, 1, 2])
 
 
-def test_integer_value_grid_values_to_jax_returns_int32_values():
+def test_integer_value_grid_values_to_jax_returns_int32_values() -> None:
     """Integer values are published as int32."""
     values = DiscreteGrid(values=np.array([0, 20, 40])).values_to_jax()
     assert (values.dtype, values.tolist()) == (jnp.int32, [0, 20, 40])
 
 
-def test_float_value_grid_values_to_jax_uses_the_canonical_float_dtype():
+def test_float_value_grid_values_to_jax_uses_the_canonical_float_dtype() -> None:
     """Float values are published at the canonical float dtype."""
     values = DiscreteGrid(values=np.array([0.0, 0.25])).values_to_jax()
     assert values.dtype == canonical_float_dtype()
+
+
+class _DiscreteGridKwargs(TypedDict, total=False):
+    """The keyword arguments of `DiscreteGrid` that the invalid declarations use."""
+
+    values: np.ndarray
+    category_class: type[DataclassInstance]
+    tolerance: float
 
 
 @pytest.mark.parametrize(
@@ -684,26 +695,28 @@ def test_float_value_grid_values_to_jax_uses_the_canonical_float_dtype():
         ),
     ],
 )
-def test_value_grid_rejects_invalid_declarations(*, kwargs, match):
+def test_value_grid_rejects_invalid_declarations(
+    *, kwargs: _DiscreteGridKwargs, match: str
+) -> None:
     """Invalid values or tolerances raise `GridInitializationError`."""
     with pytest.raises(GridInitializationError, match=match):
         DiscreteGrid(**kwargs)
 
 
 @pytest.mark.skipif(X64_ENABLED, reason="the two values are distinct at float64")
-def test_value_grid_rejects_values_that_collide_at_the_canonical_dtype():
+def test_value_grid_rejects_values_that_collide_at_the_canonical_dtype() -> None:
     """Values that round to one float32 node are refused at float32."""
     with pytest.raises(GridInitializationError, match="strictly ascending"):
         DiscreteGrid(values=np.array([1e8, 1e8 + 1]))
 
 
-def test_discrete_grid_requires_category_class_or_values():
+def test_discrete_grid_requires_category_class_or_values() -> None:
     """A grid without a category class or values is refused."""
     with pytest.raises(TypeError, match="either `category_class` or `values`"):
         DiscreteGrid()
 
 
-def test_integer_value_grid_encodes_exact_members_and_flags_others():
+def test_integer_value_grid_encodes_exact_members_and_flags_others() -> None:
     """Integers map to their code by exact membership; others get the sentinel."""
     codes = DiscreteGrid(values=np.array([0, 20, 40])).encode(
         jnp.array([40, 20, 7, -20])
@@ -711,7 +724,7 @@ def test_integer_value_grid_encodes_exact_members_and_flags_others():
     assert codes.tolist() == [2, 1, MISSING_CAT_CODE, MISSING_CAT_CODE]
 
 
-def test_integer_value_grid_refuses_float_input():
+def test_integer_value_grid_refuses_float_input() -> None:
     """An integer grid matches integers only; a float input is a type error."""
     with pytest.raises(TypeError, match="integer"):
         DiscreteGrid(values=np.array([0, 20, 40])).encode(jnp.array([20.0]))
@@ -725,20 +738,22 @@ def test_integer_value_grid_refuses_float_input():
         pytest.param(np.int64(20), id="numpy-scalar"),
     ],
 )
-def test_integer_value_grid_encodes_host_input(value):
+def test_integer_value_grid_encodes_host_input(
+    value: int | np.ndarray | np.integer,
+) -> None:
     """Python and NumPy integers encode like JAX arrays."""
     code = DiscreteGrid(values=np.array([0, 20, 40])).encode(value)
     assert np.ravel(code).tolist() == [1]
 
 
-def test_float_value_grid_encodes_exact_nodes():
+def test_float_value_grid_encodes_exact_nodes() -> None:
     """A float equal to a node at the canonical dtype maps to its code."""
     grid = DiscreteGrid(values=np.array([0.0, 0.7]))
     codes = grid.encode(jnp.array([0.7, 0.0], dtype=canonical_float_dtype()))
     assert codes.tolist() == [1, 0]
 
 
-def test_float_value_grid_without_tolerance_flags_one_ulp_off():
+def test_float_value_grid_without_tolerance_flags_one_ulp_off() -> None:
     """With the default tolerance a value one ULP above a node is off the grid."""
     node = jnp.asarray(0.7, dtype=canonical_float_dtype())
     code = DiscreteGrid(values=np.array([0.0, 0.7])).encode(
@@ -747,14 +762,16 @@ def test_float_value_grid_without_tolerance_flags_one_ulp_off():
     assert int(code) == MISSING_CAT_CODE
 
 
-def test_float_value_grid_tolerance_admits_a_value_near_a_node():
+def test_float_value_grid_tolerance_admits_a_value_near_a_node() -> None:
     """A value within the declared tolerance maps to the nearest node."""
     node = jnp.asarray(0.7, dtype=canonical_float_dtype())
     grid = DiscreteGrid(values=np.array([0.0, 0.7]), tolerance=1e-6)
     assert int(grid.encode(jnp.nextafter(node, jnp.inf))) == 1
 
 
-def test_float_value_grid_without_tolerance_flags_one_ulp_above_the_smallest_normal():
+def test_float_value_grid_without_tolerance_flags_one_ulp_above_the_smallest_normal() -> (  # noqa: E501
+    None
+):
     """The difference to the smallest normal node is subnormal and must not flush."""
     finfo = np.finfo(_canonical_float())
     grid = DiscreteGrid(values=np.array([float(finfo.tiny), 1.0]))
@@ -765,7 +782,7 @@ def test_float_value_grid_without_tolerance_flags_one_ulp_above_the_smallest_nor
     ]
 
 
-def test_float_value_grid_tolerance_holds_at_the_smallest_normal():
+def test_float_value_grid_tolerance_holds_at_the_smallest_normal() -> None:
     """A subnormal distance is compared exactly against a subnormal tolerance.
 
     The nodes are the smallest normal and twice it; their spacing allows a
@@ -784,7 +801,7 @@ def test_float_value_grid_tolerance_holds_at_the_smallest_normal():
     assert grid.encode(queries).tolist() == [0, MISSING_CAT_CODE]
 
 
-def test_float_value_grid_large_tolerance_flags_a_value_beyond_it():
+def test_float_value_grid_large_tolerance_flags_a_value_beyond_it() -> None:
     """A tolerance near the dtype's top end still bounds the match at a small node."""
     large, tolerance = (1e300, 1e295) if X64_ENABLED else (1e35, 1e32)
     grid = DiscreteGrid(values=np.array([0.0, large]), tolerance=tolerance)
@@ -793,28 +810,28 @@ def test_float_value_grid_large_tolerance_flags_a_value_beyond_it():
 
 
 @pytest.mark.parametrize("value", [0.3, -0.5, 2.0, float("nan")])
-def test_float_value_grid_tolerance_flags_values_between_nodes(value):
+def test_float_value_grid_tolerance_flags_values_between_nodes(value: float) -> None:
     """Values farther than the tolerance from every node get the sentinel."""
     grid = DiscreteGrid(values=np.array([0.0, 0.25, 0.5, 1.0]), tolerance=1e-6)
     code = grid.encode(jnp.asarray(value, dtype=canonical_float_dtype()))
     assert int(code) == MISSING_CAT_CODE
 
 
-def test_float_value_grid_decodes_codes_to_values():
+def test_float_value_grid_decodes_codes_to_values() -> None:
     """Codes decode to the values they index."""
     values = DiscreteGrid(values=np.array([0.0, 0.25, 0.5])).decode(jnp.array([2, 0]))
     aaae(values, [0.5, 0.0], decimal=DECIMAL_PRECISION)
 
 
 @pytest.mark.parametrize("code", [MISSING_CAT_CODE, -1, 3])
-def test_float_value_grid_decodes_off_grid_codes_to_nan(code):
+def test_float_value_grid_decodes_off_grid_codes_to_nan(code: int) -> None:
     """A code outside `0..n-1` reads NaN, never a clamped or wrapped node."""
     value = DiscreteGrid(values=np.array([0.0, 0.25, 0.5])).decode(jnp.int32(code))
     assert bool(jnp.isnan(value))
 
 
 @pytest.mark.parametrize("code", [MISSING_CAT_CODE, -1, 3])
-def test_integer_value_grid_decodes_off_grid_codes_to_the_sentinel(code):
+def test_integer_value_grid_decodes_off_grid_codes_to_the_sentinel(code: int) -> None:
     """An integer grid reads the int32 sentinel for a code outside `0..n-1`."""
     value = DiscreteGrid(values=np.array([0, 20, 40])).decode(jnp.int32(code))
     assert int(value) == MISSING_CAT_CODE
@@ -830,48 +847,50 @@ def test_integer_value_grid_decodes_off_grid_codes_to_the_sentinel(code):
         pytest.param(7.0, 1.0, id="above"),
     ],
 )
-def test_float_value_grid_nearest_snaps_to_the_closest_node(*, value, expected):
+def test_float_value_grid_nearest_snaps_to_the_closest_node(
+    *, value: float, expected: float
+) -> None:
     """`nearest` returns the closest node, the lower one on a tie."""
     grid = DiscreteGrid(values=np.array([0.0, 0.25, 0.5, 1.0]))
     snapped = grid.nearest(jnp.asarray(value, dtype=canonical_float_dtype()))
     assert float(snapped) == expected
 
 
-def test_float_value_grid_nearest_keeps_nan():
+def test_float_value_grid_nearest_keeps_nan() -> None:
     """`nearest` passes NaN through, so the encoder still flags it."""
     grid = DiscreteGrid(values=np.array([0.0, 1.0]))
     snapped = grid.nearest(jnp.asarray(jnp.nan, dtype=canonical_float_dtype()))
     assert bool(jnp.isnan(snapped))
 
 
-def test_integer_value_grid_refuses_nearest():
+def test_integer_value_grid_refuses_nearest() -> None:
     """`nearest` serves float grids; an integer law returns exact integers."""
     with pytest.raises(TypeError, match="float"):
         DiscreteGrid(values=np.array([0, 20, 40])).nearest(jnp.int32(25))
 
 
-def test_float_value_grid_nearest_maps_infinity_to_the_end_nodes():
+def test_float_value_grid_nearest_maps_infinity_to_the_end_nodes() -> None:
     """`nearest` sends `-inf` to the first node and `inf` to the last."""
     grid = DiscreteGrid(values=np.array([0.0, 0.25, 1.0]))
     values = jnp.asarray([-jnp.inf, jnp.inf], dtype=canonical_float_dtype())
     assert grid.nearest(values).tolist() == [0.0, 1.0]
 
 
-def test_value_grid_nearest_result_encodes_to_its_node():
+def test_value_grid_nearest_result_encodes_to_its_node() -> None:
     """A snapped value always encodes to a valid code."""
     grid = DiscreteGrid(values=np.array([0.0, 0.25, 0.5, 1.0]))
     values = jnp.asarray([0.3, 0.9, -1.0], dtype=canonical_float_dtype())
     assert grid.encode(grid.nearest(values)).tolist() == [1, 3, 0]
 
 
-def test_value_grid_encode_agrees_under_jit():
+def test_value_grid_encode_agrees_under_jit() -> None:
     """The compiled encoder gives the eager result."""
     grid = DiscreteGrid(values=np.array([0.0, 0.25, 0.5, 1.0]), tolerance=1e-6)
     values = jnp.asarray([0.25, 0.3, 1.0, -1.0], dtype=canonical_float_dtype())
     assert jax.jit(grid.encode)(values).tolist() == grid.encode(values).tolist()
 
 
-def test_value_grid_decode_and_nearest_agree_under_jit():
+def test_value_grid_decode_and_nearest_agree_under_jit() -> None:
     """The compiled decoder and snapper give the eager results."""
     grid = DiscreteGrid(values=np.array([0.0, 0.25, 0.5, 1.0]))
     codes = jnp.array([3, -1, 0], dtype=jnp.int32)
@@ -882,7 +901,7 @@ def test_value_grid_decode_and_nearest_agree_under_jit():
     np.testing.assert_array_equal(np.asarray(got[1]), np.asarray(want[1]))
 
 
-def test_value_grid_sentinel_is_the_simulation_missing_code():
+def test_value_grid_sentinel_is_the_simulation_missing_code() -> None:
     """Off-grid values and missing initial conditions share one sentinel code."""
     assert MISSING_CAT_CODE == initial_conditions.MISSING_CAT_CODE
 
@@ -919,7 +938,9 @@ def _canonical_np_float() -> type[np.floating]:
 
 
 @pytest.mark.parametrize("integer_dtype", [np.int64, np.uint64])
-def test_float_value_grid_reads_wide_host_integers_as_floats(integer_dtype):
+def test_float_value_grid_reads_wide_host_integers_as_floats(
+    integer_dtype: type[np.integer],
+) -> None:
     """A wide host integer reaches a float grid as its own float, not its low word."""
     grid = DiscreteGrid(values=np.array([0.0, 20.0, 40.0]))
     query = np.asarray([2**32 + 20], dtype=integer_dtype)
@@ -931,20 +952,22 @@ def test_float_value_grid_reads_wide_host_integers_as_floats(integer_dtype):
 
 @pytest.mark.skipif(X64_ENABLED, reason="these floats are finite at float64")
 @pytest.mark.parametrize("values", [(1e39,), (-1e39,), (0.0, 1e39), (-1e39, 0.0, 1e39)])
-def test_value_grid_refuses_finite_values_that_overflow_storage(values):
+def test_value_grid_refuses_finite_values_that_overflow_storage(
+    values: tuple[float, ...],
+) -> None:
     """Finite declared values that round to infinity at the canonical dtype raise."""
     with pytest.raises(GridInitializationError, match="finite"):
         DiscreteGrid(values=np.array(values))
 
 
-def test_value_grid_keeps_finite_values_at_both_dtype_extremes():
+def test_value_grid_keeps_finite_values_at_both_dtype_extremes() -> None:
     """The largest finite values of the canonical dtype remain valid nodes."""
     largest = float(np.finfo(_canonical_np_float()).max)
     grid = DiscreteGrid(values=np.array([-largest, 0.0, largest]))
     assert np.asarray(grid.values_to_jax()).tolist() == [-largest, 0.0, largest]
 
 
-def test_value_grid_refuses_tolerance_above_an_overflowing_half_gap():
+def test_value_grid_refuses_tolerance_above_an_overflowing_half_gap() -> None:
     """A gap that overflows when subtracted still bounds the tolerance exactly."""
     magnitude, tolerance = (1e308, 1.5e308) if X64_ENABLED else (3e38, 3.1e38)
     with pytest.raises(GridInitializationError, match="half the smallest gap"):
@@ -957,8 +980,8 @@ def test_value_grid_refuses_tolerance_above_an_overflowing_half_gap():
 )
 @pytest.mark.parametrize("side", ["below", "equal", "above"])
 def test_value_grid_tolerance_stays_strictly_below_the_exact_half_gap(
-    *, declared, side
-):
+    *, declared: tuple[float, ...] | str, side: str
+) -> None:
     """Only a tolerance strictly below the exact half gap is accepted."""
     dtype = _canonical_np_float()
     if declared == "wide":
@@ -992,7 +1015,9 @@ def test_value_grid_tolerance_stays_strictly_below_the_exact_half_gap(
 
 
 @pytest.mark.parametrize("route", ["eager", "jit", "vmap"])
-def test_float_value_grid_nearest_tells_apart_both_sides_of_an_exact_midpoint(route):
+def test_float_value_grid_nearest_tells_apart_both_sides_of_an_exact_midpoint(
+    route: str,
+) -> None:
     """A query just above the midpoint of two nodes snaps up, just below snaps down."""
     dtype = _canonical_np_float()
     tiny = 2.0 ** (-55 if X64_ENABLED else -26)
@@ -1025,8 +1050,8 @@ def test_float_value_grid_nearest_tells_apart_both_sides_of_an_exact_midpoint(ro
 )
 @pytest.mark.parametrize("route", ["eager", "jit", "vmap"])
 def test_float_value_grid_nearest_matches_exact_distances_at_every_cutoff(
-    *, case, route
-):
+    *, case: str, route: str
+) -> None:
     """Each represented neighbour of every midpoint snaps to its exact nearest node."""
     dtype = _canonical_np_float()
     nodes = _differential_nodes(case=case, dtype=dtype)
@@ -1051,7 +1076,7 @@ def test_float_value_grid_nearest_matches_exact_distances_at_every_cutoff(
 
 
 @pytest.mark.parametrize("route", ["eager", "jit", "vmap"])
-def test_singleton_float_value_grid_nearest_keeps_endpoints_and_nan(route):
+def test_singleton_float_value_grid_nearest_keeps_endpoints_and_nan(route: str) -> None:
     """A one-node grid snaps every finite or infinite query to it and keeps NaN."""
     dtype = _canonical_np_float()
     queries = jnp.asarray([-math.inf, -1.0, 2.0, 8.0, math.inf, math.nan], dtype)
@@ -1065,7 +1090,7 @@ def test_singleton_float_value_grid_nearest_keeps_endpoints_and_nan(route):
     np.testing.assert_array_equal(observed, [2.0, 2.0, 2.0, 2.0, 2.0, math.nan])
 
 
-def _differential_nodes(*, case, dtype):
+def _differential_nodes(*, case: str, dtype: type[np.floating]) -> tuple[float, ...]:
     """Finite normal grids with different scales and gap geometries."""
     if case in ("scaled_small", "scaled_large"):
         exponent = 400 if dtype == np.float64 else 80
@@ -1087,7 +1112,9 @@ def _differential_nodes(*, case, dtype):
     return tuple(float(dtype(node)) for node in declared)
 
 
-def _apply_route(*, function, values, route):
+def _apply_route(
+    *, function: Callable[[jax.Array], jax.Array], values: jax.Array, route: str
+) -> jax.Array:
     if route == "jit":
         return jax.jit(function)(values)
     if route == "vmap":
@@ -1098,7 +1125,7 @@ def _apply_route(*, function, values, route):
 _NARROW_NODE_COUNTS = (127, 128, 255, 256, 257, 383, 384, 511, 512)
 
 
-def _range_grid(*, n_nodes, kind):
+def _range_grid(*, n_nodes: int, kind: str) -> DiscreteGrid:
     values = tuple(range(n_nodes))
     return DiscreteGrid(
         values=np.array(
@@ -1107,7 +1134,9 @@ def _range_grid(*, n_nodes, kind):
     )
 
 
-def _assert_decodes_like_python_integers(*, decoded, codes, n_nodes, kind):
+def _assert_decodes_like_python_integers(
+    *, decoded: jax.Array, codes: np.ndarray, n_nodes: int, kind: str
+) -> None:
     """Compare with the original codes' Python integers, before any narrowing."""
     expected = [
         float(int(code))
@@ -1124,8 +1153,8 @@ def _assert_decodes_like_python_integers(*, decoded, codes, n_nodes, kind):
 @pytest.mark.parametrize("kind", ["integer", "float"])
 @pytest.mark.parametrize("route", ["eager", "jit_closure"])
 def test_value_grid_decodes_narrow_host_codes_off_the_axis_as_off_grid(
-    *, n_nodes, kind, route
-):
+    *, n_nodes: int, kind: str, route: str
+) -> None:
     """An int8 code off the axis stays off-grid even when `n` does not fit int8."""
     grid = _range_grid(n_nodes=n_nodes, kind=kind)
     for codes in (
@@ -1147,8 +1176,8 @@ def test_value_grid_decodes_narrow_host_codes_off_the_axis_as_off_grid(
 @pytest.mark.parametrize("kind", ["integer", "float"])
 @pytest.mark.parametrize("route", ["eager", "jit", "vmap"])
 def test_value_grid_decodes_narrow_device_codes_by_their_integer_bounds(
-    *, dtype, n_nodes, kind, route
-):
+    *, dtype: type[np.integer], n_nodes: int, kind: str, route: str
+) -> None:
     """Narrow device codes are bounded as integers, not in their own dtype."""
     info = np.iinfo(dtype)
     codes = np.asarray(
@@ -1162,7 +1191,9 @@ def test_value_grid_decodes_narrow_device_codes_by_their_integer_bounds(
 
 
 @pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.int16, np.uint16])
-def test_integer_value_grid_encodes_narrow_host_integers_by_membership(dtype):
+def test_integer_value_grid_encodes_narrow_host_integers_by_membership(
+    dtype: type[np.integer],
+) -> None:
     """Narrow host integers match exactly the nodes they equal."""
     info = np.iinfo(dtype)
     raw = [int(info.min), 0, 1, 20, int(info.max)]
@@ -1191,26 +1222,33 @@ _INTEGER_DTYPES = [
 ]
 
 
-def _reference_encode(*, nodes, query):
+def _reference_encode(*, nodes: tuple[int, ...], query: int) -> int:
     """The code of the node equal to the original integer, else the missing code."""
     return nodes.index(query) if query in nodes else MISSING_CAT_CODE
 
 
-def _reference_decode(*, nodes, code, floating):
+def _reference_decode(*, nodes: tuple[float, ...], code: int, floating: bool) -> float:
     """The node a code indexes, bounds checked on the original integer."""
     if 0 <= code < len(nodes):
         return nodes[code]
     return math.nan if floating else MISSING_CAT_CODE
 
 
-def _representable(*, dtype, candidates):
+def _representable(
+    *, dtype: type[np.integer], candidates: tuple[int, ...]
+) -> list[int]:
     """The candidates `dtype` holds, within `int32`: wider ones are out of contract."""
     info = np.iinfo(dtype)
     low, high = max(info.min, MISSING_CAT_CODE), min(info.max, 2**31 - 1)
     return sorted({c for c in candidates if low <= c <= high})
 
 
-def _integer_routes(*, function, host, dtype):
+def _integer_routes(
+    *,
+    function: Callable[[np.ndarray | jax.Array], jax.Array],
+    host: np.ndarray,
+    dtype: type[np.integer],
+) -> dict[str, np.ndarray]:
     """Evaluate `function` on host and device routes the precision can represent."""
     results = {
         "host_eager": function(host),
@@ -1230,8 +1268,8 @@ def _integer_routes(*, function, host, dtype):
 @pytest.mark.parametrize("grid_name", list(_INTEGER_GRIDS))
 @pytest.mark.parametrize("dtype", _INTEGER_DTYPES)
 def test_integer_value_grid_encodes_every_integer_dtype_like_python_integers(
-    *, grid_name, dtype
-):
+    *, grid_name: str, dtype: type[np.integer]
+) -> None:
     """Each input integer type matches a node exactly when its integer equals it."""
     nodes = _INTEGER_GRIDS[grid_name]
     queries = _representable(
@@ -1260,7 +1298,9 @@ def test_integer_value_grid_encodes_every_integer_dtype_like_python_integers(
 
 @pytest.mark.parametrize("kind", ["integer", "float"])
 @pytest.mark.parametrize("dtype", _INTEGER_DTYPES)
-def test_value_grid_decodes_every_integer_dtype_like_python_integers(*, kind, dtype):
+def test_value_grid_decodes_every_integer_dtype_like_python_integers(
+    *, kind: str, dtype: type[np.integer]
+) -> None:
     """Each code type reads its node exactly when its integer lies in `0..n-1`."""
     nodes = (0, 20, 40, 60, 80) if kind == "integer" else (0.0, 0.5, 1.0, 1.5, 2.0)
     codes = _representable(
@@ -1295,7 +1335,7 @@ def test_value_grid_decodes_every_integer_dtype_like_python_integers(*, kind, dt
         )
 
 
-def test_value_grid_stores_a_mixed_literal_float_array_as_floats():
+def test_value_grid_stores_a_mixed_literal_float_array_as_floats() -> None:
     """`np.array([0, 1.0, 2])` is a float array, so its grid stores three floats."""
     values = DiscreteGrid(values=np.array([0, 1.0, 2])).values
     assert values is not None
@@ -1321,34 +1361,36 @@ _FLOAT_BOUND_GRIDS = {
 
 
 @pytest.mark.parametrize("kind", sorted(_FLOAT_BOUND_GRIDS))
-def test_grid_stores_integer_bounds_as_python_floats(kind):
+def test_grid_stores_integer_bounds_as_python_floats(kind: str) -> None:
     """`start` and `stop` written as ints are stored as Python floats."""
     grid = _FLOAT_BOUND_GRIDS[kind]()
     assert (type(grid.start), type(grid.stop)) == (float, float)
 
 
 @pytest.mark.parametrize("kind", sorted(_FLOAT_BOUND_GRIDS))
-def test_grid_stdlib_replace_reconstructs_from_the_stored_values(kind):
+def test_grid_stdlib_replace_reconstructs_from_the_stored_values(kind: str) -> None:
     """`dataclasses.replace` rebuilds an equal grid from the stored fields."""
     grid = _FLOAT_BOUND_GRIDS[kind]()
     assert dataclasses.replace(grid) == grid
 
 
 @pytest.mark.parametrize("grid_class", [LinSpacedGrid, LogSpacedGrid])
-def test_grid_replace_reconstructs_from_the_stored_values(grid_class):
+def test_grid_replace_reconstructs_from_the_stored_values(
+    grid_class: type[LinSpacedGrid | LogSpacedGrid],
+) -> None:
     """The grid's own `replace` changes one field and keeps the stored others."""
     grid = grid_class(start=1, stop=5, n_points=5)
     assert grid.replace(stop=6) == grid_class(start=1.0, stop=6.0, n_points=5)
 
 
 @pytest.mark.parametrize("kind", sorted(_FLOAT_BOUND_GRIDS))
-def test_grids_built_from_equal_declarations_are_equal(kind):
+def test_grids_built_from_equal_declarations_are_equal(kind: str) -> None:
     """Two grids built from one declaration compare equal."""
     assert _FLOAT_BOUND_GRIDS[kind]() == _FLOAT_BOUND_GRIDS[kind]()
 
 
 @pytest.mark.parametrize("kind", sorted(_FLOAT_BOUND_GRIDS))
-def test_grid_is_frozen(kind):
+def test_grid_is_frozen(kind: str) -> None:
     """Assigning a field of a built grid raises."""
     grid = _FLOAT_BOUND_GRIDS[kind]()
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -1356,7 +1398,7 @@ def test_grid_is_frozen(kind):
 
 
 @pytest.mark.parametrize("kind", sorted(_FLOAT_BOUND_GRIDS))
-def test_grid_survives_a_pickle_round_trip(kind):
+def test_grid_survives_a_pickle_round_trip(kind: str) -> None:
     """A pickled grid loads as an equal grid with the same nodes."""
     grid = _FLOAT_BOUND_GRIDS[kind]()
     restored = pickle.loads(pickle.dumps(grid))

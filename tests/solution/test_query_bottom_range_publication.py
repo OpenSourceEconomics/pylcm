@@ -28,6 +28,7 @@ import pytest
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import exact_affine_read
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import FloatND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -43,7 +44,15 @@ def _uint(dtype: np.dtype) -> np.dtype:
     return np.dtype(np.uint64 if dtype == np.float64 else np.uint32)
 
 
-def _exact_link_value(*, x0, x1, v0, v1, query, dtype):
+def _exact_link_value(
+    *,
+    x0: float | np.floating,
+    x1: float | np.floating,
+    v0: float | np.floating,
+    v1: float | np.floating,
+    query: float | np.floating,
+    dtype: np.dtype,
+) -> np.floating:
     """Round the exact affine quotient of one link to `dtype`, once."""
     numerator = Fraction(float(v0)) * (Fraction(float(x1)) - Fraction(float(query)))
     numerator += Fraction(float(v1)) * (Fraction(float(query)) - Fraction(float(x0)))
@@ -54,7 +63,15 @@ def _exact_link_value(*, x0, x1, v0, v1, query, dtype):
     return dtype.type(float(exact))
 
 
-def _publish(*, x0, x1, v0, v1, query, dtype):
+def _publish(
+    *,
+    x0: float | np.floating,
+    x1: float | np.floating,
+    v0: float | np.floating,
+    v1: float | np.floating,
+    query: float | np.floating,
+    dtype: np.dtype,
+) -> tuple[FloatND, FloatND, FloatND]:
     """Read all three channels of a single-link envelope at one query."""
     jdtype = jnp.float64 if dtype == np.float64 else jnp.float32
     endpoints = jnp.asarray([x0, x1], dtype=jdtype)
@@ -70,7 +87,7 @@ def _publish(*, x0, x1, v0, v1, query, dtype):
     )
 
 
-def test_the_exact_reader_answers_the_bottom_of_range_witness():
+def test_the_exact_reader_answers_the_bottom_of_range_witness() -> None:
     """The control: the exact reader publishes the witness, so the format can."""
     dtype = _dtype()
     tiny = dtype.type(np.finfo(dtype).tiny)
@@ -90,7 +107,9 @@ def test_the_exact_reader_answers_the_bottom_of_range_witness():
 
 
 @pytest.mark.parametrize("channel", [0, 1, 2])
-def test_every_channel_publishes_the_winners_exact_value_at_the_bottom_binade(channel):
+def test_every_channel_publishes_the_winners_exact_value_at_the_bottom_binade(
+    channel: int,
+) -> None:
     """Value, policy and marginal each carry the owner's exactly-rounded quotient."""
     dtype = _dtype()
     tiny = dtype.type(np.finfo(dtype).tiny)
@@ -102,7 +121,7 @@ def test_every_channel_publishes_the_winners_exact_value_at_the_bottom_binade(ch
     assert np.asarray(got)[0].view(_uint(dtype)) == expected.view(_uint(dtype))
 
 
-def test_no_finite_wrong_value_across_the_first_normal_binade():
+def test_no_finite_wrong_value_across_the_first_normal_binade() -> None:
     """Across 512 adjacent normals from `tiny`, every publication is exact or NaN."""
     dtype = _dtype()
     uint = _uint(dtype)

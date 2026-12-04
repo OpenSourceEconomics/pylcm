@@ -37,7 +37,7 @@ def _solve(
     ).values
 
 
-def test_nbegm_with_regime_owned_renamed_budget_matches_brute_every_age():
+def test_nbegm_with_regime_owned_renamed_budget_matches_brute_every_age() -> None:
     """A margin-owned renamed budget solved by NBEGM equals brute at every age."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

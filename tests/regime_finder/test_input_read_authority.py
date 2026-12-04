@@ -42,11 +42,13 @@ def test_every_actual_structural_read_is_registered() -> None:
         read_text = Path.read_text
         os_open = os.open
 
-        def text(path, *args, **kwargs):
+        def text(path: Path, *args: str | None, **kwargs: str | None) -> str:
             actual.add(path.resolve())
             return read_text(path, *args, **kwargs)
 
-        def binary(path, *args, **kwargs):
+        def binary(
+            path: str | os.PathLike[str], *args: int, **kwargs: int | None
+        ) -> int:
             actual.add(Path(path).resolve())
             return os_open(path, *args, **kwargs)
 

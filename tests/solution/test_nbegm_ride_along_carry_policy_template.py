@@ -20,13 +20,14 @@ import jax.numpy as jnp
 import pytest
 
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.egm.carry import EGMCarry
 from _lcm.solution.nbegm import _assemble_ride_carry, _build_ride_along_carry_template
 
 _RIDE_SHAPE = (4,)
 _N_LIQUID = 6
 
 
-def _runtime_carry(*, carry_policy: bool):
+def _runtime_carry(*, carry_policy: bool) -> EGMCarry:
     """The carry `_assemble_ride_carry` builds on the jump-free ride-along path."""
     dtype = canonical_float_dtype()
     liquid = jnp.linspace(0.1, 30.0, _N_LIQUID, dtype=dtype)
@@ -56,10 +57,10 @@ def _runtime_carry(*, carry_policy: bool):
         liquid_axis_pos=0,
         dtype=dtype,
     )
-    return carry
+    return carry  # ty: ignore[invalid-explicit-return] - ty widens the star-unpacked tuple union; position 1 is `EGMCarry` in both arms
 
 
-def _template(*, carry_policy: bool):
+def _template(*, carry_policy: bool) -> EGMCarry:
     dtype = canonical_float_dtype()
     return _build_ride_along_carry_template(
         liquid_grid=jnp.linspace(0.1, 30.0, _N_LIQUID, dtype=dtype),
@@ -70,7 +71,9 @@ def _template(*, carry_policy: bool):
 
 
 @pytest.mark.parametrize("carry_policy", [True, False])
-def test_ride_along_template_pytree_matches_runtime_carry(carry_policy):
+def test_ride_along_template_pytree_matches_runtime_carry(
+    *, carry_policy: bool
+) -> None:
     """The template pytree structure equals the runtime carry's on both paths."""
     template = _template(carry_policy=carry_policy)
     runtime = _runtime_carry(carry_policy=carry_policy)
@@ -80,7 +83,7 @@ def test_ride_along_template_pytree_matches_runtime_carry(carry_policy):
     assert (runtime.policy is None) == (not carry_policy)
 
 
-def test_carry_policy_toggles_the_pytree_structure():
+def test_carry_policy_toggles_the_pytree_structure() -> None:
     """The policy leaf's presence is what distinguishes the two structures.
 
     Guards against a regression where the template drops the policy leaf on the

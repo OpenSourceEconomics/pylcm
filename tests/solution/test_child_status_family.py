@@ -28,7 +28,7 @@ from tests.solution._child_status_witness import (
         "deduplicate_counts",
     ],
 )
-def test_executed_rows_cannot_be_laundered(*, mutation) -> None:
+def test_executed_rows_cannot_be_laundered(*, mutation: str) -> None:
     rows = (
         ExecutedRow("keeper", ((True, False, False), (False, False, False)), (1, 3)),
         ExecutedRow(

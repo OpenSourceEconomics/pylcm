@@ -8,6 +8,9 @@ the inverse has exponent `1/[phi(1-rho)-1]`. The basic single-good flow is
 `phi = 1`, where the exponent reduces to `-1/rho`.
 """
 
+from collections.abc import Callable
+from typing import Never
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -25,6 +28,7 @@ from _lcm.egm.ez_kernel import (
 from _lcm.egm.nbegm_step import _ez_flow_power_structure
 from _lcm.egm.preferences import Preferences
 from lcm import CESAggregator, PowerMean
+from lcm.typing import FloatND
 from tests.solution._ez_continuation import ez_continuation
 
 # These are float64 specs of the kernel algebra (closed-form identities,
@@ -33,7 +37,7 @@ from tests.solution._ez_continuation import ez_continuation
 pytestmark = pytest.mark.usefixtures("x64_enabled")
 
 
-def _flow_preferences(utility_of_action) -> Preferences:
+def _flow_preferences(utility_of_action: Callable[[FloatND], FloatND]) -> Preferences:
     """The bundle `_ez_flow_power_structure` reads off a period flow.
 
     It reads the felicity and its marginal at a unit action to recover the flow's
@@ -41,7 +45,7 @@ def _flow_preferences(utility_of_action) -> Preferences:
     placeholder that raises if the contract ever changes.
     """
 
-    def _never_inverted(_marginal):
+    def _never_inverted(_marginal: FloatND) -> Never:
         raise AssertionError("the flow's power structure does not invert the Euler")
 
     return Preferences(

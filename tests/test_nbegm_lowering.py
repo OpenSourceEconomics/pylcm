@@ -20,6 +20,7 @@ from _lcm.typing import EconFunctionsMapping
 from lcm import ref
 from lcm.case_piece import case_boundary, piece
 from lcm.exceptions import NBEGMCaseError
+from lcm.typing import ContinuousAction, FloatND, FunctionName, UserFunction
 
 medicaid_eligible = case_boundary(
     condition=ref("assets") < ref("medicaid_asset_limit"),
@@ -28,20 +29,20 @@ medicaid_eligible = case_boundary(
 
 
 @piece(output="oop", when=medicaid_eligible)
-def oop_medicaid(medical_expense):
+def oop_medicaid(medical_expense: FloatND) -> FloatND:
     return 0.1 * medical_expense
 
 
 @piece(output="oop", otherwise=medicaid_eligible)
-def oop_private(medical_expense):
+def oop_private(medical_expense: FloatND) -> FloatND:
     return 0.9 * medical_expense
 
 
-def utility(*, consumption, oop):
+def utility(*, consumption: ContinuousAction, oop: FloatND) -> FloatND:
     return consumption - oop
 
 
-def _covered_pool():
+def _covered_pool() -> dict[FunctionName, UserFunction]:
     return {
         "medicaid_eligible": medicaid_eligible,
         "oop_medicaid": oop_medicaid,
@@ -50,7 +51,7 @@ def _covered_pool():
     }
 
 
-def test_collect_records_the_piece_set_and_its_boundary():
+def test_collect_records_the_piece_set_and_its_boundary() -> None:
     """A fully-covered split yields one `PieceSet` and registers its boundary."""
     registry = collect_nbegm_metadata(functions=_covered_pool())
     assert registry.piece_sets == (
@@ -64,7 +65,7 @@ def test_collect_records_the_piece_set_and_its_boundary():
     assert set(registry.boundaries) == {"medicaid_eligible"}
 
 
-def test_collect_rejects_a_split_missing_its_otherwise_side():
+def test_collect_rejects_a_split_missing_its_otherwise_side() -> None:
     """A `when` piece without its `otherwise` counterpart fails coverage."""
     pool = {
         "medicaid_eligible": medicaid_eligible,
@@ -75,17 +76,17 @@ def test_collect_rejects_a_split_missing_its_otherwise_side():
         collect_nbegm_metadata(functions=pool)
 
 
-def test_collect_rejects_a_piece_referencing_an_undeclared_boundary():
+def test_collect_rejects_a_piece_referencing_an_undeclared_boundary() -> None:
     """A piece whose predicate is not a `case_boundary` cannot be lowered."""
 
     undeclared_boundary = case_boundary(condition=ref("assets") < 0.0, kind="jump")
 
     @piece(output="oop", when=undeclared_boundary)
-    def oop_a(medical_expense):
+    def oop_a(medical_expense: FloatND) -> FloatND:
         return medical_expense
 
     @piece(output="oop", otherwise=undeclared_boundary)
-    def oop_b(medical_expense):
+    def oop_b(medical_expense: FloatND) -> FloatND:
         return medical_expense
 
     pool = {"oop_a": oop_a, "oop_b": oop_b}
@@ -93,7 +94,7 @@ def test_collect_rejects_a_piece_referencing_an_undeclared_boundary():
         collect_nbegm_metadata(functions=pool)
 
 
-def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built():
+def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> None:
     """Resolving a literal boundary returns the one JAX scalar bound at build.
 
     The compiled body that resolves the threshold performs no conversion: every
@@ -102,11 +103,11 @@ def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built():
     literal_boundary = case_boundary(condition=ref("assets") < 5.0, kind="jump")
 
     @piece(output="oop", when=literal_boundary)
-    def oop_low(medical_expense):
+    def oop_low(medical_expense: FloatND) -> FloatND:
         return 0.1 * medical_expense
 
     @piece(output="oop", otherwise=literal_boundary)
-    def oop_high(medical_expense):
+    def oop_high(medical_expense: FloatND) -> FloatND:
         return 0.9 * medical_expense
 
     pool = MappingProxyType(

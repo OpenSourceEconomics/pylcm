@@ -63,7 +63,9 @@ _EDGES = {
 }
 
 
-def _make_model(*, n_periods=3, extra_fixed_params=None):
+def _make_model(
+    *, n_periods: int = 3, extra_fixed_params: UserParams | None = None
+) -> Model:
     """Create a simple 2-regime model for testing."""
     alive = UserRegime(
         functions={"utility": _utility},
@@ -100,7 +102,7 @@ def _make_model(*, n_periods=3, extra_fixed_params=None):
     )
 
 
-def test_fixed_param_removed_from_template():
+def test_fixed_param_removed_from_template() -> None:
     """Fixed params should disappear from params_template."""
     model = _make_model(
         extra_fixed_params={"interest_rate": 0.05},
@@ -115,7 +117,7 @@ def test_fixed_param_removed_from_template():
     assert "discount_factor" in all_param_names
 
 
-def test_solve_with_fewer_params():
+def test_solve_with_fewer_params() -> None:
     """Solve should work with only the non-fixed params."""
     model = _make_model(
         extra_fixed_params={"interest_rate": 0.05},
@@ -126,7 +128,7 @@ def test_solve_with_fewer_params():
     assert len(period_to_regime_to_V_arr) > 0
 
 
-def test_simulate_with_fixed_params():
+def test_simulate_with_fixed_params() -> None:
     """Full solve and simulate with fixed params should produce valid results."""
     # Model without fixed_params
     model_full = _make_model()
@@ -159,11 +161,12 @@ def test_simulate_with_fixed_params():
     # Results should be identical
     df_full = result_full.to_dataframe()
     df_fixed = result_fixed.to_dataframe()
-    aaae(df_full["wealth"].values, df_fixed["wealth"].values)
-    aaae(df_full["consumption"].values, df_fixed["consumption"].values)
+    # pandas-stubs type `.values` as possibly an `ExtensionArray`; these are numeric.
+    aaae(df_full["wealth"].values, df_fixed["wealth"].values)  # ty: ignore[invalid-argument-type]
+    aaae(df_full["consumption"].values, df_fixed["consumption"].values)  # ty: ignore[invalid-argument-type]
 
 
-def test_solve_fixed_params_aot_parity():
+def test_solve_fixed_params_aot_parity() -> None:
     """Solve with fixed_params produces identical V arrays via AOT compilation."""
     params_full: UserParams = {"discount_factor": 0.95, "interest_rate": 0.05}
 
@@ -206,7 +209,7 @@ def test_aot_dedup_with_fixed_params(caplog: pytest.LogCaptureFixture) -> None:
     assert baseline_lines[0].message == fixed_lines[0].message
 
 
-def test_regime_level_fixed_param():
+def test_regime_level_fixed_param() -> None:
     """Fixed params at regime level should work."""
     model = _make_model(
         extra_fixed_params={"alive": {"interest_rate": 0.05}},
@@ -223,7 +226,7 @@ def test_regime_level_fixed_param():
     assert len(period_to_regime_to_V_arr) > 0
 
 
-def test_all_params_fixed():
+def test_all_params_fixed() -> None:
     """All params can be fixed, leaving an empty template."""
     model = _make_model(
         extra_fixed_params={"interest_rate": 0.05, "discount_factor": 0.95},
@@ -267,7 +270,7 @@ def _make_markov_model(*, fixed_params: UserParams | None = None) -> Model:
     )
 
 
-def test_series_as_runtime_param_works():
+def test_series_as_runtime_param_works() -> None:
     """Baseline: pd.Series works as a runtime param (not fixed)."""
     model = _make_markov_model()
     result = model.simulate(
@@ -279,7 +282,7 @@ def test_series_as_runtime_param_works():
     assert len(df) > 0
 
 
-def test_series_as_fixed_param():
+def test_series_as_fixed_param() -> None:
     """pd.Series in fixed_params should be auto-converted like runtime params."""
     model = _make_markov_model(
         fixed_params={"probs_array": _PROBS_SERIES},
@@ -293,7 +296,7 @@ def test_series_as_fixed_param():
     assert len(df) > 0
 
 
-def test_series_fixed_param_parity_with_runtime_param():
+def test_series_fixed_param_parity_with_runtime_param() -> None:
     """Same Series value as fixed_param vs runtime param produces identical results."""
     model_runtime = _make_markov_model()
     result_runtime = model_runtime.simulate(
@@ -318,7 +321,7 @@ def test_series_fixed_param_parity_with_runtime_param():
     aaae(df_runtime["wealth"].to_numpy(), df_fixed["wealth"].to_numpy())
 
 
-def test_mixed_series_and_scalar_fixed_params():
+def test_mixed_series_and_scalar_fixed_params() -> None:
     """Mixed: some fixed_params are Series, others are scalars."""
     model = _make_markov_model(
         fixed_params={
@@ -354,7 +357,7 @@ def _utility_with_group(
     return jnp.log(consumption + 1) + group_bonus[wealth_group]
 
 
-def test_series_fixed_param_with_derived_categoricals():
+def test_series_fixed_param_with_derived_categoricals() -> None:
     """Fixed pd.Series indexed by derived categorical needs derived_categoricals."""
     group_bonus = pd.Series(
         [0.0, 1.0],
@@ -394,7 +397,7 @@ def test_series_fixed_param_with_derived_categoricals():
     assert len(df) > 0
 
 
-def test_model_broadcast_merges_into_regimes():
+def test_model_broadcast_merges_into_regimes() -> None:
     """Model-level derived_categoricals broadcast to all regimes (raw class)."""
     alive = UserRegime(
         functions={"utility": _utility_with_group, "wealth_group": _wealth_group},
@@ -424,7 +427,7 @@ def test_model_broadcast_merges_into_regimes():
     )
 
 
-def test_model_broadcast_same_name_at_both_levels_raises():
+def test_model_broadcast_same_name_at_both_levels_raises() -> None:
     """`derived_categoricals` follows the exactly-one-level rule: a name
     defined at model level and regime level is ambiguous even when the grids
     match."""
@@ -451,7 +454,7 @@ def test_model_broadcast_same_name_at_both_levels_raises():
         )
 
 
-def test_model_broadcast_conflicting_grids_raise():
+def test_model_broadcast_conflicting_grids_raise() -> None:
     """A name defined at both levels raises also when the grids differ."""
 
     @categorical(ordered=False)
@@ -484,7 +487,7 @@ def test_model_broadcast_conflicting_grids_raise():
         )
 
 
-def test_different_regime_derived_categoricals_with_model_broadcast():
+def test_different_regime_derived_categoricals_with_model_broadcast() -> None:
     """Different per-regime grids coexist with a model-level broadcast."""
 
     @categorical(ordered=False)

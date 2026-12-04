@@ -10,6 +10,7 @@ import importlib.util
 type StateName = str
 type ActionName = str
 
+from _lcm_regime_finder.facts import Record
 from _lcm_regime_finder.structural_store import CaptureStore
 from _lcm_regime_finder.structural_composite import check_composite
 
@@ -22,7 +23,13 @@ class ReachableFixture:
     carriers: frozenset[str]
 
 
-def _capture(path, *, bad_union=False, bad_table=False, bad_encoder=False):
+def _capture(
+    path: Path,
+    *,
+    bad_union: bool = False,
+    bad_table: bool = False,
+    bad_encoder: bool = False,
+) -> tuple[CaptureStore, Record]:
     import numpy as np
 
     union = ((0, 0), (1, 2))

@@ -55,7 +55,7 @@ def _refine(segment_id: jnp.ndarray | None) -> tuple[jnp.ndarray, ...]:
     return refined_grid, refined_policy, refined_value
 
 
-def test_unlabeled_fues_bridges_a_sub_threshold_segment_switch():
+def test_unlabeled_fues_bridges_a_sub_threshold_segment_switch() -> None:
     """Without labels, the exhaustive scan merges the branches and misses the crossing.
 
     The read at `R = 1.45` then over-states the value (the bridge between the
@@ -78,7 +78,7 @@ def test_unlabeled_fues_bridges_a_sub_threshold_segment_switch():
     assert float(replay_policy) == pytest.approx(0.2524, abs=1e-3)
 
 
-def test_labeled_fues_inserts_the_crossing_the_heuristic_missed():
+def test_labeled_fues_inserts_the_crossing_the_heuristic_missed() -> None:
     """With true segment labels, the same routine recovers the exact envelope.
 
     The crossing at `R = 1.5` is inserted and the read at `R = 1.45` returns

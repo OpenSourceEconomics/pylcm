@@ -18,6 +18,7 @@ carries, so a law depending on the inner choice would make the outer maximum
 range over problems that are no longer independent.
 """
 
+from collections.abc import Callable
 from itertools import pairwise
 
 import jax.numpy as jnp
@@ -38,7 +39,7 @@ from lcm import (
     outer_unchanged,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import ContinuousAction, ContinuousState, FloatND
+from lcm.typing import ContinuousAction, ContinuousState, FloatND, UserFunction
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.test_models import negm_serviceflow_toy as toy
 
@@ -62,7 +63,7 @@ DEPRECIATION = 0.7
 APPRECIATION = 1.2
 
 
-def _scaled_law(alpha: float):
+def _scaled_law(alpha: float) -> Callable[[ContinuousState], ContinuousState]:
     """The NEGM regime's durable law `Z' = alpha * s'`."""
 
     def durable_transition(new_durable: ContinuousState) -> ContinuousState:
@@ -71,7 +72,7 @@ def _scaled_law(alpha: float):
     return durable_transition
 
 
-def _scaled_law_brute(alpha: float):
+def _scaled_law_brute(alpha: float) -> Callable[[ContinuousAction], ContinuousState]:
     """The same law in the grid-search twin's action vocabulary."""
 
     def next_illiquid_brute(new_durable: ContinuousAction) -> ContinuousState:
@@ -80,7 +81,9 @@ def _scaled_law_brute(alpha: float):
     return next_illiquid_brute
 
 
-def _build_negm_model(*, alpha: float, durable_law=None) -> Model:
+def _build_negm_model(
+    *, alpha: float, durable_law: UserFunction | None = None
+) -> Model:
     """The service-flow toy with a scaled durable law, solved by NEGM."""
     alive = NestedConsumptionSavingsRegime(
         states={"wealth": toy.WEALTH_GRID, "illiquid": toy.ILLIQUID_GRID},
@@ -159,7 +162,7 @@ def _solve_period0_alive(model: Model) -> jnp.ndarray:
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_negm_applies_the_declared_scaling_of_the_durable_stock():
+def test_negm_applies_the_declared_scaling_of_the_durable_stock() -> None:
     """NEGM reproduces the grid-search optimum of the depreciating model.
 
     Both twins declare `Z' = alpha * s'` and search the same durable grid;
@@ -181,7 +184,7 @@ def test_negm_applies_the_declared_scaling_of_the_durable_stock():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_the_value_rises_with_the_share_of_the_stock_that_survives():
+def test_the_value_rises_with_the_share_of_the_stock_that_survives() -> None:
     """More of the chosen stock surviving is worth weakly more, everywhere.
 
     Without this, the agreement test above would still pass if both twins
@@ -200,7 +203,7 @@ def test_the_value_rises_with_the_share_of_the_stock_that_survives():
         assert np.any(higher > lower)
 
 
-def test_an_outer_law_reading_the_inner_savings_margin_is_rejected():
+def test_an_outer_law_reading_the_inner_savings_margin_is_rejected() -> None:
     """A durable law depending on the inner consumption choice is not a NEGM model.
 
     NEGM evaluates the declared law to find what the next period carries, so a

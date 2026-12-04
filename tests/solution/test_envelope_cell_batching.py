@@ -10,12 +10,13 @@ import numpy as np
 import pytest
 
 from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from lcm.typing import Float1D
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, assert_agrees_to_ulp
 
 _N_CANDIDATES = 24
 
 
-def _wiggly_chain(dtype):
+def _wiggly_chain(dtype: type[np.floating]) -> tuple[Float1D, Float1D, Float1D]:
     """A savings-ordered chain that folds, so many cells carry several links."""
     rng = np.random.default_rng(seed=17)
     endog_grid = np.cumsum(rng.uniform(0.05, 0.5, size=_N_CANDIDATES)).astype(dtype)
@@ -33,7 +34,7 @@ def _wiggly_chain(dtype):
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 @pytest.mark.parametrize("cell_width", [1, 2, 5, 64])
-def test_published_row_agrees_across_cell_widths(cell_width):
+def test_published_row_agrees_across_cell_widths(cell_width: int) -> None:
     """Every width publishes the same row as a serial cell scan."""
     dtype = np.float64 if jax.config.jax_enable_x64 else np.float32
     endog_grid, policy, value = _wiggly_chain(dtype)

@@ -34,7 +34,7 @@ _EDGE = (_LIQUID > 1.5) & (_LIQUID < 27.0)
         "preimage in savings space"
     ),
 )
-def test_recurring_jump_period_matches_brute_with_side_faithful_read():
+def test_recurring_jump_period_matches_brute_with_side_faithful_read() -> None:
     """Deep-period NBEGM equals dense brute across each slice's cliff."""
     brute_model = toy.build_model(
         variant="brute",

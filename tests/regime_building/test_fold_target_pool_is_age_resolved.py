@@ -13,6 +13,8 @@ signature and a frozen representative-age closure returns a number like any
 other. Pinned here: publication resolves the marker.
 """
 
+from collections.abc import Callable
+
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from lcm import (
     AgeGrid,
@@ -42,7 +44,7 @@ class RegimeId:
     dead: ScalarInt  # code 1
 
 
-def test_published_functions_resolve_an_age_specialized_marker():
+def test_published_functions_resolve_an_age_specialized_marker() -> None:
     """A regime's published solve functions hold a concrete callable per name.
 
     This is the property the pool guard relies on staying true, and it is why
@@ -58,7 +60,7 @@ def test_published_functions_resolve_an_age_specialized_marker():
     assert periodized == []
 
 
-def test_the_marker_really_was_periodized_in_that_build():
+def test_the_marker_really_was_periodized_in_that_build() -> None:
     """The control for the pin above: `bonus` did vary by age in that model.
 
     Without it, `test_published_functions_resolve_an_age_specialized_marker`
@@ -98,7 +100,7 @@ def _bonus_scale(age: float) -> float:
     return _BONUS_SCALE_EARLY if age <= 1 else _BONUS_SCALE_LATE
 
 
-def _make_bonus(age: float):
+def _make_bonus(age: float) -> Callable[[ContinuousState], FloatND]:
     """Build the bonus closure for one age."""
     scale = _bonus_scale(age)
 

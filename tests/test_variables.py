@@ -7,9 +7,11 @@ from types import MappingProxyType
 import pytest
 
 from _lcm.engine import VariableInfo, Variables
+from _lcm.typing import DataclassInstance
 from _lcm.variables import from_regime
 from lcm import fixed_transition
 from lcm.grids import DiscreteGrid, LinSpacedGrid
+from lcm.typing import ContinuousState, DiscreteState
 from tests.mock_regime import MockRegime
 
 
@@ -145,11 +147,13 @@ def test_frozen_dataclass_rejects_field_assignment(
 
 
 def test_from_regime_orders_discrete_states_continuous_states_actions(
-    binary_category_class,
+    binary_category_class: type[DataclassInstance],
 ) -> None:
     """`from_regime` orders discrete states → continuous states → actions."""
 
-    def next_state(x):
+    def next_state(
+        x: DiscreteState | ContinuousState,
+    ) -> DiscreteState | ContinuousState:
         return x
 
     regime = MockRegime(
@@ -172,11 +176,13 @@ def test_from_regime_orders_discrete_states_continuous_states_actions(
 
 
 def test_from_regime_preserves_declaration_order_within_state_groups(
-    binary_category_class,
+    binary_category_class: type[DataclassInstance],
 ) -> None:
     """Execution-free grids preserve declaration order within each topology group."""
 
-    def next_state(x):
+    def next_state(
+        x: DiscreteState | ContinuousState,
+    ) -> DiscreteState | ContinuousState:
         return x
 
     regime = MockRegime(
@@ -199,7 +205,7 @@ def test_from_regime_preserves_declaration_order_within_state_groups(
 
 
 def test_from_regime_distributed_discrete_state_sorts_outermost(
-    binary_category_class,
+    binary_category_class: type[DataclassInstance],
 ) -> None:
     """Explicitly sharded discrete states sort before unsharded discrete states.
 
@@ -208,7 +214,9 @@ def test_from_regime_distributed_discrete_state_sorts_outermost(
     the separate trailing continuous group and does not change this ordering.
     """
 
-    def next_state(x):
+    def next_state(
+        x: DiscreteState | ContinuousState,
+    ) -> DiscreteState | ContinuousState:
         return x
 
     regime = MockRegime(

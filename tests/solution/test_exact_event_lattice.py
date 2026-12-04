@@ -14,17 +14,21 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import (
     certified_affine_compare,
 )
 from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from lcm.typing import Float1D
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 
 
-def _row_read(*, grid: np.ndarray, payload: np.ndarray, query: float) -> float:
+def _row_read(
+    *, grid: np.ndarray, payload: np.ndarray, query: float | np.floating
+) -> float:
     """Right-continuous read of a refined row, as the simulation reader does."""
     upper = int(np.clip(np.searchsorted(grid, query, side="right"), 1, len(grid) - 1))
     lower = upper - 1
@@ -35,7 +39,9 @@ def _row_read(*, grid: np.ndarray, payload: np.ndarray, query: float) -> float:
     return float((1 - weight) * payload[lower] + weight * payload[upper])
 
 
-def _bracketing_floats(*, dtype, b0, b1):
+def _bracketing_floats(
+    *, dtype: type[np.floating], b0: np.floating, b1: np.floating
+) -> tuple[np.floating, np.floating]:
     """The two adjacent floats straddling the exact crossing of the two links."""
     exact = Fraction(float(b0)) / (
         Fraction(float(dtype(0.125))) - Fraction(float(b1)) + Fraction(float(b0))
@@ -48,7 +54,9 @@ def _bracketing_floats(*, dtype, b0, b1):
     return near, near
 
 
-def _links(*, dtype, jax_dtype, target):
+def _links(
+    *, dtype: type[np.floating], jax_dtype: DTypeLike, target: float
+) -> tuple[Float1D, Float1D, Float1D, np.floating, np.floating]:
     """Two links crossing at `target`, with policies 8 (outgoing) and 2 (incoming)."""
     b0 = dtype((0.125 - 0.5) * target)
     b1 = dtype(b0 + dtype(0.5))
@@ -69,7 +77,7 @@ def _links(*, dtype, jax_dtype, target):
     ],
 )
 def test_switch_lands_on_the_first_state_the_incoming_branch_owns(
-    *, dtype, jax_dtype, target
+    *, dtype: type[np.floating], jax_dtype: DTypeLike, target: float
 ) -> None:
     """The state below the crossing keeps the outgoing policy, the one above takes over.
 

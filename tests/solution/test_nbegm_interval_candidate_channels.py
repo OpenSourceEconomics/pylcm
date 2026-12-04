@@ -19,6 +19,7 @@ import pytest
 from _lcm.egm import nbegm_step
 from _lcm.egm.nbegm_step import nbegm_per_interval_continuation_step_savings
 from _lcm.egm.preferences import Preferences
+from _lcm.typing import PytreeValue
 from lcm.typing import Float1D, FloatND, ScalarFloat
 from tests.solution._crra_preferences import crra_preferences
 
@@ -41,11 +42,11 @@ _N_SAVINGS = 40
 _N_LIQUID = 30
 
 
-def _utility_of_action(consumption):
+def _utility_of_action(consumption: FloatND) -> FloatND:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
@@ -70,16 +71,16 @@ def _build_inputs(n_intervals: int) -> _StepInputs:
 
 
 def _capture_envelope_inputs(
-    *, inputs: _StepInputs, chunk_size: int, monkeypatch
+    *, inputs: _StepInputs, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> dict[str, np.ndarray]:
     """Solve, returning the candidate channels handed to `envelope_at_query`."""
     captured: dict[str, np.ndarray] = {}
     original: Callable[..., tuple[FloatND, ...]] = nbegm_step.envelope_at_query
 
-    def spy(**kwargs):
+    def spy(**kwargs: PytreeValue | str) -> tuple[FloatND, ...]:
         for name in ("endog_grid", "policy", "value", "marginal", "segment_id"):
             captured[name] = np.asarray(kwargs[name])
-        return original(**kwargs)
+        return original(**kwargs)  # ty: ignore[no-matching-overload] - one value type for all keyword arguments cannot name each slot
 
     monkeypatch.setattr(nbegm_step, "_CHUNK_SIZE", chunk_size)
     monkeypatch.setattr(nbegm_step, "envelope_at_query", spy)
@@ -116,7 +117,7 @@ def _live_candidates(captured: dict[str, np.ndarray]) -> np.ndarray:
 @pytest.mark.parametrize("n_intervals", [3, 4, 5, 7, 8])
 @pytest.mark.parametrize("chunk_size", [1, 4, 6])
 def test_live_candidate_channels_do_not_depend_on_the_batch_width(
-    *, n_intervals, chunk_size, monkeypatch
+    *, n_intervals: int, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every live candidate reaching the envelope is the same at any batch width."""
     inputs = _build_inputs(n_intervals)
@@ -133,7 +134,7 @@ def test_live_candidate_channels_do_not_depend_on_the_batch_width(
 
 @pytest.mark.parametrize("chunk_size", [1, 4, 6])
 def test_each_interval_keeps_a_segment_id_block_of_its_own(
-    *, chunk_size, monkeypatch
+    *, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Interval candidates never share a segment id across intervals.
 

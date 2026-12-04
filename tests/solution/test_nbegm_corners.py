@@ -20,10 +20,11 @@ from _lcm.egm.nbegm_step import (
     _case_step,
     _kink_aware_interp,
 )
+from lcm.typing import FloatND
 from tests.solution._crra_preferences import crra_preferences
 
 
-def test_kink_aware_interp_returns_the_otherwise_side_at_the_exact_limit():
+def test_kink_aware_interp_returns_the_otherwise_side_at_the_exact_limit() -> None:
     """An `otherwise`-owned boundary reads the otherwise value at exactly the limit.
 
     The grid node below the limit holds the eligible (high) continuation and the
@@ -46,7 +47,7 @@ def test_kink_aware_interp_returns_the_otherwise_side_at_the_exact_limit():
     np.testing.assert_allclose(at_limit, 0.0, atol=1e-9)
 
 
-def test_kink_aware_interp_returns_the_when_side_at_the_exact_limit():
+def test_kink_aware_interp_returns_the_when_side_at_the_exact_limit() -> None:
     """A `when`-owned boundary reads the eligible value at exactly the limit."""
     grid = jnp.asarray([7.0, 7.5, 8.5, 9.0])
     values = jnp.asarray([10.0, 10.0, 0.0, 0.0])
@@ -63,7 +64,7 @@ def test_kink_aware_interp_returns_the_when_side_at_the_exact_limit():
     np.testing.assert_allclose(at_limit, 10.0, atol=1e-9)
 
 
-def test_case_step_matches_a_dense_brute_through_a_value_jump():
+def test_case_step_matches_a_dense_brute_through_a_value_jump() -> None:
     """The per-case value equals a candidate-complete dense brute, jump and all.
 
     The continuation jumps up by a constant below the limit with the same slope on
@@ -77,7 +78,7 @@ def test_case_step_matches_a_dense_brute_through_a_value_jump():
     liquid_grid = jnp.linspace(0.1, 10.0, 200)
     savings_grid = jnp.linspace(0.0, 10.0, 200)
 
-    def value_function(liquid):
+    def value_function(liquid: FloatND) -> FloatND:
         return jnp.where(liquid < limit, 5.0 + jnp.log1p(liquid), jnp.log1p(liquid))
 
     next_value = value_function(liquid_grid)
@@ -123,8 +124,8 @@ def test_case_step_matches_a_dense_brute_through_a_value_jump():
     ],
 )
 def test_direct_route_offers_both_declared_savings_endpoints(
-    *, savings_grid, next_value, expected_savings
-):
+    *, savings_grid: list[float], next_value: list[float], expected_savings: float
+) -> None:
     """A direct route admits both finite endpoints of its savings grid."""
     liquid = jnp.linspace(20.0, 30.0, 20)
     savings = jnp.asarray(savings_grid)

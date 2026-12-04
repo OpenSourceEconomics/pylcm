@@ -16,7 +16,7 @@ from tests.solution._envelope_oracle import (
 )
 
 
-def test_oracle_evaluates_a_folded_branch_as_a_polyline():
+def test_oracle_evaluates_a_folded_branch_as_a_polyline() -> None:
     """A non-monotone branch is the polyline through its vertices, in input order.
 
     The branch `(0, 0) -> (2, 10) -> (1, 0)` folds back in `x`. At `x = 1.5` the
@@ -34,7 +34,7 @@ def test_oracle_evaluates_a_folded_branch_as_a_polyline():
     np.testing.assert_allclose(env_value, [7.5], atol=1e-12)
 
 
-def test_oracle_reports_exact_maximum_not_the_tie_winner_value():
+def test_oracle_reports_exact_maximum_not_the_tie_winner_value() -> None:
     """The reported value is the exact branch maximum, not lowered by `tol`.
 
     Branch 1 exceeds branch 0 by `1e-10`, inside a `tol = 1e-9` tie band. The two
@@ -52,7 +52,7 @@ def test_oracle_reports_exact_maximum_not_the_tie_winner_value():
     np.testing.assert_allclose(env_value, [1.0 + 1e-10], atol=1e-13)
 
 
-def test_oracle_winner_is_the_segment_label_not_the_list_index():
+def test_oracle_winner_is_the_segment_label_not_the_list_index() -> None:
     """`winner` returns the segment label, so non-index labels round-trip."""
     _value, _policy, winner = exact_envelope(
         endog_grid=np.array([0.0, 2.0, 0.0, 2.0]),
@@ -72,7 +72,9 @@ def test_oracle_winner_is_the_segment_label_not_the_list_index():
         ([0.0, 1.0], [0.0, 0.0], [0.0, np.nan]),  # non-finite segment label
     ],
 )
-def test_oracle_fails_loudly_on_nonfinite_live_input(*, value, policy, segment_id):
+def test_oracle_fails_loudly_on_nonfinite_live_input(
+    *, value: list[float], policy: list[float], segment_id: list[float]
+) -> None:
     """A live candidate with a non-finite value/policy/label raises, not crashes."""
     with pytest.raises(TopologyError):
         exact_envelope(
@@ -84,7 +86,7 @@ def test_oracle_fails_loudly_on_nonfinite_live_input(*, value, policy, segment_i
         )
 
 
-def test_oracle_rejects_a_multivalued_branch():
+def test_oracle_rejects_a_multivalued_branch() -> None:
     """A branch revisiting an abscissa with a different policy is a topology error."""
     with pytest.raises(TopologyError):
         exact_envelope(
@@ -96,7 +98,7 @@ def test_oracle_rejects_a_multivalued_branch():
         )
 
 
-def test_oracle_breaks_an_exact_tie_right_continuously():
+def test_oracle_breaks_an_exact_tie_right_continuously() -> None:
     """At an on-node crossing the winning policy is the branch that wins to the right.
 
     Branch 0 (policy 3) rises with slope 1/3; branch 1 (policy 0.5) rises with
@@ -116,7 +118,7 @@ def test_oracle_breaks_an_exact_tie_right_continuously():
     np.testing.assert_array_equal(winner, [0.0, 1.0, 1.0])
 
 
-def test_event_points_include_the_branch_crossing():
+def test_event_points_include_the_branch_crossing() -> None:
     """The event-complete query set contains the exact branch-crossing abscissa.
 
     Branch 0 is `V = R`, branch 1 is `V = 1 - R`; they cross at `R = 0.5`. The

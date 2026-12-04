@@ -235,7 +235,7 @@ def _fixed_scale() -> UserParams:
 @pytest.mark.parametrize("scale_is_fixed", [True, False])
 def test_dcegm_terminal_bequest_fixed_param_matches_brute_force(
     scale_is_fixed: bool,  # noqa: FBT001
-):
+) -> None:
     """A terminal bequest reading a model-level param matches brute force.
 
     The DC-EGM parent carries into a terminal regime whose bequest reaches the

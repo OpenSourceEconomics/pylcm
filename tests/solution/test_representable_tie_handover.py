@@ -50,7 +50,9 @@ def _exact_crossing(*, grid: np.ndarray, value: np.ndarray) -> Fraction:
     return (intercept_a - intercept_b) / (slope_b - slope_a)
 
 
-def _refine(*, grid: np.ndarray, policy: np.ndarray, value: np.ndarray):
+def _refine(
+    *, grid: np.ndarray, policy: np.ndarray, value: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
     refined = jax.jit(
         lambda g, p, v: refine_envelope_exact(
             endog_grid=g, policy=p, value=v, n_refined=12, max_runs=4
@@ -72,7 +74,7 @@ def _read_row(*, grid: np.ndarray, payload: np.ndarray, query: float) -> float:
     return float((1 - weight) * payload[lower] + weight * payload[upper])
 
 
-def test_the_handover_lands_on_the_exactly_representable_crossing():
+def test_the_handover_lands_on_the_exactly_representable_crossing() -> None:
     """The published duplicate is the crossing itself, not its successor."""
     expected = np.float32(float(_exact_crossing(grid=_GRID, value=_VALUE)))
     grid, _policy = _refine(grid=_GRID, policy=_POLICY, value=_VALUE)
@@ -81,7 +83,7 @@ def test_the_handover_lands_on_the_exactly_representable_crossing():
     assert grid[duplicate[0]] == expected
 
 
-def test_the_incoming_policy_is_published_at_the_crossing():
+def test_the_incoming_policy_is_published_at_the_crossing() -> None:
     """At the handover state the row reads the incoming link's policy."""
     expected = np.float32(float(_exact_crossing(grid=_GRID, value=_VALUE)))
     grid, policy = _refine(grid=_GRID, policy=_POLICY, value=_VALUE)
@@ -91,7 +93,7 @@ def test_the_incoming_policy_is_published_at_the_crossing():
 
 
 @pytest.mark.parametrize("exponent", range(-30, 31))
-def test_the_exact_tie_survives_a_power_of_two_rescaling(exponent: int):
+def test_the_exact_tie_survives_a_power_of_two_rescaling(exponent: int) -> None:
     """Scaling the resource axis by a power of two moves the event, not its identity.
 
     A power of two is exact in binary floating point, so the rescaled problem has

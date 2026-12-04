@@ -9,6 +9,7 @@ the next cliff.
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.solution.nbegm import cliff_target_margin
 
@@ -16,7 +17,9 @@ from _lcm.solution.nbegm import cliff_target_margin
 @pytest.mark.usefixtures("x64_enabled")
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
 @pytest.mark.parametrize("jump", [1.0, 1e5])
-def test_the_margin_clears_the_cliff_on_both_sides(*, dtype, jump: float) -> None:
+def test_the_margin_clears_the_cliff_on_both_sides(
+    *, dtype: DTypeLike, jump: float
+) -> None:
     """Both nudged targets map strictly past the jump on their own side."""
     slope = jnp.asarray(1.05, dtype=dtype)
     intercept = jnp.asarray(4.0, dtype=dtype)
@@ -32,7 +35,7 @@ def test_the_margin_clears_the_cliff_on_both_sides(*, dtype, jump: float) -> Non
 
 @pytest.mark.usefixtures("x64_enabled")
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
-def test_the_margin_never_reaches_a_neighbouring_cliff(dtype) -> None:
+def test_the_margin_never_reaches_a_neighbouring_cliff(dtype: DTypeLike) -> None:
     """Two preimages a hair apart nudge by at most a quarter of their separation."""
     slope = jnp.asarray(1.0, dtype=dtype)
     intercept = jnp.asarray(0.0, dtype=dtype)
@@ -43,7 +46,7 @@ def test_the_margin_never_reaches_a_neighbouring_cliff(dtype) -> None:
     np.testing.assert_array_less(np.asarray(margin), 0.25 * 1e-3 + 1e-12)
 
 
-def _relative_margin_in_eps(dtype) -> float:
+def _relative_margin_in_eps(dtype: DTypeLike) -> float:
     """Displacement as a share of `s_star`, expressed in units of the dtype's eps."""
     slope = jnp.asarray(1.0, dtype=dtype)
     intercept = jnp.asarray(4.0, dtype=dtype)

@@ -5,8 +5,10 @@ from fractions import Fraction
 import json
 
 from _lcm_regime_finder.core import find_regimes
+from _lcm_regime_finder.facts import Record
 from _lcm_regime_finder.transport_bridge import validate_generated_transport
 from tests.regime_finder.fixtures import (
+    Problem,
     external_read,
     fertility,
     problem,
@@ -15,7 +17,9 @@ from tests.regime_finder.fixtures import (
 )
 
 
-def interface_at(report, age, status=None):
+def interface_at(
+    report: Record, age: int, status: dict[str, str] | None = None
+) -> tuple[Record, Record]:
     atoms = report["analysis"]["atoms"]
     atom = next(
         a
@@ -28,13 +32,13 @@ def interface_at(report, age, status=None):
     return atom, block["semantic_interfaces"][atom["id"]]
 
 
-def _run_problem(p):
+def _run_problem(p: Problem) -> tuple[Record, Record]:
     report = find_regimes(p)
     assert (report["status"]) in (("OPTIMAL", "INCOMPLETE")), report.get("error")
     return report, validate_generated_transport(p, report)
 
 
-def _assert_real_pass(result):
+def _assert_real_pass(result: Record) -> None:
     assert (result["status"]) == ("PASS"), result["diagnostics"]
     assert result["checker_executed"]
     assert (result["checker_result"]["status"]) == ("PASS")

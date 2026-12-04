@@ -7,14 +7,24 @@ not production work and not an execution claimed by the reviewer.
 from fractions import Fraction
 from itertools import product
 
+type Rational = int | Fraction
 
-def payoff(*, choice, history, scale=1, shift=0):
+
+def payoff(
+    *, choice: int, history: int, scale: Rational = 1, shift: Rational = 0
+) -> Fraction:
     return (
         Fraction(shift) - Fraction(scale) * (Fraction(choice) - Fraction(history)) ** 2
     )
 
 
-def exact_policy(*, histories=(0, 1), choices=(0, 1), scale=1, shift=0):
+def exact_policy(
+    *,
+    histories: tuple[int, ...] = (0, 1),
+    choices: tuple[int, ...] = (0, 1),
+    scale: Rational = 1,
+    shift: Rational = 0,
+) -> dict[int, set[int]]:
     answer = {}
     for history in histories:
         rows = [
@@ -27,13 +37,16 @@ def exact_policy(*, histories=(0, 1), choices=(0, 1), scale=1, shift=0):
 
 
 def constant_representation_is_policy_sufficient(
-    *, histories=(0, 1), choices=(0, 1), scale=1
-):
+    *,
+    histories: tuple[int, ...] = (0, 1),
+    choices: tuple[int, ...] = (0, 1),
+    scale: Rational = 1,
+) -> bool:
     policies = exact_policy(histories=histories, choices=choices, scale=scale)
     return bool(set.intersection(*(set(actions) for actions in policies.values())))
 
 
-def mutation_oracle():
+def mutation_oracle() -> dict[str, str | int | dict[str, int]]:
     cases = 0
     for domain, scale, shift in product(
         ((0, 1), (1, 0), (-3, 2), (0, 2, 7)),

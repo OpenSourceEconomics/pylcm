@@ -24,7 +24,7 @@ from lcm.solvers import (
 from tests.test_models import ds_app2_housing_fues as fues
 
 
-def test_dcegm_variant_builds_with_discrete_housing_choice():
+def test_dcegm_variant_builds_with_discrete_housing_choice() -> None:
     """The EGM-FUES variant builds with housing as a discrete action.
 
     The next-housing decision is a discrete `housing_choice` action over the
@@ -42,7 +42,7 @@ def test_dcegm_variant_builds_with_discrete_housing_choice():
     assert working.liquid.action == "consumption"
 
 
-def test_brute_variant_builds_with_grid_search():
+def test_brute_variant_builds_with_grid_search() -> None:
     """The VFI twin builds with the same economics and a grid-search solver."""
     model = fues.build_model(variant="brute", n_grid=6, n_housing=5, n_periods=4)
     working = model.user_regimes["working"]
@@ -50,7 +50,7 @@ def test_brute_variant_builds_with_grid_search():
     assert {"consumption", "housing_choice"} <= set(working.actions)
 
 
-def test_housing_levels_scale_with_n_housing():
+def test_housing_levels_scale_with_n_housing() -> None:
     """The discrete housing alphabet has exactly `n_housing` levels."""
     model = fues.build_model(variant="dcegm", n_grid=6, n_housing=7, n_periods=4)
     housing_grid = model.user_regimes["working"].states["housing"]
@@ -58,7 +58,7 @@ def test_housing_levels_scale_with_n_housing():
     assert len(housing_grid.to_jax()) == 7
 
 
-def test_single_housing_level_is_rejected():
+def test_single_housing_level_is_rejected() -> None:
     """A single housing level (`n_housing=1`) is rejected with a clear error.
 
     The stock-level spacing divides by `n_housing - 1`, so a one-level alphabet
@@ -69,7 +69,7 @@ def test_single_housing_level_is_rejected():
         fues.build_model(variant="dcegm", n_grid=6, n_housing=1, n_periods=4)
 
 
-def test_three_regimes_with_terminal_dead():
+def test_three_regimes_with_terminal_dead() -> None:
     """The model carries working, retired, and a terminal dead regime."""
     model = fues.build_model(variant="dcegm", n_grid=6, n_housing=5, n_periods=4)
     assert set(model.regime_names_to_ids) == {"working", "retired", "dead"}

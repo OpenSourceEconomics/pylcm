@@ -90,11 +90,11 @@ def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
 
 def _model(
     *,
-    constraint=None,
-    post_decision=savings,
+    constraint: UserFunction | None = None,
+    post_decision: UserFunction = savings,
     discrete_state: bool = False,
     terminal_action: bool = False,
-    resources_func=None,
+    resources_func: UserFunction | None = None,
     inverse_marginal_utility: UserFunction | None = None,
 ) -> Model:
     states = {"wealth": _WEALTH_GRID}

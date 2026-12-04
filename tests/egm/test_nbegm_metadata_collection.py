@@ -6,6 +6,7 @@ import lcm
 from _lcm.egm.nbegm import collect_nbegm_metadata
 from lcm.exceptions import NBEGMCaseError
 from lcm.phased import Phased
+from lcm.typing import FloatND
 
 
 @lcm.piecewise_affine(
@@ -13,7 +14,7 @@ from lcm.phased import Phased
     variable="income",
     breakpoints=(lcm.affine_breakpoint(threshold="cutoff", kind="jump"),),
 )
-def subsidy(*, income, cutoff):
+def subsidy(*, income: FloatND, cutoff: FloatND) -> FloatND:
     return income - cutoff
 
 
@@ -24,16 +25,16 @@ def subsidy(*, income, cutoff):
         lcm.affine_breakpoint(threshold="other_cutoff", kind="continuous_kink"),
     ),
 )
-def subsidy_again(*, income, other_cutoff):
+def subsidy_again(*, income: FloatND, other_cutoff: FloatND) -> FloatND:
     return income - other_cutoff
 
 
 @lcm.piecewise_affine(output="rebate", variable="income", breakpoints=())
-def rebate(income):
+def rebate(income: FloatND) -> FloatND:
     return income
 
 
-def simulate_subsidy(*, income, cutoff):
+def simulate_subsidy(*, income: FloatND, cutoff: FloatND) -> FloatND:
     return income - cutoff
 
 

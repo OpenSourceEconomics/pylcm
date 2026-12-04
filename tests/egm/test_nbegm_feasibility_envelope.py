@@ -1,5 +1,7 @@
 """Feasibility partitions are enforced by the NBEGM upper envelope."""
 
+from typing import Literal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -12,6 +14,7 @@ from _lcm.axis_boundaries import (
 )
 from _lcm.egm.nbegm_step import _interp_continuation_value
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import FloatND
 
 
 @pytest.mark.parametrize(
@@ -24,7 +27,10 @@ from _lcm.egm.upper_envelope.query import envelope_at_query
     ],
 )
 def test_feasibility_partition_owns_equality_from_the_comparison(
-    *, feasible_side, includes_boundary, expected_value
+    *,
+    feasible_side: Literal["below", "above"],
+    includes_boundary: bool,
+    expected_value: float,
 ) -> None:
     """All four inequality forms give the threshold to exactly one side."""
     boundary = jnp.float32(4.0)
@@ -153,7 +159,7 @@ def test_feasibility_envelope_supports_both_precisions_jit_and_vmap(
     )
     endog = jnp.asarray([0.0, 2.0, 4.0, 6.0, 8.0], dtype=dtype)
 
-    def solve(query):
+    def solve(query: FloatND) -> tuple[FloatND, FloatND, FloatND]:
         return envelope_at_query(
             endog_grid=endog,
             value=endog,

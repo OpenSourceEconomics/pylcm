@@ -39,6 +39,7 @@ from _lcm.egm.interp import interp_on_padded_grid
 from _lcm.egm.upper_envelope import get_bracket_finder, get_upper_envelope, rfc
 from lcm import LinSpacedGrid
 from lcm.solvers import DCEGM
+from lcm.typing import Float1D
 from tests.conftest import X64_ENABLED
 from tests.envelope_configs import envelope_config
 from tests.solution._envelope_rows import drop_nan as _drop_nan
@@ -48,14 +49,14 @@ _BRACKET_ATOL = 1e-10 if X64_ENABLED else 1e-5
 _GRID_ATOL = 1e-12 if X64_ENABLED else 1e-5
 
 
-def _rfc_solver():
+def _rfc_solver() -> DCEGM:
     return DCEGM(
         savings_grid=LinSpacedGrid(start=0.0, stop=10.0, n_points=5),
         envelope=envelope_config("rfc"),
     )
 
 
-def _crossing_segments_candidates():
+def _crossing_segments_candidates() -> tuple[Float1D, Float1D, Float1D, Float1D]:
     """Two linear choice-specific value segments crossing at R* = 2.25.
 
     - Segment A: v = 1.0 + 0.4 R, c = 0.30 R — optimal for R < 2.25.
@@ -83,7 +84,7 @@ def _crossing_segments_candidates():
 R_STAR = 2.25
 
 
-def test_concave_input_passes_through_unchanged():
+def test_concave_input_passes_through_unchanged() -> None:
     """A monotone-concave single segment is returned as-is (sorted, no deletions)."""
     grid = jnp.linspace(1.0, 10.0, 10)
     policy = 0.3 * grid
@@ -104,7 +105,7 @@ def test_concave_input_passes_through_unchanged():
     np.testing.assert_allclose(_drop_nan(got_value), np.asarray(value), atol=1e-12)
 
 
-def test_steep_but_continuous_policy_is_not_treated_as_a_switch():
+def test_steep_but_continuous_policy_is_not_treated_as_a_switch() -> None:
     """`|Δc/ΔR|` just below the threshold leaves a single segment untouched."""
     grid = jnp.linspace(1.0, 5.0, 9)
     # c = 5 - 0.9 R: |Δc/ΔR| = 0.9 < 2, so no segment switch is detected.
@@ -123,7 +124,7 @@ def test_steep_but_continuous_policy_is_not_treated_as_a_switch():
     assert int(n_kept) == 9
 
 
-def test_crossing_segments_retain_only_the_upper_envelope_subset():
+def test_crossing_segments_retain_only_the_upper_envelope_subset() -> None:
     """RFC keeps exactly the upper-envelope candidates and deletes the dominated.
 
     No crossing point is inserted, so the retained grid is the subset of input
@@ -147,7 +148,7 @@ def test_crossing_segments_retain_only_the_upper_envelope_subset():
     np.testing.assert_allclose(clean_grid, expected, atol=1e-8)
 
 
-def test_crossing_segments_drop_dominated_points():
+def test_crossing_segments_drop_dominated_points() -> None:
     """Candidates strictly below the envelope do not survive refinement."""
     grid, policy, value, marginal = _crossing_segments_candidates()
 
@@ -167,7 +168,7 @@ def test_crossing_segments_drop_dominated_points():
         assert not np.any(np.isclose(clean_grid, dominated, atol=1e-8))
 
 
-def test_no_crossing_point_is_inserted():
+def test_no_crossing_point_is_inserted() -> None:
     """RFC never inserts the segment-crossing abscissa R* (it only deletes)."""
     grid, policy, value, marginal = _crossing_segments_candidates()
 
@@ -184,7 +185,7 @@ def test_no_crossing_point_is_inserted():
     assert not np.any(np.isclose(clean_grid, R_STAR, atol=1e-6))
 
 
-def test_value_decreasing_point_is_dropped():
+def test_value_decreasing_point_is_dropped() -> None:
     """A single interior dominated point (value dip) is removed."""
     grid = jnp.array([1.0, 2.0, 3.0])
     policy = jnp.array([0.5, 1.8, 1.5])
@@ -206,7 +207,7 @@ def test_value_decreasing_point_is_dropped():
     assert not np.any(np.isclose(clean_grid, 2.0, atol=1e-8))
 
 
-def test_neg_inf_value_candidates_stay_deleted():
+def test_neg_inf_value_candidates_stay_deleted() -> None:
     """A `-inf`/NaN candidate is dominated by every finite point and dropped.
 
     Dead candidates arrive as NaN-filled triples (the EGM step poisons
@@ -232,7 +233,7 @@ def test_neg_inf_value_candidates_stay_deleted():
     assert not np.any(np.isnan(_drop_nan(got_value)))
 
 
-def test_refined_grid_is_weakly_ascending_with_nan_tail():
+def test_refined_grid_is_weakly_ascending_with_nan_tail() -> None:
     """Non-NaN prefix is weakly ascending; NaNs appear only as a suffix."""
     grid, policy, value, marginal = _crossing_segments_candidates()
 
@@ -253,7 +254,7 @@ def test_refined_grid_is_weakly_ascending_with_nan_tail():
     assert np.all(np.diff(raw[:first_nan]) >= -1e-12)
 
 
-def test_vmap_over_rows_matches_per_row_calls():
+def test_vmap_over_rows_matches_per_row_calls() -> None:
     """The kernel is vmappable; batched output equals per-row output."""
     grid, policy, value, marginal = _crossing_segments_candidates()
     batched = jax.vmap(
@@ -280,7 +281,7 @@ def test_vmap_over_rows_matches_per_row_calls():
         )
 
 
-def test_overflow_is_reported_via_n_kept():
+def test_overflow_is_reported_via_n_kept() -> None:
     """When the envelope needs more slots than `n_refined`, `n_kept` says so."""
     grid = jnp.linspace(1.0, 10.0, 10)
     policy = 0.3 * grid
@@ -298,7 +299,7 @@ def test_overflow_is_reported_via_n_kept():
     assert int(n_kept) > 4
 
 
-def test_rfc_backend_is_selected_by_solver_config():
+def test_rfc_backend_is_selected_by_solver_config() -> None:
     """`RFCEnvelope()` dispatches to the RFC backend.
 
     The backend selected for an `rfc` solver must reproduce the standalone
@@ -321,15 +322,16 @@ def test_rfc_backend_is_selected_by_solver_config():
         value=value,
         marginal_utility=marginal,
         n_refined=12,
-        search_radius=solver.envelope.search_radius,
-        jump_thresh=solver.envelope.jump_thresh,
+        # `_rfc_solver` configures the RFC envelope, which carries both settings.
+        search_radius=solver.envelope.search_radius,  # ty: ignore[missing-union-attribute]
+        jump_thresh=solver.envelope.jump_thresh,  # ty: ignore[missing-union-attribute]
     )
     for via_arr, direct_arr in zip(via_backend, direct, strict=True):
         np.testing.assert_array_equal(np.asarray(via_arr), np.asarray(direct_arr))
 
 
 @pytest.mark.parametrize("x_query", [0.5, 1.0, 2.0, R_STAR, 3.0, 4.0])
-def test_rfc_bracket_finder_matches_full_envelope_interpolation(x_query):
+def test_rfc_bracket_finder_matches_full_envelope_interpolation(x_query: float) -> None:
     """The non-streamed RFC bracket reads identically to the full refined row.
 
     The asset-row solve reads the refined envelope at one query per node. RFC

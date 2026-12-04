@@ -5,9 +5,10 @@ them for a whole record set, so the capture tests can check what was written.
 """
 
 from _lcm_regime_finder.callable_identity import _digest, callable_record_digest
+from _lcm_regime_finder.facts import Record
 
 
-def validate_callable_records(records):
+def validate_callable_records(records: Record) -> bool:
     """Validate serialization identity only, never callback semantics."""
     if not isinstance(records, dict):
         return False

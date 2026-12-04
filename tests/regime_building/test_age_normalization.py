@@ -13,11 +13,13 @@ These tests pin the contract the downstream pipeline relies on:
 """
 
 from collections.abc import Hashable
+from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
 
 from _lcm.regime_building.age_normalization import (
+    AgeNormalizationResult,
     PeriodizedUserFunction,
     normalize_age_specialization,
 )
@@ -36,6 +38,7 @@ from lcm.ages import AgeGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime as UserRegime
 from lcm.transition import AgeSpecializedFunction, AgeSpecializedGrid
+from lcm.typing import Float1D, RegimeName, ScalarInt, UserFunction
 from tests.conftest import bind_laws
 
 
@@ -52,7 +55,7 @@ def _next_wealth(*, wealth: float, consumption: float) -> float:
     return wealth - consumption
 
 
-def _next_regime(age: float):  # noqa: ARG001
+def _next_regime(age: float) -> ScalarInt:  # noqa: ARG001
     return jnp.asarray(0, dtype=jnp.int32)
 
 
@@ -61,7 +64,7 @@ def _normalized(
     regimes: dict[str, UserRegime],
     ages: AgeGrid,
     coverage: dict[str, tuple[int, ...]] | None = None,
-):
+) -> tuple[MappingProxyType[RegimeName, UserRegime], AgeNormalizationResult]:
     """Normalize `regimes`; each is solved at every period unless `coverage` says.
 
     `"work"` moves to regime code 0 every period; `"dead"` is terminal.
@@ -130,8 +133,9 @@ def test_grid_builder_called_once_per_covered_period() -> None:
     )
 
     assert sorted(calls) == [20, 22]
-    assert tuple(sorted(result.grid_schedule.by_period)) == (0, 2)
-    assert result.grid_schedule.specialized_states_by_regime["work"] == frozenset(
+    # A grid marker was declared, so the normalization built a schedule.
+    assert tuple(sorted(result.grid_schedule.by_period)) == (0, 2)  # ty: ignore[missing-union-attribute]
+    assert result.grid_schedule.specialized_states_by_regime["work"] == frozenset(  # ty: ignore[missing-union-attribute]
         {"wealth"}
     )
 
@@ -140,7 +144,7 @@ def test_function_builder_called_once_per_covered_period() -> None:
     """A broadcast function marker builds once per covered age, not once per phase."""
     calls: list[float] = []
 
-    def build(age: float):
+    def build(age: float) -> UserFunction:
         calls.append(age)
         return lambda consumption: consumption + age
 
@@ -189,8 +193,9 @@ def test_representative_objects_come_from_first_covered_period() -> None:
 
     rep_grid = result.representative_user_regimes["work"].states["wealth"]
     assert not isinstance(rep_grid, AgeSpecializedGrid)
+    # The resolved representative grid is a `LinSpacedGrid`.
     # First active age is 21 -> start == 21.
-    assert float(rep_grid.start) == 21.0
+    assert float(rep_grid.start) == 21.0  # ty: ignore[missing-attribute]
 
 
 def test_no_public_markers_remain_after_normalization() -> None:
@@ -245,7 +250,7 @@ def test_function_marker_build_receives_float_age_on_integer_age_grid() -> None:
     """
     age_types: list[type[int | float]] = []
 
-    def build(age: float):
+    def build(age: float) -> UserFunction:
         age_types.append(type(age))
         return lambda consumption: consumption + age
 
@@ -300,7 +305,7 @@ def test_function_marker_with_varying_parameter_names_is_rejected() -> None:
     time rather than surfacing as a confusing missing-argument error at solve().
     """
 
-    def build(age: float):
+    def build(age: float) -> UserFunction:
         if age < 22:
             return lambda consumption: consumption
         return lambda consumption, region=0.0: consumption + region
@@ -328,7 +333,7 @@ def test_age_specialized_function_in_carried_state_solve_is_resolved() -> None:
     """
     calls: list[float] = []
 
-    def build(age: float):
+    def build(age: float) -> UserFunction:
         calls.append(age)
         return lambda aime: aime * 0.1 + age
 
@@ -381,7 +386,7 @@ def test_grid_marker_resolution_calls_to_jax_once_per_period(
     calls: list[None] = []
     original_to_jax = LinSpacedGrid.to_jax
 
-    def counting_to_jax(self):
+    def counting_to_jax(self: LinSpacedGrid) -> Float1D:
         calls.append(None)
         return original_to_jax(self)
 
@@ -466,10 +471,11 @@ def _grid_signatures_by_period(
         state_transitions={"wealth": _next_wealth},
     )
     _, result = _normalized(regimes={"work": alive, "dead": _dead()}, ages=_ages())
+    # A grid marker was declared, so the normalization built a schedule.
     schedule = result.grid_schedule
     return {
-        period: schedule.grid_signature(period=period, regime_name="work")
-        for period in sorted(schedule.by_period)
+        period: schedule.grid_signature(period=period, regime_name="work")  # ty: ignore[missing-union-attribute]
+        for period in sorted(schedule.by_period)  # ty: ignore[missing-union-attribute]
     }
 
 

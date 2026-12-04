@@ -33,7 +33,7 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_floor_schedule_matches_brute_where_the_floor_binds_every_age():
+def test_floor_schedule_matches_brute_where_the_floor_binds_every_age() -> None:
     """The floor solve equals brute where it binds and above it, every age."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

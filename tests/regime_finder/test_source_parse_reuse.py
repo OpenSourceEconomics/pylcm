@@ -26,10 +26,11 @@ class ConstantCapture(ConstantObject):
     callable: ConstantCallable
 
 
+from _lcm_regime_finder.facts import Record
 from _lcm_regime_finder.semantic_check import SourceProof, _CallableRecords
 
 
-def callback(source):
+def callback(source: PythonSource) -> Record:
     return {
         "arguments": ["history", "age"],
         "original": {

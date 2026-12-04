@@ -21,8 +21,8 @@ import pytest
 from lcm import AgeGrid, AgeRange, LinSpacedGrid, Model
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
 from lcm.regime import Regime
-from lcm.solvers import EGM, GridSearch
-from lcm.typing import ContinuousState, FloatND
+from lcm.solvers import EGM, GridSearch, Solver
+from lcm.typing import ContinuousState, FloatND, UserFunction, UserParams
 from tests.solution.test_egm_solver import (
     _CRRA,
     _DISCOUNT_FACTOR,
@@ -52,9 +52,14 @@ def next_wealth_net_of_a_fixed_cost(
     return (1.0 + return_liquid) * savings + retirement_income - fixed_cost
 
 
-def _model(*, solver, n_consumption=200, law=next_wealth_net_of_a_fixed_cost):
+def _model(
+    *,
+    solver: Solver,
+    n_consumption: int = 200,
+    law: UserFunction = next_wealth_net_of_a_fixed_cost,
+) -> Model:
     """The closed-form consumption--saving lifecycle, plus a fixed cost."""
-    law = {"saving": law, "done": law}
+    law = {"saving": law, "done": law}  # ty: ignore[invalid-assignment] - the body rebinds the law to its per-target mapping
     regime_type = (
         partial(
             ConsumptionSavingsRegime,
@@ -97,7 +102,7 @@ def _model(*, solver, n_consumption=200, law=next_wealth_net_of_a_fixed_cost):
     )
 
 
-def _params():
+def _params() -> UserParams:
     law = {
         "return_liquid": _RETURN,
         "retirement_income": 0.0,
@@ -115,7 +120,7 @@ def _params():
 
 
 @pytest.mark.parametrize("period", [0, 1, 2])
-def test_a_fixed_cost_in_the_law_reaches_the_egm_value(period):
+def test_a_fixed_cost_in_the_law_reaches_the_egm_value(period: int) -> None:
     """`EGM` and a dense `GridSearch` agree on a law carrying a fixed cost."""
     params = _params()
     egm = (

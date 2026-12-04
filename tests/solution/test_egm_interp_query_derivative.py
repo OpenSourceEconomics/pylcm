@@ -36,13 +36,14 @@ from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import _aggregate_child_choices
 from _lcm.egm.interp import interp_on_padded_grid, prepare_padded_grid
 from _lcm.solution.feasibility import BoundedResult
+from lcm.typing import Float1D, FloatND
 from tests.solution._outer_envelope_reference import (
     interp_right_germ_on_padded_grid,
     outer_envelope_at_query,
 )
 
 
-def test_exact_node_continuation_gradient_matches_carry_marginal():
+def test_exact_node_continuation_gradient_matches_carry_marginal() -> None:
     """Asset-row AD recovers the declared Hermite node slope exactly.
 
     A smooth, concave carry row (`V = log`, exact node slopes `1/x`): both
@@ -61,7 +62,7 @@ def test_exact_node_continuation_gradient_matches_carry_marginal():
     )
     search_grid, valid_length = jax.vmap(prepare_padded_grid)(carry.endog_grid)
 
-    def continuation(query):
+    def continuation(query: FloatND) -> FloatND:
         result = _aggregate_child_choices(
             carry=carry,
             prepared_search_grid=search_grid,
@@ -86,7 +87,7 @@ def test_exact_node_continuation_gradient_matches_carry_marginal():
     )
 
 
-def test_query_gradient_follows_the_two_object_contract_on_a_node_grid():
+def test_query_gradient_follows_the_two_object_contract_on_a_node_grid() -> None:
     """`jax.grad` equals the germ's first derivative except at the last node.
 
     On exact-`x²` data the read reproduces the polynomial, so the derivative
@@ -101,7 +102,7 @@ def test_query_gradient_follows_the_two_object_contract_on_a_node_grid():
     slopes = jnp.array([2.0, 4.0, 6.0, jnp.nan])
     queries = [0.5, 1.0, 1.5, 2.0, 2.75, 3.0, 4.0]
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp, fp_slopes=slopes)
 
     got = [float(jax.grad(read)(jnp.asarray(q))) for q in queries]
@@ -115,7 +116,7 @@ def test_query_gradient_follows_the_two_object_contract_on_a_node_grid():
     )
 
 
-def test_query_gradient_at_a_duplicated_abscissa_uses_the_right_piece():
+def test_query_gradient_at_a_duplicated_abscissa_uses_the_right_piece() -> None:
     """At a duplicated kink abscissa the query derivative is the right piece's.
 
     The value read at the duplicate publishes the right duplicate's value, so
@@ -126,7 +127,7 @@ def test_query_gradient_at_a_duplicated_abscissa_uses_the_right_piece():
     fp = jnp.array([0.0, 1.0, 1.0, 3.0])
     slopes = jnp.array([1.0, 1.0, 2.0, 2.0])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp, fp_slopes=slopes)
 
     derivative = float(jax.grad(read)(jnp.asarray(1.0)))
@@ -134,7 +135,7 @@ def test_query_gradient_at_a_duplicated_abscissa_uses_the_right_piece():
     np.testing.assert_allclose(derivative, 2.0, atol=1e-12)
 
 
-def test_linear_read_query_gradient_is_the_bracket_secant():
+def test_linear_read_query_gradient_is_the_bracket_secant() -> None:
     """Without slopes the query derivative is the located bracket's secant.
 
     Off nodes that is the surrounding secant; below the first node it is the
@@ -145,7 +146,7 @@ def test_linear_read_query_gradient_is_the_bracket_secant():
     xp = jnp.array([1.0, 2.0, 4.0, jnp.nan])
     fp = jnp.array([0.0, 3.0, 5.0, jnp.nan])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp)
 
     got = [
@@ -155,7 +156,7 @@ def test_linear_read_query_gradient_is_the_bracket_secant():
     np.testing.assert_allclose(got, [3.0, 3.0, 1.0, 1.0, 1.0, 0.0], atol=1e-12)
 
 
-def test_below_support_read_extends_the_first_bracket_secant():
+def test_below_support_read_extends_the_first_bracket_secant() -> None:
     """Below the first node the read and its `jax.grad` follow the secant.
 
     The first node's own slope (1) differs from the first bracket's secant
@@ -167,7 +168,7 @@ def test_below_support_read_extends_the_first_bracket_secant():
     fp = jnp.array([0.0, 10.0, 20.0])
     slopes = jnp.array([1.0, 10.0, 10.0])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp, fp_slopes=slopes)
 
     query = jnp.asarray(0.0)
@@ -176,7 +177,7 @@ def test_below_support_read_extends_the_first_bracket_secant():
     np.testing.assert_allclose(float(jax.grad(read)(query)), 10.0, atol=1e-12)
 
 
-def test_empty_row_query_gradient_is_nan():
+def test_empty_row_query_gradient_is_nan() -> None:
     """An all-NaN (poisoned) row's query derivative is NaN, not a finite zero.
 
     The read is NaN on a poisoned row; the derivative is non-authoritative and
@@ -185,7 +186,7 @@ def test_empty_row_query_gradient_is_nan():
     """
     poisoned = jnp.array([jnp.nan, jnp.nan, jnp.nan])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(
             x_query=query, xp=poisoned, fp=poisoned, fp_slopes=poisoned
         )
@@ -196,7 +197,10 @@ def test_empty_row_query_gradient_is_nan():
 
 
 @pytest.mark.parametrize("use_hermite", [False, True])
-def test_empty_row_query_derivatives_stay_nan_to_second_order(use_hermite):
+def test_empty_row_query_derivatives_stay_nan_to_second_order(
+    *,
+    use_hermite: bool,
+) -> None:
     """A poisoned row's query derivative stays NaN under a further derivative.
 
     An empty (all-NaN) row's read is NaN; the poison must survive every AD
@@ -206,7 +210,7 @@ def test_empty_row_query_derivatives_stay_nan_to_second_order(use_hermite):
     """
     poisoned = jnp.array([jnp.nan, jnp.nan, jnp.nan])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(
             x_query=query,
             xp=poisoned,
@@ -221,7 +225,7 @@ def test_empty_row_query_derivatives_stay_nan_to_second_order(use_hermite):
     assert bool(jnp.isnan(second))
 
 
-def test_value_tangents_survive_the_query_derivative_contract():
+def test_value_tangents_survive_the_query_derivative_contract() -> None:
     """Gradients with respect to the node values stay the interpolation weights.
 
     The analytic query-derivative rule must not disturb the other channels: at
@@ -231,7 +235,7 @@ def test_value_tangents_survive_the_query_derivative_contract():
     xp = jnp.array([1.0, 2.0, 4.0])
     slopes = jnp.array([1.0, 1.0, 1.0])
 
-    def read(fp):
+    def read(fp: Float1D) -> FloatND:
         return interp_on_padded_grid(
             x_query=jnp.asarray(1.5), xp=xp, fp=fp, fp_slopes=slopes
         )
@@ -243,7 +247,9 @@ def test_value_tangents_survive_the_query_derivative_contract():
     np.testing.assert_allclose(float(weights[2]), 0.0, atol=1e-12)
 
 
-def test_terminal_tie_between_right_identical_candidates_is_owned_by_the_left_owner():
+def test_terminal_tie_between_right_identical_candidates_is_owned_by_the_left_owner() -> (  # noqa: E501
+    None
+):
     """A tie exactly at a shared terminal abscissa belongs to the left owner.
 
     Two candidates ending at the same abscissa with equal terminal values are
@@ -269,7 +275,9 @@ def test_terminal_tie_between_right_identical_candidates_is_owned_by_the_left_ow
     np.testing.assert_allclose(float(marginal[0]), 1.0, atol=1e-12)
 
 
-def test_terminal_tie_between_locally_identical_candidates_falls_back_to_index():
+def test_terminal_tie_between_locally_identical_candidates_falls_back_to_index() -> (
+    None
+):
     """Candidates identical in value on both sides of a terminal tie tie by index.
 
     Both candidates share the value row, and both raw marginal rows exceed
@@ -293,13 +301,13 @@ def test_terminal_tie_between_locally_identical_candidates_falls_back_to_index()
     np.testing.assert_allclose(float(marginal[0]), 100.0, atol=1e-12)
 
 
-def test_singleton_query_gradient_stays_zero_under_the_analytic_rule():
+def test_singleton_query_gradient_stays_zero_under_the_analytic_rule() -> None:
     """A singleton row keeps its zero query derivative under the analytic rule."""
     xp = jnp.array([1.0, jnp.nan, jnp.nan])
     fp = jnp.array([5.0, jnp.nan, jnp.nan])
     slopes = jnp.array([2.0, jnp.nan, jnp.nan])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp, fp_slopes=slopes)
 
     derivative = float(jax.grad(read)(jnp.asarray(1.0)))
@@ -307,7 +315,7 @@ def test_singleton_query_gradient_stays_zero_under_the_analytic_rule():
     np.testing.assert_allclose(derivative, 0.0, atol=1e-12)
 
 
-def test_singleton_read_is_smooth_to_second_order_in_the_query():
+def test_singleton_read_is_smooth_to_second_order_in_the_query() -> None:
     """A singleton row's constant clamp is constant under second-order AD too.
 
     The read is a constant in the query on a one-node row, so both the first
@@ -318,7 +326,7 @@ def test_singleton_read_is_smooth_to_second_order_in_the_query():
     fp = jnp.array([5.0, jnp.nan, jnp.nan])
     slopes = jnp.array([2.0, jnp.nan, jnp.nan])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp, fp_slopes=slopes)
 
     query = jnp.asarray(1.0)
@@ -328,7 +336,7 @@ def test_singleton_read_is_smooth_to_second_order_in_the_query():
     np.testing.assert_allclose(float(jax.grad(jax.grad(read))(query)), 0.0, atol=1e-12)
 
 
-def test_singleton_query_gradient_has_finite_mixed_derivatives():
+def test_singleton_query_gradient_has_finite_mixed_derivatives() -> None:
     """Mixed derivatives of a singleton's query gradient stay finite zeros.
 
     The query gradient of a one-node row is identically zero, so its
@@ -337,12 +345,12 @@ def test_singleton_query_gradient_has_finite_mixed_derivatives():
     """
 
     # keyword-only-exempt: library-callback=jax.grad
-    def query_gradient(fp0, slope0, x0):
+    def query_gradient(fp0: FloatND, slope0: FloatND, x0: FloatND) -> FloatND:
         row_xp = jnp.array([1.0, jnp.nan, jnp.nan]).at[0].set(x0)
         row_fp = jnp.array([5.0, jnp.nan, jnp.nan]).at[0].set(fp0)
         row_slopes = jnp.array([2.0, jnp.nan, jnp.nan]).at[0].set(slope0)
 
-        def read(query):
+        def read(query: FloatND) -> FloatND:
             return interp_on_padded_grid(
                 x_query=query, xp=row_xp, fp=row_fp, fp_slopes=row_slopes
             )
@@ -358,12 +366,12 @@ def test_singleton_query_gradient_has_finite_mixed_derivatives():
     )
 
 
-def test_singleton_linear_read_is_smooth_to_second_order_in_the_query():
+def test_singleton_linear_read_is_smooth_to_second_order_in_the_query() -> None:
     """The linear singleton clamp is also second-order AD-safe."""
     xp = jnp.array([1.0, jnp.nan, jnp.nan])
     fp = jnp.array([5.0, jnp.nan, jnp.nan])
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp)
 
     np.testing.assert_allclose(
@@ -371,7 +379,7 @@ def test_singleton_linear_read_is_smooth_to_second_order_in_the_query():
     )
 
 
-def test_singleton_linear_read_has_finite_mixed_derivatives():
+def test_singleton_linear_read_has_finite_mixed_derivatives() -> None:
     """A linear singleton's query gradient has zero (finite) mixed derivatives.
 
     The query gradient of a one-node linear row is identically zero, so its
@@ -382,11 +390,11 @@ def test_singleton_linear_read_has_finite_mixed_derivatives():
     """
 
     # keyword-only-exempt: library-callback=jax.grad
-    def query_gradient(fp0, x0):
+    def query_gradient(fp0: FloatND, x0: FloatND) -> FloatND:
         row_xp = jnp.array([1.0, jnp.nan, jnp.nan]).at[0].set(x0)
         row_fp = jnp.array([5.0, jnp.nan, jnp.nan]).at[0].set(fp0)
 
-        def read(query):
+        def read(query: FloatND) -> FloatND:
             return interp_on_padded_grid(x_query=query, xp=row_xp, fp=row_fp)
 
         return jax.grad(read)(jnp.asarray(1.0))
@@ -408,7 +416,9 @@ def test_singleton_linear_read_has_finite_mixed_derivatives():
     ],
     ids=["hermite", "linear", "hermite-singleton", "linear-singleton"],
 )
-def test_nan_query_gradient_is_nan_on_every_row_shape(*, fp_slopes, xp):
+def test_nan_query_gradient_is_nan_on_every_row_shape(
+    *, fp_slopes: Float1D | None, xp: Float1D
+) -> None:
     """`jax.grad` at a NaN query is NaN — fail-loud, matching the value read.
 
     A NaN query marks an upstream failure; the value read re-pins it to NaN on
@@ -418,7 +428,7 @@ def test_nan_query_gradient_is_nan_on_every_row_shape(*, fp_slopes, xp):
     """
     fp = jnp.where(jnp.isnan(xp), jnp.nan, jnp.array([0.0, 1.0, 4.0]))
 
-    def read(query):
+    def read(query: FloatND) -> FloatND:
         return interp_on_padded_grid(x_query=query, xp=xp, fp=fp, fp_slopes=fp_slopes)
 
     assert bool(jnp.isnan(jax.grad(read)(jnp.asarray(jnp.nan))))

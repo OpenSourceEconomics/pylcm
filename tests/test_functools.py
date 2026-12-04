@@ -15,37 +15,38 @@ from _lcm.utils.functools import (
     convert_kwargs_to_args,
     get_union_of_args,
 )
+from lcm.typing import IntND
 
 
-def test_get_union_of_args():
-    def f(*, a, b):
+def test_get_union_of_args() -> None:
+    def f(*, a: int, b: int) -> None:
         pass
 
-    def g(*, b, c):
+    def g(*, b: int, c: int) -> None:
         pass
 
     got = get_union_of_args([f, g])
     assert got == {"a", "b", "c"}
 
 
-def test_get_union_of_args_no_args():
-    def f():
+def test_get_union_of_args_no_args() -> None:
+    def f() -> None:
         pass
 
     got = get_union_of_args([f])
     assert got == set()
 
 
-def test_get_union_of_args_returns_a_frozen_set():
+def test_get_union_of_args_returns_a_frozen_set() -> None:
     """The union of argument names is an immutable set."""
 
-    def f(*, a, b):
+    def f(*, a: int, b: int) -> None:
         pass
 
     assert isinstance(get_union_of_args([f]), frozenset)
 
 
-def test_all_as_kwargs():
+def test_all_as_kwargs() -> None:
     got = all_as_kwargs(
         args=(1, 2),
         kwargs={"c": 3},
@@ -54,7 +55,7 @@ def test_all_as_kwargs():
     assert got == {"a": 1, "b": 2, "c": 3}
 
 
-def test_all_as_kwargs_empty_args():
+def test_all_as_kwargs_empty_args() -> None:
     got = all_as_kwargs(
         args=(),
         kwargs={"a": 1, "b": 2, "c": 3},
@@ -63,7 +64,7 @@ def test_all_as_kwargs_empty_args():
     assert got == {"a": 1, "b": 2, "c": 3}
 
 
-def test_all_as_kwargs_empty_kwargs():
+def test_all_as_kwargs_empty_kwargs() -> None:
     got = all_as_kwargs(
         args=(1, 2, 3),
         kwargs={},
@@ -72,13 +73,13 @@ def test_all_as_kwargs_empty_kwargs():
     assert got == {"a": 1, "b": 2, "c": 3}
 
 
-def test_all_as_kwargs_returns_a_read_only_mapping():
+def test_all_as_kwargs_returns_a_read_only_mapping() -> None:
     """The keyword view of the arguments cannot be mutated."""
     got = all_as_kwargs(args=(1,), kwargs={"b": 2}, arg_names=["a", "b"])
     assert isinstance(got, MappingProxyType)
 
 
-def test_convert_kwargs_to_args():
+def test_convert_kwargs_to_args() -> None:
     kwargs = {"a": 1, "b": 2, "c": 3}
     parameters = ["c", "a", "b"]
     exp = (3, 1, 2)
@@ -86,9 +87,9 @@ def test_convert_kwargs_to_args():
     assert got == exp
 
 
-def test_allow_only_kwargs():
+def test_allow_only_kwargs() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_only_kwargs
-    def f(a, /, b):
+    def f(a: int, /, b: int) -> int:
         # a is positional-only
         return a + b
 
@@ -98,9 +99,9 @@ def test_allow_only_kwargs():
     assert allow_only_kwargs(func=f)(a=1, b=2) == 3
 
 
-def test_allow_only_kwargs_with_keyword_only_args():
+def test_allow_only_kwargs_with_keyword_only_args() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_only_kwargs
-    def f(a, /, *, b):
+    def f(a: int, /, *, b: int) -> int:
         return a + b
 
     with pytest.raises(TypeError):
@@ -109,9 +110,9 @@ def test_allow_only_kwargs_with_keyword_only_args():
     assert allow_only_kwargs(func=f)(a=1, b=2) == 3
 
 
-def test_allow_only_kwargs_too_many_args():
+def test_allow_only_kwargs_too_many_args() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_only_kwargs
-    def f(a, /, b):
+    def f(a: int, /, b: int) -> int:
         return a + b
 
     too_many_match = re.escape("Expected arguments: ['a', 'b'], got extra: {'c'}")
@@ -119,9 +120,9 @@ def test_allow_only_kwargs_too_many_args():
         allow_only_kwargs(func=f)(a=1, b=2, c=3)
 
 
-def test_allow_only_kwargs_too_few_args():
+def test_allow_only_kwargs_too_few_args() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_only_kwargs
-    def f(a, /, b):
+    def f(a: int, /, b: int) -> int:
         return a + b
 
     too_few_match = re.escape("Expected arguments: ['a', 'b'], missing: {'b'}")
@@ -129,9 +130,9 @@ def test_allow_only_kwargs_too_few_args():
         allow_only_kwargs(func=f)(a=1)
 
 
-def test_allow_only_kwargs_signature_change():
+def test_allow_only_kwargs_signature_change() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_only_kwargs
-    def f(a, /, b, *, c):
+    def f(a: int, /, b: int, *, c: int) -> None:
         pass
 
     decorated = allow_only_kwargs(func=f)
@@ -142,9 +143,9 @@ def test_allow_only_kwargs_signature_change():
     assert parameters["c"].kind == inspect.Parameter.KEYWORD_ONLY
 
 
-def test_allow_args():
+def test_allow_args() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_args
-    def f(a, *, b):
+    def f(a: int, *, b: int) -> int:
         # b is keyword-only
         return a + b
 
@@ -162,7 +163,7 @@ def test_allow_args_returns_callable_when_signature_is_unavailable(
 ) -> None:
     class UninspectableCallable:
         @property
-        def __signature__(self):
+        def __signature__(self) -> inspect.Signature:
             raise error_type("signature unavailable")
 
         def __call__(self, value: int) -> int:
@@ -173,8 +174,8 @@ def test_allow_args_returns_callable_when_signature_is_unavailable(
     assert allow_args(func) is func
 
 
-def test_allow_args_honors_defaulted_keyword_only_parameter():
-    def active(*, age, final_age=75):
+def test_allow_args_honors_defaulted_keyword_only_parameter() -> None:
+    def active(*, age: int, final_age: int = 75) -> bool:
         return age < final_age
 
     adapted = allow_args(partial(active, final_age=65))
@@ -187,9 +188,9 @@ def test_allow_args_honors_defaulted_keyword_only_parameter():
         adapted(20, 65, 80)
 
 
-def test_allow_args_different_kwargs_order():
+def test_allow_args_different_kwargs_order() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_args
-    def f(a, b, c, *, d):
+    def f(a: int, b: int, c: int, *, d: int) -> int:
         return a + b + c + d
 
     with pytest.raises(TypeError):
@@ -199,27 +200,27 @@ def test_allow_args_different_kwargs_order():
     assert allow_args(f)(1, 2, d=4, c=3) == 10
 
 
-def test_allow_args_too_many_args():
+def test_allow_args_too_many_args() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_args
-    def f(a, *, b):
+    def f(a: int, *, b: int) -> int:
         return a + b
 
     with pytest.raises(ValueError, match=r"Too many arguments provided."):
         allow_args(f)(1, 2, b=3)
 
 
-def test_allow_args_too_few_args():
+def test_allow_args_too_few_args() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_args
-    def f(a, *, b):
+    def f(a: int, *, b: int) -> int:
         return a + b
 
     with pytest.raises(ValueError, match=r"Not all arguments provided."):
         allow_args(f)(1)
 
 
-def test_allow_args_with_vmap():
+def test_allow_args_with_vmap() -> None:
     # keyword-only-exempt: library-callback=jax.vmap
-    def f(a, *, b):
+    def f(a: IntND, *, b: IntND) -> IntND:
         # b is keyword-only
         return a + b
 
@@ -240,9 +241,9 @@ def test_allow_args_with_vmap():
     aaae(f_allow_args_vmapped(a, b), jnp.array([0, 2]))
 
 
-def test_allow_args_signature_change():
+def test_allow_args_signature_change() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.functools.allow_args
-    def f(a, /, b, *, c):
+    def f(a: int, /, b: int, *, c: int) -> None:
         pass
 
     decorated = allow_args(f)

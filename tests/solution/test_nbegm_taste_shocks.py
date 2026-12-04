@@ -85,7 +85,7 @@ def terminal_utility(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def test_nbegm_regime_declaring_taste_shocks_is_rejected():
+def test_nbegm_regime_declaring_taste_shocks_is_rejected() -> None:
     """A bare NB-EGM regime with EV1 taste shocks fails at model build."""
     alive = ConsumptionSavingsRegime(
         states={"wealth": WEALTH_GRID},
@@ -123,7 +123,7 @@ def test_nbegm_regime_declaring_taste_shocks_is_rejected():
         )
 
 
-def test_nnbegm_regime_declaring_taste_shocks_is_rejected():
+def test_nnbegm_regime_declaring_taste_shocks_is_rejected() -> None:
     """The nested solver inherits the inner NB-EGM's taste-shock rejection."""
     alive = NestedConsumptionSavingsRegime(
         states={

@@ -23,7 +23,7 @@ _SUBMODULE_ENTRY = re.compile(
 )
 
 
-def test_public_api_index_covers_exactly_the_lcm_exports():
+def test_public_api_index_covers_exactly_the_lcm_exports() -> None:
     """Every top-level public name has one entry in the curated API index."""
     text = _API_INDEX.read_text(encoding="utf-8")
     documented = set(_LCM_ENTRY.findall(text))
@@ -31,7 +31,7 @@ def test_public_api_index_covers_exactly_the_lcm_exports():
     assert documented == set(lcm.__all__)
 
 
-def test_public_api_index_covers_exactly_the_solver_exports():
+def test_public_api_index_covers_exactly_the_solver_exports() -> None:
     """Every solver-related public name has one entry in the curated API index."""
     text = _API_INDEX.read_text(encoding="utf-8")
     documented = set(_SOLVER_ENTRY.findall(text))
@@ -39,7 +39,7 @@ def test_public_api_index_covers_exactly_the_solver_exports():
     assert documented == set(lcm.solvers.__all__)
 
 
-def test_public_api_index_lists_each_symbol_once():
+def test_public_api_index_lists_each_symbol_once() -> None:
     """Every indexed public symbol has exactly one canonical destination."""
     text = _API_INDEX.read_text(encoding="utf-8")
     entries = _ALL_ENTRY.findall(text)
@@ -47,7 +47,7 @@ def test_public_api_index_lists_each_symbol_once():
     assert len(entries) == len(set(entries))
 
 
-def test_public_api_index_local_destinations_exist():
+def test_public_api_index_local_destinations_exist() -> None:
     """Every local API-index link points to an existing documentation file."""
     text = _API_INDEX.read_text(encoding="utf-8")
 
@@ -60,7 +60,7 @@ def test_public_api_index_local_destinations_exist():
     assert missing == []
 
 
-def test_public_api_index_fragments_resolve_in_the_declared_source():
+def test_public_api_index_fragments_resolve_in_the_declared_source() -> None:
     """Each fragment is an explicit label owned by its declared source file."""
     text = _API_INDEX.read_text(encoding="utf-8")
 
@@ -77,7 +77,7 @@ def test_public_api_index_fragments_resolve_in_the_declared_source():
     assert misplaced == []
 
 
-def test_public_api_index_covers_allowlisted_submodule_surfaces():
+def test_public_api_index_covers_allowlisted_submodule_surfaces() -> None:
     """The deliberate public submodule exports have canonical destinations."""
     text = _API_INDEX.read_text(encoding="utf-8")
     documented = set(_SUBMODULE_ENTRY.findall(text))

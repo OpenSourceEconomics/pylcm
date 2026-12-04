@@ -55,13 +55,15 @@ def _owner_policy(*, block_size: int, gap: float) -> float:
 
 @pytest.mark.parametrize("block_size", [0, 1])
 @pytest.mark.parametrize("gap_in_ulp", [1, 2, 4])
-def test_the_higher_branch_owns_a_gap_of_a_few_ulp(*, gap_in_ulp, block_size):
+def test_the_higher_branch_owns_a_gap_of_a_few_ulp(
+    *, gap_in_ulp: int, block_size: int
+) -> None:
     """A branch higher by one ULP owns the query, under either evaluation path."""
     owner = _owner_policy(block_size=block_size, gap=_ulp_gap(gap_in_ulp))
     assert owner == _WINNER_POLICY
 
 
 @pytest.mark.parametrize("block_size", [0, 1])
-def test_the_higher_branch_owns_a_gap_far_above_the_resolution(block_size):
+def test_the_higher_branch_owns_a_gap_far_above_the_resolution(block_size: int) -> None:
     """A branch higher by much more than a rounding owns the query."""
     assert _owner_policy(block_size=block_size, gap=1e-5) == _WINNER_POLICY

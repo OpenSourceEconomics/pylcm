@@ -132,7 +132,9 @@ def test_a_lottery_of_valid_probabilities_passes_the_guard() -> None:
 
 
 @pytest.mark.parametrize("rare_weight", _RARE_WEIGHTS)
-def test_a_zero_weight_node_is_still_donor_replaced(rare_weight) -> None:
+def test_a_zero_weight_node_is_still_donor_replaced(
+    rare_weight: Callable[[], np.float32 | np.float64],
+) -> None:
     """Neutralizing a node that cannot occur is what the mask is for."""
     dtype = _dtype()
     values = jnp.asarray([1.0, jnp.nan, -jnp.inf], dtype=dtype)
@@ -147,7 +149,7 @@ def test_a_zero_weight_node_is_still_donor_replaced(rare_weight) -> None:
 @pytest.mark.parametrize("rare_weight", _RARE_WEIGHTS)
 @pytest.mark.parametrize("compile_it", [False, True], ids=["eager", "jit"])
 def test_a_subnormal_weight_on_an_infinity_keeps_it_in_a_linear_expectation(
-    *, rare_weight, compile_it: bool
+    *, rare_weight: Callable[[], np.float32 | np.float64], compile_it: bool
 ) -> None:
     """A reachable state where no action is feasible is worth `-inf`."""
     dtype = _dtype()
@@ -165,7 +167,7 @@ def test_a_subnormal_weight_on_an_infinity_keeps_it_in_a_linear_expectation(
 
 @pytest.mark.parametrize("rare_weight", _RARE_WEIGHTS)
 def test_a_subnormal_weight_on_a_finite_value_is_bounded_in_a_linear_expectation(
-    rare_weight,
+    rare_weight: Callable[[], np.float32 | np.float64],
 ) -> None:
     """The linear route's rare node moves the mean by at most its own share."""
     dtype = _dtype()
@@ -189,7 +191,7 @@ def test_a_subnormal_weight_on_a_finite_value_is_bounded_in_a_linear_expectation
 @pytest.mark.parametrize("rare_weight", _RARE_WEIGHTS)
 @pytest.mark.parametrize("compile_it", [False, True], ids=["eager", "jit"])
 def test_a_subnormal_weight_is_priced_under_a_power_mean_certainty_equivalent(
-    *, rare_weight, compile_it: bool
+    *, rare_weight: Callable[[], np.float32 | np.float64], compile_it: bool
 ) -> None:
     """`PowerMean` prices the rare node at the share the transform gives it."""
     dtype = _dtype()
@@ -251,7 +253,9 @@ def test_a_subnormal_weight_is_priced_under_a_user_written_transform() -> None:
 
 
 @pytest.mark.parametrize("rare_weight", _RARE_WEIGHTS)
-def test_a_subnormal_weight_is_priced_in_the_pair_power_mean(rare_weight) -> None:
+def test_a_subnormal_weight_is_priced_in_the_pair_power_mean(
+    rare_weight: Callable[[], np.float32 | np.float64],
+) -> None:
     """The two-node form prices a rare branch as the general form does."""
     dtype = _dtype()
     tiny = dtype.type(np.finfo(dtype).tiny)
@@ -295,7 +299,9 @@ def test_a_subnormal_weight_is_priced_in_the_pair_power_mean(rare_weight) -> Non
         ),
     ],
 )
-def test_a_negative_subnormal_weight_is_not_read_as_a_dead_node(aggregate) -> None:
+def test_a_negative_subnormal_weight_is_not_read_as_a_dead_node(
+    aggregate: Callable[[FloatND, FloatND], FloatND],
+) -> None:
     """Negative mass reaches a transforming aggregate rather than dropping out.
 
     The linear expectation states no such rule — it multiplies whatever it is
@@ -327,7 +333,9 @@ def test_a_negative_subnormal_weight_is_not_read_as_a_dead_node(aggregate) -> No
         ),
     ],
 )
-def test_a_nan_weight_stays_poison(aggregate) -> None:
+def test_a_nan_weight_stays_poison(
+    aggregate: Callable[[FloatND, FloatND], FloatND],
+) -> None:
     """A weight that is not a probability is not laundered into a dead node."""
     dtype = _dtype()
     values = jnp.asarray([1.0, 2.0], dtype=dtype)

@@ -71,7 +71,7 @@ def _solve_one_step() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.asarray(liquid_grid), np.asarray(value), np.asarray(consumption)
 
 
-def test_saving_onto_an_upward_jump_is_valued_at_the_higher_continuation():
+def test_saving_onto_an_upward_jump_is_valued_at_the_higher_continuation() -> None:
     """A continuation jumping up at the limit is worth `beta * log(11)` to reach.
 
     With liquid `2.0` and log utility, saving exactly `1.0` lands on the owning side
@@ -84,7 +84,7 @@ def test_saving_onto_an_upward_jump_is_valued_at_the_higher_continuation():
     assert_allclose(value[at_two], expected, rtol=1e-4)
 
 
-def test_saving_onto_an_upward_jump_consumes_the_cash_above_the_limit():
+def test_saving_onto_an_upward_jump_consumes_the_cash_above_the_limit() -> None:
     """The policy that reaches the jump consumes exactly what the limit leaves over.
 
     At liquid `2.0` the optimum saves `1.0` to land on the boundary, so consumption
@@ -125,7 +125,7 @@ def _solve_one_piecewise_affine_step() -> tuple[np.ndarray, np.ndarray, np.ndarr
     return np.asarray(liquid_grid), np.asarray(value), np.asarray(consumption)
 
 
-def test_piecewise_affine_step_values_the_upward_jump_at_its_higher_side():
+def test_piecewise_affine_step_values_the_upward_jump_at_its_higher_side() -> None:
     """The piecewise-affine budget reaches the same `beta * log(11)` corner.
 
     A jump breakpoint in a piecewise-affine budget is the same corner as a
@@ -138,7 +138,7 @@ def test_piecewise_affine_step_values_the_upward_jump_at_its_higher_side():
     assert_allclose(value[at_two], expected, rtol=1e-4)
 
 
-def test_piecewise_affine_step_consumes_the_cash_above_the_jump():
+def test_piecewise_affine_step_consumes_the_cash_above_the_jump() -> None:
     """The piecewise-affine policy saves exactly to the breakpoint and eats the rest."""
     liquid_grid, _, consumption = _solve_one_piecewise_affine_step()
     at_two = int(np.argmin(np.abs(liquid_grid - 2.0)))

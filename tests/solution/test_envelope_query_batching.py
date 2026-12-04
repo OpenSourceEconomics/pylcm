@@ -11,8 +11,10 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import Float1D, FloatND, ScalarFloat
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -24,12 +26,12 @@ RISING_POLICY = 1.0
 FLAT_POLICY = 2.0
 
 
-def _jdtype():
+def _jdtype() -> DTypeLike:
     return jnp.float64 if X64_ENABLED else jnp.float32
 
 
 # keyword-only-exempt: library-callback=jax.vmap
-def _evaluate(level, query):
+def _evaluate(level: ScalarFloat, query: FloatND) -> tuple[FloatND, FloatND, FloatND]:
     """Publish the envelope of a rising link and a flat link at height `level`."""
     dtype = _jdtype()
     zero = jnp.zeros((), dtype=dtype)
@@ -44,12 +46,12 @@ def _evaluate(level, query):
     )
 
 
-def _levels(*, n_rows: int):
+def _levels(*, n_rows: int) -> Float1D:
     """One flat-link height per row, straddling both queries."""
     return jnp.asarray(np.linspace(0.1, 0.9, n_rows), dtype=_jdtype())
 
 
-def _queries():
+def _queries() -> Float1D:
     return jnp.asarray([0.25, 0.75], dtype=_jdtype())
 
 

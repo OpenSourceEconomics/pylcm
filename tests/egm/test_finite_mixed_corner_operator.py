@@ -17,12 +17,17 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.dcegm_query import DCEGMQuery, FiniteNEGMQueryResult
+from _lcm.egm.dcegm_query import (
+    DCEGMChoiceResult,
+    DCEGMQuery,
+    FiniteNEGMQueryResult,
+)
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.upper_envelope.segment_envelope import (
     OwnedEnvelope,
     refine_envelope_exact,
 )
+from _lcm.solution.feasibility import ContinuationReadCounts
 from _lcm.typing import EconFunctionKwargs
 from lcm.typing import FloatND
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON, X64_ENABLED
@@ -152,7 +157,7 @@ def _read(
         data: EGMQueryData,
         pool: EconFunctionKwargs,
         stock: FloatND,
-    ):
+    ) -> DCEGMChoiceResult | tuple[DCEGMChoiceResult, ContinuationReadCounts]:
         if counts:
             return query.read_choices(
                 grid=grid,
@@ -191,7 +196,8 @@ def _read(
         grid=grid, value=value, marginal=marginal, data=data, pool=pool, stock=passive
     )
     if counts:
-        result, summary = result
+        # `counts` selects the paired arm at runtime; ty cannot narrow on it.
+        result, summary = result  # ty: ignore[invalid-assignment]
         pairs = (int(summary.below_first_live), int(summary.eligible))
     else:
         pairs = None

@@ -36,23 +36,23 @@ def test_age_grid_inclusive_stop_names_the_last_age() -> None:
         ("Q", Fraction(1, 4)),
     ],
 )
-def test_parse_step_valid_formats(*, step, expected):
+def test_parse_step_valid_formats(*, step: str, expected: int | Fraction) -> None:
     assert _parse_step(step) == expected
 
 
-def test_parse_step_invalid():
+def test_parse_step_invalid() -> None:
     with pytest.raises(GridInitializationError, match="Invalid step format"):
         _parse_step("X")
 
 
-def test_age_grid_from_range():
+def test_age_grid_from_range() -> None:
     ages = AgeGrid(start=18, inclusive_stop=21, step="Y")
     assert ages.n_periods == 4
     np.testing.assert_array_equal(ages.values, [18, 19, 20, 21])
     assert ages.step_size == 1.0
 
 
-def test_age_grid_with_int_and_fraction_annual():
+def test_age_grid_with_int_and_fraction_annual() -> None:
     """Test AgeGrid with int start and Fraction stop."""
     ages = AgeGrid(start=18, inclusive_stop=Fraction(21, 1), step="Y")
     assert ages.n_periods == 4
@@ -63,7 +63,7 @@ def test_age_grid_with_int_and_fraction_annual():
     assert all(isinstance(age, int) for age in ages.exact_values)
 
 
-def test_age_grid_with_int_and_fraction_quarterly():
+def test_age_grid_with_int_and_fraction_quarterly() -> None:
     """Test AgeGrid with int start and Fraction stop."""
     ages = AgeGrid(start=20, inclusive_stop=21 + Fraction(1, 4), step="Q")
     assert ages.n_periods == 6
@@ -74,21 +74,21 @@ def test_age_grid_with_int_and_fraction_quarterly():
     assert all(isinstance(age, Fraction) for age in ages.exact_values)
 
 
-def test_age_grid_from_values():
+def test_age_grid_from_values() -> None:
     ages = AgeGrid(exact_values=(18, 25, 35, 65))
     assert ages.n_periods == 4
     np.testing.assert_array_equal(ages.values, [18, 25, 35, 65])
     assert ages.step_size is None
 
 
-def test_age_grid_period_to_age():
+def test_age_grid_period_to_age() -> None:
     ages = AgeGrid(start=18, inclusive_stop=22, step="Y")
     assert ages.period_to_age(0) == 18
     assert type(ages.period_to_age(0)) is int
     assert ages.period_to_age(3) == 21
 
 
-def test_age_grid_get_periods_where():
+def test_age_grid_get_periods_where() -> None:
     ages = AgeGrid(start=18, inclusive_stop=22, step="Y")
     periods = ages.get_periods_where(lambda age: age >= 21)
     assert periods == (3, 4)
@@ -100,33 +100,33 @@ def test_age_grid_get_periods_where_accepts_numpy_ufunc() -> None:
     assert ages.get_periods_where(np.isfinite) == (0, 1, 2)
 
 
-def test_age_grid_no_params_raises():
+def test_age_grid_no_params_raises() -> None:
     with pytest.raises(GridInitializationError):
         AgeGrid()  # ty: ignore[no-matching-overload]
 
 
-def test_age_grid_values_and_range_raises():
+def test_age_grid_values_and_range_raises() -> None:
     with pytest.raises(GridInitializationError, match="Cannot specify both"):
         AgeGrid(start=18, inclusive_stop=22, step="Y", exact_values=(18, 19))  # ty: ignore[no-matching-overload]
 
 
-def test_age_grid_start_greater_than_stop_raises():
+def test_age_grid_start_greater_than_stop_raises() -> None:
     with pytest.raises(GridInitializationError, match="must be less than"):
         AgeGrid(start=30, inclusive_stop=20, step="Y")
 
 
-def test_age_grid_non_increasing_values_raises():
+def test_age_grid_non_increasing_values_raises() -> None:
     with pytest.raises(GridInitializationError, match="strictly increasing"):
         AgeGrid(exact_values=(18, 20, 19))
 
 
-def test_age_grid_step_size_not_divisible_raises():
+def test_age_grid_step_size_not_divisible_raises() -> None:
     """Test that step size must divide evenly into the range."""
     with pytest.raises(GridInitializationError, match="does not divide evenly"):
         AgeGrid(start=18, inclusive_stop=21, step="2Y")
 
 
-def test_model_with_quarterly_steps():
+def test_model_with_quarterly_steps() -> None:
     """Test that solve/simulate works with quarterly (Q) step size."""
     # Quarterly steps: 18.0, 18.25, 18.5, 18.75, 19.0 (5 periods)
     ages = AgeGrid(start=18, inclusive_stop=19, step="Q")
@@ -196,20 +196,20 @@ def test_model_with_quarterly_steps():
     assert all(non_dead_df["age"] < 19)
 
 
-def test_age_grid_age_to_period():
+def test_age_grid_age_to_period() -> None:
     ages = AgeGrid(start=18, inclusive_stop=22, step="Y")
     assert ages.age_to_period(18) == 0
     assert ages.age_to_period(20) == 2
     assert ages.age_to_period(22) == 4
 
 
-def test_age_grid_age_to_period_invalid():
+def test_age_grid_age_to_period_invalid() -> None:
     ages = AgeGrid(start=18, inclusive_stop=22, step="Y")
     with pytest.raises(ValueError, match="not a valid grid point"):
         ages.age_to_period(17)
 
 
-def test_annual_step_produces_int():
+def test_annual_step_produces_int() -> None:
     ages = AgeGrid(start=18, inclusive_stop=21, step="Y")
     assert ages.is_integer
     assert ages.values.dtype == jnp.int32
@@ -217,14 +217,14 @@ def test_annual_step_produces_int():
     assert all(isinstance(v, int) for v in ages.exact_values)
 
 
-def test_multiannual_step_produces_int():
+def test_multiannual_step_produces_int() -> None:
     ages = AgeGrid(start=40, inclusive_stop=70, step="10Y")
     assert ages.is_integer
     assert ages.values.dtype == jnp.int32
     np.testing.assert_array_equal(ages.values, [40, 50, 60, 70])
 
 
-def test_integer_exact_values_produce_int():
+def test_integer_exact_values_produce_int() -> None:
     ages = AgeGrid(exact_values=(18, 25, 35, 65))
     assert ages.is_integer
     assert ages.values.dtype == jnp.int32
@@ -232,7 +232,7 @@ def test_integer_exact_values_produce_int():
     assert ages.step_size is None
 
 
-def test_integer_fraction_exact_values_produce_int():
+def test_integer_fraction_exact_values_produce_int() -> None:
     """Fraction(18, 1) is integer-valued and should produce int."""
     ages = AgeGrid(start=Fraction(18, 1), inclusive_stop=Fraction(21, 1), step="Y")
     assert ages.is_integer
@@ -240,46 +240,46 @@ def test_integer_fraction_exact_values_produce_int():
     assert all(isinstance(v, int) for v in ages.exact_values)
 
 
-def test_quarterly_step_produces_float():
+def test_quarterly_step_produces_float() -> None:
     ages = AgeGrid(start=20, inclusive_stop=21, step="Q")
     assert not ages.is_integer
     assert jnp.issubdtype(ages.values.dtype, jnp.floating)
 
 
-def test_monthly_step_produces_float():
+def test_monthly_step_produces_float() -> None:
     ages = AgeGrid(start=20, inclusive_stop=Fraction(20 * 12 + 1, 12), step="M")
     assert not ages.is_integer
     assert jnp.issubdtype(ages.values.dtype, jnp.floating)
 
 
-def test_fractional_exact_values_produce_float():
+def test_fractional_exact_values_produce_float() -> None:
     ages = AgeGrid(exact_values=(18, Fraction(51, 2)))
     assert not ages.is_integer
     assert jnp.issubdtype(ages.values.dtype, jnp.floating)
 
 
-def test_integer_period_to_age_returns_int():
+def test_integer_period_to_age_returns_int() -> None:
     ages = AgeGrid(start=18, inclusive_stop=21, step="Y")
     result = ages.period_to_age(0)
     assert result == 18
     assert type(result) is int
 
 
-def test_float_period_to_age_returns_float():
+def test_float_period_to_age_returns_float() -> None:
     ages = AgeGrid(start=20, inclusive_stop=21, step="Q")
     result = ages.period_to_age(0)
     assert result == 20.0
     assert type(result) is float
 
 
-def test_integer_age_to_period():
+def test_integer_age_to_period() -> None:
     ages = AgeGrid(start=40, inclusive_stop=70, step="10Y")
     assert ages.age_to_period(40) == 0
     assert ages.age_to_period(60) == 2
     assert ages.age_to_period(70) == 3
 
 
-def test_integer_get_periods_where_passes_int():
+def test_integer_get_periods_where_passes_int() -> None:
     ages = AgeGrid(start=18, inclusive_stop=22, step="Y")
     received_types = []
     periods = ages.get_periods_where(
@@ -289,7 +289,7 @@ def test_integer_get_periods_where_passes_int():
     assert all(t is int for t in received_types)
 
 
-def test_model_with_integer_ages():
+def test_model_with_integer_ages() -> None:
     """Test that solve/simulate works with integer ages."""
     ages = AgeGrid(start=40, inclusive_stop=70, step="10Y")
 

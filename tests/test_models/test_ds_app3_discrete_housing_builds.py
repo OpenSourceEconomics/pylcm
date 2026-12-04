@@ -34,7 +34,7 @@ from tests.envelope_configs import envelope_config
 from tests.test_models import ds_app3_discrete_housing
 
 
-def test_dcegm_model_builds_at_small_grid_without_solving():
+def test_dcegm_model_builds_at_small_grid_without_solving() -> None:
     """The DS App.3 discrete-housing model builds at a tiny grid as a `Model`.
 
     Building the model runs the full regime-processing pipeline, including the
@@ -48,7 +48,7 @@ def test_dcegm_model_builds_at_small_grid_without_solving():
     assert isinstance(model, Model)
 
 
-def test_brute_model_builds_at_small_grid_without_solving():
+def test_brute_model_builds_at_small_grid_without_solving() -> None:
     """The grid-search (VFI) twin of the DS App.3 model builds at a tiny grid.
 
     The brute variant solves the same economics by grid search over the
@@ -61,7 +61,7 @@ def test_brute_model_builds_at_small_grid_without_solving():
     assert isinstance(model, Model)
 
 
-def test_dcegm_regime_carries_the_dcegm_solver_on_assets():
+def test_dcegm_regime_carries_the_dcegm_solver_on_assets() -> None:
     """The working regime is driven by DC-EGM with assets as the Euler state.
 
     The `Model` constructor runs the DC-EGM contract validator on the regime; a
@@ -81,7 +81,7 @@ def test_dcegm_regime_carries_the_dcegm_solver_on_assets():
 @pytest.mark.parametrize("envelope", ["fues", "ltm"])
 def test_dcegm_accepts_each_table4_upper_envelope(
     envelope: Literal["fues", "ltm"],
-):
+) -> None:
     """Each Table 4 upper-envelope backend pylcm ships builds the regime.
 
     Table 4 reports FUES, MSS, and LTM alongside VFI. FUES and LTM are 1-D
@@ -100,7 +100,7 @@ def test_dcegm_accepts_each_table4_upper_envelope(
     assert solver.envelope == envelope_config(envelope)
 
 
-def test_brute_regime_uses_grid_search():
+def test_brute_regime_uses_grid_search() -> None:
     """The brute twin's working regime is solved by grid search (VFI)."""
     model = ds_app3_discrete_housing.build_model(
         variant="brute", n_assets=20, n_wage_nodes=3, n_periods=4
@@ -109,7 +109,7 @@ def test_brute_regime_uses_grid_search():
     assert isinstance(solver, GridSearch)
 
 
-def test_housing_is_a_discrete_state_and_the_choice_a_discrete_action():
+def test_housing_is_a_discrete_state_and_the_choice_a_discrete_action() -> None:
     """Housing is a discrete state; the own/rent choice is a discrete action.
 
     The crux of the App.3 mapping (Q6): the held housing stock `housing` is a
@@ -135,7 +135,7 @@ def test_housing_is_a_discrete_state_and_the_choice_a_discrete_action():
     assert "rent" in housing_categories
 
 
-def test_expected_states_actions_and_wage_process_present():
+def test_expected_states_actions_and_wage_process_present() -> None:
     """The model carries the working/dead regimes with their variables.
 
     - financial assets `assets` are the continuous Euler state of the working
@@ -159,7 +159,7 @@ def test_expected_states_actions_and_wage_process_present():
     assert {"assets", "housing"} <= set(dead.states)
 
 
-def test_build_params_threads_the_adjustment_cost_and_is_taxless():
+def test_build_params_threads_the_adjustment_cost_and_is_taxless() -> None:
     """`build_params(tau=...)` threads the adjustment cost; the tax is zero.
 
     The proportional adjustment cost `tau` enters the housing-flow function, and
@@ -181,7 +181,7 @@ def test_build_params_threads_the_adjustment_cost_and_is_taxless():
     assert resources["capital_income_tax"] == 0.0
 
 
-def test_terminal_bequest_weight_is_threaded():
+def test_terminal_bequest_weight_is_threaded() -> None:
     """`build_params(theta=...)` places the bequest weight on the dead regime.
 
     The bequest weight enters the terminal `dead` regime's utility. A non-default
@@ -201,7 +201,7 @@ def test_terminal_bequest_weight_is_threaded():
 
 
 @pytest.mark.slow
-def test_brute_solve_at_tiny_grid_yields_a_finite_value_function():
+def test_brute_solve_at_tiny_grid_yields_a_finite_value_function() -> None:
     """The grid-search (VFI) twin solves to a finite value function.
 
     T = 20 is short, so a tiny brute solve (small asset grid, 3 wage nodes,
@@ -232,7 +232,7 @@ def test_brute_solve_at_tiny_grid_yields_a_finite_value_function():
     )
 )
 @pytest.mark.slow
-def test_discrete_housing_model_solves_under_dcegm():
+def test_discrete_housing_model_solves_under_dcegm() -> None:
     """The DS App.3 discrete-housing model solves under DC-EGM to a finite V.
 
     Skipped: the DC-EGM kernel on `feat/dcegm` does not yet cover a regime whose

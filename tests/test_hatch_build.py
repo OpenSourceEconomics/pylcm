@@ -16,6 +16,7 @@ Two properties the build owes its caller:
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Unpack
 
@@ -26,14 +27,14 @@ import hatch_build
 from _lcm.egm.upper_envelope._exact_affine import ffi
 
 
-def test_the_default_cuda_build_names_architectures():
+def test_the_default_cuda_build_names_architectures() -> None:
     """Without an override, the build emits code for real architectures."""
     flags = hatch_build.cuda_arch_flags(nvcc_flags=())
 
     assert any(flag.startswith("arch=compute_") for flag in flags)
 
 
-def test_the_default_cuda_build_keeps_a_forward_compatible_fallback():
+def test_the_default_cuda_build_keeps_a_forward_compatible_fallback() -> None:
     """A virtual target is kept, so an architecture not listed can still run."""
     flags = hatch_build.cuda_arch_flags(nvcc_flags=())
 
@@ -50,7 +51,7 @@ def _architectures(*, flags: list[str], kind: str) -> list[int]:
     )
 
 
-def test_the_cuda_build_emits_ready_code_for_the_oldest_supported_card():
+def test_the_cuda_build_emits_ready_code_for_the_oldest_supported_card() -> None:
     """A Volta card gets ready code, not only a translation target.
 
     Its capability is below every later architecture, so a virtual target emitted
@@ -61,7 +62,7 @@ def test_the_cuda_build_emits_ready_code_for_the_oldest_supported_card():
     assert 70 in _architectures(flags=flags, kind="sm")
 
 
-def test_the_virtual_target_sits_at_the_lowest_architecture():
+def test_the_virtual_target_sits_at_the_lowest_architecture() -> None:
     """The translation target names the oldest architecture the build supports.
 
     Intermediate code is forward-compatible only: emitted for capability `X` it
@@ -76,7 +77,7 @@ def test_the_virtual_target_sits_at_the_lowest_architecture():
     assert virtual == [min(_architectures(flags=flags, kind="sm"))]
 
 
-def test_an_architecture_the_toolkit_cannot_target_is_not_emitted():
+def test_an_architecture_the_toolkit_cannot_target_is_not_emitted() -> None:
     """Targets the installed CUDA toolkit rejects are dropped, not passed to it.
 
     A toolkit that has retired an architecture fails the whole compile on the
@@ -90,7 +91,7 @@ def test_an_architecture_the_toolkit_cannot_target_is_not_emitted():
     assert 70 not in _architectures(flags=flags, kind="sm")
 
 
-def test_the_virtual_target_follows_the_toolkit_floor():
+def test_the_virtual_target_follows_the_toolkit_floor() -> None:
     """The translation target tracks the oldest architecture actually emitted.
 
     Pinning it to an architecture the toolkit dropped would fail the build; the
@@ -103,7 +104,7 @@ def test_the_virtual_target_follows_the_toolkit_floor():
     assert _architectures(flags=flags, kind="compute") == [75]
 
 
-def test_a_toolkit_that_keeps_the_oldest_card_still_gets_it():
+def test_a_toolkit_that_keeps_the_oldest_card_still_gets_it() -> None:
     """Where the toolkit supports the oldest card, its ready code is emitted."""
     flags = hatch_build.cuda_arch_flags(
         nvcc_flags=(), supported_architectures=frozenset({70, 75, 80, 86, 90})
@@ -113,7 +114,7 @@ def test_a_toolkit_that_keeps_the_oldest_card_still_gets_it():
     assert _architectures(flags=flags, kind="compute") == [70]
 
 
-def test_the_supported_architectures_are_read_from_the_compiler():
+def test_the_supported_architectures_are_read_from_the_compiler() -> None:
     """The supported set is what the compiler reports, not a hardcoded list."""
     listing = "compute_75\ncompute_80\ncompute_86\n"
 
@@ -122,7 +123,7 @@ def test_the_supported_architectures_are_read_from_the_compiler():
     )
 
 
-def test_a_compiler_that_reports_nothing_leaves_the_targets_alone():
+def test_a_compiler_that_reports_nothing_leaves_the_targets_alone() -> None:
     """An unreadable listing emits the full target set rather than none.
 
     Dropping every target because a probe failed would silently produce a
@@ -131,14 +132,14 @@ def test_a_compiler_that_reports_nothing_leaves_the_targets_alone():
     assert hatch_build.parse_gpu_architectures(listing="") is None
 
 
-def test_an_explicit_arch_suppresses_the_defaults():
+def test_an_explicit_arch_suppresses_the_defaults() -> None:
     """A caller naming its own architecture is not given conflicting targets."""
     flags = hatch_build.cuda_arch_flags(nvcc_flags=("-arch=sm_80",))
 
     assert flags == []
 
 
-def test_an_explicit_gencode_suppresses_the_defaults():
+def test_an_explicit_gencode_suppresses_the_defaults() -> None:
     """`-gencode` counts as naming an architecture, like `-arch` does."""
     flags = hatch_build.cuda_arch_flags(
         nvcc_flags=("-gencode", "arch=compute_70,code=sm_70")
@@ -147,28 +148,30 @@ def test_an_explicit_gencode_suppresses_the_defaults():
     assert flags == []
 
 
-def test_the_build_names_the_cuda_compiler_it_found():
+def test_the_build_names_the_cuda_compiler_it_found() -> None:
     """A build that produces the CUDA library says which `nvcc` produced it."""
     report = hatch_build.toolchain_report(compiler="/usr/bin/c++", nvcc="/opt/bin/nvcc")
 
     assert "/opt/bin/nvcc" in report
 
 
-def test_the_build_states_when_it_found_no_cuda_compiler():
+def test_the_build_states_when_it_found_no_cuda_compiler() -> None:
     """A build that produces no CUDA library says so, rather than exiting quietly."""
     report = hatch_build.toolchain_report(compiler="/usr/bin/c++", nvcc=None)
 
     assert "no nvcc" in report
 
 
-def test_native_libraries_are_built_outside_the_checkout(*, monkeypatch, tmp_path):
+def test_native_libraries_are_built_outside_the_checkout(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """A native build writes only to its declared payload directory."""
     source_dir = tmp_path / hatch_build.PACKAGE_DIR
     source_dir.mkdir(parents=True)
     (source_dir / "certified_affine_ffi_cpu.cc").write_text("// source")
     payload_dir = tmp_path / "wheel-payload"
 
-    def fake_compile(*, command, target):
+    def fake_compile(*, command: list[str], target: Path) -> Path:
         assert str(target) in command
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"shared object")
@@ -190,7 +193,9 @@ def test_native_libraries_are_built_outside_the_checkout(*, monkeypatch, tmp_pat
     assert not list(source_dir.glob("*.so"))
 
 
-def test_native_payload_is_force_included_for_wheels_and_editable_installs(tmp_path):
+def test_native_payload_is_force_included_for_wheels_and_editable_installs(
+    tmp_path: Path,
+) -> None:
     """Both install modes receive the same checkout-independent payload."""
     library = tmp_path / hatch_build.CPU_LIBRARY
     library.write_bytes(b"shared object")
@@ -205,7 +210,9 @@ def test_native_payload_is_force_included_for_wheels_and_editable_installs(tmp_p
     assert build_data["force_include_editable"] == expected
 
 
-def test_native_source_fingerprint_changes_with_the_kernel_source(tmp_path):
+def test_native_source_fingerprint_changes_with_the_kernel_source(
+    tmp_path: Path,
+) -> None:
     """A changed kernel source cannot reuse an installed native payload."""
     source_dir = tmp_path / hatch_build.PACKAGE_DIR
     source_dir.mkdir(parents=True)
@@ -221,7 +228,7 @@ def test_native_source_fingerprint_changes_with_the_kernel_source(tmp_path):
     assert before != after
 
 
-def test_windows_module_definition_exports_every_handler():
+def test_windows_module_definition_exports_every_handler() -> None:
     """Every name in the export tuple reaches the .def file, in order.
 
     This compares the generated file against the tuple it is generated from, so
@@ -237,15 +244,18 @@ def test_windows_module_definition_exports_every_handler():
 
 
 def test_the_windows_build_uses_msvc_and_the_export_definition(
-    *, monkeypatch, tmp_path, capsys
-):
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """Windows emits a DLL through cl.exe and passes the generated .def file."""
     source_dir = tmp_path / hatch_build.PACKAGE_DIR
     source_dir.mkdir(parents=True)
     (source_dir / "certified_affine_ffi_cpu.cc").write_text("// source")
     commands = []
 
-    def fake_compile(*, command, target):
+    def fake_compile(*, command: list[str], target: Path) -> Path:
         commands.append(command)
         target.write_bytes(b"dll")
         return target
@@ -277,15 +287,15 @@ def test_the_windows_build_uses_msvc_and_the_export_definition(
 
 
 def test_the_windows_build_writes_its_object_file_beside_the_library(
-    *, monkeypatch, tmp_path
-):
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The intermediate `.obj` lands beside the install payload."""
     source_dir = tmp_path / hatch_build.PACKAGE_DIR
     source_dir.mkdir(parents=True)
     (source_dir / "certified_affine_ffi_cpu.cc").write_text("// source")
     commands = []
 
-    def fake_compile(*, command, target):
+    def fake_compile(*, command: list[str], target: Path) -> Path:
         commands.append(command)
         target.write_bytes(b"dll")
         return target
@@ -306,7 +316,9 @@ def test_the_windows_build_writes_its_object_file_beside_the_library(
     assert f"/Fo{payload_dir}\\" in commands[0]  # codespell:ignore
 
 
-def test_a_non_msvc_cxx_is_refused_on_windows(*, monkeypatch, tmp_path):
+def test_a_non_msvc_cxx_is_refused_on_windows(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """`CXX` naming a compiler that cannot parse MSVC flags fails with a reason."""
     source_dir = tmp_path / hatch_build.PACKAGE_DIR
     source_dir.mkdir(parents=True)
@@ -320,13 +332,15 @@ def test_a_non_msvc_cxx_is_refused_on_windows(*, monkeypatch, tmp_path):
         hatch_build.build_exact_affine(root=tmp_path, jax_include_dir="C:/jax/include")
 
 
-def test_an_msvc_compatible_cxx_is_accepted_on_windows(*, monkeypatch, tmp_path):
+def test_an_msvc_compatible_cxx_is_accepted_on_windows(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """`clang-cl` takes MSVC flags, so it builds like `cl` does."""
     source_dir = tmp_path / hatch_build.PACKAGE_DIR
     source_dir.mkdir(parents=True)
     (source_dir / "certified_affine_ffi_cpu.cc").write_text("// source")
 
-    def fake_compile(*, command, target):  # noqa: ARG001
+    def fake_compile(*, command: list[str], target: Path) -> Path:  # noqa: ARG001
         target.write_bytes(b"dll")
         return target
 
@@ -344,14 +358,16 @@ def test_an_msvc_compatible_cxx_is_accepted_on_windows(*, monkeypatch, tmp_path)
     ]
 
 
-def test_the_opt_out_builds_no_kernel(monkeypatch):
+def test_the_opt_out_builds_no_kernel(monkeypatch: pytest.MonkeyPatch) -> None:
     """`LCM_SKIP_EXACT_AFFINE=1` installs pylcm without compiling anything."""
     monkeypatch.setenv("LCM_SKIP_EXACT_AFFINE", "1")
 
     assert hatch_build.build_exact_affine(root=Path("/nowhere")) == []
 
 
-def test_the_opt_out_names_what_it_gave_up(*, monkeypatch, capsys):
+def test_the_opt_out_names_what_it_gave_up(
+    *, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Skipping the build says which capability the install will not have."""
     monkeypatch.setenv("LCM_SKIP_EXACT_AFFINE", "1")
 
@@ -360,7 +376,7 @@ def test_the_opt_out_names_what_it_gave_up(*, monkeypatch, capsys):
     assert "LCM_SKIP_EXACT_AFFINE" in capsys.readouterr().out
 
 
-def test_the_opt_out_is_off_unless_asked_for(monkeypatch):
+def test_the_opt_out_is_off_unless_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
     """`LCM_SKIP_EXACT_AFFINE=0` builds the kernel; the variable is not a mere flag."""
     monkeypatch.setattr(hatch_build.sys, "platform", "linux")
     monkeypatch.setenv("LCM_SKIP_EXACT_AFFINE", "0")
@@ -373,7 +389,9 @@ def test_the_opt_out_is_off_unless_asked_for(monkeypatch):
         )
 
 
-def test_a_missing_compiler_fails_loudly_without_the_opt_out(monkeypatch):
+def test_a_missing_compiler_fails_loudly_without_the_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """An install that cannot build the kernel fails at build time, not at solve."""
     monkeypatch.setattr(hatch_build.sys, "platform", "linux")
     monkeypatch.delenv("LCM_SKIP_EXACT_AFFINE", raising=False)
@@ -386,7 +404,9 @@ def test_a_missing_compiler_fails_loudly_without_the_opt_out(monkeypatch):
         )
 
 
-def test_the_opt_out_is_read_before_the_platform_is_consulted(*, monkeypatch, capsys):
+def test_the_opt_out_is_read_before_the_platform_is_consulted(
+    *, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     """On a platform that builds nothing anyway, the opt-out still names itself.
 
     The two early returns are not interchangeable: one reports a deliberate choice
@@ -402,8 +422,8 @@ def test_the_opt_out_is_read_before_the_platform_is_consulted(*, monkeypatch, ca
 
 
 def test_a_compile_failure_reports_diagnostics_written_to_stdout(
-    *, tmp_path, monkeypatch
-):
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A failing compile names what the compiler said, whichever stream it used.
 
     MSVC writes its diagnostics to stdout rather than stderr, so a report built
@@ -428,7 +448,7 @@ def test_a_compile_failure_reports_diagnostics_written_to_stdout(
     assert "error C2065: undeclared" in target.with_suffix(".dll.build.log").read_text()
 
 
-def test_the_export_manifest_names_every_registered_ffi_target():
+def test_the_export_manifest_names_every_registered_ffi_target() -> None:
     """Every handler the Python wrapper registers is in the Windows export list.
 
     The two lists are maintained by hand in different files: `hatch_build` owns
@@ -619,7 +639,9 @@ def test_the_cache_key_changes_with_every_build_input(
     assert before != after
 
 
-def _counting_compile(calls: list[Path]):
+def _counting_compile(
+    calls: list[Path],
+) -> Callable[..., Path]:
     """Return a `_compile` stand-in that writes the target and records it."""
 
     def fake_compile(*, command: list[str], target: Path) -> Path:
@@ -673,7 +695,10 @@ def test_a_cache_hit_installs_the_stored_libraries_and_logs(
 
 
 def test_a_cache_miss_stores_the_compiled_libraries(
-    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A miss compiles once and leaves one complete entry under the key it printed."""
     root = _fake_checkout(tmp_path / "checkout")
@@ -798,7 +823,10 @@ def test_a_damaged_entry_is_replaced_by_a_complete_one(
 
 
 def test_a_damaged_entry_says_it_is_rebuilt(
-    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The build names the damaged entry it is replacing."""
     _, _, entry = _build_after_damage(

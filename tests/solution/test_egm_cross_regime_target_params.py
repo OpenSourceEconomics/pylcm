@@ -349,7 +349,7 @@ def _assert_young_V_matches(
 @pytest.mark.parametrize("factor_is_fixed", [True, False])
 def test_cross_regime_target_resources_param_matches_brute_force(
     factor_is_fixed: bool,  # noqa: FBT001
-):
+) -> None:
     """Same-named source and target parameters remain regime-local.
 
     The source `young` regime carries into the different `old` regime. Source

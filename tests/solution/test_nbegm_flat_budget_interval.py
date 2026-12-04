@@ -10,8 +10,10 @@ computes), constant across the flat interval's liquid range.
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 
 from _lcm.egm.nbegm_step import nbegm_per_interval_continuation_step_savings
+from lcm.typing import FloatND
 from tests.solution._crra_preferences import crra_preferences
 
 _CRRA = 2.0
@@ -21,15 +23,17 @@ _N_LIQUID = 60
 _FLOOR_COH = 5.0
 
 
-def _utility_of_action(consumption):
+def _utility_of_action(
+    consumption: npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
-def test_flat_budget_interval_value_matches_dense_savings_max():
+def test_flat_budget_interval_value_matches_dense_savings_max() -> None:
     """A flat (slope-0) budget interval yields the constant dense-savings-max value."""
     liquid_grid = jnp.linspace(-5.0, 20.0, _N_LIQUID)
     savings_grid = jnp.linspace(0.0, 18.0, _N_SAVINGS)

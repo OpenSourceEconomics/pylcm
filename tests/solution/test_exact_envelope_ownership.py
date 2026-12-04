@@ -27,7 +27,14 @@ def _active_dtype() -> type[np.float32 | np.float64]:
     return np.float64 if jnp.zeros(()).dtype == jnp.float64 else np.float32
 
 
-def _refine(*, grid, policy, value, n_refined: int, max_runs: int):
+def _refine(
+    *,
+    grid: np.ndarray,
+    policy: np.ndarray,
+    value: np.ndarray,
+    n_refined: int,
+    max_runs: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """Refine one candidate chain under jit and drop the NaN padding."""
     out_grid, out_policy, out_value, n_kept = jax.jit(
         lambda g, p, v: refine_envelope_exact(
@@ -54,7 +61,14 @@ def _read(*, grid: np.ndarray, ordinate: np.ndarray, query: float) -> float:
     return float((1 - weight) * ordinate[lower] + weight * ordinate[upper])
 
 
-def _reciprocal_slope(*, x0, x1, v0, v1, dtype) -> float:
+def _reciprocal_slope(
+    *,
+    x0: np.floating,
+    x1: np.floating,
+    v0: np.floating,
+    v1: np.floating,
+    dtype: type[np.float32 | np.float64],
+) -> np.float32 | np.float64:
     """Return `1 / slope` of the link, as the policy the chain carries."""
     slope = (Fraction(float(v1)) - Fraction(float(v0))) / (
         Fraction(float(x1)) - Fraction(float(x0))
@@ -62,7 +76,9 @@ def _reciprocal_slope(*, x0, x1, v0, v1, dtype) -> float:
     return dtype(float(1 / slope))
 
 
-def _same_reading_chain(*, dtype, scale_exponent: int = 0):
+def _same_reading_chain(
+    *, dtype: type[np.float32 | np.float64], scale_exponent: int = 0
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.floating]:
     """Build four runs whose boundary readings collapse onto one published value.
 
     The fourth run owns the envelope at `delta / 2` by a margin far below the
@@ -108,7 +124,7 @@ def _same_reading_chain(*, dtype, scale_exponent: int = 0):
     return grid, policy, value, query
 
 
-def test_equal_published_readings_do_not_decide_ownership():
+def test_equal_published_readings_do_not_decide_ownership() -> None:
     """The link certified above the others owns the interval beside a boundary.
 
     Four links read the same double at the boundary, so the published value
@@ -128,7 +144,7 @@ def test_equal_published_readings_do_not_decide_ownership():
     ) == pytest.approx(float(policy[6]), abs=0.0)
 
 
-def test_equal_published_readings_survive_a_change_of_resource_units():
+def test_equal_published_readings_survive_a_change_of_resource_units() -> None:
     """Rescaling resources by an exact power of two changes no ownership.
 
     The comparison is a determinant in the abscissae and values, so a pure change
@@ -154,7 +170,9 @@ def test_equal_published_readings_survive_a_change_of_resource_units():
     "policies",
     [(10.0, 5.0, 1.0), (10.0, 4.0, 1.0), (12.0, 6.0, 2.0), (20.0, 8.0, 1.0)],
 )
-def test_three_links_crossing_at_one_abscissa_emit_only_the_two_owners(policies):
+def test_three_links_crossing_at_one_abscissa_emit_only_the_two_owners(
+    policies: tuple[float, float, float],
+) -> None:
     """A link owning no interval leaves no record at a shared crossing.
 
     Three links meet at a single abscissa; the outer two own the ground on either

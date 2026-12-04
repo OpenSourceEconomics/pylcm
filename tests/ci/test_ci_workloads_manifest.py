@@ -29,7 +29,7 @@ def _workflow_text() -> str:
     return _WORKFLOW_PATH.read_text(encoding="utf-8")
 
 
-def test_manifest_file_exists_and_parses():
+def test_manifest_file_exists_and_parses() -> None:
     manifest = ci_workloads.load_manifest()
     assert manifest["schema_version"] == 2
     assert manifest["invocations"]
@@ -92,17 +92,17 @@ def test_canonicalize_rejects_unknown_commands() -> None:
     assert ci_workloads.main(["refresh"]) == 2
 
 
-def test_every_invocation_has_a_nonempty_selection():
+def test_every_invocation_has_a_nonempty_selection() -> None:
     for inv in ci_workloads.invocations():
         assert inv["files"], f"{inv['id']} selects no files"
 
 
-def test_every_invocation_id_is_unique():
+def test_every_invocation_id_is_unique() -> None:
     ids = [inv["id"] for inv in ci_workloads.invocations()]
     assert len(ids) == len(set(ids))
 
 
-def test_every_test_file_is_in_the_manifest_or_explicitly_excluded():
+def test_every_test_file_is_in_the_manifest_or_explicitly_excluded() -> None:
     all_files = {
         p.relative_to(_REPO_ROOT).as_posix()
         for p in (_REPO_ROOT / "tests").rglob("test_*.py")
@@ -121,7 +121,7 @@ def test_every_test_file_is_in_the_manifest_or_explicitly_excluded():
         assert len(reason) > 10
 
 
-def test_no_manifest_file_is_a_phantom():
+def test_no_manifest_file_is_a_phantom() -> None:
     """Every file the manifest names as selected must actually exist under tests/."""
     all_files = {
         p.relative_to(_REPO_ROOT).as_posix()
@@ -131,7 +131,7 @@ def test_no_manifest_file_is_a_phantom():
     assert not phantom, f"manifest names files that do not exist: {sorted(phantom)}"
 
 
-def test_unweighted_files_are_listed_not_zeroed():
+def test_unweighted_files_are_listed_not_zeroed() -> None:
     manifest = ci_workloads.load_manifest()
     weighted = set(manifest["file_weights"])
     unweighted = set(manifest["unweighted_files"])
@@ -142,21 +142,21 @@ def test_unweighted_files_are_listed_not_zeroed():
     assert referenced <= weighted | unweighted
 
 
-def test_four_device_invocations_run_at_worker_zero_in_a_fresh_process():
+def test_four_device_invocations_run_at_worker_zero_in_a_fresh_process() -> None:
     for inv in ci_workloads.invocations():
         if inv["environment"]["isolation"] == "fresh-process-4-device-pin":
             assert inv["environment"]["workers"] == 0
             assert len(inv["files"]) == 1
 
 
-def test_eight_device_invocations_reject_all_skips():
+def test_eight_device_invocations_reject_all_skips() -> None:
     for inv in ci_workloads.invocations():
         if inv["environment"]["isolation"] == "fresh-process-8-device-env":
             assert inv.get("no_skips_required") is True
             assert inv["environment"]["workers"] == 0
 
 
-def test_solution_shard_files_partition_the_solution_directory_exactly():
+def test_solution_shard_files_partition_the_solution_directory_exactly() -> None:
     solution_files = {
         p.relative_to(_REPO_ROOT).as_posix()
         for p in (_REPO_ROOT / "tests/solution").rglob("test_*.py")
@@ -176,7 +176,7 @@ def test_solution_shard_files_partition_the_solution_directory_exactly():
         assert union == solution_files
 
 
-def test_general_shard_files_partition_the_general_universe_exactly():
+def test_general_shard_files_partition_the_general_universe_exactly() -> None:
     """Every general leg's shards are a partition of one shared file universe.
 
     Disjoint and jointly complete, per leg: a file dropped from every shard
@@ -200,13 +200,13 @@ def test_general_shard_files_partition_the_general_universe_exactly():
         )
 
 
-def test_linux_only_files_are_general_universe_files():
+def test_linux_only_files_are_general_universe_files() -> None:
     """A Linux-only entry narrows the general universe; it never adds to it."""
     linux_only = set(ci_workloads.linux_only_files())
     assert linux_only <= set(ci_workloads.general_shard_universe())
 
 
-def test_linux_only_files_run_on_every_linux_general_leg():
+def test_linux_only_files_run_on_every_linux_general_leg() -> None:
     """Restricting a file to Linux keeps it running, on each Linux leg."""
     linux_only = set(ci_workloads.linux_only_files())
     for leg, cfg in ci_workloads.shard_layout()["general"].items():
@@ -222,7 +222,7 @@ def test_linux_only_files_run_on_every_linux_general_leg():
         assert linux_only <= selected, f"{leg} drops {sorted(linux_only - selected)}"
 
 
-def test_no_macos_or_windows_general_shard_selects_a_linux_only_file():
+def test_no_macos_or_windows_general_shard_selects_a_linux_only_file() -> None:
     """No macOS or Windows general shard runs a file restricted to Linux.
 
     Lanes that select explicit node ids -- the per-OS timing witnesses -- choose
@@ -249,7 +249,7 @@ def test_no_macos_or_windows_general_shard_selects_a_linux_only_file():
 )
 def test_general_leg_universe_drops_linux_only_files_off_linux(
     *, leg: str, expected: tuple[str, ...], tmp_path: Path
-):
+) -> None:
     manifest = tmp_path / "ci-workloads.json"
     manifest.write_text(
         '{"general_shard_universe": ["tests/test_a.py", "tests/test_b.py"],'
@@ -259,7 +259,7 @@ def test_general_leg_universe_drops_linux_only_files_off_linux(
     assert ci_workloads.general_leg_universe(leg=leg, path=manifest) == expected
 
 
-def test_general_leg_universe_refuses_a_leg_without_an_os(*, tmp_path: Path):
+def test_general_leg_universe_refuses_a_leg_without_an_os(*, tmp_path: Path) -> None:
     manifest = tmp_path / "ci-workloads.json"
     manifest.write_text(
         '{"general_shard_universe": [], "linux_only_files": []}', encoding="utf-8"
@@ -268,7 +268,7 @@ def test_general_leg_universe_refuses_a_leg_without_an_os(*, tmp_path: Path):
         ci_workloads.general_leg_universe(leg="fp64-solaris", path=manifest)
 
 
-def test_the_shard_assignment_is_reproduced_by_the_sharder():
+def test_the_shard_assignment_is_reproduced_by_the_sharder() -> None:
     """The recorded assignment is exactly what `shard_test_files` recomputes.
 
     The manifest records the layout so contract tests and the predicted-minutes
@@ -313,7 +313,7 @@ def test_source_only_modules_run_only_on_the_source_contract_lane() -> None:
         )
 
 
-def test_leg_weights_are_recorded_per_leg_not_as_a_cross_leg_sum():
+def test_leg_weights_are_recorded_per_leg_not_as_a_cross_leg_sum() -> None:
     """A per-job budget must never be computed from the cross-leg CSV totals.
 
     `file_weights` sums the four general legs, so a file's cross-leg entry is
@@ -342,7 +342,7 @@ def test_leg_weights_are_recorded_per_leg_not_as_a_cross_leg_sum():
     assert cross_leg > max(per_leg.values())
 
 
-def test_receipt_env_var_is_exported_in_every_pytest_step():
+def test_receipt_env_var_is_exported_in_every_pytest_step() -> None:
     """`cpu.yml` sets `PYLCM_CI_RECEIPT` around every CPU-suite pytest invocation.
 
     Additive only: this does not check or constrain selection, only that the
@@ -369,7 +369,7 @@ def test_receipt_env_var_is_exported_in_every_pytest_step():
     "job_name",
     sorted({inv["job"] for inv in ci_workloads.invocations()}),
 )
-def test_receipt_upload_step_exists_for_every_job(job_name):
+def test_receipt_upload_step_exists_for_every_job(job_name: str) -> None:
     workflow = yaml.safe_load(_workflow_text())
     job = workflow["jobs"][job_name]
     upload_paths = " ".join(
@@ -380,7 +380,7 @@ def test_receipt_upload_step_exists_for_every_job(job_name):
     assert "ci-receipts" in upload_paths
 
 
-def test_a_test_named_directory_is_never_ignored_by_the_shard_filter():
+def test_a_test_named_directory_is_never_ignored_by_the_shard_filter() -> None:
     """Sharding must not ignore `tests/test_models/`, a directory named `test_*`.
 
     Regression control. The first version of the filter judged any collection
@@ -407,7 +407,7 @@ def test_a_test_named_directory_is_never_ignored_by_the_shard_filter():
     )
 
 
-def test_every_general_shard_universe_file_exists_and_is_collectable():
+def test_every_general_shard_universe_file_exists_and_is_collectable() -> None:
     """The sharded universe names only real files under `tests/`."""
     for name in ci_workloads.general_shard_universe():
         assert name.startswith("tests/"), name
@@ -419,7 +419,7 @@ def test_every_general_shard_universe_file_exists_and_is_collectable():
 )
 def test_every_listed_test_names_a_test_function_in_its_file(
     *, listed: Callable[[], tuple[str, ...]]
-):
+) -> None:
     """Each entry is `<file>::<test function>` and that function exists."""
     import ast  # noqa: PLC0415
 
@@ -438,7 +438,7 @@ def test_every_listed_test_names_a_test_function_in_its_file(
 
 
 @pytest.mark.parametrize("runner_os", ["macOS", "Windows"])
-def test_every_os_persistence_test_runs_on_each_platform_leg(*, runner_os: str):
+def test_every_os_persistence_test_runs_on_each_platform_leg(*, runner_os: str) -> None:
     """A persistence test is selected by an `os_persistence` lane on that OS."""
     files = {
         file_
@@ -451,7 +451,7 @@ def test_every_os_persistence_test_runs_on_each_platform_leg(*, runner_os: str):
     assert {entry.split("::")[0] for entry in entries} <= files
 
 
-def test_conftest_marks_exactly_the_listed_persistence_tests():
+def test_conftest_marks_exactly_the_listed_persistence_tests() -> None:
     """Collection carries `os_persistence` on the listed tests and on no other."""
     import subprocess  # noqa: PLC0415
     import sys  # noqa: PLC0415
@@ -526,7 +526,7 @@ def junit_tree(tmp_path: Path) -> tuple[Path, tuple[Path, ...]]:
 )
 def test_leg_weights_from_junit_sums_testcase_seconds_per_file(
     *, junit_tree: tuple[Path, tuple[Path, ...]], file_: str, seconds: float, count: int
-):
+) -> None:
     from tests.ci.generate_ci_workloads import leg_weights_from_junit  # noqa: PLC0415
 
     root, reports = junit_tree
@@ -536,7 +536,7 @@ def test_leg_weights_from_junit_sums_testcase_seconds_per_file(
 
 def test_leg_weights_from_junit_refuses_a_testcase_with_no_file(
     *, junit_tree: tuple[Path, tuple[Path, ...]]
-):
+) -> None:
     from tests.ci.generate_ci_workloads import leg_weights_from_junit  # noqa: PLC0415
 
     root, reports = junit_tree
@@ -549,7 +549,7 @@ def test_leg_weights_from_junit_refuses_a_testcase_with_no_file(
 
 def test_refresh_leg_replaces_only_that_legs_weights_and_provenance(
     *, junit_tree: tuple[Path, tuple[Path, ...]]
-):
+) -> None:
     from tests.ci.generate_ci_workloads import (  # noqa: PLC0415
         leg_weights_from_junit,
         refresh_leg,
@@ -601,7 +601,7 @@ def test_refresh_leg_replaces_only_that_legs_weights_and_provenance(
 @pytest.mark.parametrize("precision", [64, 32])
 def test_heavy_certificate_modules_run_on_linux_at_each_general_precision(
     *, precision: int
-):
+) -> None:
     """Modules moved out of the general universe keep a Linux lane per precision."""
     heavy = {
         file_

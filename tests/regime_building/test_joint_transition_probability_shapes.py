@@ -8,6 +8,8 @@ rows belongs to — the preflight refuses it rather than letting the sampler pic
 an axis by shape.
 """
 
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import pytest
 
@@ -78,7 +80,7 @@ def _params() -> dict[str, dict[str, dict[str, float]]]:
     }
 
 
-def _build_model(*, probabilities) -> Model:
+def _build_model(*, probabilities: Callable[..., FloatND]) -> Model:
     working = Regime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=3)},
         actions={"effort": DiscreteGrid(category_class=Effort)},
@@ -120,7 +122,9 @@ def test_a_probability_function_reading_no_grid_owes_exactly_one_vector() -> Non
 @pytest.mark.parametrize(
     "probabilities", [_one_vector, _one_vector_per_effort], ids=["no_grid", "per_cell"]
 )
-def test_a_correctly_shaped_probability_function_is_accepted(probabilities) -> None:
+def test_a_correctly_shaped_probability_function_is_accepted(
+    probabilities: Callable[..., FloatND],
+) -> None:
     """One vector without grid arguments, one per cell with them, both solve."""
     model = _build_model(probabilities=probabilities)
 

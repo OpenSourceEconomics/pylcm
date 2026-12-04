@@ -32,7 +32,7 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_buy_private_discrete_envelope_matches_brute_every_age():
+def test_buy_private_discrete_envelope_matches_brute_every_age() -> None:
     """The discrete-envelope solve equals brute over the insurance choice, every age."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

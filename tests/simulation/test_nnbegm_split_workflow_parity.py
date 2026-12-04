@@ -5,6 +5,7 @@ from another outer-search route fails before forward execution.
 """
 
 from dataclasses import replace
+from typing import Never
 
 import jax.numpy as jnp
 import pandas as pd
@@ -195,7 +196,9 @@ def test_split_replay_does_not_certify_the_declared_outer_map_itself() -> None:
     solution = model.solve(params=_PARAMS, log_level="debug")
     expected = _simulate(model=model, solution=solution)
 
-    def refuse(**_kwargs):
+    def refuse(
+        **_kwargs: object,  # noqa: PAN001 - stands in for two certifiers with different arguments
+    ) -> Never:
         raise AssertionError("split replay re-certified the declared outer map")
 
     with pytest.MonkeyPatch.context() as patch:

@@ -39,7 +39,7 @@ def _solve(
     ).values
 
 
-def test_nbegm_young_matches_brute_reading_a_brute_child():
+def test_nbegm_young_matches_brute_reading_a_brute_child() -> None:
     """`young` solved by NBEGM equals `young` solved by brute, in both `kind`
     slices, when its continuation reads the brute `old` regime's value array."""
     nbegm = _solve(young_variant="nbegm")
@@ -57,7 +57,7 @@ def test_nbegm_young_matches_brute_reading_a_brute_child():
         )
 
 
-def test_nbegm_young_matches_brute_reading_a_brute_child_with_discrete_action():
+def test_nbegm_young_matches_brute_reading_a_brute_child_with_discrete_action() -> None:
     """`young` solved by NBEGM equals `young` solved by brute when the brute `old`
     child carries a discrete `work` choice — the child's value array is already
     maxed over `work`, so the continuation reads it without re-aggregating."""

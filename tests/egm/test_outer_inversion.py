@@ -11,6 +11,7 @@ where an ULP of error leaves the domain. Requiring target-local reproduction at
 interior nodes would reject ordinary candidate banks that remain inside it.
 """
 
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 
 import jax.numpy as jnp
@@ -18,6 +19,7 @@ import numpy as np
 import pytest
 
 from _lcm.egm.outer_inversion import (
+    DeclaredOuterInverse,
     abstract_like,
     certify_declared_outer_inverse,
     coefficient_is_exactly_invertible,
@@ -26,6 +28,7 @@ from _lcm.egm.outer_inversion import (
     recover_outer_action,
 )
 from lcm.exceptions import RegimeInitializationError
+from lcm.typing import ContinuousAction, ContinuousState, FloatND
 
 
 @pytest.mark.parametrize(
@@ -42,7 +45,9 @@ from lcm.exceptions import RegimeInitializationError
         pytest.param(Fraction(0), False, id="zero"),
     ],
 )
-def test_only_a_power_of_two_coefficient_inverts_exactly(*, coefficient, invertible):
+def test_only_a_power_of_two_coefficient_inverts_exactly(
+    *, coefficient: Fraction, invertible: bool
+) -> None:
     """Dividing by a power of two is exact in binary; dividing by three is not.
 
     The coefficient decides what the inverse may attempt, and nothing more. A
@@ -170,17 +175,23 @@ def test_a_non_finite_image_is_inadmissible() -> None:
     assert not bool(jnp.any(admissible))
 
 
-def _targets(**overrides):
+def _targets(**overrides: float) -> Callable[..., dict[str, FloatND]]:
     """Build a post-decision DAG returning the outer target by name."""
     coefficient = overrides.get("coefficient", 1.0)
 
-    def func(*, illiquid, illiquid_investment):
+    def func(
+        *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
+    ) -> dict[str, FloatND]:
         return {"new_illiquid": illiquid + coefficient * illiquid_investment}
 
     return func
 
 
-def _certify(*, func, domain=(0.0, 20.0)):
+def _certify(
+    *,
+    func: Callable[..., Mapping[str, FloatND]],
+    domain: tuple[float, float] = (0.0, 20.0),
+) -> DeclaredOuterInverse:
     return certify_declared_outer_inverse(
         func=func,
         arg_names=("illiquid", "illiquid_investment"),
@@ -224,7 +235,9 @@ def test_a_map_ignoring_the_outer_action_is_refused_as_uninvertible() -> None:
 def test_a_non_affine_map_is_refused_rather_than_approximated() -> None:
     """A squared action has no single coefficient, so the map is refused."""
 
-    def squared(*, illiquid, illiquid_investment):
+    def squared(
+        *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
+    ) -> dict[str, FloatND]:
         return {"new_illiquid": illiquid + illiquid_investment**2}
 
     with pytest.raises(RegimeInitializationError):
@@ -277,7 +290,9 @@ def test_an_inversion_landing_off_the_domain_is_dropped_not_published() -> None:
     )
 
 
-def _endpoint_failures(*, states, endpoint, route):
+def _endpoint_failures(
+    *, states: FloatND, endpoint: float, route: Callable[..., FloatND]
+) -> int:
     """Count states whose recovered action misses `endpoint` under `route`.
 
     `route` maps `(at_zero, target)` to the recovered outer action, so the two
@@ -288,11 +303,11 @@ def _endpoint_failures(*, states, endpoint, route):
     return int(jnp.sum(image != target))
 
 
-def _certified_route(*, at_zero, target):
+def _certified_route(*, at_zero: FloatND, target: FloatND) -> FloatND:
     return recover_outer_action(target=target, at_zero=at_zero, coefficient=Fraction(1))
 
 
-def _secant_route(*, at_zero, target):
+def _secant_route(*, at_zero: FloatND, target: FloatND) -> FloatND:
     """Recover the action by dividing through a slope read from two evaluations."""
     one = jnp.ones_like(at_zero)
     slope = (at_zero + one) - at_zero
@@ -301,7 +316,7 @@ def _secant_route(*, at_zero, target):
 
 @pytest.mark.parametrize("endpoint", [0.0, 20.0], ids=["floor", "ceiling"])
 def test_no_float32_state_misses_an_endpoint_under_the_certified_inverse(
-    endpoint,
+    endpoint: float,
 ) -> None:
     """For `new = old + action`, every state reaches either endpoint exactly.
 
@@ -325,7 +340,7 @@ def test_no_float32_state_misses_an_endpoint_under_the_certified_inverse(
 
 
 @pytest.mark.parametrize("endpoint", [0.0, 20.0], ids=["floor", "ceiling"])
-def test_every_certified_endpoint_recovery_is_admitted(endpoint) -> None:
+def test_every_certified_endpoint_recovery_is_admitted(endpoint: float) -> None:
     """Reaching the endpoint exactly is what the admission predicate asks for.
 
     The sweep above establishes bit-exactness; this establishes that the

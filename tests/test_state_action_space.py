@@ -37,7 +37,7 @@ def _create_variables(
     return Variables(info=MappingProxyType(info))
 
 
-def test_create_state_action_space_solution_discrete_action_continuous_state():
+def test_create_state_action_space_solution_discrete_action_continuous_state() -> None:
     @categorical(ordered=False)
     class WorkChoice:
         no_work: ScalarInt
@@ -68,7 +68,7 @@ def test_create_state_action_space_solution_discrete_action_continuous_state():
     assert space.state_and_discrete_action_names == ("wealth", "work")
 
 
-def test_create_state_action_space_solution_continuous_action():
+def test_create_state_action_space_solution_continuous_action() -> None:
     variables = _create_variables(
         continuous_states=["wealth"],
         continuous_actions=["consumption"],
@@ -96,7 +96,7 @@ def test_create_state_action_space_solution_continuous_action():
     assert space.state_and_discrete_action_names == ("wealth",)
 
 
-def test_state_action_space_replace_method():
+def test_state_action_space_replace_method() -> None:
     @categorical(ordered=False)
     class WorkChoice:
         no_work: ScalarInt
@@ -128,7 +128,7 @@ def test_state_action_space_replace_method():
     assert_array_equal(new_space.states["wealth"], jnp.array([30.0, 40.0]))
 
 
-def test_create_v_interpolation_info():
+def test_create_v_interpolation_info() -> None:
     @categorical(ordered=False)
     class Health:
         good: ScalarInt

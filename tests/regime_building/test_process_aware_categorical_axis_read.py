@@ -18,6 +18,7 @@ value can name no category (fractional, out of range) and the derivative of the
 read.
 """
 
+from collections.abc import Callable
 from types import MappingProxyType
 
 import jax
@@ -28,7 +29,7 @@ import pytest
 from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.regime_building.V import VInterpolationInfo, get_V_interpolator
 from lcm import DiscreteGrid, LinSpacedGrid, NormalIIDProcess, categorical
-from lcm.typing import ScalarInt
+from lcm.typing import FloatND, IntND, ScalarInt, StateName
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -50,7 +51,12 @@ _SHOCK = NormalIIDProcess(n_points=5, gauss_hermite=False, mu=0.0, sigma=1.0, n_
 _WEALTH = LinSpacedGrid(start=0.0, stop=4.0, n_points=5)  # nodes 0, 1, 2, 3, 4
 
 
-def _reader(*, state_names, discrete_states, continuous_states):
+def _reader(
+    *,
+    state_names: tuple[StateName, ...],
+    discrete_states: dict[StateName, DiscreteGrid | NormalIIDProcess],
+    continuous_states: dict[StateName, LinSpacedGrid],
+) -> Callable[..., FloatND]:
     info = VInterpolationInfo(
         state_names=tuple(state_names),
         discrete_states=MappingProxyType(discrete_states),
@@ -64,7 +70,7 @@ def _reader(*, state_names, discrete_states, continuous_states):
     )
 
 
-def _three_categorical_reader():
+def _three_categorical_reader() -> Callable[..., FloatND]:
     """Reader over (3, 2, 3, 5, 5): three categorical axes, a process, a continuous."""
     return _reader(
         state_names=("cat0", "cat1", "cat2", "shock", "wealth"),
@@ -110,7 +116,7 @@ def test_process_aware_scalar_read_matches_ordinary_lookup(
     np.testing.assert_array_equal(process_aware, stored)
 
 
-def _V_arr(shape):
+def _V_arr(shape: tuple[int, ...]) -> FloatND:
     """Deterministic, all-distinct values so a wrong node cannot pass by luck."""
     return jnp.arange(float(np.prod(shape))).reshape(shape) * 0.5 - 3.0
 
@@ -118,7 +124,9 @@ def _V_arr(shape):
 @pytest.mark.parametrize(
     "codes", [(0, 0, 0), (2, 1, 1), (1, 0, 2), (2, 1, 2), (0, 1, 0)]
 )
-def test_read_at_categorical_codes_and_exact_nodes_is_the_node_value(codes):
+def test_read_at_categorical_codes_and_exact_nodes_is_the_node_value(
+    codes: tuple[int, int, int],
+) -> None:
     """On-grid everywhere, the read is that node's value with no arithmetic on it."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
@@ -134,7 +142,7 @@ def test_read_at_categorical_codes_and_exact_nodes_is_the_node_value(codes):
     assert float(result) == float(V_arr[codes[0], codes[1], codes[2], 3, 2])
 
 
-def test_read_off_grid_equals_interpolating_the_selected_categorical_slice():
+def test_read_off_grid_equals_interpolating_the_selected_categorical_slice() -> None:
     """Only the process and continuous axes are interpolated; a categorical selects."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
@@ -159,7 +167,7 @@ def test_read_off_grid_equals_interpolating_the_selected_categorical_slice():
     assert float(result) == float(expected)
 
 
-def test_minus_inf_in_a_neighbouring_category_does_not_reach_the_read():
+def test_minus_inf_in_a_neighbouring_category_does_not_reach_the_read() -> None:
     """A category the read did not select contributes nothing, `-inf` included."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5)).at[1].set(-jnp.inf)
@@ -174,7 +182,7 @@ def test_minus_inf_in_a_neighbouring_category_does_not_reach_the_read():
     assert bool(jnp.isfinite(result))
 
 
-def test_read_at_a_minus_inf_category_stays_minus_inf():
+def test_read_at_a_minus_inf_category_stays_minus_inf() -> None:
     """Selecting a category that holds `-inf` reads `-inf`, not a blend."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5)).at[1].set(-jnp.inf)
@@ -189,7 +197,7 @@ def test_read_at_a_minus_inf_category_stays_minus_inf():
     assert float(result) == -jnp.inf
 
 
-def test_one_categorical_axis_reads_the_named_category():
+def test_one_categorical_axis_reads_the_named_category() -> None:
     """A single categorical axis alongside a process and a continuous axis."""
     reader = _reader(
         state_names=("cat0", "shock", "wealth"),
@@ -206,7 +214,7 @@ def test_one_categorical_axis_reads_the_named_category():
     assert float(result) == float(V_arr[2, 0, 4])
 
 
-def test_no_categorical_axis_leaves_the_process_and_continuous_read_intact():
+def test_no_categorical_axis_leaves_the_process_and_continuous_read_intact() -> None:
     """With no categorical axis the read is the plain multilinear interpolation."""
     reader = _reader(
         state_names=("shock", "wealth"),
@@ -229,7 +237,7 @@ def test_no_categorical_axis_leaves_the_process_and_continuous_read_intact():
     assert float(result) == float(expected)
 
 
-def test_pure_continuous_axes_extrapolate_linearly_beyond_the_node_range():
+def test_pure_continuous_axes_extrapolate_linearly_beyond_the_node_range() -> None:
     """A continuous axis keeps its linear extrapolation outside the grid."""
     reader = _reader(
         state_names=("wealth",),
@@ -242,7 +250,7 @@ def test_pure_continuous_axes_extrapolate_linearly_beyond_the_node_range():
     np.testing.assert_almost_equal(float(result), 12.0, decimal=DECIMAL_PRECISION)
 
 
-def test_process_axis_read_beyond_the_node_range_clamps_to_the_edge_node():
+def test_process_axis_read_beyond_the_node_range_clamps_to_the_edge_node() -> None:
     """A process value outside the discretized support reads the nearest node."""
     reader = _reader(
         state_names=("cat0", "shock"),
@@ -258,12 +266,12 @@ def test_process_axis_read_beyond_the_node_range_clamps_to_the_edge_node():
     assert float(result) == float(V_arr[1, 4])
 
 
-def test_fractional_categorical_value_is_poisoned_under_a_trace():
+def test_fractional_categorical_value_is_poisoned_under_a_trace() -> None:
     """A value between two categories names no state, so the read is NaN."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
 
-    def read(cat0):
+    def read(cat0: FloatND) -> FloatND:
         return reader(
             next_cat0=cat0,
             next_cat1=jnp.asarray(1.0),
@@ -278,7 +286,7 @@ def test_fractional_categorical_value_is_poisoned_under_a_trace():
     assert not bool(jnp.isnan(jax.jit(read)(jnp.asarray(1.0))))
 
 
-def test_fractional_categorical_value_raises_when_evaluated_concretely():
+def test_fractional_categorical_value_raises_when_evaluated_concretely() -> None:
     """Outside a trace the same value raises and names the axis."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
@@ -294,12 +302,14 @@ def test_fractional_categorical_value_raises_when_evaluated_concretely():
 
 
 @pytest.mark.parametrize("code", [-1.0, 3.0, 7.0])
-def test_categorical_code_outside_the_grid_is_poisoned_under_a_trace(code):
+def test_categorical_code_outside_the_grid_is_poisoned_under_a_trace(
+    code: float,
+) -> None:
     """An integer outside the grid's codes names no category either."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
 
-    def read(cat0):
+    def read(cat0: FloatND) -> FloatND:
         return reader(
             next_cat0=cat0,
             next_cat1=jnp.asarray(1.0),
@@ -313,7 +323,7 @@ def test_categorical_code_outside_the_grid_is_poisoned_under_a_trace(code):
     assert not bool(jnp.isnan(jax.jit(read)(jnp.asarray(2.0))))
 
 
-def test_categorical_code_outside_the_grid_raises_when_evaluated_concretely():
+def test_categorical_code_outside_the_grid_raises_when_evaluated_concretely() -> None:
     """Outside a trace an out-of-range code raises and names the axis."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
@@ -330,8 +340,8 @@ def test_categorical_code_outside_the_grid_raises_when_evaluated_concretely():
 
 @pytest.mark.parametrize("codes", [(0, 0, 0), (2, 1, 2), (1, 0, 1)])
 def test_pinning_an_axis_at_an_integral_coordinate_leaves_the_kernel_read_unchanged(
-    codes,
-):
+    codes: tuple[int, int, int],
+) -> None:
     """Kernel level: a pinned axis drops only corners of weight exactly zero."""
     V_arr = _V_arr((3, 2, 3, 5, 5)).at[0, 1].set(-jnp.inf)
     coordinates = [
@@ -348,7 +358,7 @@ def test_pinning_an_axis_at_an_integral_coordinate_leaves_the_kernel_read_unchan
     assert float(pinned) == float(unpinned)
 
 
-def test_pinning_no_axis_leaves_the_kernel_read_unchanged():
+def test_pinning_no_axis_leaves_the_kernel_read_unchanged() -> None:
     """The default keeps every axis interpolated, so nothing moves."""
     V_arr = _V_arr((4, 6))
     coordinates = [jnp.asarray(1.25), jnp.asarray(4.75)]
@@ -357,11 +367,11 @@ def test_pinning_no_axis_leaves_the_kernel_read_unchanged():
     ) == float(map_coordinates(input=V_arr, coordinates=coordinates))
 
 
-def test_pinned_kernel_gradient_matches_the_unpinned_gradient():
+def test_pinned_kernel_gradient_matches_the_unpinned_gradient() -> None:
     """A pinned axis carries no derivative of its own, and none is lost elsewhere."""
     V_arr = _V_arr((3, 5))
 
-    def read(*, wealth, pinned_axes):
+    def read(*, wealth: FloatND, pinned_axes: tuple[int, ...]) -> FloatND | IntND:
         return map_coordinates(
             input=V_arr,
             coordinates=[jnp.asarray(1.0), wealth],
@@ -376,7 +386,7 @@ def test_pinned_kernel_gradient_matches_the_unpinned_gradient():
     )
 
 
-def test_gradient_with_respect_to_V_arr_is_carried_by_the_read_nodes_only():
+def test_gradient_with_respect_to_V_arr_is_carried_by_the_read_nodes_only() -> None:
     """Differentiating an on-grid read puts unit weight on exactly that node."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))
@@ -395,7 +405,7 @@ def test_gradient_with_respect_to_V_arr_is_carried_by_the_read_nodes_only():
     np.testing.assert_array_equal(np.asarray(grad), np.asarray(expected))
 
 
-def test_gradient_with_respect_to_a_continuous_state_is_the_local_slope():
+def test_gradient_with_respect_to_a_continuous_state_is_the_local_slope() -> None:
     """The continuous axis stays differentiable through the categorical selection."""
     reader = _three_categorical_reader()
     V_arr = _V_arr((3, 2, 3, 5, 5))

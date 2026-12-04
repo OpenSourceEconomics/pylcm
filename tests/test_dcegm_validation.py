@@ -7,6 +7,7 @@ time.
 """
 
 import dataclasses
+from collections.abc import Callable
 
 import jax.numpy as jnp
 import pytest
@@ -233,7 +234,9 @@ def _build_with_regime_level_sharded_terminal() -> Model:
         ),
     ],
 )
-def test_sharded_state_cannot_feed_a_dcegm_carry(*, build, match):
+def test_sharded_state_cannot_feed_a_dcegm_carry(
+    *, build: Callable[[], Model], match: str
+) -> None:
     """No sharded state can reach a carry consumed by a DCEGM parent.
 
     A DCEGM parent reads its carry rows by integer indexing along whole discrete
@@ -393,7 +396,7 @@ CASES = {
 }
 
 
-def test_dcegm_regime_rejects_nonlinear_certainty_equivalent():
+def test_dcegm_regime_rejects_nonlinear_certainty_equivalent() -> None:
     """A continuation-based solver rejects a nonlinear `certainty_equivalent`.
 
     The Euler inversion inverts against the target's marginal value, which
@@ -404,7 +407,9 @@ def test_dcegm_regime_rejects_nonlinear_certainty_equivalent():
         _build_model(regime=VALID.replace(certainty_equivalent=PowerMean()))
 
 
-def test_semantic_contract_precedes_exact_kernel_capability(monkeypatch):
+def test_semantic_contract_precedes_exact_kernel_capability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A malformed exact-backend model reports its semantic defect first."""
     from _lcm.egm.upper_envelope._exact_affine import ffi  # noqa: PLC0415
 
@@ -417,7 +422,9 @@ def test_semantic_contract_precedes_exact_kernel_capability(monkeypatch):
         _build_model(regime=malformed)
 
 
-def test_portable_contract_model_constructs_without_an_exact_kernel(monkeypatch):
+def test_portable_contract_model_constructs_without_an_exact_kernel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A valid portable-envelope model is independent of exact-kernel presence."""
     from _lcm.egm.upper_envelope._exact_affine import ffi  # noqa: PLC0415
 
@@ -428,7 +435,7 @@ def test_portable_contract_model_constructs_without_an_exact_kernel(monkeypatch)
     assert model.n_periods == N_PERIODS
 
 
-def test_regime_transition_cliff_in_wealth_raises():
+def test_regime_transition_cliff_in_wealth_raises() -> None:
     """A regime law jumping in the Euler state fails fast at Model construction."""
     with pytest.raises(
         ModelInitializationError, match=r"regime transition function.*discontinuous"
@@ -440,7 +447,7 @@ def test_regime_transition_cliff_in_wealth_raises():
 
 
 @pytest.mark.parametrize("case_name", CASES)
-def test_dcegm_contract_violation_raises(case_name):
+def test_dcegm_contract_violation_raises(case_name: str) -> None:
     """Each contract violation fails fast at Model construction."""
     build, match = CASES[case_name]
     error_type = (
@@ -452,7 +459,7 @@ def test_dcegm_contract_violation_raises(case_name):
         _build_model(regime=build())
 
 
-def test_passive_continuous_state_constructs():
+def test_passive_continuous_state_constructs() -> None:
     """A passive continuous state (deterministic, decision-independent) is valid."""
     regime = VALID.replace(
         states={
@@ -468,7 +475,7 @@ def test_passive_continuous_state_constructs():
     assert model.n_periods == N_PERIODS
 
 
-def test_dcegm_phased_aggregator_with_default_solve_variant_constructs():
+def test_dcegm_phased_aggregator_with_default_solve_variant_constructs() -> None:
     """A `Phased` aggregator whose solve variant is the default is admitted.
 
     DC-EGM reads only the solve-phase aggregator; the simulate variant is free.
@@ -486,7 +493,7 @@ def test_dcegm_phased_aggregator_with_default_solve_variant_constructs():
     assert model.n_periods == N_PERIODS
 
 
-def test_dcegm_phased_aggregator_with_custom_solve_variant_raises():
+def test_dcegm_phased_aggregator_with_custom_solve_variant_raises() -> None:
     """A `Phased` aggregator whose *solve* variant is custom violates the contract."""
     regime = VALID.replace(
         koopmans_aggregator=Phased(
@@ -497,13 +504,13 @@ def test_dcegm_phased_aggregator_with_custom_solve_variant_raises():
         _build_model(regime=regime)
 
 
-def test_batched_euler_state_grid_is_refused():
+def test_batched_euler_state_grid_is_refused() -> None:
     """The retired grid keyword is refused before a solver is constructed."""
     with pytest.raises(TypeError, match="batch_size"):
         LinSpacedGrid(start=1, stop=400, n_points=100, batch_size=50)  # ty: ignore[unknown-argument]
 
 
-def test_the_node_loop_is_sized_by_the_execution_plan_instead():
+def test_the_node_loop_is_sized_by_the_execution_plan_instead() -> None:
     """A width `batch_size` used to carry is fixed through the execution plan.
 
     The same regime, with no `batch_size` on any grid, builds while naming a
@@ -519,7 +526,7 @@ def test_the_node_loop_is_sized_by_the_execution_plan_instead():
     assert dict(model._execution.axis_widths) == {SAVINGS_POINT_AXIS: 8}
 
 
-def test_an_axis_this_regimes_programs_do_not_declare_is_refused():
+def test_an_axis_this_regimes_programs_do_not_declare_is_refused() -> None:
     """This regime loops over one Euler node, so it declares no such axis.
 
     The legal axis names are what the model's own core programs declare, so a
@@ -541,7 +548,7 @@ def _next_pension(pension: ContinuousState) -> ContinuousState:
     return pension
 
 
-def test_carried_state_with_decision_free_imputation_constructs():
+def test_carried_state_with_decision_free_imputation_constructs() -> None:
     """A carried state imputed independently of the decision variables is valid.
 
     Carried states are derived functions in the solve phase — no grid axis —
@@ -586,7 +593,7 @@ def _next_wealth_with_kink(
     return savings + kinked_supplement
 
 
-def test_euler_law_with_cliff_in_euler_state_raises():
+def test_euler_law_with_cliff_in_euler_state_raises() -> None:
     """A law whose residual jumps in the Euler state fails at model build.
 
     A jump makes the child's value function discontinuous, so the true
@@ -602,7 +609,7 @@ def test_euler_law_with_cliff_in_euler_state_raises():
         _build_model(regime=regime)
 
 
-def test_euler_law_with_kinked_phase_out_constructs():
+def test_euler_law_with_kinked_phase_out_constructs() -> None:
     """A law reading the Euler state through a continuous kink is valid."""
     regime = VALID.replace(
         state_transitions={"wealth": _next_wealth_with_kink},
@@ -622,7 +629,7 @@ def _retirement_death_prob(*, age: int, final_age_alive: float) -> FloatND:
 
 def _three_regime_model_with_brute_worker(
     *,
-    retirement_transition,
+    retirement_transition: TransitionLaw,
     retirement_targets: tuple[RegimeName, ...] = ("retirement", "dead"),
 ) -> Model:
     """Model with a brute-force worker regime next to a DC-EGM retirement regime."""
@@ -654,7 +661,7 @@ def _three_regime_model_with_brute_worker(
     )
 
 
-def test_granular_transition_excluding_brute_regime_passes():
+def test_granular_transition_excluding_brute_regime_passes() -> None:
     """Declared edges narrow the target-compatibility check.
 
     Regimes the graph gives no edge into are structurally unreachable. A
@@ -676,7 +683,7 @@ def test_granular_transition_excluding_brute_regime_passes():
     assert model.n_periods == N_PERIODS
 
 
-def test_coarse_transition_reaching_brute_regime_raises():
+def test_coarse_transition_reaching_brute_regime_raises() -> None:
     """A declared brute-force non-terminal target fails target compatibility.
 
     The same model fails the check once the graph also gives the DC-EGM regime
@@ -712,7 +719,7 @@ def test_solver_configuration_does_not_change_reachability() -> None:
     )
 
 
-def test_non_dcegm_non_terminal_target_raises():
+def test_non_dcegm_non_terminal_target_raises() -> None:
     """A DC-EGM regime may not target a brute-force non-terminal regime."""
     source = dcegm_variants.dcegm_retirement
     brute_target = UserRegime(
@@ -758,7 +765,7 @@ def _ordinary_inverse_marginal_utility(marginal_continuation: FloatND) -> FloatN
     return 1.0 / marginal_continuation
 
 
-def test_brute_force_inverse_marginal_utility_keeps_its_params():
+def test_brute_force_inverse_marginal_utility_keeps_its_params() -> None:
     """`marginal_continuation` stays a user param outside DC-EGM regimes.
 
     Only the DC-EGM kernel supplies `marginal_continuation` at solve time. In
@@ -781,7 +788,7 @@ def test_brute_force_inverse_marginal_utility_keeps_its_params():
 
 
 @pytest.mark.slow
-def test_brute_force_solver_explicit_equals_default():
+def test_brute_force_solver_explicit_equals_default() -> None:
     """`solver=GridSearch()` is the default: identical solution either way."""
     params = retirement_only.get_params(n_periods=N_PERIODS)
 
