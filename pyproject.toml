@@ -173,8 +173,8 @@ cuda-nvcc = "~=13.0"
 [tool.pixi.feature.cuda13.target.linux-aarch64.pypi-dependencies]
 jax = { version = ">=0.12.1", extras = [ "cuda13" ] }
 [tool.pixi.feature.docs.dependencies]
-jupyter-book = ">=2.0"
-mystmd = "*"
+jupyter-book = ">=2.1.7"
+mystmd = ">=1.13.0"
 [tool.pixi.feature.docs.pypi-dependencies]
 quantecon = "*"
 [tool.pixi.feature.docs.tasks]
