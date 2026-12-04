@@ -202,7 +202,7 @@ def test_an_inclusive_comparison_admits_the_boundary_point(
     the question next to the operator that decides it is what stops a second,
     divergent convention appearing wherever a boundary is consumed.
     """
-    assert condition.expression.admits_equality  # ty: ignore[unresolved-attribute]
+    assert condition.expression.admits_equality  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize(
@@ -213,4 +213,4 @@ def test_a_strict_comparison_leaves_the_boundary_point_out(
     condition: Condition,
 ) -> None:
     """A strict operator puts the boundary point outside the admitted region."""
-    assert not condition.expression.admits_equality  # ty: ignore[unresolved-attribute]
+    assert not condition.expression.admits_equality  # ty: ignore[missing-attribute]

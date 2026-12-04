@@ -34,7 +34,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from beartype.roar import BeartypeCallHintViolation
-from h5py import h5o  # ty: ignore[unresolved-import]
+from h5py import h5o  # ty: ignore[missing-module-member] - compiled extension, no stub
 
 # JAX exposes no public way to restore the weak type a solve published.
 from jax._src.lax.lax import _convert_element_type

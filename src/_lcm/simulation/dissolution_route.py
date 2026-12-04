@@ -158,7 +158,7 @@ def reroute_rows_without_feasible_action(
                 batched_kwargs=original_target_states,
                 static_kwargs={
                     **bind_provenance_params(
-                        provenance=projector.arg_provenance,  # ty: ignore[unresolved-attribute]
+                        provenance=projector.arg_provenance,  # ty: ignore[missing-attribute]
                         flat_params=flat_params,
                         source_name=source_name,
                         target_name=regime_name,

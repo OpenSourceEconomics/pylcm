@@ -541,7 +541,7 @@ class _ReceiptHooks:
     ) -> None:
         """Record one worker's authoritative collection as the controller sees it."""
         self._collector.on_worker_collection(
-            worker_id=getattr(node, "gateway", node).id,  # ty: ignore[unresolved-attribute] - xdist gateway IDs and direct-ID doubles share this reflective read.
+            worker_id=getattr(node, "gateway", node).id,  # ty: ignore[missing-union-attribute] - xdist gateway IDs and direct-ID doubles share this reflective read.
             ids=ids,
         )
 

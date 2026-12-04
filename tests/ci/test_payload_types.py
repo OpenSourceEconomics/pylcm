@@ -107,7 +107,7 @@ def _conforms(
         hint = hint.__value__
     if is_typeddict(hint):
         fields = get_type_hints(hint)
-        required = hint.__required_keys__  # ty: ignore[unresolved-attribute]
+        required = hint.__required_keys__  # ty: ignore[missing-union-attribute] - `is_typeddict` narrows at runtime only, it is no TypeGuard.
         return (
             isinstance(value, dict)
             and required <= value.keys() <= fields.keys()

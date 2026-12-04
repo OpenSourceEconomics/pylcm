@@ -1597,7 +1597,7 @@ def _koopmans_consumers(
     value, objective = resolve_koopmans_aggregator(
         declaration=user_regime.koopmans_aggregator, phase=phase
     )
-    consumers = dict(
+    consumers: dict[str, UserFunction] = dict(
         member_slots(
             base="koopmans_aggregator", declaration=value, members=user_regime.members
         )

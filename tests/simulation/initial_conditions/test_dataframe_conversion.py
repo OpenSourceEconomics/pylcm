@@ -101,7 +101,7 @@ def test_categorical_string_labels() -> None:
 
 def test_categorical_pd_categorical_column() -> None:
     model = get_basic_model()
-    health_dtype = Health.to_categorical_dtype()  # ty: ignore[unresolved-attribute]
+    health_dtype = Health.to_categorical_dtype()  # ty: ignore[missing-attribute]
     df = pd.DataFrame(
         {
             "regime_name": ["working_life", "working_life"],

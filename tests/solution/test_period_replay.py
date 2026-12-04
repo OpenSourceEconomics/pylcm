@@ -26,7 +26,7 @@ import numpy as np
 import pytest
 from jax._src import compilation_cache as jax_compilation_cache
 from jaxlib import (
-    _hlo,  # ty: ignore[unresolved-import] - installed native API has no stub
+    _hlo,  # ty: ignore[missing-module-member] - installed native API has no stub
     xla_client,
 )
 

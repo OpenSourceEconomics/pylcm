@@ -601,9 +601,7 @@ def _remap_codes_per_regime(
         mapped = int_codes.map(dict(enumerate(regime_cats))).to_numpy()
         labels[mask & valid] = mapped
 
-    return pd.Categorical(  # ty: ignore[invalid-return-type]
-        labels, categories=list(merged_categories), ordered=ordered
-    )
+    return pd.Categorical(labels, categories=list(merged_categories), ordered=ordered)
 
 
 def _roles_to_categorical(
@@ -630,7 +628,7 @@ def _roles_to_categorical(
     labels = np.full(raw.shape, -1, dtype=np.int64)
     for code, position in positions.items():
         labels[raw == code] = position
-    return pd.Categorical.from_codes(  # ty: ignore[invalid-return-type]
+    return pd.Categorical.from_codes(  # ty: ignore[invalid-explicit-return]
         labels, categories=pd.Index(names), ordered=False
     )
 

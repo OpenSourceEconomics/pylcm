@@ -1,10 +1,12 @@
 """Float dtypes follow `canonical_float_dtype()` across pylcm boundaries."""
 
 from collections.abc import Callable
+from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax import Array
 
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.params.sequence_leaf import SequenceLeaf
@@ -114,8 +116,8 @@ def test_process_params_casts_float64_array_to_canonical_under_no_x64(
         params_template=template,
     )
 
-    schedule = out["regime_a"]["fun__schedule"]
-    assert schedule.dtype == jnp.float32  # ty: ignore[unresolved-attribute]
+    schedule = cast("Array", out["regime_a"]["fun__schedule"])
+    assert schedule.dtype == jnp.float32
 
 
 def test_process_params_casts_python_float_to_canonical(x64_disabled: None) -> None:
@@ -128,9 +130,9 @@ def test_process_params_casts_python_float_to_canonical(x64_disabled: None) -> N
         params_template=template,
     )
 
-    discount_factor = out["regime_a"]["fun__discount_factor"]
-    np.testing.assert_allclose(float(discount_factor), 0.95, rtol=1e-6)  # ty: ignore[invalid-argument-type]
-    assert discount_factor.dtype == canonical_float_dtype()  # ty: ignore[unresolved-attribute]
+    discount_factor = cast("Array", out["regime_a"]["fun__discount_factor"])
+    np.testing.assert_allclose(float(discount_factor), 0.95, rtol=1e-6)
+    assert discount_factor.dtype == canonical_float_dtype()
 
 
 def test_process_params_casts_an_int_to_the_role_of_its_slot() -> None:
@@ -140,9 +142,9 @@ def test_process_params_casts_an_int_to_the_role_of_its_slot() -> None:
         params={"regime_a": {"fun": {"rate": 2**31, "shift": 1}}},
         params_template=template,
     )
-    assert out["regime_a"]["fun__rate"].dtype == canonical_float_dtype()  # ty: ignore[unresolved-attribute]
+    assert cast("Array", out["regime_a"]["fun__rate"]).dtype == canonical_float_dtype()
     assert float(out["regime_a"]["fun__rate"]) == 2.0**31  # ty: ignore[invalid-argument-type]
-    assert out["regime_a"]["fun__shift"].dtype == np.int32  # ty: ignore[unresolved-attribute]
+    assert cast("Array", out["regime_a"]["fun__shift"]).dtype == np.int32
 
 
 def test_process_params_float_array_overflow_raises_with_qualified_name(
@@ -291,10 +293,8 @@ def test_process_params_casts_float_array_inside_mapping_leaf_to_canonical(
         params_template=template,
     )
 
-    assert (
-        out["regime_a"]["fun__sched"].data[key].dtype  # ty: ignore[unresolved-attribute, invalid-argument-type]
-        == jnp.float32
-    )
+    sched = cast("MappingLeaf", out["regime_a"]["fun__sched"])
+    assert cast("Array", sched.data[key]).dtype == jnp.float32
 
 
 @pytest.mark.parametrize("index", [0, 1])
@@ -321,7 +321,5 @@ def test_process_params_casts_float_array_inside_sequence_leaf_to_canonical(
         params_template=template,
     )
 
-    assert (
-        out["regime_a"]["fun__sched"].data[index].dtype  # ty: ignore[unresolved-attribute, invalid-argument-type]
-        == jnp.float32
-    )
+    sched = cast("SequenceLeaf", out["regime_a"]["fun__sched"])
+    assert cast("Array", sched.data[index]).dtype == jnp.float32

@@ -1601,8 +1601,6 @@ def _rebuild_data(
             PERSISTED_FIELD_NAMES.get(field.name, field.name), {}
         )
         values[field.name] = (
-            keyed[None]
-            if None in keyed
-            else MappingProxyType(cast("dict[str, jax.Array]", dict(keyed)))
+            keyed[None] if None in keyed else MappingProxyType(dict(keyed))
         )
     return PeriodRegimeSimulationData(**values)  # ty: ignore[invalid-argument-type]

@@ -216,7 +216,7 @@ def test_release_logs_the_artifact_key_and_the_closing_dispatch() -> None:
         logger.removeHandler(handler)
 
     logged = [
-        (r.artifact_key, r.closing_dispatch)  # ty: ignore[unresolved-attribute]
+        (r.artifact_key, r.closing_dispatch)  # ty: ignore[missing-attribute]
         for r in records
     ]
 
@@ -334,7 +334,7 @@ def test_a_kept_buffer_is_logged_under_its_own_record_attribute() -> None:
         logger.removeHandler(handler)
 
     logged = [
-        (r.kept_artifact_key, r.closing_dispatch)  # ty: ignore[unresolved-attribute]
+        (r.kept_artifact_key, r.closing_dispatch)  # ty: ignore[missing-attribute]
         for r in records
         if hasattr(r, "kept_artifact_key")
     ]

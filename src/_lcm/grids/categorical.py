@@ -107,12 +107,12 @@ class _CategoricalDecorator:
         for i, name in enumerate(annotations):
             setattr(cls, name, field(default=i, init=False))
 
-        cls._ordered = self.ordered  # ty: ignore[unresolved-attribute]
+        cls._ordered = self.ordered  # ty: ignore[missing-attribute]
 
         # The category names and their order are fixed by the declaration, so
         # the published dtype carries them instead of re-deriving them from
         # the decorated class at call time.
-        cls.to_categorical_dtype = functools.partial(  # ty: ignore[unresolved-attribute]
+        cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]
             _categorical_dtype,
             category_names=tuple(annotations),
             ordered=self.ordered,

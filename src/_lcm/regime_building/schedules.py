@@ -368,7 +368,7 @@ def resolve_regime_schedules(
                 if ages.exact_values[step] in edge_ages
             }
         coverage[name] = tuple(law_by_period)
-        side_by_phase = {
+        side_by_phase: dict[PhaseKey, dict[int, PhaseLaw]] = {
             phase: {
                 step: _phase_side(law=law, side=side)
                 for step, law in law_by_period.items()
@@ -599,11 +599,11 @@ def _lower(
     code_by_name: Mapping[str, int],
 ) -> EngineLaw:
     """One engine law from the per-period laws at the given periods."""
-    solve_side = {
+    solve_side: dict[int, PhaseLaw] = {
         period: _phase_side(law=law_by_period[period], side="solve")
         for period in solve_periods
     }
-    simulate_side = {
+    simulate_side: dict[int, PhaseLaw] = {
         period: _phase_side(law=law_by_period[period], side="simulate")
         for period in simulate_periods
     }

@@ -6411,7 +6411,7 @@ class Model:
         age_values = np.ravel(np.asarray(ages))
         if code_values.size != age_values.size:
             return
-        ids_to_names = {
+        ids_to_names: dict[object, RegimeName] = {  # noqa: PAN001 - looked up by raw user codes
             int(code): name for name, code in self.regime_names_to_ids.items()
         }
         periods, on_grid = resolve_initial_periods(

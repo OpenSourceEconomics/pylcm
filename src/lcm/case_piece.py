@@ -256,7 +256,7 @@ def smooth_helper[F: UserFunction](func: F) -> F:
         The same function, marked as a trusted smooth helper.
 
     """
-    func.__lcm_smooth_helper__ = True  # ty: ignore[unresolved-attribute]
+    func.__lcm_smooth_helper__ = True  # ty: ignore[missing-attribute]
     return func
 
 
@@ -269,7 +269,7 @@ class _PieceAttacher:
 
     def __call__[F: UserFunction](self, func: F) -> F:
         """Attach the declaration and return `func` unchanged."""
-        func.__lcm_piece__ = self.meta  # ty: ignore[unresolved-attribute]
+        func.__lcm_piece__ = self.meta  # ty: ignore[missing-attribute]
         return func
 
 
@@ -282,5 +282,5 @@ class _ScheduleAttacher:
 
     def __call__[F: UserFunction](self, func: F) -> F:
         """Attach the declaration and return `func` unchanged."""
-        func.__lcm_piecewise_affine__ = self.meta  # ty: ignore[unresolved-attribute]
+        func.__lcm_piecewise_affine__ = self.meta  # ty: ignore[missing-attribute]
         return func

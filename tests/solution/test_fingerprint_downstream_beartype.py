@@ -97,7 +97,7 @@ def test_downstream_guard_is_a_beartype_wrapper_pylcm_never_captured() -> None:
     }
     assert (
         guarded.__dict__.get("__beartype_wrapper"),
-        guarded.__wrapped__ is guarded,  # ty: ignore[unresolved-attribute]
+        guarded.__wrapped__ is guarded,  # ty: ignore[missing-attribute]
         guarded in captured,
     ) == (True, False, False)
 
@@ -119,7 +119,7 @@ def test_downstream_beartype_guards_are_transparent_to_their_callee() -> None:
 def test_downstream_guard_whose_callee_mark_was_repointed_is_refused() -> None:
     """A guard that no longer names one bound callee cannot be seen through."""
     guarded = _downstream_terminal_utility(1.0)
-    guarded.__wrapped__ = _downstream_terminal_utility(  # ty: ignore[unresolved-attribute]
+    guarded.__wrapped__ = _downstream_terminal_utility(  # ty: ignore[missing-attribute]
         2.0
     ).__wrapped__
 
@@ -138,8 +138,8 @@ def test_downstream_guard_whose_code_beartype_does_not_regenerate_is_refused(
     A body that differs in what it references may do more than check annotations.
     """
     guarded = _downstream_terminal_utility(1.0)
-    code = guarded.__code__  # ty: ignore[unresolved-attribute]
-    guarded.__code__ = code.replace(  # ty: ignore[unresolved-attribute]
+    code = guarded.__code__  # ty: ignore[missing-attribute]
+    guarded.__code__ = code.replace(  # ty: ignore[missing-attribute]
         **{field: (*getattr(code, field), "forged")}
     )
 
@@ -167,7 +167,7 @@ def test_an_adapter_only_inherits_the_marks_of_the_guard_it_forwards_to() -> Non
 
     assert (
         adapted.__dict__.get("__beartype_wrapper"),
-        adapted.__code__.co_filename.startswith(  # ty: ignore[unresolved-attribute]
+        adapted.__code__.co_filename.startswith(  # ty: ignore[missing-attribute]
             "<@beartype("
         ),
     ) == (True, False)

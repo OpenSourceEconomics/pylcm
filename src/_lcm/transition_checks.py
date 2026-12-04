@@ -2026,8 +2026,8 @@ def _validate_regime_transition_probs(
             f"Check the 'next_regime' function of the '{regime_name}' regime."
         )
         # Lets the model name graph edges whose missing cells explain the mass.
-        error.unit_mass_violation = (regime_name, period)  # ty: ignore[unresolved-attribute]
-        error.mass_detail = mass_detail  # ty: ignore[unresolved-attribute]
+        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
+        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]
         raise error
 
     for r, has_mass in zip(inactive, inactive_flags, strict=True):
@@ -2044,13 +2044,13 @@ def _validate_regime_transition_probs(
                 f"at that age or give it probability 0 there."
             )
             # Lets the model name the graph edge whose absence strands the mass.
-            error.unit_mass_violation = (regime_name, period)  # ty: ignore[unresolved-attribute]
-            error.mass_detail = (  # ty: ignore[unresolved-attribute]
+            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
+            error.mass_detail = (  # ty: ignore[missing-attribute]
                 f"Regime transition probabilities from '{regime_name}' {span} put "
                 f"positive mass on '{r}', which is not a target at age "
                 f"{format_age(age)}."
             )
-            error.outside_target = r  # ty: ignore[unresolved-attribute]
+            error.outside_target = r  # ty: ignore[missing-attribute]
             raise error
 
 
@@ -2454,7 +2454,10 @@ def _validate_discrete_state_laws(  # noqa: C901
             read = frozenset(inspect.signature(laws).parameters)
             supports = {
                 name: _support_events(
-                    func=transitions[lottery.support_provider_name],
+                    # `draws` keeps only lotteries that name a support provider.
+                    func=transitions[
+                        cast("TransitionFunctionName", lottery.support_provider_name)
+                    ],
                     scalar_kwargs=scalar_kwargs,
                 )
                 for name, lottery in draws.items()

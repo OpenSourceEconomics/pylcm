@@ -1412,6 +1412,13 @@ def get_Q_and_F_collective(
     #
     # `continuation_pool`, NOT `functions`: the continuation is priced under the
     # agent's perceived law, helpers included — mirroring `get_Q_and_F`.
+    certainty_equivalent_slots: tuple[tuple[str, CertaintyEquivalent], ...] = (
+        member_slots(
+            base="certainty_equivalent",
+            declaration=certainty_equivalent or LinearExpectation(),
+            members=members,
+        )
+    )
     compute_CE, continuation_deps, continuation_arg_names = _get_compute_CE(
         functions=continuation_pool,
         period_targets=period_targets,
@@ -1428,11 +1435,7 @@ def get_Q_and_F_collective(
                 each,
                 MappingProxyType({arg: f"{entry}__{arg}" for arg in each.param_names}),
             )
-            for entry, each in member_slots(
-                base="certainty_equivalent",
-                declaration=certainty_equivalent or LinearExpectation(),
-                members=members,
-            )
+            for entry, each in certainty_equivalent_slots
         ),
         flat_param_names=flat_param_names,
         gated_continuations=gated_continuations,

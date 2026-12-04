@@ -74,10 +74,10 @@ class Ref(_Ref):
     def __ge__(self, other: Self | bool | float) -> Condition:
         return _compare(left=self, op=">=", right=other)
 
-    def __eq__(self, other: Self | bool | float) -> Condition:  # ty: ignore[invalid-method-override]
+    def __eq__(self, other: Self | bool | float) -> Condition:  # ty: ignore[incompatible-method-override]
         return _compare(left=self, op="==", right=other)
 
-    def __ne__(self, other: Self | bool | float) -> Condition:  # ty: ignore[invalid-method-override]
+    def __ne__(self, other: Self | bool | float) -> Condition:  # ty: ignore[incompatible-method-override]
         return _compare(left=self, op="!=", right=other)
 
     def __hash__(self) -> int:
