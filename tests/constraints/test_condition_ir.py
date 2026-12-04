@@ -131,11 +131,11 @@ def test_an_opaque_callable_becomes_a_condition_that_still_evaluates() -> None:
 
 # Each probe has one annotated parameter and no return annotation, so the
 # annotation it carries is the only value a runtime type check can sample.
-def _predicate_with_annotated_wealth(wealth: Annotated[FloatND, "wealth"]):
+def _predicate_with_annotated_wealth(wealth: Annotated[FloatND, "wealth"]):  # noqa: ANN202
     return wealth > 0
 
 
-def _predicate_with_literal_wealth(wealth: Literal[0, 1]):
+def _predicate_with_literal_wealth(wealth: Literal[0, 1]):  # noqa: ANN202
     return wealth > 0
 
 
