@@ -4,11 +4,11 @@ Every public modelling building block of pylcm is listed in `REGISTRY` with the 
 the compiler intends for it:
 
 - native:      lowered into the factor graph (the compiled, factored solve);
-- fallback:    the regime runs pylcm's own period kernel (correct, no factored speed-up);
-- unsupported: neither (the solve raises);
+- unsupported: a regime using it raises `UnsupportedModelError` (it is never solved
+               by another solver behind the user's back);
 - n/a:         not a modelling construct (tooling, persistence, helpers).
 
-Coverage is native / (native + fallback + unsupported). `blocks_used` finds the blocks
+Coverage is native / (native + unsupported). `blocks_used` finds the blocks
 a model actually uses, per regime, so a verification run can confirm each status: a
 block is verified native once it appeared in a compiled regime of a model that matched
 GridSearch. `check_exports` fails if pylcm exports a name the registry does not classify.
@@ -18,7 +18,7 @@ import dataclasses
 import types
 from collections import defaultdict
 
-N, F, U, X = "native", "fallback", "unsupported", "n/a"
+N, U, X = "native", "unsupported", "n/a"
 
 # name -> (category, intended status, note)
 REGISTRY: dict[str, tuple[str, str, str]] = {
@@ -27,10 +27,10 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "AgeGrid": ("regime", N, "the time axis"),
     "ConsumptionSavingsRegime": (
         "regime",
-        F,
+        U,
         "EGM-family declaration; solved by its kernel",
     ),
-    "NestedConsumptionSavingsRegime": ("regime", F, "EGM-family declaration"),
+    "NestedConsumptionSavingsRegime": ("regime", U, "EGM-family declaration"),
     # grids
     "DiscreteGrid": ("grid", N, "codes; one-hot reads off the grid"),
     "LinSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
@@ -38,14 +38,14 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "IrregSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "PiecewiseLinSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
     "PiecewiseLogSpacedGrid": ("grid", N, "get_coordinate + map_coordinates"),
-    "ConditionalAction": ("grid", F, "action grid that depends on a discrete action"),
+    "ConditionalAction": ("grid", U, "action grid that depends on a discrete action"),
     "off_grid clip": (
         "grid",
         N,
         "clip_lookup / clip_state: the value is clipped before the "
         "coordinate, as GridSearch",
     ),
-    "off_grid raise": ("grid", F, "needs GridSearch's landing counts"),
+    "off_grid raise": ("grid", U, "needs GridSearch's landing counts"),
     "AgeSpecializedGrid": (
         "grid",
         N,
@@ -64,7 +64,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "NormalIIDProcess": ("process", N, "weight factor (state')"),
     "LogNormalIIDProcess": ("process", N, "weight factor (state')"),
     "NormalMixtureIIDProcess": ("process", N, "weight factor (state')"),
-    "JointNormalIIDProcess": ("process", F, "several jointly normal states"),
+    "JointNormalIIDProcess": ("process", U, "several jointly normal states"),
     "StateConditioned": (
         "process",
         N,
@@ -86,7 +86,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
         N,
         "post-decision shock: a fed draw inside the expectation",
     ),
-    "JointTransition": ("law", F, "one lottery shared by several laws"),
+    "JointTransition": ("law", U, "one lottery shared by several laws"),
     "Phased": ("law", N, "the solve variant, from the finalized regime"),
     "per-target laws": ("law", N, "each target block reads its own finalized laws"),
     # edges between regimes
@@ -102,7 +102,7 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "LinearAggregator": ("aggregation", N, "W = u + beta * E[V']"),
     "LinearExpectation": ("aggregation", N, "the weighted expectation"),
     "CESAggregator": ("aggregation", N, "Epstein-Zin: W(u, CE) after the continuation"),
-    "Decoupled": ("aggregation", F, "choose by one objective, store another"),
+    "Decoupled": ("aggregation", U, "choose by one objective, store another"),
     "PowerMean": ("aggregation", N, "one lottery step over every node of every target"),
     "QuasiArithmeticMean": (
         "aggregation",
@@ -134,24 +134,24 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "Product": ("shock", N, "node rule"),
     "UserNodes": ("shock", N, "node rule"),
     # collective regimes, exits
-    "CollectiveUtility": ("collective", F, "several members"),
+    "CollectiveUtility": ("collective", U, "several members"),
     "CompositionAction": (
         "collective",
-        F,
+        U,
         "the members' composition decision (exit, entry)",
     ),
-    "Destination": ("collective", F, "where a leaving member lands"),
-    "PCOnActions": ("collective", F, "divorce with participation constraints"),
-    "PCOnWeight": ("collective", F, "divorce with participation constraints"),
-    "Transfer": ("collective", F, "divorce transfer under mutual consent"),
-    "ParetoObjective": ("collective", F, "Pareto scalarization"),
-    "ProjectedRegimeValue": ("collective", F, "reads another regime's current value"),
-    "Consent": ("collective", F, "exit consent rule"),
-    "Counterparty": ("collective", F, "exit consent rule"),
-    "MutualConsent": ("collective", F, "exit rule"),
+    "Destination": ("collective", U, "where a leaving member lands"),
+    "PCOnActions": ("collective", U, "divorce with participation constraints"),
+    "PCOnWeight": ("collective", U, "divorce with participation constraints"),
+    "Transfer": ("collective", U, "divorce transfer under mutual consent"),
+    "ParetoObjective": ("collective", U, "Pareto scalarization"),
+    "ProjectedRegimeValue": ("collective", U, "reads another regime's current value"),
+    "Consent": ("collective", U, "exit consent rule"),
+    "Counterparty": ("collective", U, "exit consent rule"),
+    "MutualConsent": ("collective", U, "exit rule"),
     # states, functions, parameters
     "DAG function": ("function", N, "traced, facts from its body"),
-    "CompositeState": ("state", F, "one axis over reachable tuples"),
+    "CompositeState": ("state", U, "one axis over reachable tuples"),
     "derived_categoricals": ("state", N, "read from the finalized functions"),
     "AgeSpecializedFunction": (
         "function",
@@ -177,11 +177,11 @@ REGISTRY: dict[str, tuple[str, str, str]] = {
     "liquid_law_from_resources": ("function", N, "a plain law function"),
     "liquid_law_from_savings": ("function", N, "a plain law function"),
     "cash_on_hand_with_subsidy": ("function", N, "a plain function"),
-    "LiquidMargin": ("egm", F, "part of an EGM-family regime"),
-    "OuterContinuousMargin": ("egm", F, "part of an EGM-family regime"),
-    "NetOfAdjustmentCost": ("egm", F, "part of an EGM-family regime"),
-    "post_decision_lower_bound": ("egm", F, "part of an EGM-family regime"),
-    "outer_unchanged": ("egm", F, "part of an EGM-family regime"),
+    "LiquidMargin": ("egm", U, "part of an EGM-family regime"),
+    "OuterContinuousMargin": ("egm", U, "part of an EGM-family regime"),
+    "NetOfAdjustmentCost": ("egm", U, "part of an EGM-family regime"),
+    "post_decision_lower_bound": ("egm", U, "part of an EGM-family regime"),
+    "outer_unchanged": ("egm", U, "part of an EGM-family regime"),
     # not modelling constructs
     "Condition": ("facts", X, "declared fact, does not change values"),
     "implies": ("facts", X, "declared fact"),
@@ -261,7 +261,7 @@ def coverage(statuses: dict[str, str] | None = None) -> dict:
     counts = defaultdict(int)
     for s in statuses.values():
         counts[s] += 1
-    modelling = counts[N] + counts[F] + counts[U]
+    modelling = counts[N] + counts[U]
     return {
         "counts": dict(counts),
         "modelling": modelling,

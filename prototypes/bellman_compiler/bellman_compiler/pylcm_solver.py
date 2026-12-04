@@ -4,9 +4,8 @@ pylcm builds one regime's period kernels from a `SolverBuildContext` when the `M
 constructed, before any parameter exists, and lowers and compiles the kernels' programs
 inside `model.solve()`. This module fits the factored solver into that contract:
 
-- At `Model(...)`: decide per regime whether the IR lowers it. If not, the regime gets
-  GridSearch's own kernels (`FactoredGridSearch` is a `GridSearch` subclass, so pylcm
-  treats it as shipped and replays its decisions like GridSearch's). If it does, every
+- At `Model(...)`: check that the IR lowers each regime, and raise
+  `UnsupportedModelError` if not (no regime silently runs on another solver). Every
   period group gets one shared `_LazyGroupProgram`, and each period a `CoreProgram` over
   it that declares the targets' values it reads.
 - At the first trace of a group's program (pylcm lowering it inside `model.solve()`):
@@ -18,7 +17,7 @@ inside `model.solve()`. This module fits the factored solver into that contract:
 Grid values: grids whose points come from parameters are placeholders (NaN) at build.
 The regime's own states and actions reach the program as arguments, so they are fine;
 a target's state grid is baked into read coordinates, so a regime reading a target
-whose state grid is not known at build falls back to GridSearch.
+whose state grid is not known at build is not supported.
 """
 
 from __future__ import annotations
@@ -63,7 +62,9 @@ from lcm.solvers import (
 from . import codegen
 from .frontend import (
     ModelContext,
+    NotRepresentable,
     RegimeContext,
+    UnsupportedModelError,
     _regime_transition_functions,
     unsupported,
 )
@@ -85,8 +86,8 @@ ROUTE_IDENTITY = ReplayRouteIdentity(
 # --------------------------------------------------------------------------- deciding
 
 
-def fallback_reason(build) -> str | None:
-    """Why this regime runs GridSearch's own kernels in pylcm, or None."""
+def unsupported_reason(build) -> str | None:
+    """Why FactoredGridSearch cannot solve this regime in pylcm, or None."""
     user = build.user_regimes[build.regime_name]
     reason = unsupported(user)
     if reason:
@@ -380,6 +381,14 @@ def solver_model_context(
 # --------------------------------------------------------------------------- the lazy program
 
 
+def _over_budget(regime: str, error: MemoryError) -> UnsupportedModelError:
+    return UnsupportedModelError(
+        regime,
+        f"no factored plan fits the memory budget ({str(error).splitlines()[0]})",
+        hint="Raise `memory_budget`, or declare this regime with `solver=GridSearch()`.",
+    )
+
+
 class _LazyGroupProgram:
     """One period group's program: lowered, planned and admitted at its first trace.
 
@@ -420,14 +429,15 @@ class _LazyGroupProgram:
                 f"FactoredGridSearch: {self.build.regime_name} periods "
                 f"{self.periods[0]}..{self.periods[-1]}"
             )
-        self.group = compile_group(
-            ctx,
-            self.build.regime_name,
-            self.periods,
-            self.targets,
-            self.solver,
-            log=log,
-        )
+        regime = self.build.regime_name
+        try:
+            self.group = compile_group(
+                ctx, regime, self.periods, self.targets, self.solver, log=log
+            )
+        except NotRepresentable as e:
+            raise UnsupportedModelError(regime, str(e)) from e
+        except MemoryError as e:
+            raise _over_budget(regime, e) from e
         self.emitted = codegen.emit(self.group.plan)
         # V' as the program reads it: the target's states, one axis each
         self.v_rank = {
@@ -737,17 +747,12 @@ def _value_reads(regime: str, period: int, targets) -> tuple:
     )
 
 
-def build_factored_kernels(solver, build) -> SolutionKernels | None:
-    """The factored kernels for this regime, or None to use GridSearch's."""
+def build_factored_kernels(solver, build) -> SolutionKernels:
+    """The factored kernels for this regime; `UnsupportedModelError` if none."""
     regime = build.regime_name
-    reason = fallback_reason(build)
+    reason = unsupported_reason(build)
     if reason is not None:
-        if solver.verbose:
-            print(
-                f"FactoredGridSearch: {regime} uses GridSearch's kernels: {reason}",
-                flush=True,
-            )
-        return None
+        raise UnsupportedModelError(regime, reason)
     # simulation decides with this regime's plan: pylcm hands the reader the stored
     # values, the parameters, the taste noise and the realised current shocks
     route = FactoredReplayRoute(plugin=solver.identity, lazies={})
@@ -776,33 +781,26 @@ def build_factored_kernels(solver, build) -> SolutionKernels | None:
                 disposition=CoreExecutionDisposition.DENSE,
                 disposition_reason="factored_plan_owns_its_loops",
             )
+            # the values-only program, replaced by the replay one when the solve
+            # is to be simulated
+            program = dataclasses.replace(program, scope=ProgramScope.VALUES_ONLY)
             programs = {CORE: program}
-            if route is not None:
-                # the values-only program, replaced by the replay one when the solve
-                # is to be simulated
-                program = dataclasses.replace(program, scope=ProgramScope.VALUES_ONLY)
-                programs[CORE] = program
-                programs[REPLAY] = dataclasses.replace(
-                    program,
-                    name=REPLAY,
-                    function=with_marker,
-                    output_roles=(
-                        OutputRole.VALUE,
-                        StateAxesLeading(state_names=(), dtype=marker.dtype, shape=()),
-                    ),
-                    scope=ProgramScope.REPLAY,
-                    retained_artifact_keys=(DECISION_KEY,),
-                    retained_artifact_payload_types={DECISION_KEY: jax.Array},
-                    replaces_program=CORE,
-                )
-                route.lazies[period] = lazy
+            programs[REPLAY] = dataclasses.replace(
+                program,
+                name=REPLAY,
+                function=with_marker,
+                output_roles=(
+                    OutputRole.VALUE,
+                    StateAxesLeading(state_names=(), dtype=marker.dtype, shape=()),
+                ),
+                scope=ProgramScope.REPLAY,
+                retained_artifact_keys=(DECISION_KEY,),
+                retained_artifact_payload_types={DECISION_KEY: jax.Array},
+                replaces_program=CORE,
+            )
+            route.lazies[period] = lazy
             kernels[period] = _Kernel(programs=MappingProxyType(programs), lazy=lazy)
             keys[period] = ("factored_grid_search", regime, tuple(periods))
-    if route is None:
-        return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
-            period_group_keys=MappingProxyType(keys),
-        )
     return SolutionKernels(
         period_kernels=MappingProxyType(kernels),
         period_group_keys=MappingProxyType(keys),

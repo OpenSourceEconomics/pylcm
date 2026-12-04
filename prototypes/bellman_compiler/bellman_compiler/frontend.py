@@ -36,6 +36,25 @@ class NotRepresentable(Exception):
     """The regime contains a construct the IR cannot represent."""
 
 
+class UnsupportedModelError(Exception):
+    """FactoredGridSearch cannot solve a regime of the user's model.
+
+    Raised instead of solving the regime some other way, so a model never runs on a
+    different solver than the one it declares.
+    """
+
+    def __init__(self, regime: str, reason: str, *, hint: str | None = None) -> None:
+        reason = reason.removeprefix(f"{regime}: ")
+        self.regime, self.reason = regime, reason
+        hint = hint or (
+            "Declare this regime with `solver=GridSearch()`, or change the model so "
+            "the regime uses only supported building blocks."
+        )
+        super().__init__(
+            f"FactoredGridSearch does not support regime {regime!r}: {reason}. {hint}"
+        )
+
+
 # --------------------------------------------------------------------------- model context
 
 
@@ -255,7 +274,7 @@ def _regime_transition_functions(
 # --------------------------------------------------------------------------- whitelist
 
 # Regime fields the IR understands. Every other field must hold its default; a regime
-# that uses one is lowered by the fallback (GridSearch's own period core) instead.
+# that uses one is refused (`UnsupportedModelError`).
 _DEFAULT_FIELDS = {
     "joint_transitions": "joint transitions",
     "taste_shocks": "EV1 taste shocks",
@@ -281,7 +300,7 @@ _LOWERED_FIELDS = {
 }
 
 
-# building blocks lowered natively (see coverage.REGISTRY); anything else -> fallback
+# building blocks lowered natively (see coverage.REGISTRY); anything else is refused
 _NATIVE_GRIDS = {
     "DiscreteGrid",
     "LinSpacedGrid",

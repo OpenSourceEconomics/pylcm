@@ -7,8 +7,8 @@ It is a prototype: it lives outside `src/`. Its simulation reads decision inputs
 (`ReplayInputs`, an extension of pylcm's solver API made alongside it); everything else uses pylcm as it is. It runs two ways:
 
 - **As a pylcm solver**: `Regime(..., solver=FactoredGridSearch())`, solved by `model.solve()` like `GridSearch`
-  (`bellman_compiler/pylcm_solver.py`). `FactoredGridSearch` subclasses `GridSearch`: a regime the IR cannot lower gets GridSearch's own
-  kernels, and `model.simulate()` decides with the solve's own plan (see *Simulation*). At `Model(...)` the solver decides
+  (`bellman_compiler/pylcm_solver.py`). `FactoredGridSearch` subclasses `GridSearch`: a regime the IR cannot lower raises
+  `UnsupportedModelError` when the model is built (it is never solved by another solver behind the user's back), and `model.simulate()` decides with the solve's own plan (see *Simulation*). At `Model(...)` the solver decides
   per regime and builds one program per period group; when pylcm first lowers a program inside `model.solve()`, the program lowers the
   IR from pylcm's build context (on a thread of its own, outside pylcm's trace), plans it, compiles its candidate schedules and admits
   one by XLA's memory analysis. Regimes with shocks, age/period-specialized declarations, or targets whose state grid comes from the
@@ -50,10 +50,10 @@ regime DAG ──lower──▶ IR ──rewrite──▶ IR' ──plan──�
 | Two-level IR | `ir.py`, `facts.py` | Factor graph (variables, factors with scopes and facts, semiring reductions) over traced bodies (one jaxpr per function). |
 | Facts from bodies | `facts.py` | Abstract interpretation over each jaxpr: dependence, additive terms, monotonicity, predicates/bounds, select (`where(a != l, d, 0)`), table lookups, identity laws. Whitelisted primitives; anything else keeps dependence only (e.g. `reduce_or` in the regime-transition function). |
 | Infer everything | `frontend.py` | Scopes, additive pieces, identity laws (`next_wealth = saving` on the same grid), IID vs Markov processes and the stay/switch structure all come from the bodies and the regime, never from names. |
-| Fallback for everything else | `opaque.py` | Unrepresentable regimes run pylcm's own period kernel (see below), bit-identical to GridSearch. |
+| Unsupported regimes | `frontend.py` | A regime the IR cannot represent raises `UnsupportedModelError`, naming the regime and the construct (see below). |
 | Continuation reads | `frontend.py`, `tables.py` | An identity law onto the same grid is a substitution. Any other law of motion is read with pylcm's own interpolation: the grid's `get_coordinate` and `_lcm.regime_building.ndimage.map_coordinates` (linear with extrapolation, zero-safe corners, −∞ under any nonzero weight makes the read −∞), called over the interpolated axes only and vmapped over the rest. Two equivalent forms, chosen by the cost model: one joint read of all interpolated axes, as GridSearch reads (same rounding, one step agrees to 2e-16), or the `split_reads` rule, one read per axis, so the expectation sums can run first (cheaper tables, different association). |
 | Rules decide legality only | `rules.py` | `scopes` (each factor over the variables its body reads, from the jaxpr; checked to lie within the declared scope, which holds for all 413 factors of the verification models), `declared_scopes` (the baseline without `scopes`: the variables a factor's functions declare through the DAG, fed draws included, known when the model is built; with it off too, the full state-action product plus the draws a factor reads, as GridSearch evaluates), `additive_split` (through the DAG and into bodies: `consumption_utility` splits into two pieces), `early_expectation`, `elimination_order`, `stay_switch_split`, `shared_draws` (target regimes' draws over equal grids share one name, and factors that trace to the same jaxpr, constants and runtime keys are built once: in ACA `nongroup_dimc` and `nongroup_nomc` share their asset and AIME coordinates), `target_mixing` (P_a E[x_a] + P_b E[x_b] = E[P_a x_a + P_b x_b] for targets that share every expectation table but their own; a cost-model choice, since mixing targets whose regime probabilities depend on different states can enlarge the shared chain). Each records applied / refused / disabled with a reason. |
-| Cost model, admission, fallback | `planner.py`, `solver.py` | Every legal action order is a candidate plan; each gets schedule templates. Memory is estimated per step: the live tables plus each step's workspace while it runs (a read's linear index and finalized input, a contraction's input copy, a chunked build's padded output and chunk workspace, measured once with XLA), modelled on what codegen allocates and checked against XLA's buffer assignment. The first XLA compile of a plan calibrates its other schedules' estimates (XLA reorders independent steps, which the model does not follow); candidates are dropped by the calibrated estimate, then by XLA's own report, down to the brute-force plan. |
+| Cost model, admission | `planner.py`, `solver.py` | Every legal action order is a candidate plan; each gets schedule templates. Memory is estimated per step: the live tables plus each step's workspace while it runs (a read's linear index and finalized input, a contraction's input copy, a chunked build's padded output and chunk workspace, measured once with XLA), modelled on what codegen allocates and checked against XLA's buffer assignment. The first XLA compile of a plan calibrates its other schedules' estimates (XLA reorders independent steps, which the model does not follow); candidates are dropped by the calibrated estimate, then by XLA's own report, down to the brute-force plan. |
 | Inspect and override | `planner.py`, `solver.py` | `BellmanPlan.pretty()`; `FactoredGridSearch(elimination_order=..., store=..., disable_rules=..., opaque=..., schedule=...)`. Illegal overrides raise `IllegalOverride` naming the violated condition. |
 | Emit JAX functions, not jaxprs | `codegen.py` | Closures over the plan. Untouched factors run the user's function mapped over exactly their scope with `vmap`; split functions run the piece of their traced body. |
 | Constraints as masks | `tables.py` | Every table carries a feasibility mask; GridSearch's value contract (NaN only from a feasible candidate) holds through the rewrites. |
@@ -107,29 +107,21 @@ From `run_mahler_yum.py` (full log in `results.txt`). Every comparison covers al
 | Automatic scheduling, working regime (`admission` section) | 512 MiB: no loops, 235 MiB, 35 ms/period · 64 MiB: loop over `lagged_effort`, 56 MiB, 41 ms · 24 MiB: three nested loops, 23 MiB, 86 ms · 16 MiB: refused (the output alone is 13.7 MiB); full solve at 32 MiB matches GridSearch |
 | Weights 1e-200 · 1e-200 meeting −∞ | plain einsum gives NaN; the support-tracked expectation gives −∞ |
 
-## Fallback: every GridSearch model
+## Unsupported regimes
 
-The brute-force plan is always legal, so the compiler never refuses a model. A regime the IR cannot represent (`frontend.unsupported` is a
-whitelist; `NotRepresentable` names the construct) is solved by pylcm's own period kernel (`opaque.py`), as one opaque factor over its states:
-
-- the kernel is called through the engine's protocol, `kernel(compiled_cores=..., next_regime_to_V_arr=..., next_regime_to_continuation=...)`,
-  so it covers a single GridSearch core (taste shocks, current-period shocks, nonlinear certainty equivalents, Decoupled) and kernels that are
-  graphs of programs (collective policy queries, exits, participation checks);
-- continuation payloads are rolled from period to period with `consume_kernel_output`, as backward induction does, so participation checks
-  see their producer-date payloads;
-- a single-program core gets its tile widths (cells, action blocks) from admission against the memory budget with XLA's own report, halving
-  one axis at a time;
-- a model mixes freely: compiled regimes read fallback values and the other way round. `FactoredGridSearch(force_fallback=(...))` forces it.
-
-Not covered: gated edges (they need pylcm's edge fold) and invariant-block schedules of a single regime (they are executed as a kernel graph,
-untested here).
+A regime the IR cannot represent (`frontend.unsupported` is a whitelist; `NotRepresentable` names the construct) is refused with
+`UnsupportedModelError`: the message names the regime and the construct and suggests declaring that regime with `solver=GridSearch()`.
+The compiler never solves such a regime some other way, so a model always runs on the solvers it declares. In the pylcm path the check
+runs when the model is built (`Model(...)`); a regime no factored plan fits the memory budget for is refused at its first solve, with a
+hint to raise `memory_budget`. A model may still mix solvers explicitly: regimes declared with `GridSearch()` and regimes with
+`FactoredGridSearch()` read each other's values.
 
 ## Other models
 
 `survey_models.py` (output in `survey_results.txt`) solves every example model and three GridSearch-only ones with `FactoredGridSearch()`
 and compares with `GridSearch` (two runs each; warm times):
 
-| Model | Compiled / fallback regimes | Max rel diff | Warm (factored / GridSearch) |
+| Model | Compiled / refused regimes | Max rel diff | Warm (factored / GridSearch) |
 | --- | --- | --- | --- |
 | `tiny` | all compiled | 2.1e-16 | 0.01 s / 0.02 s |
 | `mortality` | all compiled | 0 | 0.02 s / 0.03 s |
@@ -137,13 +129,10 @@ and compares with `GridSearch` (two runs each; warm times):
 | `precautionary_savings` | all compiled | 2.1e-16 | 0.02 s / 0.03 s |
 | `precautionary_savings_health` | all compiled | 4.2e-11 | 2.5 s / 6.6 s |
 | `mahler_yum_2024` | all compiled | 3.3e-15 | 0.87 s / 30.2 s |
-| `stochastic_volatility` | fallback (current-period shocks) | 0 | 0.01 s / 0.04 s |
+| `stochastic_volatility` | all compiled | 3.7e-16 | – |
 | `epstein_zin` (PowerMean, expected utility, CARA, user certainty equivalent) | all compiled | 1.9e-16 | – |
-| `collective_household` | fallback (several members, composition actions); terminal singles compiled | 0 | 0.61 s / 2.0 s |
-| `taste_shocks_toy` (tests) | fallback (EV1 taste shocks) | 0 | 0.01 s / 0.01 s |
-
-Mixed Mahler-Yum solves also match: working compiled with retirement on the fallback 2.4e-15, the other way round 1.4e-15, everything on the
-fallback at a 256 MiB budget bit-identical (the working core is admitted at 375-action blocks and 100k-cell tiles, 189 MiB instead of 1032 MiB).
+| `collective_household` | refused: `couple` has several members (`UnsupportedModelError`) | – | – |
+| `taste_shocks_toy` (tests) | all compiled | 1.2e-16 | – |
 
 ## The compiled program and its inputs
 
@@ -153,7 +142,7 @@ laws and regime transitions read their runtime parameters), `period` and `age`. 
 user's functions keep their signatures; their parameters are read from the flat parameters current while the program is traced
 (`params.runtime`).
 
-`solve` caches the executables (and the fallback's cores) per model, regime, period group, options and parameter shapes. A solve with a new
+`solve` caches the executables per model, regime, period group, options and parameter shapes. A solve with a new
 parameter vector reuses them: on Mahler-Yum the first solve takes 3.9 s (3.1 s lowering, planning and compiling), every later one 0.8 s, of
 which 0.66 s is the backward induction; with a new discount factor and effort elasticity it still matches a fresh GridSearch solve (3.7e-15).
 Passing parameters as inputs instead of folding them in moves Mahler-Yum's agreement from 2.4e-15 to 3.3e-15 (rounding of a few operations
@@ -193,14 +182,14 @@ realised shocks, both drawn from pylcm's own keys as grid recomputation draws th
 
 `bellman_compiler/coverage.py` classifies every name pylcm exports (and the `lcm.shocks` declarations); `coverage_report.py` solves the
 verification models (the survey, `verification_models.py` and test models) with both solvers, detects which blocks each regime uses, and
-writes `coverage.md`. Of 94 modelling blocks, 68 (72%) are lowered natively, all verified on a model that matches GridSearch; 24 (26%) run
-on the fallback; 2 (`Gate`, `MemberRoute`) are unsupported. The report also lists exports the registry does not classify and
+writes `coverage.md`. Of 94 modelling blocks, 68 (72%) are lowered natively, all verified on a model that matches GridSearch; the other 26
+(28%) are unsupported: a regime using one raises `UnsupportedModelError`. The report also lists exports the registry does not classify and
 registry entries pylcm no longer exports.
 
 The prototype runs on pylcm's main. `frontend.unsupported` names every `lcm.Regime` field: a field the IR does not read must hold its
-default, so a field pylcm adds or renames sends the regime to the fallback instead of being ignored. Values carry pylcm's trailing
+default, so a field pylcm adds or renames refuses the regime instead of being ignored. Values carry pylcm's trailing
 axis of the regime's members; the compiled programs read a target's states and the adapter strips and restores that axis (regimes
-with several members run on the fallback).
+with several members are refused).
 
 The front end reads pylcm's finalized regime (`solution.functions`, `solution.transitions[target]` and the `weight_<target>__<law>`
 functions), so case pieces, `Phased` variants and per-target laws arrive resolved. On top of that the IR has:
@@ -219,15 +208,15 @@ functions), so case pieces, `Phased` variants and per-target laws arrive resolve
   sum, `split_reads`, `early_expectation` and `target_mixing` are refused there (`rules.split_reads_legal`, decisions in the plan); a
   linear certainty equivalent under `CESAggregator` keeps every expectation rule, only β leaves the expectation for the aggregator.
 
-Still on the fallback: joint transitions and joint-normal processes (structured nodes), custom or `Phased` Koopmans aggregators,
+Not supported yet (refused with `UnsupportedModelError`): joint transitions and joint-normal processes (structured nodes), custom or `Phased` Koopmans aggregators,
 `Decoupled`, regimes with several members, composition actions (exits, entries), EGM-family regimes, `CompositeState`, `ConditionalAction` and `off_grid="raise"`.
 
 ## Limits
 
-- Regimes with the fallback blocks listed above run pylcm's own kernel: correct, without the factored speed-up.
-- In the pylcm path, also on GridSearch's kernels for now: regimes with shocks (pylcm does not expose their timing to solvers), regimes
-  with age/period-specialized functions or grids (pylcm hands them over resolved, which the front end does not read yet), and regimes
-  reading a target whose state grid comes from the parameters (not known when the model is built).
+- Regimes with the blocks listed above are refused; declare them with `solver=GridSearch()`.
+- In the pylcm path, also refused for now: regimes with both current-period and post-decision shocks (pylcm does not expose shock
+  timing to solvers), regimes reading a target whose state grid cannot be materialized when the model is built, and regimes reading a
+  target solved by a solver other than `GridSearch` or `FactoredGridSearch`.
 - Tight memory budgets: on Mahler-Yum at 24–32 MiB the estimate's ratio to XLA drifts (fixed costs dominate) and admission lands on a slow
   schedule or none; ordinary budgets are unaffected.
 - No runtime checks (GridSearch's `runtime_checks=True` validates transition probabilities); malformed regime mass shows up as NaN, as in
@@ -235,7 +224,7 @@ Still on the fallback: joint transitions and joint-normal processes (structured 
 - The standalone path reads pylcm internals (`model._regimes`, `internal.solution`, `_lcm.*`); the pylcm-solver path reads only the build
   context, apart from reusing pylcm's numerical helpers.
 - Of the aggregators, `LinearAggregator` and `CESAggregator` are lowered; custom aggregators, `Decoupled` and a nonlinear certainty
-  equivalent together with current or taste shocks use the fallback.
+  equivalent together with current or taste shocks are refused.
 - The brute-force plan is the same computation as `GridSearch`, not the same kernel, so it agrees to rounding rather than bit for bit.
 - Simulation: a solution loaded from disk simulates through our route only with `ExecutionConfig(device_memory_bytes=None)`: pylcm's
   memory admission does not account for an external route's artifacts in a loaded solution. Taste shocks with several discrete

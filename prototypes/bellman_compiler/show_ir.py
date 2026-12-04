@@ -29,9 +29,7 @@ def main(names):
             try:
                 ir = lower(ctx, regime, periods, targets)
             except NotRepresentable as e:
-                print(
-                    f"\n{regime}: not lowered -> fallback to GridSearch's kernel ({e})"
-                )
+                print(f"\n{regime}: not lowered -> UnsupportedModelError ({e})")
                 continue
             if not ir.actions:
                 print(

@@ -135,7 +135,6 @@ def main():
                         ),
                     )
         status = "matches" if same and worst < 1e-10 else "DIFFERS"
-        fb = sorted({f.regime for f in sol.fallbacks})
         planned = sorted({g.regime for g in sol.groups if g.plan.ir.actions})
         rows.append(
             (
@@ -143,13 +142,9 @@ def main():
                 status,
                 f"max rel diff {worst:.1e}, finite/NaN pattern "
                 f"{'equal' if same else 'differs'}; warm {fac[1]:.2f} s vs "
-                f"GridSearch {grid[1]:.2f} s; compiled {planned or '-'}, "
-                f"fallback {fb or '-'}",
+                f"GridSearch {grid[1]:.2f} s; compiled {planned or '-'}",
             )
         )
-        for r in fb:
-            f = next(f for f in sol.fallbacks if f.regime == r)
-            rows.append(("", "", f.describe()))
     print()
     for name, status, detail in rows:
         print(f"{name:30s} {status:8s} {detail}")

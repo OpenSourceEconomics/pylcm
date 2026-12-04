@@ -27,6 +27,7 @@ from bellman_compiler.coverage import (
     coverage,
     stale_entries,
 )
+from bellman_compiler.frontend import UnsupportedModelError
 from bellman_compiler.solver import FactoredGridSearch, solve
 from lcm.solver_api import ResultRetention
 from survey_models import models as survey
@@ -177,7 +178,7 @@ def main():
     if stale:
         print(f"STALE registry entries (pylcm no longer exports them): {stale}")
     seen_native: dict[str, set] = {}
-    seen_fallback: dict[str, set] = {}
+    seen_unsupported: dict[str, set] = {}
     rows = []
     for name, model, params, exercises in verification_models():
         try:
@@ -225,12 +226,19 @@ def main():
                         f"({worst_m:.1e})"
                     )
                     ok = ok and ok_m
+        except UnsupportedModelError as e:
+            # refused, as intended for a model using an unsupported block
+            for b in blocks_used(model).get(e.regime, set()) | exercises.get(
+                e.regime, set()
+            ):
+                seen_unsupported.setdefault(b, set()).add(name)
+            rows.append((name, f"unsupported: {e.reason[:160]}", "-", e.regime))
+            continue
         except Exception as e:
             rows.append((name, f"ERROR {type(e).__name__}: {str(e)[:160]}", "", ""))
             traceback.print_exc()
             continue
         compiled = {g.regime for g in sol.groups}
-        fallback = {f.regime for f in sol.fallbacks}
         used = blocks_used(model)
         for regime, blocks in exercises.items():
             used.setdefault(regime, set()).update(blocks)
@@ -238,16 +246,14 @@ def main():
             for b in blocks:
                 if not ok:
                     continue
-                if regime in fallback:
-                    seen_fallback.setdefault(b, set()).add(name)
-                elif regime in compiled or regime == "(model)":
+                if regime in compiled or regime == "(model)":
                     seen_native.setdefault(b, set()).add(name)
         rows.append(
             (
                 name,
                 f"{'matches' if ok else 'DIFFERS'} (max rel diff {worst:.1e}{note})",
                 ", ".join(sorted(compiled)) or "-",
-                ", ".join(sorted(fallback)) or "-",
+                "-",
             )
         )
 
@@ -269,26 +275,25 @@ def main():
         f"| native (lowered into the factor graph) | {intended['counts'].get('native', 0)} | "
         f"{intended['native_pct']:.0f}% |",
         f"| of which verified on a model | {n_native} | {100 * n_native / modelling:.0f}% |",
-        f"| fallback (pylcm's own kernel) | {intended['counts'].get('fallback', 0)} | "
-        f"{100 * intended['counts'].get('fallback', 0) / modelling:.0f}% |",
-        f"| unsupported | {intended['counts'].get('unsupported', 0)} | "
+        f"| unsupported (raises `UnsupportedModelError`) | "
+        f"{intended['counts'].get('unsupported', 0)} | "
         f"{100 * intended['counts'].get('unsupported', 0) / modelling:.0f}% |",
         "",
-        "Every model is solved either way (native or fallback), except models with "
-        "unsupported blocks.",
+        "A model with a regime using an unsupported block is refused with "
+        "`UnsupportedModelError`; it is never solved by another solver.",
         "",
         "## By building block",
         "",
         "| block | category | status | verified on | note |",
         "| --- | --- | --- | --- | --- |",
     ]
-    order = {"native": 0, "fallback": 1, "unsupported": 2, "n/a": 3}
+    order = {"native": 0, "unsupported": 1, "n/a": 2}
     for k, (cat, status, note) in sorted(
         REGISTRY.items(), key=lambda kv: (order[kv[1][1]], kv[1][0], kv[0])
     ):
         if status == "n/a":
             continue
-        where = seen_native.get(k) if status == "native" else seen_fallback.get(k)
+        where = seen_native.get(k) if status == "native" else seen_unsupported.get(k)
         shown = (
             status if status != "native" or k in seen_native else "native (unverified)"
         )
@@ -300,7 +305,7 @@ def main():
         "",
         "## Verification models",
         "",
-        "| model | result | compiled | fallback |",
+        "| model | result | compiled | refused regime |",
         "| --- | --- | --- | --- |",
     ]
     lines += [f"| {a} | {b} | {c} | {d} |" for a, b, c, d in rows]

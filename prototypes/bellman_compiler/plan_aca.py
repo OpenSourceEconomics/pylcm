@@ -70,7 +70,7 @@ for regime in ctx.regimes:
             )
             plans += candidate_plans(ir2, enabled, dec)
         except NotRepresentable as e:
-            print(f"not lowered -> fallback ({e})")
+            print(f"not lowered -> UnsupportedModelError ({e})")
             break
         except Exception as e:
             print(f"ERROR (split={split}) {type(e).__name__}: {e}")

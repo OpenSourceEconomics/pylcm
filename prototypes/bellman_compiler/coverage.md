@@ -6,10 +6,9 @@
 | --- | --- | --- |
 | native (lowered into the factor graph) | 68 | 72% |
 | of which verified on a model | 68 | 72% |
-| fallback (pylcm's own kernel) | 24 | 26% |
-| unsupported | 2 | 2% |
+| unsupported (raises `UnsupportedModelError`) | 26 | 28% |
 
-Every model is solved either way (native or fallback), except models with unsupported blocks.
+A model with a regime using an unsupported block is refused with `UnsupportedModelError`; it is never solved by another solver.
 
 ## By building block
 
@@ -26,7 +25,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `ByPeriod` | edge | native | time-varying wage, by_period edges | regime weights (pylcm's resolved transition) |
 | `PeriodRange` | edge | native | time-varying wage, period_range edges | edge target declaration |
 | `Periods` | edge | native | time-varying wage, periods edges | edge target declaration |
-| `Transition` | edge | native | additive shock transition (tests), collective_household … | regime weights |
+| `Transition` | edge | native | additive shock transition (tests), epstein_zin (PowerMean) … | regime weights |
 | `AgeSpecializedFunction` | function | native | age-specialized grid and function | built per period group (split by its signature) |
 | `DAG function` | function | native | Phased law, additive shock transition (tests) … | traced, facts from its body |
 | `PeriodSpecializedFunction` | function | native | period-specialized grid and function | built per period group (split by its signature) |
@@ -83,36 +82,36 @@ Every model is solved either way (native or fallback), except models with unsupp
 | `Uniform` | shock | native | current shocks (two), current shocks (uniform) | shock law |
 | `UserNodes` | shock | native | current shocks (user) | node rule |
 | `derived_categoricals` | state | native | derived categoricals (tests) | read from the finalized functions |
-| `Decoupled` | aggregation | fallback | - | choose by one objective, store another |
-| `CollectiveUtility` | collective | fallback | collective_household | several members |
-| `CompositionAction` | collective | fallback | collective_household | the members' composition decision (exit, entry) |
-| `Consent` | collective | fallback | collective_household | exit consent rule |
-| `Counterparty` | collective | fallback | collective_household | exit consent rule |
-| `Destination` | collective | fallback | collective_household | where a leaving member lands |
-| `MutualConsent` | collective | fallback | - | exit rule |
-| `PCOnActions` | collective | fallback | collective_household | divorce with participation constraints |
-| `PCOnWeight` | collective | fallback | - | divorce with participation constraints |
-| `ParetoObjective` | collective | fallback | - | Pareto scalarization |
-| `ProjectedRegimeValue` | collective | fallback | - | reads another regime's current value |
-| `Transfer` | collective | fallback | - | divorce transfer under mutual consent |
-| `LiquidMargin` | egm | fallback | - | part of an EGM-family regime |
-| `NetOfAdjustmentCost` | egm | fallback | - | part of an EGM-family regime |
-| `OuterContinuousMargin` | egm | fallback | - | part of an EGM-family regime |
-| `outer_unchanged` | egm | fallback | - | part of an EGM-family regime |
-| `post_decision_lower_bound` | egm | fallback | - | part of an EGM-family regime |
-| `ConditionalAction` | grid | fallback | - | action grid that depends on a discrete action |
-| `off_grid raise` | grid | fallback | - | needs GridSearch's landing counts |
-| `JointTransition` | law | fallback | - | one lottery shared by several laws |
-| `JointNormalIIDProcess` | process | fallback | - | several jointly normal states |
-| `ConsumptionSavingsRegime` | regime | fallback | - | EGM-family declaration; solved by its kernel |
-| `NestedConsumptionSavingsRegime` | regime | fallback | - | EGM-family declaration |
-| `CompositeState` | state | fallback | - | one axis over reachable tuples |
+| `Decoupled` | aggregation | unsupported | - | choose by one objective, store another |
+| `CollectiveUtility` | collective | unsupported | collective_household | several members |
+| `CompositionAction` | collective | unsupported | collective_household | the members' composition decision (exit, entry) |
+| `Consent` | collective | unsupported | - | exit consent rule |
+| `Counterparty` | collective | unsupported | - | exit consent rule |
+| `Destination` | collective | unsupported | collective_household | where a leaving member lands |
+| `MutualConsent` | collective | unsupported | - | exit rule |
+| `PCOnActions` | collective | unsupported | collective_household | divorce with participation constraints |
+| `PCOnWeight` | collective | unsupported | - | divorce with participation constraints |
+| `ParetoObjective` | collective | unsupported | - | Pareto scalarization |
+| `ProjectedRegimeValue` | collective | unsupported | - | reads another regime's current value |
+| `Transfer` | collective | unsupported | - | divorce transfer under mutual consent |
 | `Gate` | edge | unsupported | - | gated edges need pylcm's edge fold |
 | `MemberRoute` | edge | unsupported | - | part of a gated edge |
+| `LiquidMargin` | egm | unsupported | - | part of an EGM-family regime |
+| `NetOfAdjustmentCost` | egm | unsupported | - | part of an EGM-family regime |
+| `OuterContinuousMargin` | egm | unsupported | - | part of an EGM-family regime |
+| `outer_unchanged` | egm | unsupported | - | part of an EGM-family regime |
+| `post_decision_lower_bound` | egm | unsupported | - | part of an EGM-family regime |
+| `ConditionalAction` | grid | unsupported | - | action grid that depends on a discrete action |
+| `off_grid raise` | grid | unsupported | - | needs GridSearch's landing counts |
+| `JointTransition` | law | unsupported | - | one lottery shared by several laws |
+| `JointNormalIIDProcess` | process | unsupported | - | several jointly normal states |
+| `ConsumptionSavingsRegime` | regime | unsupported | - | EGM-family declaration; solved by its kernel |
+| `NestedConsumptionSavingsRegime` | regime | unsupported | - | EGM-family declaration |
+| `CompositeState` | state | unsupported | - | one axis over reachable tuples |
 
 ## Verification models
 
-| model | result | compiled | fallback |
+| model | result | compiled | refused regime |
 | --- | --- | --- | --- |
 | tiny | matches (max rel diff 2.1e-16) | retirement, working_life | - |
 | mortality | matches (max rel diff 0.0e+00) | dead, retirement, working_life | - |
@@ -123,7 +122,7 @@ Every model is solved either way (native or fallback), except models with unsupp
 | mahler_yum_2024 | matches (max rel diff 2.4e-15) | dead, retirement, working | - |
 | epstein_zin (PowerMean) | matches (max rel diff 0.0e+00) | alive, dead | - |
 | epstein_zin (expected utility) | matches (max rel diff 1.9e-16) | alive, dead | - |
-| collective_household | matches (max rel diff 0.0e+00) | single_f_terminal, single_m_terminal | couple, couple_terminal, single_f, single_m |
+| collective_household | unsupported: has several members ('f', 'm') (one value per member) | - | couple |
 | taste_shocks_toy (tests) | matches (max rel diff 1.2e-16) | alive, done | - |
 | epstein_zin (QuasiArithmeticMean, CARA) | matches (max rel diff 0.0e+00) | alive, dead | - |
 | epstein_zin (user CertaintyEquivalent, entropic) | matches (max rel diff 0.0e+00) | alive, dead | - |

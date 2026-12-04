@@ -29,12 +29,12 @@ from . import rules as R
 from .frontend import (
     ModelContext,
     NotRepresentable,
+    UnsupportedModelError,
     aggregation,
     lower,
     model_context,
 )
 from .ir import MAX_PLUS, Semiring
-from .opaque import OpaqueRegime
 from .planner import BellmanPlan, Schedule, auto_schedules, candidate_plans
 
 
@@ -43,10 +43,9 @@ class FactoredGridSearch(_GridSearch):
     """The factored solver, as a pylcm solver and as options of the standalone `solve`.
 
     In pylcm: `Regime(..., solver=FactoredGridSearch())`, solved by `model.solve()`. A
-    subclass of `GridSearch`, so pylcm treats it as shipped: regimes the IR cannot
-    lower get GridSearch's own kernels, and simulation replays decisions as for
-    GridSearch (the values are GridSearch's to rounding). All options default to
-    letting the compiler decide.
+    subclass of `GridSearch`, so pylcm treats it as shipped. A regime the IR cannot
+    lower raises `UnsupportedModelError` when the model is built; it is never solved
+    some other way. All options default to letting the compiler decide.
     """
 
     elimination_order: dict | None = None  # regime -> order (actions, optionally draws)
@@ -60,8 +59,6 @@ class FactoredGridSearch(_GridSearch):
     semiring: Semiring = MAX_PLUS
     memory_budget: int = 4 * 2**30
     max_compiles: int = 6
-    fallback: bool = True  # unrepresentable regimes run GridSearch's own period core
-    force_fallback: tuple[str, ...] = ()  # regimes always run as the fallback
     verbose: bool = False  # progress lines (planning, admission) in pylcm's solve
 
     def __hash__(
@@ -70,14 +67,10 @@ class FactoredGridSearch(_GridSearch):
         return hash(repr(self))
 
     def build_period_kernels(self, *, context):
-        """pylcm's hook: the factored kernels, or GridSearch's where the IR does not lower."""
+        """pylcm's hook: the factored kernels; `UnsupportedModelError` if the IR does not lower."""
         from .pylcm_solver import build_factored_kernels
 
-        if context.regime_name not in self.force_fallback:
-            kernels = build_factored_kernels(self, context)
-            if kernels is not None:
-                return kernels
-        return super().build_period_kernels(context=context)
+        return build_factored_kernels(self, context)
 
     @property
     def enabled(self) -> set:
@@ -101,7 +94,6 @@ class CompiledGroup:
 class Solution:
     values: dict  # period -> regime -> np.ndarray
     groups: list[CompiledGroup] = field(default_factory=list)
-    fallbacks: list = field(default_factory=list)  # opaque.OpaquePeriod
     compile_seconds: float = 0.0
     run_seconds: float = 0.0
 
@@ -322,7 +314,7 @@ def _with_schedule(plan: BellmanPlan, sched: Schedule) -> BellmanPlan:
     return BellmanPlan(plan.ir, plan.steps, plan.decisions, plan.order, sched)
 
 
-# compiled groups and fallback regimes, reused by every solve of the same model whose
+# compiled groups, reused by every solve of the same model whose
 # parameters have the same shapes: (id(model), regime, ...) -> (model, compiled)
 _CACHE: dict = {}
 
@@ -347,7 +339,7 @@ def solve(
     regimes: tuple[str, ...] | None = None,
     verbose: bool = False,
 ) -> Solution:
-    """Backward induction: compiled plans where the IR applies, GridSearch's core elsewhere."""
+    """Backward induction with the compiled plans; `UnsupportedModelError` where the IR does not apply."""
     opts = opts or FactoredGridSearch()
     t0 = time.perf_counter()
     ctx = model_context(model, params)
@@ -362,142 +354,63 @@ def solve(
     ]
     n_groups, i_group = len(todo), 0
     for r in regimes or tuple(ctx.regimes):
-        opaque_regime = None
         for periods, targets in ctx.period_groups(r):
             i_group += 1
-            reason = None
             tg = time.perf_counter()
             if log:
                 log(
                     f"group {i_group}/{n_groups}: {r} periods {periods[0]}..{periods[-1]}"
                 )
-            if r in opts.force_fallback:
-                reason = "forced by force_fallback"
-            else:
-                key = (id(model), r, periods, targets, repr(opts), shapes)
-                try:
-                    hit = _CACHE.get(key)
-                    g = (
-                        hit[1]
-                        if hit is not None and hit[0] is model
-                        else compile_group(ctx, r, periods, targets, opts, log=log)
-                    )
-                    _CACHE[key] = (model, g)
-                except NotRepresentable as e:
-                    if not opts.fallback:
-                        raise
-                    reason = str(e)
-                except MemoryError as e:
-                    if not opts.fallback:
-                        raise
-                    reason = (
-                        f"no factored plan fits the budget ({str(e).splitlines()[0]})"
-                    )
-            if reason is None:
-                sol.groups.append(g)
-                for p in periods:
-                    runners.setdefault(p, []).append((r, g.targets, g))
-                if log:
-                    log(
-                        f"  compiled in {time.perf_counter() - tg:.1f} s: "
-                        f"{g.plan.schedule.describe()}, {g.plan.admission}"
-                    )
-                continue
-            if opaque_regime is None:
-                okey = (id(model), r, repr(opts), shapes)
-                hit = _CACHE.get(okey)
-                if hit is not None and hit[0] is model:
-                    opaque_regime = hit[1]
-                    opaque_regime.refresh(ctx)
-                else:
-                    opaque_regime = OpaqueRegime(ctx, r, reason, opts.memory_budget)
-                    _CACHE[okey] = (model, opaque_regime)
-            for p in periods:
-                targets_p = ctx.targets(r, p)
-                op = opaque_regime.periods.get(p) or opaque_regime.compile(
-                    p, codegen.value_specs(ctx, targets_p)
+            key = (id(model), r, periods, targets, repr(opts), shapes)
+            try:
+                hit = _CACHE.get(key)
+                g = (
+                    hit[1]
+                    if hit is not None and hit[0] is model
+                    else compile_group(ctx, r, periods, targets, opts, log=log)
                 )
-                sol.fallbacks.append(op)
-                runners.setdefault(p, []).append((r, None, opaque_regime))
+            except NotRepresentable as e:
+                raise UnsupportedModelError(r, str(e)) from e
+            except MemoryError as e:
+                raise UnsupportedModelError(
+                    r,
+                    f"no factored plan fits the memory budget "
+                    f"({str(e).splitlines()[0]})",
+                    hint="Raise `memory_budget`, or solve this regime with GridSearch.",
+                ) from e
+            _CACHE[key] = (model, g)
+            sol.groups.append(g)
+            for p in periods:
+                runners.setdefault(p, []).append((r, g.targets, g))
             if log:
-                log(f"  fallback in {time.perf_counter() - tg:.1f} s: {reason[:120]}")
+                log(
+                    f"  compiled in {time.perf_counter() - tg:.1f} s: "
+                    f"{g.plan.schedule.describe()}, {g.plan.admission}"
+                )
     sol.compile_seconds = time.perf_counter() - t0
     t0 = time.perf_counter()
     V: dict = {}
-    C: dict = {}  # continuation payloads published by fallback kernels, rolled like pylcm
     if log:
         log(f"compiled all {n_groups} groups in {sol.compile_seconds:.1f} s; solving")
     for p in sorted(runners, reverse=True):
         V[p] = {}
-        published = {}
         tp = time.perf_counter()
-        for r, targets, runner in _same_period_order(runners[p], p):
-            if isinstance(runner, OpaqueRegime):
-                V[p][r], payload = runner.run(p, dict(V.get(p + 1, {})), dict(C), V[p])
-                if payload is not None:
-                    published[r] = payload
-            else:
-                # values keep pylcm's layout (a trailing axis of the regime's one
-                # member); the program reads the targets' states only
-                ranks = {
-                    t: len(spec.shape)
-                    for t, spec in codegen.v_specs(ctx, targets).items()
-                }
-                V_next = {
-                    t: codegen.without_members_axis(V[p + 1][t], ranks[t], t)
-                    for t in targets
-                }
-                V[p][r] = runner.compiled(codegen.arguments(ctx, r, p, V_next))[
-                    ..., None
-                ]
+        for r, targets, group in runners[p]:
+            # values keep pylcm's layout (a trailing axis of the regime's one member);
+            # the program reads the targets' states only
+            ranks = {
+                t: len(spec.shape) for t, spec in codegen.v_specs(ctx, targets).items()
+            }
+            V_next = {
+                t: codegen.without_members_axis(V[p + 1][t], ranks[t], t)
+                for t in targets
+            }
+            V[p][r] = group.compiled(codegen.arguments(ctx, r, p, V_next))[..., None]
         if log:
             jax.block_until_ready(V[p])
             log(f"period {p}: {len(V[p])} regimes in {time.perf_counter() - tp:.2f} s")
-        for r, internal in ctx.model._regimes.items():
-            spec = internal.solution.continuation_spec
-            if spec is None:
-                continue
-            if r in published:
-                C[r] = published[r]
-            elif spec.templates_by_period:
-                C.pop(r, None)
     jax.block_until_ready(V)
     sol.run_seconds = time.perf_counter() - t0
     sol.values = {p: {r: np.asarray(v) for r, v in vs.items()} for p, vs in V.items()}
     sol.ctx = ctx
     return sol
-
-
-def _same_period_reads(runner, period: int) -> set:
-    """Regimes whose value of this period a runner reads (pylcm's transfer plans).
-
-    Only fallback kernels read one: the IR refuses same-period references.
-    """
-    if not isinstance(runner, OpaqueRegime):
-        return set()
-    from _lcm.execution.scheduler import same_period_reads
-
-    return {
-        r
-        for core in runner.periods[period].cores.values()
-        for r in same_period_reads(plan=getattr(core, "input_transfer_plan", ()))
-    }
-
-
-def _same_period_order(runs, period: int):
-    """Regimes another regime reads in the same period are solved first."""
-    refs = {r: _same_period_reads(runner, period) for r, _, runner in runs}
-    done, out, todo = set(), [], list(runs)
-    while todo:
-        for item in todo:
-            if refs[item[0]] <= done | {item[0]} or not (
-                refs[item[0]] & {x[0] for x in todo}
-            ):
-                out.append(item)
-                done.add(item[0])
-                todo.remove(item)
-                break
-        else:
-            out += todo
-            break
-    return out
