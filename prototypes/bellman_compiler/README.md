@@ -11,8 +11,9 @@ It is a prototype: it lives outside `src/`. Its simulation reads decision inputs
   `UnsupportedModelError` when the model is built (it is never solved by another solver behind the user's back), and `model.simulate()` decides with the solve's own plan (see *Simulation*). At `Model(...)` the solver decides
   per regime and builds one program per period group; when pylcm first lowers a program inside `model.solve()`, the program lowers the
   IR from pylcm's build context (on a thread of its own, outside pylcm's trace), plans it, compiles its candidate schedules and admits
-  one by XLA's memory analysis. Regimes with shocks, age/period-specialized declarations, or targets whose state grid comes from the
-  parameters use GridSearch's kernels for now.
+  one by XLA's memory analysis. If no candidate fits the memory budget, that first solve raises `UnsupportedModelError` as well.
+  Shocks, age/period-specialized declarations and targets whose state grid comes from the parameters are lowered; the constructs the
+  pylcm path still refuses are listed under *Limits*.
 - **Standalone**: `bellman_compiler.solver.solve(model, params, FactoredGridSearch(...))` runs its own backward induction from
   pylcm's internals (resolved parameters, grids, the regime-transition function); the demo and the coverage report use it.
 
@@ -70,12 +71,13 @@ With every regime that declares `GridSearch` switched to `FactoredGridSearch`, s
 
 | Model | Result | Time (factored / GridSearch, cold) |
 | --- | --- | --- |
-| 38 verification models (processes, shocks, taste shocks, pieces, `Phased`, `off_grid`, specialized edges, collective, Epstein–Zin, …) | all match | – |
+| 38 verification models (processes, shocks, taste shocks, pieces, `Phased`, `off_grid`, specialized edges, Epstein–Zin, …) | all match | – |
 | Mahler-Yum, 3 regimes | max rel diff 2.4e-15 | 6.5 s / 38.3 s |
 | ACA baseline on reduced grids (`xla_memory_aca.SMALL_GRIDS`), 19 regimes, 45 periods, all 37 period groups factored | max rel diff 4.6e-14 | 100 s / 482 s; peak host RAM 9.2 GB / 12.3 GB |
 
-Regimes whose construct the pylcm path does not lower (see Limits) get GridSearch's kernels and match trivially. Fourteen verification
-models were not checked this way because their factories return cached models, which the solver switch cannot reach.
+The verification-model run predates the refusal of unsupported regimes: then, regimes the pylcm path does not lower (see Limits)
+ran on GridSearch's kernels and matched trivially; now they raise `UnsupportedModelError`, so models with such regimes (the collective
+ones among them) are refused rather than counted as matches. Fourteen verification models were not checked this way because their factories return cached models, which the solver switch cannot reach.
 
 ## ACA
 
