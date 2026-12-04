@@ -6242,6 +6242,12 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         state_action_space=state_action_space,
         Q_and_F_functions=Q_and_F_functions,
         enable_jit=enable_jit,
+        # a current shock is realised per agent: scored per agent like a state
+        current_shock_names=CurrentIIDDrawPlan(
+            bindings=current_iid_bindings
+        ).physical_names
+        if current_iid_bindings
+        else (),
     )
 
     next_state_build = _build_next_state_vmapped(
@@ -10157,6 +10163,7 @@ def _build_pointwise_Q_and_F_per_period(
     state_action_space: StateActionSpace,
     Q_and_F_functions: MappingProxyType[int, QAndFFunction],
     enable_jit: bool,
+    current_shock_names: tuple[str, ...] = (),
 ) -> MappingProxyType[int, QAndFFunction[PytreeValue]]:
     """Build per-agent pointwise Q-and-feasibility closures for each period.
 
@@ -10176,6 +10183,7 @@ def _build_pointwise_Q_and_F_per_period(
     agent_mapped_names = (
         *state_action_space.state_names,
         *state_action_space.action_names,
+        *current_shock_names,
     )
 
     built: dict[int, QAndFFunction[PytreeValue]] = {}

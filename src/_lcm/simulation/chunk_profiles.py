@@ -465,8 +465,9 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
             elif regime.simulation.external_replay_route is not None:
                 # the external reader and the engine's scoring of its actions,
                 # one profiled producer (`external_replay_operation`)
-                actions, value, _ = cast(
-                    "tuple[ShapeDtypePytree, jax.ShapeDtypeStruct, ShapeDtypePytree]",
+                actions, value, _, physical, _ = cast(
+                    "tuple[ShapeDtypePytree, jax.ShapeDtypeStruct, ShapeDtypePytree, "
+                    "dict, ShapeDtypePytree]",
                     _record_core(
                         inventory=inventory,
                         profile=cores["external_replay"],

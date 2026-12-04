@@ -714,6 +714,7 @@ class _DecisionReader:
             period=inputs.period,
             n_agents=n,
             taste_shock_noise=inputs.taste_shock_noise,
+            current_shocks=inputs.current_shocks,
         )
         return ActionOutput(actions=actions)
 
@@ -747,14 +748,9 @@ def build_factored_kernels(solver, build) -> SolutionKernels | None:
                 flush=True,
             )
         return None
-    # simulation decides with this regime's plan (taste shocks: pylcm hands the reader
-    # its noise); current shocks are realised by pylcm and not handed over yet, so a
-    # regime with them keeps GridSearch's replay
-    route = (
-        None
-        if any(build.current_iid_plans.values())
-        else FactoredReplayRoute(plugin=solver.identity, lazies={})
-    )
+    # simulation decides with this regime's plan: pylcm hands the reader the stored
+    # values, the parameters, the taste noise and the realised current shocks
+    route = FactoredReplayRoute(plugin=solver.identity, lazies={})
     marker = jnp.zeros((), dtype=jnp.zeros(()).dtype)
     groups: dict = {}
     for period in build.regimes_to_active_periods[regime]:

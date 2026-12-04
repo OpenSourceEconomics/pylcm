@@ -12,6 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 from dags.tree import qname_from_tree_path
 
+from _lcm.current_iid import CurrentIIDDrawPlan
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import Regime, StateActionSpace
@@ -315,6 +316,18 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 for action, dtype in action_dtypes
             }
         )
+        if regime.simulation.current_iid_draw_plan is not None:
+            # the realised current shocks feed the transitions below
+            current_shocks = _external_current_shocks(
+                regime=regime,
+                states=current,
+                flat_params=_shared_tree(tree=flat_params, devices=devices),
+                age=age,
+                n_agents=n_agents,
+                ordinary_key=ordinary_key,
+                agent=agent,
+                current_iid_override_schema=current_iid_override_schema,
+            )
         if wave is None:
             profiles["external_replay"] = _profile_external_replay(
                 runtime=runtime,
@@ -337,6 +350,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 n_combinations=math.prod(
                     int(np.shape(nodes)[0]) for nodes in base.discrete_actions.values()
                 ),
+                ordinary_key=ordinary_key,
+                current_iid_override_schema=current_iid_override_schema,
             )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
         actions, _, _ = cast(
@@ -620,6 +635,8 @@ def _profile_external_replay(
     agent: jax.sharding.Sharding,
     devices: tuple[jax.Device, ...],
     n_combinations: int,
+    ordinary_key: jax.ShapeDtypeStruct,
+    current_iid_override_schema: CurrentIIDOverrideSchema = (),
 ) -> ForwardProgramProfile:
     """Profile an external route's reader and its canonical scoring, as dispatched.
 
@@ -648,6 +665,17 @@ def _profile_external_replay(
         arguments["taste_shock_noise"] = jax.ShapeDtypeStruct(
             (n_agents, n_combinations), canonical_float_dtype(), sharding=agent
         )
+    plan = regime.simulation.current_iid_draw_plan
+    if plan is not None:
+        arguments["current_iid_keys"] = _current_iid_key_descriptors(
+            plan=plan, n_agents=n_agents, ordinary_key=ordinary_key, agent=agent
+        )
+        arguments["current_iid_overrides"] = current_iid_override_prototype(
+            schema=current_iid_override_schema,
+            names=plan.physical_names,
+            n_agents=n_agents,
+            sharding=agent,
+        )
     producer = runtime.operations.prepare_producer(
         function=external_replay_operation(
             reader=reader,
@@ -664,6 +692,71 @@ def _profile_external_replay(
         executable=producer.executable,
         memory=producer.memory,
         arguments=MappingProxyType(arguments),
+    )
+
+
+def _current_iid_key_descriptors(
+    *,
+    plan: CurrentIIDDrawPlan,
+    n_agents: int,
+    ordinary_key: jax.ShapeDtypeStruct,
+    agent: jax.sharding.Sharding,
+) -> dict[str, jax.ShapeDtypeStruct]:
+    """Per-agent key descriptors of the current shocks, as grid decisions take them."""
+    return {
+        name: jax.ShapeDtypeStruct(
+            (n_agents, *scalar_draw_axis(dtype=ordinary_key.dtype)),
+            ordinary_key.dtype,
+            sharding=agent,
+        )
+        for name in plan.physical_names
+    }
+
+
+def _external_current_shocks(
+    *,
+    regime: Regime,
+    states: Mapping[str, jax.ShapeDtypeStruct],
+    flat_params: ShapeDtypePytree,
+    age: jax.ShapeDtypeStruct,
+    n_agents: int,
+    ordinary_key: jax.ShapeDtypeStruct,
+    agent: jax.sharding.Sharding,
+    current_iid_override_schema: CurrentIIDOverrideSchema,
+) -> Mapping[str, jax.ShapeDtypeStruct]:
+    """Shapes of an external route's realised current shocks, per agent."""
+    # The dispatch module imports the complete chunk-profile constructor.
+    from _lcm.simulation.simulate import realise_current_shocks  # noqa: PLC0415
+
+    plan = cast("CurrentIIDDrawPlan", regime.simulation.current_iid_draw_plan)
+    physical, _ = jax.eval_shape(
+        lambda keys, params, inputs, overrides, age_value: realise_current_shocks(
+            plan=plan,
+            keys=keys,
+            group_params=params,
+            state_inputs=inputs,
+            overrides=overrides,
+            period=jnp.zeros((), jnp.int32),
+            age=age_value,
+        ),
+        _current_iid_key_descriptors(
+            plan=plan, n_agents=n_agents, ordinary_key=ordinary_key, agent=agent
+        ),
+        {name: cast("Mapping", flat_params).get(name, {}) for name in plan.bindings},
+        {name: states[name] for name in plan.state_inputs},
+        current_iid_override_prototype(
+            schema=current_iid_override_schema,
+            names=plan.physical_names,
+            n_agents=n_agents,
+            sharding=agent,
+        ),
+        age,
+    )
+    return MappingProxyType(
+        {
+            name: jax.ShapeDtypeStruct(leaf.shape, leaf.dtype, sharding=agent)
+            for name, leaf in physical.items()
+        }
     )
 
 

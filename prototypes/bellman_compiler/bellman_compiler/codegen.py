@@ -12,6 +12,7 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
   stream over the action it reduces (`lax.fori_loop` with a running max).
 """
 
+import contextlib
 import math
 
 import jax
@@ -283,6 +284,13 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False, decide: bool = False):
             return out
         if s.kind == "outer_sum":
             t = T.add([env[i] for i in s.extra["parts"]], order)
+            if decide:
+                # the agent's shocks are realised: one row, nothing to sum
+                keep = tuple(a for a in t.axes if a not in s.reduces)
+                take = tuple(0 if a in s.reduces else slice(None) for a in t.axes)
+                return T.Table(
+                    t.value[take], keep, None if t.feas is None else t.feas[take]
+                )
             v = T.final(t, order)  # infeasible -> -inf
             w = env[s.extra["weight"]]
             axes = T.union(order, t.axes, w.axes)
@@ -436,6 +444,9 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False, decide: bool = False):
             **{v: jnp.asarray(x) for v, x in full_grids.items()},
             **{k: jnp.asarray(grids[k]) for k in grid_names},
         }
+        if decide:
+            for a in ir.outer:  # the realised shocks: one row (see `P.realised`)
+                g[a] = jnp.zeros((1,), dtype=g[a].dtype)
         with P.runtime(flat_params):
             env = run(0, list(plan.steps), {}, g, {}, period, next_regime_to_V_arr)
         if decide and drawn:
@@ -451,10 +462,12 @@ def emit(plan: BellmanPlan, *, debug_env: bool = False, decide: bool = False):
 
 
 def decision_unsupported(plan: BellmanPlan) -> str | None:
-    """Why a plan's decisions cannot be read back by `emit(..., decide=True)`."""
-    for s in plan.steps:
-        if s.kind == "outer_sum":
-            return f"{s.kind} step {s.id}: current shocks are drawn in the simulation"
+    """Why a plan's decisions cannot be read back by `emit(..., decide=True)`.
+
+    None for every plan now: max and stay/switch steps keep their argmax, logsum
+    steps their discrete axes (a draw), outer sums take the realised shocks.
+    """
+    del plan
     return None
 
 
@@ -529,6 +542,7 @@ def _backtrack(plan: BellmanPlan, env, grids, chosen=None) -> dict:
 
 
 _NOISE = "taste_shock_noise~"  # an agent's noise row, mapped beside its states
+_SHOCK = "current_shock~"  # prefix of an agent's realised current shocks
 
 
 def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
@@ -548,7 +562,17 @@ def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
             s: jnp.asarray(state_values[s], dtype=jnp.asarray(nodes[s]).dtype)[None]
             for s in ir.states
         }
-        actions, value = fn(
+        shocks = {
+            k[len(_SHOCK) :]: v for k, v in state_values.items() if k.startswith(_SHOCK)
+        }
+        with P.realised(shocks) if shocks else contextlib.nullcontext():
+            actions, value = _call(
+                state_values, grids, nodes, V_next, flat_params, period
+            )
+        return {a: x.reshape(()) for a, x in actions.items()}, value.reshape(())
+
+    def _call(state_values, grids, nodes, V_next, flat_params, period):
+        return fn(
             period=jnp.asarray(period, jnp.int32),  # as the solve passes it
             age=None,
             next_regime_to_V_arr=V_next,
@@ -557,7 +581,6 @@ def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
             **grids,
             **{a: jnp.asarray(nodes[a]) for a in ir.actions},
         )
-        return {a: x.reshape(()) for a, x in actions.items()}, value.reshape(())
 
     # compiled, as the solve is: XLA's fusion rounds like the solve's program, so the
     # decision run reproduces the solve's V bit for bit (un-jitted, op by op, it can
@@ -573,6 +596,7 @@ def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
         period,
         n_agents=None,
         taste_shock_noise=None,
+        current_shocks=None,
     ):
         """(actions, value) per agent: the chosen actions and the V they attain.
 
@@ -580,7 +604,7 @@ def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
         `taste_shock_noise`: per agent, the noise of every discrete combination
         (taste shocks: the discrete choice is a draw).
         """
-        if not ir.states and taste_shock_noise is None:
+        if not ir.states and taste_shock_noise is None and not current_shocks:
             # a regime without states decides once, for every agent alike
             out, value = one({}, nodes, next_regime_to_V_arr, flat_params, period)
             shape = () if n_agents is None else (n_agents,)
@@ -591,6 +615,8 @@ def decision_program(plan: BellmanPlan, memory_budget: int = 2**30):
         xs = {s: jnp.asarray(states[s]) for s in ir.states}
         if taste_shock_noise is not None:
             xs[_NOISE] = jnp.asarray(taste_shock_noise)  # one row per agent
+        for name, value in (current_shocks or {}).items():
+            xs[_SHOCK + name] = jnp.asarray(value)  # the agent's realised shock
         n = int(next(iter(xs.values())).shape[0])
         # inside a caller's trace (pylcm profiles and runs the reader compiled) the
         # caller's jit compiles this too: no jit or compile of our own there

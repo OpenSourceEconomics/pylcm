@@ -1247,6 +1247,11 @@ def _realiser(plan, ctx, vars_):
     """
 
     def realise(values, period):
+        agent = P.realised_shocks()
+        if agent is not None:
+            # a decision at an agent's realised shocks (simulation): those values,
+            # the one row of a known outcome
+            return {k: agent[k] for k in plan.physical_names}, jnp.asarray(1.0)
         arguments = {
             s: values.get(s, vars_[s].values[0] if s in vars_ else 0)
             for s in plan.state_inputs

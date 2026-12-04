@@ -181,6 +181,11 @@ class ReplayInputs:
     combination (flattened in action order), drawn from the simulation's taste
     stream exactly as grid recomputation draws it; `None` without taste shocks."""
 
+    current_shocks: Mapping[str, FloatND | IntND] | None = None
+    """Per agent, the realised physical current-period shocks the decision is made
+    under, by shock name, realised from the simulation's keys exactly as grid
+    recomputation realises them; `None` without current shocks."""
+
     def __post_init__(self) -> None:
         values = MappingProxyType(dict(self.next_regime_to_V_arr))
         object.__setattr__(self, "next_regime_to_V_arr", values)

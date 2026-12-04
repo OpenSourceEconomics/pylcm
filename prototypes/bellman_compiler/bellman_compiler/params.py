@@ -69,3 +69,23 @@ def get(regime: str, key: str):
     if regime.startswith("edges/"):
         return flat["edges"][regime.split("/", 1)[1]][key]
     return flat[regime][key]
+
+
+_REALISED: contextvars.ContextVar = contextvars.ContextVar(
+    "bellman_compiler_realised_shocks", default=None
+)
+
+
+@contextlib.contextmanager
+def realised(values: dict):
+    """An agent's realised current shocks: read in place of the shocks' node rows."""
+    token = _REALISED.set(values)
+    try:
+        yield
+    finally:
+        _REALISED.reset(token)
+
+
+def realised_shocks():
+    """The realised current shocks in effect, or None (the solve: node rows)."""
+    return _REALISED.get()

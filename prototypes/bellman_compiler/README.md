@@ -169,11 +169,14 @@ weights). Over the full backward induction these one-ulp differences grow to 2.1
 `model.simulate()` decides with the plan that produced V, so a simulated action is the one that attained the solve's maximum, not
 GridSearch's recomputation of it (which rounds differently and can turn near-ties). Each regime's kernels carry a replay route
 (`FactoredReplayRoute`); pylcm calls its reader at the agents' states with `ReplayInputs`: the stored next-period values, the
-engine's parameters and, under taste shocks, the noise of every discrete combination drawn from pylcm's own keys.
+engine's parameters, under taste shocks the noise of every discrete combination, and under current-period shocks each agent's
+realised shocks, both drawn from pylcm's own keys as grid recomputation draws them.
 
 - **Decision mode** (`codegen.emit(plan, decide=True)`, `codegen.decision_program`): every max and stay/switch step keeps its argmax
   (first index, as `jnp.max`), and the actions are read back from the outermost max inwards. Under taste shocks the logsum steps keep
   the discrete axes: the conditional values plus the noise give the drawn discrete choice, the back-pointers the continuous actions.
+  Under current shocks the shock axis is one row whose physical values are the agent's realisation (`params.realised`, read by the
+  front end's `realise`), and the outer expectation over the shocks is dropped: the shock is known when the agent decides.
 - **At an agent's state**: the plan runs on one-point state grids, vmapped over agents in blocks sized by XLA's memory analysis.
   Reads that index V' by a current state look it up (discrete states, process nodes) or interpolate (a continuous identity law).
   Process states leave their nodes in simulation; pylcm's linear extension of the continuation beyond the outer nodes
@@ -181,7 +184,8 @@ engine's parameters and, under taste shocks, the noise of every discrete combina
 - **Exactness**: on the grid the decision run reproduces the solve's V bit for bit (jitted; un-jitted it differs in the last bit),
   and on Mahler-Yum its actions equal the solve's argmax at all 3.5 M grid states. Simulated through `model.simulate()` with the
   default `ExecutionConfig` (memory admission profiles the reader), tiny, mortality, Epstein-Zin, Mahler-Yum and the taste-shock toy
-  take the same actions as GridSearch's replay in every agent-period (34,555).
+  take the same actions as GridSearch's replay in every agent-period (34,555); so do six current-shock models (lognormal, uniform,
+  qmc, two groups, user nodes, discrete; 1,200 agent-periods each).
 - **Persistence**: each period retains a 0-d marker artifact (`MODEL_VERIFIABLE`); a solution saved in one process and loaded in a
   fresh one simulates with the same actions (Epstein-Zin, the taste-shock toy, Mahler-Yum with fixed parameters).
 
@@ -233,8 +237,7 @@ Still on the fallback: joint transitions and joint-normal processes (structured 
 - Of the aggregators, `LinearAggregator` and `CESAggregator` are lowered; custom aggregators, `Decoupled` and a nonlinear certainty
   equivalent together with current or taste shocks use the fallback.
 - The brute-force plan is the same computation as `GridSearch`, not the same kernel, so it agrees to rounding rather than bit for bit.
-- Simulation: regimes with current-period shocks keep GridSearch's replay (pylcm does not hand their realisations to a replay reader
-  yet). A solution loaded from disk simulates through our route only with `ExecutionConfig(device_memory_bytes=None)`: pylcm's
+- Simulation: a solution loaded from disk simulates through our route only with `ExecutionConfig(device_memory_bytes=None)`: pylcm's
   memory admission does not account for an external route's artifacts in a loaded solution. Taste shocks with several discrete
   actions are not verified on a model.
 - Results, coverage and timings in this README and in `results.txt` / `coverage.md` were produced on one machine (RTX 3050 8 GB, 15 GB RAM).

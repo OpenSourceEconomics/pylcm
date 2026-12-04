@@ -32,6 +32,7 @@ import numpy as np
 import pandas as pd
 from jax import vmap
 
+from _lcm.current_iid import CurrentIIDDrawPlan
 from _lcm.current_iid_node_adapter import NodeAxisInputs
 from _lcm.egm.interp import interp_on_indexed_rows, interp_on_padded_grid
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
@@ -71,6 +72,7 @@ from _lcm.regime_building.Q_and_F import (
     EDGE_REF_V_ARG,
     _get_feasibility,
 )
+from _lcm.shock_overrides import CurrentIIDOverride
 from _lcm.simulation import chunk_operations, population_operations
 from _lcm.simulation.additional_targets import _compute_targets
 from _lcm.simulation.agent_groups import (
@@ -229,6 +231,7 @@ from _lcm.typing import (
     InitialConditions,
     PeriodToRegimeToSimulationPolicy,
     PRNGKeyND,
+    PytreeValue,
     QAndFArg,
     QAndFFunction,
     QAndFKwargs,
@@ -260,6 +263,7 @@ from lcm.exceptions import (
 )
 from lcm.grids import DiscreteGrid
 from lcm.result import SimulationResult
+from lcm.shocks import BaseInnovations, PhysicalValues
 from lcm.solver_api import (
     SIMULATION_POLICY,
     ActionOutput,
@@ -1774,6 +1778,7 @@ def _referenced_value_kwargs(
 def _read_external_replay(
     *,
     replay_inputs: ReplayInputs | None = None,
+    current_shocks: Mapping[str, FloatND | IntND] = MappingProxyType({}),
     reader: ReplayReader,
     regime_name: RegimeName,
     regime: Regime,
@@ -1836,7 +1841,8 @@ def _read_external_replay(
     value, replay_feasible = _canonical_Q_at_actions(
         candidate_actions=optimal_actions,
         regime=regime,
-        canonical_states=state_action_space.states,
+        # the decision's functions read the realised current shocks by name
+        canonical_states={**state_action_space.states, **current_shocks},
         action_names=state_action_space.action_names,
         next_regime_to_V_arr=next_regime_to_V_arr,
         flat_params=flat_params,
@@ -1857,6 +1863,96 @@ def _read_external_replay(
     return optimal_actions, value
 
 
+def realise_current_shocks(
+    *,
+    plan: CurrentIIDDrawPlan,
+    keys: Mapping[str, PRNGKeyND],
+    group_params: Mapping[str, Mapping[str, PytreeValue]],
+    state_inputs: Mapping[str, FloatND | IntND],
+    overrides: Mapping[str, CurrentIIDOverride],
+    period: IntND,
+    age: FloatND | IntND,
+) -> tuple[Mapping[str, FloatND | IntND], BoolND]:
+    """Realise every agent's current shocks as a grid decision does (`_CurrentIIDDraw`).
+
+    Returns the physical shocks per agent and, per agent, whether the law was
+    invalid or unresolved.
+    """
+
+    def one(
+        keys_i: Mapping[str, PRNGKeyND],
+        states_i: Mapping[str, FloatND | IntND],
+        overrides_i: Mapping[str, CurrentIIDOverride],
+    ) -> tuple[Mapping[str, FloatND | IntND], BoolND]:
+        frame = plan.realise(
+            keys=keys_i,
+            group_params=group_params,
+            arguments={**states_i, "period": period, "age": age},
+            overrides={
+                name: BaseInnovations(values=item.values)
+                if item.kind == "base"
+                else PhysicalValues(values=item.values)
+                for name, item in overrides_i.items()
+            },
+            override_active={name: item.active for name, item in overrides_i.items()},
+        )
+        return dict(frame.physical), ~frame.valid
+
+    return jax.vmap(one)(dict(keys), dict(state_inputs), dict(overrides))
+
+
+def _realise_external_current_shocks(
+    *,
+    regime: Regime,
+    states: Mapping[StateName, FloatND | IntND],
+    flat_params: FlatParams,
+    key: PRNGKeyND,
+    period: int,
+    age: ScalarFloat | ScalarInt,
+    agent_slice: slice | AgentRows,
+    n_agents: int,
+    original_n_agents: int | None,
+    current_iid_overrides: CurrentIIDOverrides | None,
+    in_regime: BoolND,
+    memory: SimulationMemory | None,
+) -> Mapping[str, FloatND | IntND]:
+    """An external route's current shocks, from grid recomputation's keys."""
+    plan = cast("CurrentIIDDrawPlan", regime.simulation.current_iid_draw_plan)
+    if not isinstance(agent_slice, slice):
+        raise ExecutionPlanningError(
+            "Current IID replay does not cover grouped agent rows."
+        )
+    keys = prepare_current_iid_keys(
+        plan=plan,
+        key=key,
+        period=period,
+        agent_slice=agent_slice,
+        original_n_agents=n_agents if original_n_agents is None else original_n_agents,
+        memory=memory,
+    )
+    physical, invalid = realise_current_shocks(
+        plan=plan,
+        keys=keys,
+        group_params={name: flat_params.get(name, {}) for name in plan.bindings},
+        state_inputs={name: states[name] for name in plan.state_inputs},
+        overrides=gather_current_iid_overrides(
+            bank=current_iid_overrides,
+            names=plan.physical_names,
+            period=period,
+            agent_slice=agent_slice,
+        ),
+        period=jnp.asarray(period, dtype=jnp.int32),
+        age=jnp.asarray(age),
+    )
+    if bool(jnp.any(invalid & in_regime)):
+        raise ShockDeclarationError(
+            "Current IID law is invalid or unresolved during physical replay. "
+            "Correlated physical overrides require a complete physical frame on "
+            "active cells; otherwise supply named base innovations."
+        )
+    return MappingProxyType(dict(physical))
+
+
 def external_replay_operation(
     *,
     reader: ReplayReader,
@@ -1865,13 +1961,17 @@ def external_replay_operation(
     period: int,
     action_names: tuple[ActionName, ...],
     action_dtypes: tuple[tuple[ActionName, str], ...],
-) -> Callable[..., tuple[Mapping[ActionName, FloatND | IntND], FloatND, BoolND]]:
+) -> Callable[..., tuple[PytreeValue, ...]]:
     """The external reader's decision and its canonical scoring, as one producer.
 
-    What `_read_external_replay` runs for one chunk, without its host checks, so
-    budgeted simulation can compile and profile it over abstract agent operands.
+    What the simulation runs for one chunk on an external route (the current shocks'
+    realisation, the reader, the engine's scoring of its actions), without its host
+    checks, so budgeted simulation can compile and profile it over abstract agent
+    operands. Returns the actions, their value and feasibility, and the physical
+    current shocks with their invalid flags (empty without current shocks).
     """
     dtypes = dict(action_dtypes)
+    plan = regime.simulation.current_iid_draw_plan
 
     def operation(
         *,
@@ -1885,8 +1985,24 @@ def external_replay_operation(
         in_regime: BoolND,
         referenced_value_kwargs: QAndFKwargs,
         taste_shock_noise: FloatND | None = None,
-    ) -> tuple[Mapping[ActionName, FloatND | IntND], FloatND, BoolND]:
+        current_iid_keys: Mapping[str, PRNGKeyND] | None = None,
+        current_iid_overrides: Mapping[str, CurrentIIDOverride] | None = None,
+    ) -> tuple[PytreeValue, ...]:
         n_agents = in_regime.shape[0]
+        physical: Mapping[str, FloatND | IntND] = {}
+        invalid = jnp.zeros((n_agents,), dtype=jnp.bool_)
+        if plan is not None:
+            physical, invalid = realise_current_shocks(
+                plan=plan,
+                keys=current_iid_keys or {},
+                group_params={
+                    name: flat_params.get(name, {}) for name in plan.bindings
+                },
+                state_inputs={name: states[name] for name in plan.state_inputs},
+                overrides=current_iid_overrides or {},
+                period=jnp.asarray(period, dtype=jnp.int32),
+                age=age,
+            )
         kwargs = {}
         if reads_inputs:
             kwargs["inputs"] = ReplayInputs(
@@ -1895,6 +2011,7 @@ def external_replay_operation(
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 flat_params=flat_params,
                 taste_shock_noise=taste_shock_noise,
+                current_shocks=dict(physical) or None,
             )
         output = reader(states=states, fallback_actions=fallback_actions, **kwargs)
         actions = {
@@ -1906,7 +2023,7 @@ def external_replay_operation(
         value, feasible = _canonical_Q_at_actions(
             candidate_actions=actions,
             regime=regime,
-            canonical_states=canonical_states,
+            canonical_states={**canonical_states, **physical},
             action_names=action_names,
             next_regime_to_V_arr=MappingProxyType(dict(next_regime_to_V_arr)),
             flat_params=regime_params,
@@ -1915,7 +2032,7 @@ def external_replay_operation(
             referenced_value_kwargs=referenced_value_kwargs,
             active_agents=in_regime,
         )
-        return MappingProxyType(actions), value, feasible
+        return MappingProxyType(actions), value, feasible, dict(physical), invalid
 
     return operation
 
@@ -2402,6 +2519,25 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         nested_fallback = None
     elif built_reader is not None:
         replay_inputs = None
+        if regime.simulation.current_iid_draw_plan is not None:
+            # The physical shocks the decision is made under, realised from the
+            # same keys, parameters and overrides as grid recomputation; the
+            # transitions and the reported shocks read them as after a grid
+            # decision.
+            current_shocks = _realise_external_current_shocks(
+                regime=regime,
+                states=states[regime_name],
+                flat_params=flat_params,
+                key=key,
+                period=period,
+                age=age,
+                agent_slice=agent_slice,
+                n_agents=n_agents,
+                original_n_agents=original_n_agents,
+                current_iid_overrides=current_iid_overrides,
+                in_regime=agent_ids_in_regime,
+                memory=memory,
+            )
         if getattr(replay_route, "reads_replay_inputs", False):
             taste_shock_noise = None
             if regime.has_taste_shocks:
@@ -2439,9 +2575,11 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 flat_params=flat_params,
                 taste_shock_noise=taste_shock_noise,
+                current_shocks=current_shocks or None,
             )
         optimal_actions, V_arr = _read_external_replay(
             replay_inputs=replay_inputs,
+            current_shocks=current_shocks,
             reader=built_reader,
             regime_name=regime_name,
             regime=regime,
