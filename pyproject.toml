@@ -208,7 +208,10 @@ pytest = "*"
 [tool.pixi.feature.tests-pro-py313.pypi-dependencies]
 jax = "==0.9.0.1"
 [tool.pixi.feature.tests.dependencies]
-pytest = "*"
+# pytest 9.2 reads `Node.nodeid` from `_id`, so pytest-xdist 3.8 can no longer
+# append the `xdist_group` and `--dist loadgroup` silently stops grouping
+# (pytest-dev/pytest-xdist#1407). Lift the bound once xdist ships the fix.
+pytest = "<9.2"
 pytest-cov = "*"
 psutil = "*"
 pytest-timeout = "*"
