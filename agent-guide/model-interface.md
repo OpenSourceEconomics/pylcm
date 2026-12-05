@@ -329,9 +329,12 @@ Model(
   formation with a `Consent` rule on the single's regime, dissolution with `PCOnActions`
   or `MutualConsent` on the household's. The Boolean-dtype requirement is checked **at
   evaluation**, i.e. on the first `solve()`, not at build.
-- An exit's payoff is the destination's problem value at the projected state, without
-  the destination's own exit; under `Consent` it is the formed household's staying
-  value. Within one step a rule read through a staying value reads problem values only;
+- For a destination in the same stage, the payoff of a composition action is the
+  destination's problem value at the projected state, without the destination's own
+  composition action; under `Consent` it is the staying value of the formed regime with several members. A
+  destination in a later stage of the period contributes its value at that stage, which
+  includes its own composition action: an agent changes its composition at most once per
+  step, and the limit holds within the step of departure only. Within one step a rule read through a staying value reads problem values only;
   a longer chain is refused. See
   `docs/adr/0004-one-noun-members-and-the-rule-of-the-deciding-regime.md`.
 - A household admits `taste_shocks` only when exactly one member has a positive Pareto
