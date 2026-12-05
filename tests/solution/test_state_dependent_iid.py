@@ -77,23 +77,48 @@ def _continuous_code_payoff(eps_code: ScalarInt) -> FloatND:
     return 1.0 * eps_code
 
 
-def test_continuous_physical_shock_has_no_code_alias() -> None:
-    """A continuous physical draw never exposes a quadrature-node position."""
+def _certain_reading_code(eps_code: ScalarInt) -> FloatND:
+    return 1.0 + 0.0 * eps_code
+
+
+def _last_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+@pytest.mark.parametrize("where", ["utility", "phased_utility", "by_period_law"])
+def test_continuous_physical_shock_has_no_code_alias(*, where: str) -> None:
+    """A continuous physical draw never exposes a quadrature-node position.
+
+    The read is found behind `Phased` and in a law behind `ByPeriod` too.
+    """
+    from lcm import ByPeriod, Phased, StochasticTransition, Transition  # noqa: PLC0415
     from lcm.exceptions import ShockDeclarationError  # noqa: PLC0415
     from lcm.shocks import GaussHermite, Normal  # noqa: PLC0415
 
+    utility = {
+        "utility": _continuous_code_payoff,
+        "phased_utility": Phased(
+            solve=_continuous_code_payoff, simulate=_continuous_code_payoff
+        ),
+        "by_period_law": _last_utility,
+    }[where]
+    # Two laws, one per period, keep the bound law a `ByPeriod`.
+    law = ByPeriod(
+        cases={
+            period: {"last": StochasticTransition(func=_certain_reading_code)}
+            for period in range(2)
+        }
+    )
     with pytest.raises(ShockDeclarationError, match=r"eps_code.*continuous"):
         Model(
             regimes={
-                "alive": Regime(
-                    functions={"utility": _continuous_code_payoff},
-                    shocks=("innovation",),
-                )
+                "alive": Regime(functions={"utility": utility}, shocks=("innovation",)),
+                "last": Regime(functions={"utility": _last_utility}),
             },
-            n_periods=1,
-            regime_id_class=_RegimeId,
+            n_periods=3,
+            regime_id_class=_TwoRegimeId,
             initial_nodes=InitialNodes(by_period={0: "alive"}),
-            edges={},
+            edges={"alive": Transition(law=law)} if where == "by_period_law" else {},
             shocks={
                 "innovation": ShockGroup(
                     shocks={"eps": Normal(mu=0, sigma=1)},

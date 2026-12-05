@@ -221,10 +221,14 @@ by an explicit pass-through regime, declared as described
 1. A later-stage destination must be solved by `GridSearch`. For a destination solved by
    an endogenous-grid method, let the composition action name a pass-through in the
    stage of the departure or a stage in between whose edge leads to that destination.
-1. The composition action cannot observe a shock that the destination draws in its later
-   stage; a pass-through does not help. Draw the shock in the regime that takes the
-   composition action, or in an earlier stage, and carry it into the destination as a
-   state.
+1. The composition action cannot observe a shock that is drawn in a later stage, by the
+   destination or by a regime a pass-through leads to; a pass-through does not help.
+   Draw the shock in the regime that takes the composition action, or in an earlier
+   stage, and carry it into the destination as a state. A shock the regime that takes
+   the composition action does not draw is observed only if a destination in the stage
+   of the departure, the counterparty under `Consent` included, both draws and reads it.
+   A read counts anywhere in the destination's `Regime`, also behind `Phased`, but not
+   in its regime transition law alone.
 
 A regime in a model with stages may omit `utility` if, at every age, a regime linked to
 it within the period declares one; it then has no utility flow. Either every path from
