@@ -222,9 +222,9 @@ by an explicit pass-through regime, declared as described
    an endogenous-grid method, let the composition action name a pass-through in the
    stage of the departure or a stage in between whose edge leads to that destination.
 1. The composition action cannot observe a shock that the destination draws in its later
-   stage; a pass-through does not help. Draw the shock in the stage of the departure, in
-   the regime that takes the composition action, or in an earlier stage, and carry it
-   into the destination as a state.
+   stage; a pass-through does not help. Draw the shock in the regime that takes the
+   composition action, or in an earlier stage, and carry it into the destination as a
+   state.
 
 A regime in a model with stages may omit `utility` if, at every age, a regime linked to
 it within the period declares one; it then has no utility flow. Either every path from
