@@ -1818,31 +1818,66 @@ def _unequal_observed_law_message(
     landings: tuple[tuple[str, QueryNode], tuple[str, QueryNode]],
     reason: str,
 ) -> str:
-    """Name the two landings whose observed draw would need two laws."""
+    """Name the two landings whose observed draw would need two laws.
+
+    A landing read at a transfer candidate has the operand
+    `_lcm_transfer_<index>_<member>` (see `_transfer_reads`); it is named by its
+    member and the candidate.
+    """
+    transfer = (
+        declaration.rule.transfer
+        if declaration is not None and isinstance(declaration.rule, MutualConsent)
+        else None
+    )
+    candidate_transfer = None
     described = []
     for operand, landing in landings:
         member = operand.removeprefix("composition_action_")
+        at = ""
+        if transfer is not None and operand.startswith("_lcm_transfer_"):
+            index, _, member = operand.removeprefix("_lcm_transfer_").partition("_")
+            candidate_transfer = transfer.name
+            at = (
+                f" at transfer candidate {transfer.name} = "
+                f"{_transfer_points(transfer)[int(index)]}"
+            )
         destination = (
             None if declaration is None else declaration.destinations.get(member)
         )
         projection = (
             {}
             if destination is None or not isinstance(destination.projection, Mapping)
-            else {
-                state: getattr(function, "__name__", type(function).__name__)
-                for state, function in destination.projection.items()
-            }
+            else destination.projection
         )
+        if (
+            transfer is not None
+            and not at
+            and any(_reads(function=f, name=transfer.name) for f in projection.values())
+        ):
+            default = getattr(
+                transfer.default, "__name__", type(transfer.default).__name__
+            )
+            at = f" at the default transfer {transfer.name!r} from {default!r}"
+        names = {
+            state: getattr(function, "__name__", type(function).__name__)
+            for state, function in projection.items()
+        }
         described.append(
             f"member {member!r} into {landing.read.target!r} with projection "
-            f"{projection!r}"
+            f"{names!r}{at}"
         )
+    advice = (
+        "Give these landings the same law at both transfers, let transfer "
+        f"{candidate_transfer!r} leave the states the law reads unchanged, or"
+        if candidate_transfer is not None
+        else "Give these members the same law at landing, or"
+    )
     return (
         f"Regime {regime!r} observes group {group!r} at its composition action, and "
         f"the destinations of {described[0]} and of {described[1]} both draw it. "
-        "One draw serves both members, so its law must be the same at both landing "
-        f"states, but {reason}. Give these members the same law at landing, or draw "
-        f"{group!r} in {regime!r} and carry it to the destinations as a state."
+        "One draw serves both landings, so its law must be the same at both landing "
+        f"states, but {reason}. {advice} draw {group!r} in {regime!r} and carry it "
+        "to the destinations as a state."
     )
 
 
