@@ -404,23 +404,30 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     @functools.cache
     def reached_from_utility(
         *, name: RegimeName, age: UserAge, seen: frozenset[RegimeName] = frozenset()
-    ) -> bool:
+    ) -> bool | None:
         """Return whether every path into `name` within the period meets a utility.
 
         A path follows edges and composition actions; one that returns to a regime
-        already on it is not followed.
+        already on it is not followed. Return None if no path is followed.
         """
         sources = {
             source
             for source, targets in in_period.get(age, {}).items()
             if name in targets
         } | entered_by.get(name, set())
-        sources -= seen | {name}
-        return bool(sources) and all(
-            has_utility[source]
-            or reached_from_utility(name=source, age=age, seen=seen | {name})
-            for source in sources
-        )
+        sources.discard(name)
+        if not sources:
+            return False
+        followed = [
+            branch
+            for source in sources - seen
+            if (
+                branch := has_utility[source]
+                or reached_from_utility(name=source, age=age, seen=seen | {name})
+            )
+            is not None
+        ]
+        return all(followed) if followed else None
 
     def may_omit_utility(name: RegimeName) -> bool:
         """Return whether `name` is linked to a utility at each age it is in."""
@@ -432,7 +439,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         }
         return bool(ages) and all(
             reaches_utility(name=name, age=age)
-            or reached_from_utility(name=name, age=age)
+            or reached_from_utility(name=name, age=age) is True
             for age in ages
         )
 

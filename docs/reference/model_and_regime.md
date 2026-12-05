@@ -375,9 +375,10 @@ interpolation where needed. It acts at its own stage of the same period. Its val
 already averages over its own shocks and includes its own composition action: an agent
 changes its composition at most once per step, a limit that holds within the step of
 departure only, so the composition action carries no commitment across the stages in
-between. The composition action checks feasibility at every shock node with positive
-weight. A later-stage destination must be solved by `GridSearch`, and the composition
-action cannot observe a shock that the destination draws. See
+between. At every shock node with positive weight, the destination needs a feasible
+action, or its own composition action where its value is finite. A later-stage
+destination must be solved by `GridSearch`, and the composition action cannot observe a
+shock that the destination draws. See
 [Several decisions in one period](../user_guide/period_time.md#several-decisions-in-one-period).
 
 `PCOnWeight(state="mu")` first optimizes the Raw stay policy at every node of the
@@ -493,17 +494,17 @@ can prove that the projection lands on the table's nodes.
 - each shock group of the destination is either observed whole by the composition
   action, on the destination's own nodes, or not observed at all.
 
-The source regime tabulates the destination's value without the composition action at
-every point of its grid and every node of the observed groups, integrating the others,
-once per period; each read gathers from that table. A cell whose problem fails its
-numerical checks fails only the reads that take it. A read the build cannot prove
-aligned, for example a projection that reads a parameter or a continuous shock, or lands
-between grid points, is evaluated at its exact point; no stored value is interpolated. A
-read of the value of the outside option at a destination solved with an endogenous-grid
-method is refused when the model is built. For a same-stage destination, simulation
-evaluates the policy at each agent's realized state and shocks. A later-stage
-destination chooses its action when its own stage arrives, and this can include its own
-composition action.
+For a same-stage destination, the source regime tabulates the destination's value
+without the composition action at every point of its grid and every node of the observed
+groups, integrating the others, once per period; each read gathers from that table. A
+cell whose problem fails its numerical checks fails only the reads that take it. A read
+the build cannot prove aligned, for example a projection that reads a parameter or a
+continuous shock, or lands between grid points, is evaluated at its exact point; no
+stored value is interpolated. A read of the value of the outside option at a destination
+solved with an endogenous-grid method is refused when the model is built. For a
+same-stage destination, simulation evaluates the policy at each agent's realized state
+and shocks. A later-stage destination chooses its action when its own stage arrives, and
+this can include its own composition action.
 
 The cells of a query chunk and the rows of an information support run as batched lanes.
 Unless `ExecutionConfig(axis_widths={"query_cell": ...})` fixes the chunk, it holds as

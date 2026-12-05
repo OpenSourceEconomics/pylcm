@@ -223,12 +223,12 @@ by an explicit pass-through regime, declared as described
    stage of the departure or a stage in between whose edge leads to that destination.
 1. The composition action cannot observe a shock that is drawn in a later stage, by the
    destination or by a regime a pass-through leads to; a pass-through does not help.
-   Draw the shock in the stage of the departure, in the regime that takes the
-   composition action, or in an earlier stage, and carry it into the destination as a
-   state. A shock the regime that takes the composition action does not draw is observed
-   only if a destination in the stage of the departure, the counterparty under `Consent`
-   included, both draws and reads it. A read counts anywhere in the destination's
-   `Regime`, also behind `Phased`, but not in its regime transition law alone.
+   Draw the shock in the regime that takes the composition action, or in an earlier
+   stage, and carry it into the destination as a state. A shock the regime that takes
+   the composition action does not draw is observed only if a destination in the stage
+   of the departure, the counterparty under `Consent` included, both draws and reads it.
+   A read counts anywhere in the destination's `Regime`, also behind `Phased`, but not
+   in its regime transition law alone.
 
 A regime in a model with stages may omit `utility` if, at every age, a regime linked to
 it within the period declares one; it then has no utility flow. Either every path from
@@ -236,15 +236,19 @@ it within the period meets a regime with utility, or every path into it does. At
 at which its edges cross into the next period, only the second can hold. A path into it
 also follows a composition action that enters it from a regime of its own or an earlier
 stage, at every age: whether the composition action is available is known only when the
-model is solved. A terminal regime always declares its utility. Under `LinearAggregator`
-such a regime adds nothing to the value and discounts as any other. If a regime that
-crosses into the next period uses another Koopmans aggregator, its own or the model's,
-the period has one utility flow: declare it in that regime, carry earlier choices there
-as states, and declare no utility in the regimes whose edges lead to it within the
-period. Such a regime takes the certainty equivalent of the later stage's value. A
-regime without utility crosses into the next period only under `LinearAggregator`. To
-declare an additive aggregator of your own, derive it from `LinearAggregator`; a
-subclass with its own `__call__` is solved with `GridSearch`.
+model is solved. A path that returns to a regime already on it is not followed. pylcm
+cannot see at which ages a composition action is open, so it counts the link at every
+age. A model whose composition action into a regime without utility is never open at an
+age where agents start the period in that regime is accepted; those agents meet no
+utility that period. A terminal regime always declares its utility. Under
+`LinearAggregator` such a regime adds nothing to the value and discounts as any other.
+If a regime that crosses into the next period uses another Koopmans aggregator, its own
+or the model's, the period has one utility flow: declare it in that regime, carry
+earlier choices there as states, and declare no utility in the regimes whose edges lead
+to it within the period. Such a regime takes the certainty equivalent of the later
+stage's value. A regime without utility crosses into the next period only under
+`LinearAggregator`. To declare an additive aggregator of your own, derive it from
+`LinearAggregator`; a subclass with its own `__call__` is solved with `GridSearch`.
 
 A regime that acts once per period, such as a single who only chooses spending, is
 declared only in that stage. It has a simulated row only when it acts. At each source
