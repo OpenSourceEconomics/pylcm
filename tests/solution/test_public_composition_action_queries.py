@@ -1379,6 +1379,7 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
                 )
             },
             aliases={},
+            declared={},
         ),
     )
     bound = _QueryGraphBuilder.bound(
@@ -1409,6 +1410,7 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
                 )
             },
             aliases={("owner", "wealth"): "cash"},
+            declared={},
         ),
     )
     bound = _QueryGraphBuilder.bound(
@@ -1432,6 +1434,7 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
                 )
             },
             aliases={},
+            declared={},
         ),
     )
     bound = _QueryGraphBuilder.bound(
