@@ -379,9 +379,6 @@ def _over_budget(*, regime: RegimeName, error: MemoryError) -> UnsupportedModelE
 # The plan budget when `ExecutionConfig` budgets nothing: the first schedule fits.
 _UNBUDGETED = 2**62
 
-# The share of the budget one block of agents' decisions may use.
-_DECISION_SHARE = 4
-
 
 def _shapes(flat_params: FlatParamsView) -> FlatParamsShapes:
     """Return the parameters as shape and dtype descriptors, readable on any thread."""
@@ -514,9 +511,7 @@ class _LazyGroupProgram:
         self._decisions[record] = self._decision_program(plan)
 
     def _decision_program(self, plan: BellmanPlan) -> codegen.DecisionProgram:
-        return codegen.decision_program(
-            plan=plan, memory_budget=self.memory_budget // _DECISION_SHARE
-        )
+        return codegen.decision_program(plan=plan)
 
     def decisions(
         self, *, record: tuple[int, ...], flat_params: FlatParamsView

@@ -24,7 +24,10 @@ from _lcm.bellman_compiler.frontend import ModelContext
 from _lcm.bellman_compiler.planner import BellmanPlan
 from _lcm.grids import Grid
 from lcm import ExecutionConfig, Model, Regime
-from lcm.exceptions import UnsupportedModelError
+from lcm.exceptions import (
+    InvalidRegimeTransitionProbabilitiesError,
+    UnsupportedModelError,
+)
 from lcm.persistence import load_solution, save_solution
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
@@ -273,17 +276,38 @@ def test_a_process_grid_from_the_parameters_read_by_the_regime_is_refused(
 
 
 def test_a_regime_with_several_members_is_refused() -> None:
-    """A collective regime raises `UnsupportedModelError` naming it, at `Model(...)`."""
+    """A collective regime is refused when it is declared: the solver has one member.
+
+    `FactoredGridSearch` does not declare `supports_several_members`, so pylcm's own
+    regime validation refuses the regime and suggests `GridSearch`.
+    """
     from lcm_examples import collective_household  # noqa: PLC0415
 
     with (
         _factored_regimes(),
-        pytest.raises(UnsupportedModelError, match=r"regime 'couple'.*several members"),
+        pytest.raises(NotImplementedError, match=r"FactoredGridSearch solver solves a"),
     ):
         collective_household.get_model()
 
 
 # Bytes per device at which the mortality model's plans need loops over wealth.
+def test_runtime_checks_validate_the_regime_transition_probabilities() -> None:
+    """pylcm's runtime checks run under the factored solver as under `GridSearch`."""
+    from lcm_examples import mortality  # noqa: PLC0415
+
+    with _factored_regimes():
+        model = mortality.get_model(n_periods=4)
+    params = mortality.get_params(n_periods=4, survival_probs=jnp.full(4, 1.5))
+    with pytest.raises(InvalidRegimeTransitionProbabilitiesError, match="outside"):
+        model.solve(params=params, log_level="off", runtime_checks=True)
+
+
+def test_lottery_contraction_is_refused() -> None:
+    """GridSearch's `lottery_contraction` would have no effect on the factored plan."""
+    with pytest.raises(ValueError, match="does not take `lottery_contraction`"):
+        FactoredGridSearch(lottery_contraction=True)
+
+
 _FEW_LOOPS_BUDGET = 100_000
 
 # Bytes per device that pylcm's own admission accepts and no factored plan fits.

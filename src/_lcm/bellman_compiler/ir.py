@@ -160,9 +160,6 @@ class Factor:
     out_var: VarName | None = None
     """For a weight: the draw it returns probabilities over."""
 
-    table: HostArray | ValueND | None = None
-    """For a weight given as data: the transition matrix."""
-
     block: RegimeName | None = None
     """The target regime of a weight, read or regime weight."""
 

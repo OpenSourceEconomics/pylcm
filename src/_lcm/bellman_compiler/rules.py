@@ -754,7 +754,7 @@ def _factor_key(
 ) -> Hashable | None:
     """Return what makes two factors build the same table, or None if not keyable."""
     f = factor
-    if f.fn is None or f.table is not None or f.coords or f.kind == "read":
+    if f.fn is None or f.coords or f.kind == "read":
         return None
     # sorted, so the jaxpr's inputs come in the same order for both targets
     scope = tuple(

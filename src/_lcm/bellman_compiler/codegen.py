@@ -561,7 +561,7 @@ class Program:
             None,
         )
 
-    def _build(  # noqa: C901, PLR0911, PLR0912 - one branch per factor kind
+    def _build(  # noqa: C901, PLR0911 - one branch per factor kind
         self,
         *,
         step: Step,
@@ -607,14 +607,6 @@ class Program:
                 pinned=[c[0] for c in f.coords if c[3]],
             )
             return tb.etable(v=out, axes=have)
-        if f.kind == "weight" and f.table is not None:
-            axes = f.full_scope
-            table = _slice(arr=jnp.asarray(f.table), axes=axes, blocks=blocks)
-            if self.decide:
-                table = self._at_agent(
-                    arr=table, axes=axes, grids=grids, interpolate=False
-                )
-            return tb.Weight(w=table, axes=axes)
         if f.fn is None:
             msg = f"factor {f.id} has no function"
             raise ValueError(msg)
@@ -853,19 +845,17 @@ class DecisionProgram:
     """The plan evaluated at each agent's states, with every max step's argmax.
 
     The actions that attain the plan's V there, ties broken as the max steps break
-    them (the first index). Agents run in vmapped blocks: one agent's tables times the
-    block must fit the memory budget.
+    them (the first index). Agents are vmapped: pylcm's simulation admits the reader
+    against the device budget and hands it as many agents as fit.
     """
 
-    def __init__(self, *, plan: BellmanPlan, memory_budget: int = 2**30) -> None:
+    def __init__(self, *, plan: BellmanPlan) -> None:
         self.program = Program(plan=plan, decide=True)
         self.ir = plan.ir
-        self.memory_budget = memory_budget
         # compiled, as the solve is: XLA's fusion rounds like the solve's program, so
         # the decision run reproduces the solve's V bit for bit (un-jitted, op by op,
         # it can differ in the last bit and turn a tie within one ulp)
         self.one_jitted = jax.jit(self.one)
-        self.widths: dict[str, int] = {}
 
     def one(
         self,
@@ -917,12 +907,6 @@ class DecisionProgram:
         (taste shocks: the discrete choice is a draw).
         """
         ir = self.ir
-        inputs: dict[ParameterName, ArgumentTree] = {
-            "nodes": nodes,
-            "v_next": next_regime_to_V_arr,
-            "flat_params": flat_params,
-            "period": period,
-        }
         one = functools.partial(
             self.one_jitted,
             nodes=nodes,
@@ -943,14 +927,12 @@ class DecisionProgram:
             xs[_NOISE] = jnp.asarray(taste_shock_noise)  # one row per agent
         for name, value in (current_shocks or {}).items():
             xs[_SHOCK + name] = jnp.asarray(value)  # the agent's realised shock
-        n = int(next(iter(xs.values())).shape[0])
         # inside a caller's trace (pylcm profiles and runs the reader compiled) the
-        # caller's jit compiles this too: no jit or compile of our own there
+        # caller's jit compiles this too: no jit of our own there
         traced = any(
             isinstance(leaf, Tracer)
             for leaf in jax.tree.leaves((xs, next_regime_to_V_arr, flat_params))
         )
-        width = max(1, min(n, self._agent_block(xs=xs, inputs=inputs)))
         if traced:
             one = functools.partial(
                 self.one,
@@ -959,42 +941,12 @@ class DecisionProgram:
                 flat_params=flat_params,
                 period=period,
             )
-        return jax.lax.map(lambda x: one(state_values=x), xs, batch_size=width)
-
-    def _agent_block(
-        self,
-        *,
-        xs: Mapping[ReferenceName, ValueND],
-        inputs: Mapping[ParameterName, ArgumentTree],
-    ) -> int:
-        key = str(_abstract(inputs))
-        if key not in self.widths:
-            # one agent's program, lowered from shapes only (also inside a trace)
-            spec = {
-                s: jax.ShapeDtypeStruct(jnp.shape(x)[1:], jnp.result_type(x))
-                for s, x in xs.items()
-            }
-            abstract = {
-                k: (v if k == "period" else _abstract(v)) for k, v in inputs.items()
-            }
-            mem = (
-                jax.jit(self.one)
-                .lower(state_values=spec, **abstract)
-                .compile()
-                .memory_analysis()
-            )
-            per_agent = max(
-                1, int(mem.temp_size_in_bytes + mem.output_size_in_bytes) if mem else 1
-            )
-            self.widths[key] = self.memory_budget // per_agent
-        return self.widths[key]
+        return jax.vmap(lambda x: one(state_values=x))(xs)
 
 
-def decision_program(
-    *, plan: BellmanPlan, memory_budget: int = 2**30
-) -> DecisionProgram:
+def decision_program(*, plan: BellmanPlan) -> DecisionProgram:
     """Return the plan's decision program (see `DecisionProgram`)."""
-    return DecisionProgram(plan=plan, memory_budget=memory_budget)
+    return DecisionProgram(plan=plan)
 
 
 def _abstract(tree: ArgumentTree) -> ArgumentTree:
@@ -1097,7 +1049,7 @@ def attach_chunk_workspace(
         f = s.factor
         if f is None or s.id in ws:
             continue
-        if f.fn is None or f.table is not None or f.coords or f.kind == "read":
+        if f.fn is None or f.coords or f.kind == "read":
             continue
         scope = tuple(a for a in s.axes if a != f.out_var)
         sizes = tuple(ir.vars[a].size for a in scope)

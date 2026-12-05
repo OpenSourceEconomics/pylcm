@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from _lcm.solution.contract import SolutionKernels, SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
+from lcm._solver_api.capabilities import SolverExecutionCapabilities
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -25,6 +26,36 @@ class FactoredGridSearch(GridSearch):
 
     verbose: bool = False
     """Whether to print each regime's planning and admission while solving."""
+
+    def __post_init__(self) -> None:
+        if self.lottery_contraction:
+            # the plan takes expectations where the rules allow, and the replay
+            # decides with the plan: GridSearch's contraction has no effect here
+            msg = (
+                "FactoredGridSearch does not take `lottery_contraction`: its plan "
+                "already sums each draw where the arithmetic allows."
+            )
+            raise ValueError(msg)
+
+    @property
+    def capabilities(self) -> SolverExecutionCapabilities:
+        """Describe this configured solver without building numerical kernels."""
+        return SolverExecutionCapabilities(
+            required_declaration="Regime or a specialized regime",
+            problem_shape="General discrete-continuous action product",
+            prerequisites=(
+                "Constructs the IR lowers (`UnsupportedModelError` names any other); "
+                "EV1 taste shocks; one member"
+            ),
+            main_tradeoff=(
+                "Narrow tables and early expectations from exact rewrites; the "
+                "first solve plans and compiles every period group"
+            ),
+            reduced_axes=("action_product",),
+            supports_ev1_taste_shocks=True,
+            supports_nonlinear_certainty_equivalent=True,
+            supports_several_members=False,
+        )
 
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Build the regime's factored period kernels.
