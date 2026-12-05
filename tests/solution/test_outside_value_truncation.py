@@ -1,10 +1,10 @@
 """The value of the outside option ignores the destination's composition action.
 
-An agent moves at most once per period, so the value of leaving is the value of the
-destination's action problem at the projected state: the destination's own composition
-action does not constrain it. A consent target is the exception: the formed couple
-applies its own rule for staying, and the outside values that rule compares are again
-problem values.
+An agent changes its composition at most once per step, so the value of leaving for a
+destination in the same stage is the value of the destination's action problem at the
+projected state: the destination's own composition action does not constrain it. A
+consent target is the exception: the formed couple applies its own rule for staying,
+and the outside values that rule compares are again problem values.
 
 A model-level state that only the couple reads is pruned from the singles, and so is
 every projection onto it in their problems: the model solves and simulates as if the
