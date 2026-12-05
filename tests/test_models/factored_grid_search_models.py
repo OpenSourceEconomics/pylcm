@@ -34,6 +34,7 @@ from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
     OffGrid,
@@ -53,6 +54,13 @@ class RegimeId:
 class Health:
     bad: ScalarInt
     good: ScalarInt
+
+
+@categorical(ordered=False)
+class Occupation:
+    office: ScalarInt
+    field: ScalarInt
+    home: ScalarInt
 
 
 @categorical(ordered=True)
@@ -233,6 +241,35 @@ def specialized_model(kind: str) -> ModelAndParams:
     if kind == "age":
         return _model(alive=alive), {"discount_factor": 0.95}
     return _period_model(alive=alive, edges=PERIOD_EDGES), {"discount_factor": 0.95}
+
+
+def switching_cost_model() -> ModelAndParams:
+    """An occupation chosen every period, at a cost when it differs from the last one.
+
+    The penalty is a function of its own, `where(occupation != last_occupation, cost,
+    0)`, over an action and a state on the same grid: the stay/switch split of the
+    max reads a select fact from a whole function body.
+    """
+    occupations = DiscreteGrid(category_class=Occupation)
+    alive = Regime(
+        states={
+            "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+            "last_occupation": occupations,
+        },
+        state_transitions={
+            "wealth": _next_wealth_occupation,
+            "last_occupation": _next_last_occupation,
+        },
+        actions={"consumption": CONSUMPTION, "occupation": occupations},
+        functions={
+            "utility": _utility_switching,
+            "switching_penalty": _switching_penalty,
+        },
+        constraints={"affordable": _affordable},
+    )
+    return _model(alive=alive), _interest_params(
+        alive={"switching_penalty": {"switching_cost": 0.3}}
+    )
 
 
 def shock_model(variant: str) -> ModelAndParams:
@@ -449,6 +486,21 @@ def _utility(*, consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
+def _utility_switching(
+    *, consumption: ContinuousAction, switching_penalty: FloatND
+) -> FloatND:
+    return jnp.log(consumption) - switching_penalty
+
+
+def _switching_penalty(
+    *,
+    occupation: DiscreteAction,
+    last_occupation: DiscreteState,
+    switching_cost: float,
+) -> FloatND:
+    return jnp.where(occupation != last_occupation, switching_cost, 0.0)
+
+
 def _dead_utility() -> FloatND:
     return jnp.asarray(0.0)
 
@@ -531,6 +583,21 @@ def _next_health(*, health: DiscreteState, effort_probs: FloatND) -> FloatND:
 
 
 @lcm.deterministic_transition()
+def _next_wealth_occupation(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    occupation: DiscreteAction,
+    interest_rate: float,
+) -> ContinuousState:
+    wage = jnp.array([1.0, 1.5, 0.5])[occupation]
+    return (1 + interest_rate) * (wealth - consumption) + wage
+
+
+def _next_last_occupation(*, occupation: DiscreteAction) -> DiscreteState:
+    return occupation
+
+
 def _next_flag(*, flag: DiscreteState) -> DiscreteState:
     return flag
 

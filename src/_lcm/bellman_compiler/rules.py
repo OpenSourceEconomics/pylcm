@@ -42,9 +42,9 @@ predicate the planner calls (`legal_action_orders`, `joint_action_groups`,
 import functools
 import itertools
 import operator
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Self, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import jax
 import jax.numpy as jnp
@@ -601,8 +601,16 @@ class _Injecting:
         return self.fn(values={**values, **fed}, period=period)
 
 
-class _Recording:
-    """A read-only view of the flat parameters that records every leaf read."""
+# A parameter leaf, or a recording view of the level below.
+type _Recorded = ValueND | _Recording
+
+
+class _Recording(Mapping[str, _Recorded]):
+    """A read-only view of the flat parameters that records every leaf read.
+
+    A `Mapping`, as `params.runtime` requires: its parameter check refuses anything
+    else, and the refusal would leave every factor unkeyed and no table shared.
+    """
 
     def __init__(
         self,
@@ -615,13 +623,19 @@ class _Recording:
         self.seen = seen
         self.prefix = prefix
 
-    def __getitem__(self, key: str) -> ValueND | Self:
+    def __getitem__(self, key: str) -> _Recorded:
         value = self.flat[key]
         if hasattr(value, "keys") and not hasattr(value, "shape"):
             level = cast("FlatParamsLevel", value)
             return type(self)(flat=level, seen=self.seen, prefix=(*self.prefix, key))
         self.seen.add((*self.prefix, key))
         return cast("ValueND", value)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.flat)
+
+    def __len__(self) -> int:
+        return len(self.flat)
 
 
 def _hooks(ir: BellmanIR) -> LoweringHooks:
@@ -772,7 +786,7 @@ def _factor_key(
         return fn(values=dict(zip(scope, values, strict=True)), period=period)
 
     try:
-        with params.runtime(_Recording(flat=flat, seen=seen)):  # ty: ignore[invalid-argument-type]
+        with params.runtime(_Recording(flat=flat, seen=seen)):  # ty: ignore[invalid-argument-type] - each level reads through to `flat`'s own
             closed = jax.make_jaxpr(traced)(jnp.asarray(0, jnp.int32), *xs)
     except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
         return None

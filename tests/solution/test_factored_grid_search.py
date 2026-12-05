@@ -8,9 +8,9 @@ regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are sol
 import contextlib
 import dataclasses
 import functools
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Concatenate, cast
+from typing import Concatenate, Literal, cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -18,10 +18,15 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 
-from _lcm.bellman_compiler import pylcm_solver
-from _lcm.bellman_compiler.admission import PLAN_RECORD_FIELDS, PlanOptions
+from _lcm.bellman_compiler import admission, pylcm_solver, rules
+from _lcm.bellman_compiler.admission import (
+    PLAN_RECORD_FIELDS,
+    CompiledGroup,
+    PlanOptions,
+)
 from _lcm.bellman_compiler.frontend import ModelContext
-from _lcm.bellman_compiler.planner import BellmanPlan
+from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.planner import BellmanPlan, Schedule, StepId
 from _lcm.grids import Grid
 from lcm import ExecutionConfig, Model, Regime
 from lcm.exceptions import (
@@ -108,6 +113,7 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
     cases: dict[str, Callable[[], ModelAndParams]] = {
         "phased_law": fm.phased_model,
         "grid_points_from_params": fm.runtime_points_model,
+        "switching_cost": fm.switching_cost_model,
     }
     for kind in ("lin", "log"):
         cases[f"piecewise_{kind}_grid"] = lambda kind=kind: fm.piecewise_grid_model(
@@ -165,23 +171,10 @@ def test_values_agree_with_grid_search(case: str) -> None:
     with _factored_regimes():
         factored_model, _ = CASES[case]()
     _assert_switched(factored_model)
-    expected = _values(model=model, params=params)
-    got = _values(model=factored_model, params=params)
-    assert got.keys() == expected.keys()
-    for key, value in expected.items():
-        np.testing.assert_array_equal(
-            np.isfinite(got[key]), np.isfinite(value), err_msg=str(key)
-        )
-        finite = np.isfinite(value)
-        if not finite.any():
-            continue
-        assert_agrees_to_ulp(
-            got=got[key][finite],
-            expected=value[finite],
-            n_ulp=_N_ULP,
-            operand_magnitude=float(np.max(np.abs(value[finite]))),
-            err_msg=str(key),
-        )
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
 
 
 # Cases covering every decision path: max, stay/switch, smoothed max, current shocks,
@@ -196,6 +189,7 @@ SIMULATED = (
     "off_grid_clip_state",
     "phased_law",
     "stochastic",
+    "switching_cost",
     "taste_shocks_toy",
     "tiny",
 )
@@ -233,6 +227,135 @@ def test_simulation_agrees_with_grid_search(case: str) -> None:
         operand_magnitude=float(np.max(np.abs(expected_value[finite]))),
         err_msg="value",
     )
+
+
+# Cases whose regimes have states to loop over, covering every step kind a loop can
+# enclose: max, stay/switch, smoothed max, current shocks, lotteries, shared tables.
+LOOPED = (
+    "current_shocks_two",
+    "epstein_zin_power_mean",
+    "iskhakov_et_al_2017",
+    "mortality",
+    "normal_mixture_ar1",
+    "precautionary_savings_health",
+    "stochastic",
+    "switching_cost",
+    "taste_shocks_toy",
+)
+
+
+# Which of admission's loop nests a looped test forces.
+type LoopDepth = Literal["widest", "deepest"]
+
+
+@pytest.mark.parametrize("depth", ["widest", "deepest"])
+@pytest.mark.parametrize("case", LOOPED)
+def test_looped_schedules_agree_with_grid_search(
+    *, case: str, depth: LoopDepth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plans run in loops over the states solve and simulate as `GridSearch` does.
+
+    A budget too small for the whole tables makes admission loop over state axes;
+    these models fit any device, so loops are forced instead: the widest single loop
+    admission would try first, or its deepest nest (up to three loops, the narrowest
+    widths). Simulation replays the looped plan the solve recorded.
+    """
+    model, params = CASES[case]()
+    initial_conditions = _initial_conditions(model)
+    expected_values = _values(model=model, params=params)
+    expected = _simulate(
+        model=model, params=params, initial_conditions=initial_conditions
+    )
+    monkeypatch.setattr(admission, "auto_schedules", _looped(depth=depth))
+    admitted = _record_admitted(monkeypatch)
+    with _factored_regimes():
+        factored_model, _ = CASES[case]()
+    _assert_agree(
+        got=_values(model=factored_model, params=params), expected=expected_values
+    )
+    assert any(group.plan.schedule.loops for group in admitted), "no plan was looped"
+    got = _simulate(
+        model=factored_model, params=params, initial_conditions=initial_conditions
+    )
+    pd.testing.assert_frame_equal(
+        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
+    )
+
+
+# Every candidate plan of these regimes is solved; with the rules named, disabled.
+CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
+    "current_shocks_two": ("current_shocks_two", ()),
+    "iskhakov_et_al_2017": ("iskhakov_et_al_2017", ()),
+    "iskhakov_et_al_2017_declared_scopes": ("iskhakov_et_al_2017", ("scopes",)),
+    "many_actions": ("many_actions", ()),
+    "mortality_brute_force": ("mortality", rules.ALL_RULES),
+    "precautionary_savings_health": ("precautionary_savings_health", ()),
+    "stochastic": ("stochastic", ()),
+    "switching_cost": ("switching_cost", ()),
+    "taste_shocks_toy": ("taste_shocks_toy", ()),
+}
+
+# The candidate case in which each rule must apply to at least one admitted plan.
+RULE_WITNESSES: dict[rules.RuleName, str] = {
+    "scopes": "many_actions",
+    "declared_scopes": "iskhakov_et_al_2017_declared_scopes",
+    "additive_split": "many_actions",
+    "split_reads": "precautionary_savings_health",
+    "early_expectation": "many_actions",
+    "elimination_order": "many_actions",
+    "stay_switch_split": "switching_cost",
+    "shared_draws": "precautionary_savings_health",
+    "target_mixing": "precautionary_savings_health",
+}
+
+
+def test_every_rule_has_a_witness() -> None:
+    """Each rule applies, checked against `GridSearch`, in some candidate case."""
+    assert set(RULE_WITNESSES) == set(rules.ALL_RULES)
+    assert set(RULE_WITNESSES.values()) <= set(CANDIDATES)
+
+
+@pytest.mark.parametrize("candidate_case", sorted(CANDIDATES))
+def test_every_candidate_plan_agrees_with_grid_search(
+    *, candidate_case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every plan the planner offers computes `GridSearch`'s values, not one only.
+
+    Admission takes the cheapest candidate that fits; the others (other action orders,
+    targets mixed or kept separate, reads split or not) are exact too, and a budget
+    may pick any of them. Each is forced to the front in turn and solved; the rules
+    this case witnesses must apply to one of them.
+    """
+    case, disabled = CANDIDATES[candidate_case]
+    model, params = CASES[case]()
+    expected = _values(model=model, params=params)
+    monkeypatch.setattr(
+        pylcm_solver,
+        "PlanOptions",
+        functools.partial(PlanOptions, disable_rules=disabled),
+    )
+    admitted = _record_admitted(monkeypatch)
+    sizes: list[int] = []
+    applied: set[str] = set()
+    rotation = 0
+    while rotation == 0 or rotation < max(sizes):
+        monkeypatch.setattr(
+            admission, "_candidates", _rotated(rotation=rotation, sizes=sizes)
+        )
+        admitted.clear()
+        with _factored_regimes():
+            factored_model, _ = CASES[case]()
+        _assert_agree(
+            got=_values(model=factored_model, params=params), expected=expected
+        )
+        assert admitted, "no plan was admitted"
+        for group in admitted:
+            assert group.candidate == 0, "the forced candidate was not admitted"
+            assert group.brute_force == (not set(rules.ALL_RULES) - set(disabled))
+            applied |= {d.rule for d in group.plan.decisions if d.status == "applied"}
+        rotation += 1
+    witnessed = {r for r, c in RULE_WITNESSES.items() if c == candidate_case}
+    assert witnessed <= applied, f"never applied: {sorted(witnessed - applied)}"
 
 
 def _process_grid_from_params_models() -> dict[str, Callable[[], Model]]:
@@ -427,6 +550,109 @@ def _switching_init[**P](
         init(self, *args, **kwargs)
 
     return switched
+
+
+# The compiler's own functions, before any test replaces them.
+_CANDIDATES = admission._candidates
+_AUTO_SCHEDULES = admission.auto_schedules
+_COMPILE_GROUP = pylcm_solver.compile_group
+
+
+def _assert_agree(
+    *,
+    got: Mapping[tuple[int, RegimeName], npt.NDArray[np.floating]],
+    expected: Mapping[tuple[int, RegimeName], npt.NDArray[np.floating]],
+) -> None:
+    """Assert the same infeasible cells and the finite values equal to rounding."""
+    assert got.keys() == expected.keys()
+    for key, value in expected.items():
+        np.testing.assert_array_equal(
+            np.isfinite(got[key]), np.isfinite(value), err_msg=str(key)
+        )
+        finite = np.isfinite(value)
+        if not finite.any():
+            continue
+        assert_agrees_to_ulp(
+            got=got[key][finite],
+            expected=value[finite],
+            n_ulp=_N_ULP,
+            operand_magnitude=float(np.max(np.abs(value[finite]))),
+            err_msg=str(key),
+        )
+
+
+def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:
+    """Collect every group admission compiles from now on."""
+    admitted: list[CompiledGroup] = []
+
+    def recording(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+        log: Callable[[str], None] | None = None,
+    ) -> CompiledGroup:
+        group = _COMPILE_GROUP(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=opts,
+            log=log,
+        )
+        admitted.append(group)
+        return group
+
+    monkeypatch.setattr(pylcm_solver, "compile_group", recording)
+    return admitted
+
+
+def _looped(*, depth: LoopDepth) -> Callable[..., list[Schedule]]:
+    """Return admission's schedules with only the widest or the deepest loop nest.
+
+    A plan with no state to loop over keeps its schedules.
+    """
+
+    def schedules(
+        *, plan: BellmanPlan, budget: int, store: Iterable[StepId] = ()
+    ) -> list[Schedule]:
+        every = list(_AUTO_SCHEDULES(plan=plan, budget=budget, store=store))
+        looped = [s for s in every if s.loops]
+        if not looped:
+            return every
+        return looped[:1] if depth == "widest" else looped[-1:]
+
+    return schedules
+
+
+def _rotated(
+    *, rotation: int, sizes: list[int]
+) -> Callable[..., tuple[list[BellmanPlan], BellmanIR]]:
+    """Return the candidate plans rotated, so candidate `rotation` comes first.
+
+    Admission tries the candidates in order and records the index it admitted, and
+    the replay rebuilds from the same rotated list. `sizes` collects every list's
+    length.
+    """
+
+    def candidates(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+    ) -> tuple[list[BellmanPlan], BellmanIR]:
+        plans, ir = _CANDIDATES(
+            ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts
+        )
+        sizes.append(len(plans))
+        first = rotation % len(plans)
+        return [*plans[first:], *plans[:first]], ir
+
+    return candidates
 
 
 def _assert_switched(model: Model) -> None:

@@ -402,7 +402,7 @@ class _Admission:
             )
         return need
 
-    def admit(
+    def admit(  # noqa: C901 - one branch per way a schedule is dropped
         self, *, plan: BellmanPlan, schedules: list[Schedule]
     ) -> BellmanPlan | None:
         """Return the plan under the first schedule that fits, or None.
@@ -437,7 +437,15 @@ class _Admission:
                 continue
             if self.compiles >= self.opts.max_compiles:
                 break
-            need = self._need(plan=candidate, label=label)
+            try:
+                need = self._need(plan=candidate, label=label)
+            except jax.errors.JaxRuntimeError as e:
+                if "RESOURCE_EXHAUSTED" not in str(e):
+                    raise
+                # XLA's autotuning allocates while it compiles: a schedule whose
+                # compile does not fit in the device's free memory does not fit
+                self.dropped.append(f"{label}: XLA ran out of memory compiling it")
+                continue
             first = ratio is None
             if need and candidate.peak_bytes():
                 ratio = need / candidate.peak_bytes()
