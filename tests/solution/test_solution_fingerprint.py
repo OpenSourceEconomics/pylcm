@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
-from functools import partial
+from functools import partial, singledispatch
 from types import CodeType, FunctionType, MappingProxyType, ModuleType, SimpleNamespace
 from typing import NotRequired, TypeAliasType, TypedDict, Unpack, cast
 
@@ -2600,3 +2600,76 @@ def test_replayed_function_visits_give_the_full_walk_digest(
     walked = collective_household.get_model(n_periods=3)._model_structure_fingerprint
 
     assert replayed == walked
+
+
+def _scaled_once(c: FloatND) -> FloatND:
+    return c
+
+
+def _scaled_twice(c: FloatND) -> FloatND:
+    return 2.0 * c
+
+
+def test_singledispatch_of_a_model_function_stops_at_the_standard_library() -> None:
+    """The dispatcher `functools.singledispatch` builds is a closure of the standard
+    library, identified by its name and Python's version; its cells, such as a
+    weak-key cache, are not walked."""
+    once, again, twice = (
+        fingerprints._semantic_fingerprint(singledispatch(function))
+        for function in (_scaled_once, _scaled_once, _scaled_twice)
+    )
+    assert once == again
+    assert once != twice
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [
+        pytest.param(jax.grad, id="grad"),
+        pytest.param(jax.vmap, id="vmap"),
+        pytest.param(jnp.vectorize, id="vectorize"),
+    ],
+)
+def test_jax_transformation_of_a_model_function_reaches_it_through_wrapped(
+    transform: Callable[[Callable[..., FloatND]], Callable[..., FloatND]],
+) -> None:
+    """jax's wrapper is identified by its code's name and jax's version, and the
+    model function by the public `__wrapped__`; jax's closures are not walked."""
+    once, again, twice = (
+        fingerprints._semantic_fingerprint(transform(function))
+        for function in (_scaled_once, _scaled_once, _scaled_twice)
+    )
+    assert once == again
+    assert once != twice
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        pytest.param(
+            jax.grad(_scaled_once, argnums=0),
+            jax.grad(_scaled_once, argnums=1),
+            id="grad-argnums",
+        ),
+        pytest.param(
+            jax.vmap(_scaled_once, in_axes=0),
+            jax.vmap(_scaled_once, in_axes=1),
+            id="vmap-in_axes",
+        ),
+        pytest.param(
+            jnp.vectorize(_scaled_once, signature="()->()"),
+            jnp.vectorize(_scaled_once, signature="(n)->()"),
+            id="vectorize-signature",
+        ),
+        pytest.param(jax.grad(_scaled_once), jax.vmap(_scaled_once), id="grad-vmap"),
+    ],
+)
+def test_jax_transformation_arguments_outside_public_api_are_not_fingerprinted(
+    *, first: Callable[..., FloatND], second: Callable[..., FloatND]
+) -> None:
+    """jax keeps `argnums`, `in_axes` and `signature`, and which of `grad` and
+    `vmap` it applied, only in its closures behind one traceback boundary, so these
+    pairs share a fingerprint. This pins the known limit."""
+    assert fingerprints._semantic_fingerprint(first) == (
+        fingerprints._semantic_fingerprint(second)
+    )

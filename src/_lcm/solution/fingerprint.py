@@ -1500,6 +1500,16 @@ class _SemanticHasher:
         if (seal := _dependency_seal(value)) is not None:
             self.frame(label="dependency", payload=seal.encode())
             return
+        if (seal := _jax_wrapper_seal(value)) is not None:
+            # A jax transformation of a model function: jax's code is sealed by
+            # its version, and only the public `__wrapped__` leads back to the
+            # model. Its arguments, such as `in_axes`, live in jax's closures and
+            # are not walked.
+            self.frame(label="jax-wrapper", payload=seal.encode())
+            wrapped = vars(value).get("__wrapped__")
+            if wrapped is not None:
+                self.visit(value=wrapped)
+            return
         if self._visit_native_numeric_callable(value):
             return
         if _is_native_numeric_type(value) and isinstance(value, type):
@@ -2903,6 +2913,25 @@ def _dependency_seal(value: _Reachable) -> str | None:
         return None
     version = _dependency_versions().get(module.partition(".")[0])
     return None if version is None else f"{version}:{module}.{name}"
+
+
+def _jax_wrapper_seal(value: _Reachable) -> str | None:
+    """Name a function jax defines around a model function, sealed by jax's version.
+
+    `jax.grad`, `jax.vmap` and `jnp.vectorize` return a Python function whose code
+    is jax's, but `functools.wraps` gives it the model function's `__module__`, so
+    `_dependency_seal` does not stop it. Its own module and qualified name are
+    those of its code.
+    """
+    if not isinstance(value, types.FunctionType):
+        return None
+    module = value.__globals__.get("__name__")
+    if not isinstance(module, str) or module.partition(".")[0] != "jax":
+        return None
+    version = _dependency_versions().get("jax")
+    return (
+        None if version is None else f"{version}:{module}.{value.__code__.co_qualname}"
+    )
 
 
 @functools.cache
