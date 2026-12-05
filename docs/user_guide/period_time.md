@@ -225,7 +225,10 @@ by an explicit pass-through regime, declared as described
    destination or by a regime a pass-through leads to; a pass-through does not help.
    Draw the shock in the stage of the departure, in the regime that takes the
    composition action, or in an earlier stage, and carry it into the destination as a
-   state.
+   state. A shock the regime that takes the composition action does not draw is observed
+   only if a destination in the stage of the departure, the counterparty under `Consent`
+   included, both draws and reads it. A read counts anywhere in the destination's
+   `Regime`, also behind `Phased`, but not in its regime transition law alone.
 
 A regime in a model with stages may omit `utility` if, at every age, a regime linked to
 it within the period declares one; it then has no utility flow. Either every path from

@@ -10,6 +10,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A composition action that enters a pass-through and observes a shock drawn in a later
   stage raised an internal `ValueError` at build; it now raises
   `ModelInitializationError` that names the regime, the shock and the remedy.
+- A composition action observes a shock its own regime does not draw only if a
+  destination in the stage of the departure, the counterparty under `Consent` included,
+  both draws and reads it. A read counts anywhere in that destination's `Regime`, also
+  behind `Phased`, but not in its regime transition law alone; such a read raised the
+  same internal `ValueError` and is now refused by name too.
+- The checks of a regime's shock reads look behind `Phased` and into the laws of
+  `ByAge` and `ByPeriod`: a read there of a continuous shock's `<name>_code` raises
+  `ShockDeclarationError` as a direct read does.
 
 ### Documentation of a composition action into a later stage
 

@@ -49,6 +49,7 @@ from lcm.shocks import (
     _fingerprint,
 )
 from lcm.state_conditioned import StateConditioned
+from lcm.transition import ByAge
 from lcm.typing import (
     FunctionName,
     ParameterName,
@@ -627,7 +628,7 @@ def _fail_if_shock_reads_are_unlowered(
                 )
 
 
-def _iter_declared_callables(
+def _iter_declared_callables(  # noqa: C901 - one branch per declaration container
     value: object,  # noqa: PAN001 - walk heterogeneous user declaration fields without evaluating them
 ) -> Iterator[UserFunction]:
     if callable(value) and not isinstance(value, type):
@@ -635,6 +636,10 @@ def _iter_declared_callables(
     if isinstance(value, Mapping):
         for item in value.values():
             yield from _iter_declared_callables(item)
+    elif isinstance(value, Phased):
+        yield from _iter_declared_callables((value.solve, value.simulate))
+    elif isinstance(value, ByAge):
+        yield from _iter_declared_callables(value.laws)
     elif isinstance(value, tuple | list):
         for item in value:
             yield from _iter_declared_callables(item)

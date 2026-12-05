@@ -10,7 +10,7 @@ from _lcm.model_graph import GraphEdges
 from _lcm.params.temporal import temporal_parameter_names
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.schedules import RegimeTransitionLaw
-from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.regime_law import RegimeLaws
 from _lcm.shock_registry import _iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
 from _lcm.utils.functools import is_user_function
@@ -309,7 +309,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                     for destination in destinations
                     if stage_of[destination] == stage
                     for shock in _drawn(regime=regimes[destination], shocks=shocks)
-                    & _reads(regime=regimes[destination], law=laws[destination])
+                    & _reads(regime=regimes[destination])
                 }
             )
             if unseen:
@@ -461,12 +461,15 @@ def _drawn(*, regime: Regime, shocks: Mapping[ShockGroupName, ShockGroup]) -> se
     }
 
 
-def _reads(*, regime: Regime, law: RegimeLaw) -> set[str]:
-    """Return the names the regime's declared functions and its law read or observe."""
-    declared = (regime, law.transition, law.gated_edges)
+def _reads(*, regime: Regime) -> set[str]:
+    """Return what the regime's declarations read and its composition action observes.
+
+    The regime's law is left out: the engine draws a shock for a departure only where
+    the destination's problem reads it, and a read in the law alone does not.
+    """
     return {
         name
-        for func in _iter_declared_callables(declared)
+        for func in _iter_declared_callables(regime)
         for name in inspect.signature(func).parameters
     } | set(
         () if regime.composition_action is None else regime.composition_action.observes
