@@ -157,7 +157,7 @@ type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
 # ------------------------------------------------------------------------- deciding
 
 
-def unsupported_reason(  # noqa: C901, PLR0911 - one refusal per unsupported construct
+def unsupported_reason(  # noqa: C901 - one refusal per unsupported construct
     build: SolverBuildContext,
 ) -> str | None:
     """Return why FactoredGridSearch cannot solve this regime in pylcm, or None."""
@@ -170,8 +170,6 @@ def unsupported_reason(  # noqa: C901, PLR0911 - one refusal per unsupported con
         # regime (pylcm's shock timing is not in the build context, so a lottery that is
         # not a target state's law counts as a post-decision shock)
         return "current-period and post-decision shocks together (not lowered yet)"
-    if len(build.members) > 1:
-        return f"several members {build.members} (one value per member)"
     if build.continuation_specs.get(build.regime_name) is not None:
         return "publishes a continuation payload"
     for period in build.regimes_to_active_periods[build.regime_name]:

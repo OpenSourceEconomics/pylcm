@@ -279,8 +279,6 @@ def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - o
         )
         if getattr(user, f.name) != default:
             return f"declares {f.name!r}, a Regime field the IR does not know"
-    if len(user.members) != 1:
-        return f"has several members {tuple(user.members)} (one value per member)"
     for name, what in _DEFAULT_FIELDS.items():
         value = getattr(user, name)
         if name == "koopmans_aggregator" and type(value) in (
