@@ -297,58 +297,101 @@ Give the law parameter a named function that reads a regime function declared wi
 ```python
 import jax.numpy as jnp
 
-from lcm import Phased, Regime
+from lcm import DiscreteGrid, InitialNodes, Model, Phased, Regime, categorical
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
+from lcm.typing import DiscreteAction, FloatND, IntND, ScalarInt
 
 
-def p_good_perceived():
+@categorical(ordered=False)
+class Status:
+    alive: ScalarInt
+
+
+@categorical(ordered=False)
+class Luck:
+    bad: ScalarInt
+    good: ScalarInt
+
+
+@categorical(ordered=False)
+class Work:
+    no: ScalarInt
+    yes: ScalarInt
+
+
+def utility(*, work: DiscreteAction, luck: IntND, eps: FloatND) -> FloatND:
+    return jnp.where(luck == Luck.good, 2.0, -1.0) * work + eps
+
+
+def p_good_perceived() -> FloatND:
     return jnp.asarray(0.3)
 
 
-def p_good_actual():
+def p_good_actual() -> FloatND:
     return jnp.asarray(0.8)
 
 
-def luck_probs(*, p_good):
+def luck_probs(*, p_good: FloatND) -> FloatND:
     return jnp.stack([1.0 - p_good, p_good], axis=-1)
 
 
-def eps_location(*, eps_mean):
+def eps_location(*, eps_mean: FloatND) -> FloatND:
     return eps_mean
 
 
-def eps_mean_perceived():
+def eps_mean_perceived() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def eps_mean_actual():
+def eps_mean_actual() -> FloatND:
     return jnp.asarray(0.5)
 
 
-shocks = {
-    "fortune": ShockGroup(shocks={"luck": Discrete(categories=Luck, probs=luck_probs)}),
-    "noise": ShockGroup(
-        shocks={"eps": Normal(mu=eps_location, sigma=1.0)},
-        nodes=Product(eps=GaussHermite(5)),
-    ),
-}
-alive = Regime(
-    actions={"work": work_grid},
-    functions={
-        "utility": utility,
-        "p_good": Phased(solve=p_good_perceived, simulate=p_good_actual),
-        "eps_mean": Phased(solve=eps_mean_perceived, simulate=eps_mean_actual),
+model = Model(
+    n_periods=1,
+    regime_id_class=Status,
+    regimes={
+        "alive": Regime(
+            actions={"work": DiscreteGrid(Work)},
+            functions={
+                "utility": utility,
+                "p_good": Phased(solve=p_good_perceived, simulate=p_good_actual),
+                "eps_mean": Phased(solve=eps_mean_perceived, simulate=eps_mean_actual),
+            },
+            shocks=("fortune", "noise"),
+        )
     },
-    shocks=("fortune", "noise"),
+    shocks={
+        "fortune": ShockGroup(
+            shocks={"luck": Discrete(categories=Luck, probs=luck_probs)}
+        ),
+        "noise": ShockGroup(
+            shocks={"eps": Normal(mu=eps_location, sigma=1.0)},
+            nodes=Product(eps=GaussHermite(5)),
+        ),
+    },
+    initial_nodes=InitialNodes(by_period={0: "alive"}),
+    edges={},
+)
+solution = model.solve(params={}, log_level="off")
+result = model.simulate(
+    params={},
+    solution=solution,
+    initial_conditions={
+        "period": jnp.zeros(1_000, dtype=jnp.int32),
+        "regime_id": jnp.full(
+            1_000, model.regime_names_to_ids["alive"], dtype=jnp.int32
+        ),
+    },
+    seed=0,
+    log_level="off",
 )
 ```
 
-The registry binds each group's law once per phase:
-
-- the solution's expectation over the shock uses the `solve` law;
-- simulated draws use the `simulate` law;
-- a composition action's `observes=` sees the simulated draw, so it follows the
-  `simulate` law too.
+`model.solve` integrates over `luck` and `eps` with the `solve` laws: good luck has
+probability 0.3 and `eps` has mean 0. `model.simulate` draws them from the `simulate`
+laws: good luck has probability 0.8 and `eps` has mean 0.5. A composition action's
+`observes=` sees the simulated draw, so it follows the `simulate` law too.
 
 Two forms are refused:
 
