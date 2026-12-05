@@ -2922,6 +2922,11 @@ def _jax_wrapper_seal(value: _Reachable) -> str | None:
     is jax's, but `functools.wraps` gives it the model function's `__module__`, so
     `_dependency_seal` does not stop it. Its own module and qualified name are
     those of its code.
+
+    The transformation's arguments (`argnums`, `in_axes`, `signature`) and, for
+    `jax.grad` against `jax.vmap`, the transformation itself live only in jax's
+    closures, which the fingerprint does not enter. Such wrappers of one model
+    function therefore share a fingerprint.
     """
     if not isinstance(value, types.FunctionType):
         return None
