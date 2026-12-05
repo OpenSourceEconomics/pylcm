@@ -148,7 +148,9 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
 
         - every path from it within the period meets a regime with utility, or
         - every path into it within the period meets one, which is the only way
-          at an age at which its edges cross into the next period.
+          at an age at which its edges cross into the next period. A path into
+          it also follows a composition action that enters it from its own or an
+          earlier stage, at every age.
 
     """
     if not time.stages:
@@ -161,6 +163,10 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     # cross into the next period.
     in_period: dict[UserAge, dict[RegimeName, set[RegimeName]]] = {}
     crossing_at: dict[UserAge, set[RegimeName]] = {}
+    # The regimes whose composition actions enter each regime within their period.
+    # Whether a composition action is open at an age is a runtime condition, so the
+    # link counts at every age.
+    entered_by: dict[RegimeName, set[RegimeName]] = {}
     nonlinear: dict[RegimeName, list[UserFunction]] = {}
     has_utility = {
         name: regime.functions.get("utility") is not None
@@ -261,6 +267,10 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                 ),
             )
         )
+        if composition_action_ is not None:
+            for target in composition_action_.destinations.values():
+                if stage_of[target.regime] >= stage:
+                    entered_by.setdefault(target.regime, set()).add(name)
         for destination in destinations:
             if stage_of[destination] < stage:
                 problems.append(
@@ -361,22 +371,39 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     @functools.cache
     def reaches_utility(*, name: RegimeName, age: UserAge) -> bool:
         """Return whether every path from `name` within the period meets a utility."""
-        targets = in_period[age].get(name, set())
+        targets = in_period.get(age, {}).get(name, set())
         return bool(targets) and all(
             has_utility[target] or reaches_utility(name=target, age=age)
             for target in targets
         )
 
     @functools.cache
-    def reached_from_utility(*, name: RegimeName, age: UserAge) -> bool:
-        """Return whether every path into `name` within the period meets a utility."""
-        sources = [
-            source for source, targets in in_period[age].items() if name in targets
+    def reached_from_utility(
+        *, name: RegimeName, age: UserAge, seen: frozenset[RegimeName] = frozenset()
+    ) -> bool | None:
+        """Return whether every path into `name` within the period meets a utility.
+
+        A path follows edges and composition actions; one that returns to a regime
+        already on it is not followed. Return None if no path is followed.
+        """
+        sources = {
+            source
+            for source, targets in in_period.get(age, {}).items()
+            if name in targets
+        } | entered_by.get(name, set())
+        sources.discard(name)
+        if not sources:
+            return False
+        followed = [
+            branch
+            for source in sources - seen
+            if (
+                branch := has_utility[source]
+                or reached_from_utility(name=source, age=age, seen=seen | {name})
+            )
+            is not None
         ]
-        return bool(sources) and all(
-            has_utility[source] or reached_from_utility(name=source, age=age)
-            for source in sources
-        )
+        return all(followed) if followed else None
 
     def may_omit_utility(name: RegimeName) -> bool:
         """Return whether `name` is linked to a utility at each age it is in."""
@@ -387,11 +414,8 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
             or any(name in targets for targets in within_period.values())
         }
         return bool(ages) and all(
-            age in in_period
-            and (
-                reaches_utility(name=name, age=age)
-                or reached_from_utility(name=name, age=age)
-            )
+            reaches_utility(name=name, age=age)
+            or reached_from_utility(name=name, age=age) is True
             for age in ages
         )
 

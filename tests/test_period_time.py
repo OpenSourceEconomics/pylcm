@@ -3180,6 +3180,243 @@ def test_a_terminal_regime_without_utility_is_refused() -> None:
         )
 
 
+@lcm.categorical(ordered=False)
+class EnteredId:
+    named: ScalarInt
+    deciding: ScalarInt
+    through: ScalarInt
+
+
+_ENTERED_PAYMENT = 0.5
+_ENTERED_DISCOUNT = 0.8
+
+
+def _named_utility(*, wealth: ContinuousState) -> FloatND:
+    return jnp.sqrt(wealth) + 1.0
+
+
+def _deciding_utility() -> FloatND:
+    return jnp.asarray(-10.0)
+
+
+def _entering_payment(*, payment: FloatND) -> FloatND:
+    return -payment
+
+
+def _wealth_entered(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _open_in_period_zero(*, period: Period) -> BoolND:
+    return period == 0
+
+
+def _never_open(*, period: Period) -> BoolND:
+    return period < 0
+
+
+def _entered_through(
+    *,
+    zero_utility: bool = False,
+    koopmans_aggregator: lcm.CESAggregator | None = None,
+    available: Callable[..., BoolND] = _open_in_period_zero,
+    starting: tuple[RegimeName, ...] = ("deciding",),
+) -> lcm.Model:
+    """A regime without utility that an agent enters only by a composition action.
+
+    `deciding` declares a utility and a composition action into `through` of its
+    own stage; the ordinary edge of `through` crosses into `named` of the earlier
+    stage, in the next period. Agents start period 0 in `starting`.
+    """
+    grid = lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+    return lcm.Model(
+        n_periods=2,
+        stages={"early": ("named",), "late": ("deciding", "through")},
+        regimes={
+            "named": lcm.Regime(
+                states={"wealth": grid}, functions={"utility": _named_utility}
+            ),
+            "deciding": lcm.Regime(
+                states={"wealth": grid},
+                functions={"utility": _deciding_utility},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "self": lcm.Destination(
+                            regime="through",
+                            projection={"wealth": _wealth_entered},
+                            utility_adjustment=_entering_payment,
+                        )
+                    },
+                    rule=lcm.PCOnActions(),
+                    available=available,
+                ),
+            ),
+            "through": lcm.Regime(
+                states={"wealth": grid},
+                functions={"utility": _zero_utility} if zero_utility else {},
+                state_transitions={"wealth": lcm.fixed_transition("wealth")},
+                koopmans_aggregator=koopmans_aggregator,
+            ),
+        },
+        regime_id_class=EnteredId,
+        initial_nodes=lcm.InitialNodes(by_period={0: starting}),
+        edges={"through": {"named": lcm.PeriodRange(exclusive_stop=1)}},
+        fixed_params={"discount_factor": _ENTERED_DISCOUNT},
+    )
+
+
+_ENTERED_PARAMS = {
+    "deciding": {
+        "composition_action": {
+            "destinations": {
+                "self": {"utility_adjustment": {"payment": _ENTERED_PAYMENT}}
+            }
+        }
+    }
+}
+
+
+def test_a_regime_entered_by_a_composition_action_may_omit_its_utility() -> None:
+    """A composition action of a regime with utility links its destination.
+
+    Oracles: the same model with a utility of zero declared in `through`, and by
+    hand, the payment plus the discounted value of `named` in the next period.
+    """
+    model = _entered_through()
+    values = model.solve(params=_ENTERED_PARAMS, log_level="off").values
+    expected = (
+        _entered_through(zero_utility=True)
+        .solve(params=_ENTERED_PARAMS, log_level="off")
+        .values
+    )
+    assert set(values) == set(expected)
+    for step, regimes in expected.items():
+        assert set(values[step]) == set(regimes)
+        for name, value in regimes.items():
+            assert_agrees_to_ulp(
+                got=values[step][name], expected=value, n_ulp=4, operand_magnitude=10.0
+            )
+    named_next = jnp.sqrt(jnp.linspace(1.0, 5.0, 5)) + 1.0
+    deciding = values[model.step_of(period=0, regime_name="deciding")]["deciding"]
+    assert_agrees_to_ulp(
+        got=np.asarray(deciding).ravel(),
+        expected=-_ENTERED_PAYMENT + _ENTERED_DISCOUNT * named_next,
+        n_ulp=4,
+        operand_magnitude=10.0,
+    )
+
+
+def test_a_regime_entered_by_a_composition_action_under_ces_is_refused() -> None:
+    """The link does not let a regime without utility cross under CES."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'through' in stage 'late' has no utility and its edges cross into "
+        r"the next period under the Koopmans aggregator `CESAggregator`",
+    ):
+        _entered_through(koopmans_aggregator=lcm.CESAggregator())
+
+
+def test_a_composition_action_never_open_still_links_its_destination() -> None:
+    """The link counts at every age, also where the composition action is closed.
+
+    Whether a composition action is available at an age is known only when the
+    model is solved, so the model is accepted although the action of `deciding` is
+    never open and agents start period 0 in `through`, which has no utility. Those
+    agents meet no utility that period. Oracle by hand: the discounted value of
+    `named` in the next period.
+    """
+    model = _entered_through(available=_never_open, starting=("deciding", "through"))
+    values = model.solve(params={}, log_level="off").values
+    through = values[model.step_of(period=0, regime_name="through")]["through"]
+    assert_agrees_to_ulp(
+        got=np.asarray(through).ravel(),
+        expected=_ENTERED_DISCOUNT * (jnp.sqrt(jnp.linspace(1.0, 5.0, 5)) + 1.0),
+        n_ulp=4,
+        operand_magnitude=10.0,
+    )
+
+
+@lcm.categorical(ordered=False)
+class LoopId:
+    named: ScalarInt
+    u: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+
+
+def _loop_action(*, regime: RegimeName) -> lcm.CompositionAction:
+    return lcm.CompositionAction(
+        destinations={
+            "self": lcm.Destination(
+                regime=regime, projection={"wealth": _wealth_entered}
+            )
+        },
+        rule=lcm.PCOnActions(),
+    )
+
+
+def _composition_loop(*, entered_from_u: RegimeName | None) -> lcm.Model:
+    """A loop of composition actions between `a` and `b`, which have no utility.
+
+    `u` declares a utility and, unless `entered_from_u` is None, a composition
+    action into that regime; the edges of `a` and `b` cross into `named` of the
+    earlier stage, in the next period.
+    """
+    grid = lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+    loop = {
+        name: lcm.Regime(
+            states={"wealth": grid},
+            state_transitions={"wealth": lcm.fixed_transition("wealth")},
+            composition_action=_loop_action(regime=other),
+        )
+        for name, other in (("a", "b"), ("b", "a"))
+    }
+    return lcm.Model(
+        n_periods=2,
+        stages={"early": ("named",), "late": ("u", "a", "b")},
+        regimes={
+            "named": lcm.Regime(
+                states={"wealth": grid}, functions={"utility": _named_utility}
+            ),
+            "u": lcm.Regime(
+                states={"wealth": grid},
+                functions={"utility": _deciding_utility},
+                composition_action=None
+                if entered_from_u is None
+                else _loop_action(regime=entered_from_u),
+            ),
+            **loop,
+        },
+        regime_id_class=LoopId,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("u",)}),
+        edges={
+            name: {"named": lcm.PeriodRange(exclusive_stop=1)} for name in ("a", "b")
+        },
+        fixed_params={"discount_factor": _ENTERED_DISCOUNT},
+    )
+
+
+@pytest.mark.parametrize("entered_from_u", ["a", "b"])
+def test_a_loop_of_composition_actions_entered_from_utility_builds(
+    entered_from_u: RegimeName,
+) -> None:
+    """A path back to a regime already on it is not followed and does not fail.
+
+    Every path into `a` and `b` starts at `u`, which declares a utility.
+    """
+    model = _composition_loop(entered_from_u=entered_from_u)
+    assert set(model.regime_names_to_ids) == {"named", "u", "a", "b"}
+
+
+def test_a_loop_of_composition_actions_without_utility_is_refused() -> None:
+    """A loop that no regime with utility enters links neither of its regimes."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match=r"A 'utility' function must be provided",
+    ):
+        _composition_loop(entered_from_u=None)
+
+
 # The periods the readers below were called with, filled from inside the program.
 _PERIODS_READ: set[int] = set()
 

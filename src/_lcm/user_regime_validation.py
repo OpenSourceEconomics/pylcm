@@ -1282,7 +1282,7 @@ def _validate_completeness(
                 else "A regime may omit it only in a model with stages, and only "
                 "if, at every age, a regime linked to it within the period "
                 "declares one; where its edges cross into the next period, that "
-                "is a regime whose edges lead to it."
+                "is a regime whose edges or composition actions lead to it."
             ),
         )
     elif missing:
