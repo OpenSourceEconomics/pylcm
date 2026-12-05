@@ -5,6 +5,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A composition action observes a shock its source draws and carries into a later stage
+
+- A model with stages in which a source draws a shock, its composition action observes
+  it, and its projection writes it into a state of a destination in a later stage of the
+  period raised an internal `KeyError` in `solve`. It now solves and simulates, with the
+  same value as the model without stages.
+
 ### Endogenous-grid solvers refuse a `LinearAggregator` subclass with its own `__call__`
 
 - A subclass of `lcm.LinearAggregator` that defines its own `__call__` was solved by

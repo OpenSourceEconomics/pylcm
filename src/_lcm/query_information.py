@@ -888,11 +888,19 @@ def continuation_columns(
       whether it runs at all.
 
     A shock the ancestor observes brings the shocks that realise the observation
-    with it. None when a read is not attributable.
+    with it. A read of the destination's value later in the period reads no shock
+    of its own frame: the stored value integrates the destination's draws. None
+    when a read is not attributable.
     """
     node = definitions[name]
-    reads = getattr(
-        node.context.Q_and_F_functions[node.read.period], "continuation_reads", None
+    reads = (
+        frozenset()
+        if node.landing is not None
+        else getattr(
+            node.context.Q_and_F_functions[node.read.period],
+            "continuation_reads",
+            None,
+        )
     )
     chain = node.ancestors
     parts = (
