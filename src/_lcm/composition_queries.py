@@ -1747,27 +1747,48 @@ def _bind_observation_sources(*, nodes: dict[str, QueryNode], period: int) -> No
         sources = {}
         aliases = {}
         counts = {}
-        for producer in node.inputs.values():
+        operands = {}
+        for operand, producer in node.inputs.items():
+            operands.setdefault(producer, operand)
             target = nodes[producer]
             target_plan = target.context.current_iid_plans.get(period)
             if target_plan is None:
                 continue
             for group, binding, support in target_plan.bindings:
                 if requested & binding.group.shocks.keys():
-                    if group in sources and (
-                        counts[group] != support.weights.size
-                        or not _same_observation_context(
-                            source=nodes[sources[group]],
-                            target=target,
-                            group=group,
-                            shocks=frozenset(requested & binding.group.shocks.keys()),
-                            period=period,
+                    if group in sources:
+                        reason = (
+                            "the group has a different number of nodes at the two "
+                            "landings"
+                            if counts[group] != support.weights.size
+                            else _observation_context_difference(
+                                source=nodes[sources[group]],
+                                target=target,
+                                group=group,
+                                shocks=frozenset(
+                                    requested & binding.group.shocks.keys()
+                                ),
+                                period=period,
+                            )
                         )
-                    ):
-                        raise RegimeInitializationError(
-                            f"Policy query {key!r} observes group {group!r} in "
-                            "different producing law contexts."
-                        )
+                        if reason is not None:
+                            raise RegimeInitializationError(
+                                _unequal_observed_law_message(
+                                    regime=node.read.target,
+                                    declaration=node.context.user_regimes_at(
+                                        period=period
+                                    )[node.read.target].composition_action,
+                                    group=group,
+                                    landings=(
+                                        (
+                                            operands[sources[group]],
+                                            nodes[sources[group]],
+                                        ),
+                                        (operand, target),
+                                    ),
+                                    reason=reason,
+                                )
+                            )
                     sources.setdefault(group, producer)
                     aliases.setdefault(group, [])
                     if producer not in aliases[group]:
@@ -1789,37 +1810,78 @@ def _bind_observation_sources(*, nodes: dict[str, QueryNode], period: int) -> No
         )
 
 
-def _same_observation_context(
+def _unequal_observed_law_message(
+    *,
+    regime: RegimeName,
+    declaration: CompositionAction | None,
+    group: ShockGroupName,
+    landings: tuple[tuple[str, QueryNode], tuple[str, QueryNode]],
+    reason: str,
+) -> str:
+    """Name the two landings whose observed draw would need two laws."""
+    described = []
+    for operand, landing in landings:
+        member = operand.removeprefix("composition_action_")
+        destination = (
+            None if declaration is None else declaration.destinations.get(member)
+        )
+        projection = (
+            {}
+            if destination is None or not isinstance(destination.projection, Mapping)
+            else {
+                state: getattr(function, "__name__", type(function).__name__)
+                for state, function in destination.projection.items()
+            }
+        )
+        described.append(
+            f"member {member!r} into {landing.read.target!r} with projection "
+            f"{projection!r}"
+        )
+    return (
+        f"Regime {regime!r} observes group {group!r} at its composition action, and "
+        f"the destinations of {described[0]} and of {described[1]} both draw it. "
+        "One draw serves both members, so its law must be the same at both landing "
+        f"states, but {reason}. Give these members the same law at landing, or draw "
+        f"{group!r} in {regime!r} and carry it to the destinations as a state."
+    )
+
+
+def _observation_context_difference(  # noqa: C901, PLR0911 - one refusal per failed proof obligation
     *,
     source: QueryNode,
     target: QueryNode,
     group: ShockGroupName,
     shocks: frozenset[ShockName],
     period: int,
-) -> bool:
-    """Prove equal producing operands, including captured helpers and parameters."""
+) -> str | None:
+    """Why equal producing operands are not proved, or None when they are.
+
+    The proof is static: the same law functions, helpers and parameter paths, the
+    same grid of every state the law reads, and the same landing projection of that
+    state. Both projections read the same source point, so the same function gives
+    the same landing value. Different functions are refused even where they return
+    the same values.
+    """
     from _lcm.shock_projection import _law_record  # noqa: PLC0415
 
     if source is target:
-        return True
+        return None
     source_plan = source.context.current_iid_plans.get(period)
     target_plan = target.context.current_iid_plans.get(period)
-    if (
-        source_plan is None
-        or target_plan is None
-        or (
-            (source.read.phase, source.read.period)
-            != (target.read.phase, target.read.period)
-        )
+    if source_plan is None or target_plan is None:
+        return "one landing has no law plan in this period"
+    if (source.read.phase, source.read.period) != (
+        target.read.phase,
+        target.read.period,
     ):
-        return False
+        return "the landings are read in different phases or periods"
     bindings = [
         {name: binding for name, binding, _ in plan.bindings}
         for plan in (source_plan, target_plan)
     ]
     if any(group not in bound for bound in bindings):
-        return False
-    for shock in shocks:
+        return "one landing does not draw the group"
+    for shock in sorted(shocks):
         records = [
             _law_record(
                 shock=shock, group=group, binding=bound[group], parameter_paths={}
@@ -1827,18 +1889,34 @@ def _same_observation_context(
             for bound in bindings
         ]
         if records[0] != records[1]:
-            return False
-        if any(
-            state not in source.read.projection
-            or state not in target.read.projection
-            or _fingerprint((bindings[0][group].state_domains.get(state),))
-            != _fingerprint((bindings[1][group].state_domains.get(state),))
-            or _fingerprint((source.read.projection[state],))
-            != _fingerprint((target.read.projection[state],))
-            for state in records[0][1]
-        ):
-            return False
-    return True
+            return (
+                f"the law of {shock!r} reads different functions or parameters at "
+                "the two landings"
+            )
+        for state in sorted(records[0][1]):
+            if state not in source.read.projection or (
+                state not in target.read.projection
+            ):
+                return (
+                    f"the law of {shock!r} reads state {state!r}, which a "
+                    "destination's projection does not set"
+                )
+            if _fingerprint(
+                (bindings[0][group].state_domains.get(state),)
+            ) != _fingerprint((bindings[1][group].state_domains.get(state),)):
+                return (
+                    f"the law of {shock!r} reads state {state!r}, whose grid "
+                    "differs at the two landings"
+                )
+            if _fingerprint((source.read.projection[state],)) != _fingerprint(
+                (target.read.projection[state],)
+            ):
+                return (
+                    f"the law of {shock!r} reads state {state!r}, which the two "
+                    "projections set by different functions, so the landing "
+                    "values are not proved equal"
+                )
+    return None
 
 
 def _validate_query_projection_bindings(
@@ -1890,8 +1968,15 @@ def _validate_query_projection_bindings(
             )
             if not shared or origin is node:
                 continue
-            if not _same_observation_context(
-                source=origin, target=node, group=group, shocks=shared, period=period
+            if (
+                _observation_context_difference(
+                    source=origin,
+                    target=node,
+                    group=group,
+                    shocks=shared,
+                    period=period,
+                )
+                is not None
             ):
                 raise RegimeInitializationError(
                     f"Shared discrete observation {sorted(shared)!r} for "

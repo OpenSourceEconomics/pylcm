@@ -2877,9 +2877,13 @@ def _dependency_seal(value: _Reachable) -> str | None:
     or callable object defined in the standard library or in a declared dependency
     is identified by its qualified name and that package's version; what it does
     internally is the package's business. A `functools.partial` and a bound method
-    are not stopped here: their target and receiver may be the model's own.
+    are not stopped here: their target and receiver may be the model's own. Nor is
+    a closure a dependency builds, such as a dags DAG: its cells may hold the
+    model's own functions.
     """
     if isinstance(value, functools.partial) or inspect.ismethod(value):
+        return None
+    if inspect.isfunction(value) and value.__closure__:
         return None
     if isinstance(value, types.ModuleType):
         module = value.__name__
