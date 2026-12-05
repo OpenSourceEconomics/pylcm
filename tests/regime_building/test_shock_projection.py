@@ -27,6 +27,7 @@ from lcm import (
     MutualConsent,
     PCOnActions,
     PCOnWeight,
+    Phased,
     Regime,
     Transfer,
     categorical,
@@ -863,6 +864,7 @@ def _separating_pair(
     source_state: bool = False,
     levels: tuple[Callable[..., FloatND], Callable[..., FloatND]] | None = None,
     transfer: Transfer | None = None,
+    phased_f: bool = False,
 ) -> Model:
     """Members f and m of `pair` land by `projections`; only destinations draw g.
 
@@ -870,6 +872,7 @@ def _separating_pair(
     into one couple regime). `levels` are the landing regimes' helpers `level`,
     for a law that reads it. With `source_state`, `pair` has a state y that the
     projections may read. With `transfer`, the rule is mutual consent with it.
+    With `phased_f`, f's projection is `Phased`, the same in both phases.
     """
     f_to, m_to = projections
 
@@ -909,6 +912,12 @@ def _separating_pair(
         }
         others = {"q1": landing(0), "q2": landing(1)}
         ids = _SeparateIds
+    if phased_f:
+        destinations["f"] = Destination(
+            regime=destinations["f"].regime,
+            role=destinations["f"].role,
+            projection=Phased(solve={"x": f_to}, simulate={"x": f_to}),
+        )
     if order == "mf":
         destinations = {"m": destinations["m"], "f": destinations["f"]}
     return Model(
@@ -1049,3 +1058,78 @@ def test_observed_group_law_read_at_two_transfers_names_the_member_and_transfer(
         r"transfers.*leave the states the law reads unchanged.*draw 'gg' in 'pair'",
         message,
     )
+
+
+def test_refusal_names_the_functions_of_a_phased_projection() -> None:
+    """The declaration is resolved for the phase of the reads before it is named."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"member 'f' into 'q1' with projection \{'x': '_to_zero'\} and "
+        r"of member 'm' into 'q2' with projection \{'x': '_to_one'\}",
+    ):
+        _separating_pair(
+            layout="two_regimes", projections=(_to_zero, _to_one), phased_f=True
+        )
+
+
+@categorical(ordered=False)
+class _ConsentIds:
+    single_f: ScalarInt
+    single_m: ScalarInt
+    couple: ScalarInt
+
+
+def _consent_formation() -> Model:
+    """single_f forms a couple at x = 0 by consent; the counterparty single_m lands at
+    x = 1. The couple and single_m both draw g by a law that reads x."""
+    return Model(
+        n_periods=1,
+        regimes={
+            "single_f": Regime(
+                functions={"utility": _stay},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="couple", role="f", projection={"x": _to_zero}
+                        )
+                    },
+                    rule=Consent(
+                        counterparty=Counterparty(
+                            regime="single_m", role="m", projection={"x": _to_one}
+                        )
+                    ),
+                    observes=("g",),
+                ),
+            ),
+            "single_m": Regime(
+                states={"x": _X}, functions={"utility": _land}, shocks=("gg",)
+            ),
+            "couple": Regime(
+                states={"x": _X},
+                functions={
+                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                },
+                shocks=("gg",),
+            ),
+        },
+        regime_id_class=_ConsentIds,
+        initial_nodes=InitialNodes(by_period={0: ("single_f",)}),
+        edges={},
+        shocks={
+            "gg": ShockGroup(
+                shocks={"g": Discrete(categories=_Outcome, probs=_g_by_landing)}
+            )
+        },
+    )
+
+
+def test_refusal_names_the_counterparty_under_consent() -> None:
+    """The landing of the counterparty is named as the counterparty, with the
+    projection of the consent rule's counterparty."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"member 'self' into 'couple' with projection \{'x': '_to_zero'\} and "
+        r"of the counterparty into 'single_m' with projection \{'x': '_to_one'\}.*"
+        r"Give the member and the counterparty the same law at landing",
+    ):
+        _consent_formation()
