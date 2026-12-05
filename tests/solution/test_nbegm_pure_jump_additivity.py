@@ -15,6 +15,7 @@ import functools
 import gc
 import itertools
 import weakref
+from collections.abc import Callable
 from types import MappingProxyType
 from typing import Literal
 
@@ -34,7 +35,7 @@ from _lcm.solution.preconditions import check_solver_params
 from _lcm.typing import EconFunctionArg
 from lcm.exceptions import RegimeInitializationError
 from lcm.model import Model
-from lcm.typing import FloatND, UserParams
+from lcm.typing import FloatND, IntND, UserParams
 from tests.test_models import nbegm_jump_schedule_toy as toy
 
 
@@ -173,7 +174,7 @@ def _scalar_interval_oracle_accepts(
     *,
     liquid_bounds: tuple[float, float],
     thresholds: tuple[tuple[float, str], ...],
-    coefficient_at,
+    coefficient_at: Callable[..., tuple[float, float]],
     require_unit_slope: bool,
     enable_x64: bool,
     integer_codes: tuple[int, ...] = (0,),
@@ -215,7 +216,7 @@ def _direct_source(
 
 def _production_probe_accepts(
     *,
-    budget,
+    budget: Callable[..., FloatND],
     liquid_grid: tuple[float, ...],
     params: dict[str, float],
     sources: tuple[_NBEGMSource, ...],
@@ -252,7 +253,7 @@ def _production_probe_accepts(
 def _evaluate_at_precision(
     *,
     enable_x64: bool,
-    evaluate,
+    evaluate: Callable[[], bool],
 ) -> bool:
     """Run one generated decision under the requested canonical JAX dtype."""
     previous = jax.config.read("jax_enable_x64")
@@ -283,7 +284,9 @@ def test_generated_breakpoint_positions_and_permutations_match_scalar_oracle(
     left, right = threshold_values
     lower, upper = sorted(threshold_values)
 
-    def budget(*, liquid, threshold_left, threshold_right):
+    def budget(
+        *, liquid: FloatND, threshold_left: FloatND, threshold_right: FloatND
+    ) -> FloatND:
         lo = jnp.minimum(threshold_left, threshold_right)
         hi = jnp.maximum(threshold_left, threshold_right)
         return jnp.where(
@@ -331,7 +334,9 @@ def test_generated_narrow_curved_interval_matches_scalar_oracle(
     lower = 8.875
     upper = 9.125
 
-    def budget(*, liquid, lower_threshold, upper_threshold):
+    def budget(
+        *, liquid: FloatND, lower_threshold: FloatND, upper_threshold: FloatND
+    ) -> FloatND:
         inside = (liquid > lower_threshold) & (liquid < upper_threshold)
         curved = liquid + 0.25 * (liquid - lower_threshold) ** 2
         return jnp.where(inside, curved, liquid)
@@ -373,7 +378,9 @@ def test_generated_discrete_code_branch_matches_scalar_oracle(
     """A non-unit branch live only at an actual discrete code is refused."""
     cliff = 10.25
 
-    def budget(*, liquid, cliff_threshold, branch_code):
+    def budget(
+        *, liquid: FloatND, cliff_threshold: FloatND, branch_code: IntND
+    ) -> FloatND:
         bad_branch = (branch_code == 7) & (liquid >= cliff_threshold)
         return jnp.where(bad_branch, 2.0 * liquid, liquid)
 
@@ -413,7 +420,7 @@ def test_endpoint_adjacent_interval_matches_scalar_oracle(
     scalar = np.float64 if enable_x64 else np.float32
     threshold = float(np.nextafter(scalar(1.0), scalar(21.0)))
 
-    def budget(*, liquid, cliff_threshold):
+    def budget(*, liquid: FloatND, cliff_threshold: FloatND) -> FloatND:
         del cliff_threshold
         return liquid
 
@@ -460,7 +467,9 @@ def test_legal_piecewise_affine_routes_match_scalar_oracle(
     lower = 8.875
     upper = 9.125
 
-    def budget(*, liquid, lower_threshold, upper_threshold):
+    def budget(
+        *, liquid: FloatND, lower_threshold: FloatND, upper_threshold: FloatND
+    ) -> FloatND:
         return jnp.where(
             liquid < lower_threshold,
             slopes[0] * liquid + 3.0,
@@ -511,10 +520,14 @@ def test_legal_non_unit_derived_ride_route_matches_scalar_oracle(
     scale = 2.0
     codes = (0, 1)
 
-    def derived_of_liquid(*, liquid, scale, ride_code):
+    def derived_of_liquid(
+        *, liquid: FloatND, scale: FloatND, ride_code: IntND
+    ) -> FloatND:
         return scale * liquid + ride_code
 
-    def budget(*, liquid, threshold, scale, ride_code):
+    def budget(
+        *, liquid: FloatND, threshold: FloatND, scale: FloatND, ride_code: IntND
+    ) -> FloatND:
         transfer = jnp.where(
             derived_of_liquid(liquid=liquid, scale=scale, ride_code=ride_code)
             < threshold,

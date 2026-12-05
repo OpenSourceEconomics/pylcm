@@ -28,14 +28,14 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'b5df310c09bf097a40818e50a3df1032da90b3aa5b415f31a7f9df0719b25594'
+_TRANSITION_FILE = 'a77aa72cf8c18d2d99b39dd26787a5ab917c8bbd0ada95c7bb471293637972e7'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
-    'bec4b11ec23e10c44a82e475762f985fb49933b21ff71946afdcfa07fb2140b6',
+    'f3ff9e4be38b96b04c519bed2c4cc1cdccbeb15ba2257e8585c92d6803671f39',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -72,7 +72,7 @@ _AUTHORITIES = {
     ),
     '_lcm.output_roles.InRole': (
         'debd4c4c4de6800dcdb328f4909cdecf033df81ff76e8433f048c439aeae794b',
-        ('17dcfe8cc029b7160ab93846ad05d942b08f57162b7ec0eefc25105d020926a8',),
+        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',),
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
@@ -80,7 +80,7 @@ _AUTHORITIES = {
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
-        ('17dcfe8cc029b7160ab93846ad05d942b08f57162b7ec0eefc25105d020926a8',),
+        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',),
     ),
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
@@ -98,7 +98,7 @@ _NATIVE_CALL_SOURCES = MappingProxyType({
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
     }),
     '_lcm.output_roles.InRole': frozenset({
-        ('17dcfe8cc029b7160ab93846ad05d942b08f57162b7ec0eefc25105d020926a8',
+        ('e96af24d2583b8cb734f26a3503c6d592d6cc1f35cc461732833ace7d97ecfd4',
          '7a5565d7bde4bd3bdf2053a6de0ded841594fb997e7e409690becb26a50c1b4a'),
     }),
 })

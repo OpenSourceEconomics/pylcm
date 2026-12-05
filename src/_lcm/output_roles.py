@@ -109,7 +109,7 @@ def in_role[F: Callable[..., RawOutput]](*, func: F, role: OutputRole, kind: str
     # reads only its free arguments, so the wrapper publishes only those.
     signature = inspect.signature(func)
     free = set(get_free_arguments(func))
-    return InRole(  # ty: ignore[invalid-return-type]
+    return InRole(  # ty: ignore[invalid-explicit-return]
         func=func,
         signature=signature.replace(
             parameters=[p for p in signature.parameters.values() if p.name in free]

@@ -17,51 +17,51 @@ from lcm.params import (
 )
 
 
-def test_construction_from_dict():
+def test_construction_from_dict() -> None:
     leaf = MappingLeaf({"a": 1, "b": 2})
     assert isinstance(leaf.data, MappingProxyType)
     assert leaf.data == {"a": 1, "b": 2}
 
 
-def test_construction_from_mapping_proxy_type():
+def test_construction_from_mapping_proxy_type() -> None:
     leaf = MappingLeaf(MappingProxyType({"a": 1}))
     assert isinstance(leaf.data, MappingProxyType)
     assert leaf.data == {"a": 1}
 
 
-def test_construction_freezes_nested_dicts():
+def test_construction_freezes_nested_dicts() -> None:
     leaf = MappingLeaf({"outer": {"inner": 1}})
     assert isinstance(leaf.data["outer"], MappingProxyType)
 
 
-def test_construction_freezes_nested_lists():
+def test_construction_freezes_nested_lists() -> None:
     leaf = MappingLeaf({"items": [1, 2, 3]})
     assert isinstance(leaf.data["items"], tuple)
 
 
-def test_repr():
+def test_repr() -> None:
     leaf = MappingLeaf({"x": 1})
     assert repr(leaf) == "MappingLeaf({'x': 1})"
 
 
-def test_eq_equal():
+def test_eq_equal() -> None:
     a = MappingLeaf({"x": 1})
     b = MappingLeaf({"x": 1})
     assert a == b
 
 
-def test_eq_not_equal():
+def test_eq_not_equal() -> None:
     a = MappingLeaf({"x": 1})
     b = MappingLeaf({"x": 2})
     assert a != b
 
 
-def test_eq_not_mapping_leaf():
+def test_eq_not_mapping_leaf() -> None:
     leaf = MappingLeaf({"x": 1})
     assert leaf != {"x": 1}
 
 
-def test_jax_tree_leaves():
+def test_jax_tree_leaves() -> None:
     leaf = MappingLeaf({"b": jnp.array(2.0), "a": jnp.array(1.0)})
     leaves = jax.tree.leaves(leaf)
     # sorted keys: a, b
@@ -70,7 +70,7 @@ def test_jax_tree_leaves():
     assert float(leaves[1]) == 2.0
 
 
-def test_jax_tree_map_roundtrip():
+def test_jax_tree_map_roundtrip() -> None:
     leaf = MappingLeaf({"x": jnp.array(1.0), "y": jnp.array(2.0)})
     doubled = jax.tree.map(lambda v: v * 2, leaf)
     assert isinstance(doubled, MappingLeaf)
@@ -78,7 +78,7 @@ def test_jax_tree_map_roundtrip():
     assert float(doubled.data["y"]) == 4.0
 
 
-def test_immutable_mapping_leaf_already_frozen():
+def test_immutable_mapping_leaf_already_frozen() -> None:
     leaf = MappingLeaf({"a": 1})
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
@@ -86,7 +86,7 @@ def test_immutable_mapping_leaf_already_frozen():
     assert isinstance(inner.data, MappingProxyType)
 
 
-def test_immutable_nested_dicts_inside_mapping_leaf():
+def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
     leaf = MappingLeaf({"outer": {"inner": 1}})
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
@@ -95,7 +95,7 @@ def test_immutable_nested_dicts_inside_mapping_leaf():
     assert isinstance(inner.data["outer"], MappingProxyType)
 
 
-def test_immutable_mapping_leaf_nested_inside_larger_dict():
+def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
     data = {
         "regime": {
             "param": MappingLeaf({"x": 1}),
@@ -108,12 +108,12 @@ def test_immutable_mapping_leaf_nested_inside_larger_dict():
     assert isinstance(inner.data, MappingProxyType)
 
 
-def test_not_a_mapping():
+def test_not_a_mapping() -> None:
     leaf = MappingLeaf({"a": 1})
     assert not isinstance(leaf, Mapping)
 
 
-def test_flatten_regime_namespace_treats_mapping_leaf_as_leaf():
+def test_flatten_regime_namespace_treats_mapping_leaf_as_leaf() -> None:
     leaf = MappingLeaf({"x": 1, "y": 2})
     data = {"regime": {"param": leaf, "scalar": 3.0}}
     result = flatten_regime_namespace(data)
@@ -121,7 +121,7 @@ def test_flatten_regime_namespace_treats_mapping_leaf_as_leaf():
     assert result["regime__scalar"] == 3.0
 
 
-def test_as_leaf_mapping():
+def test_as_leaf_mapping() -> None:
     """`as_leaf` of a Mapping returns the boundary `UserMappingLeaf` variant."""
     result = as_leaf({"a": 1})
     assert isinstance(result, UserMappingLeaf)
@@ -129,14 +129,14 @@ def test_as_leaf_mapping():
     assert result.data == {"a": 1}
 
 
-def test_as_leaf_mapping_proxy():
+def test_as_leaf_mapping_proxy() -> None:
     """`as_leaf` of a `MappingProxyType` returns the boundary `UserMappingLeaf`."""
     result = as_leaf(MappingProxyType({"a": 1}))
     assert isinstance(result, UserMappingLeaf)
     assert not isinstance(result, MappingLeaf)
 
 
-def test_as_leaf_list():
+def test_as_leaf_list() -> None:
     """`as_leaf` of a list returns the boundary `UserSequenceLeaf` variant."""
     result = as_leaf([1, 2, 3])
     assert isinstance(result, UserSequenceLeaf)
@@ -144,7 +144,7 @@ def test_as_leaf_list():
     assert result.data == (1, 2, 3)
 
 
-def test_as_leaf_tuple():
+def test_as_leaf_tuple() -> None:
     """`as_leaf` of a tuple returns the boundary `UserSequenceLeaf` variant."""
     result = as_leaf((1, 2))
     assert isinstance(result, UserSequenceLeaf)

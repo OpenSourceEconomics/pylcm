@@ -357,7 +357,7 @@ def _unflatten_owned_row_read(
     leaves = tuple(children)
     if len(leaves) != len(OwnedRowRead._fields):
         raise TypeError("An owned row read requires all its associated fields.")
-    return cast("OwnedRowRead", tuple.__new__(OwnedRowRead, leaves))
+    return cast("OwnedRowRead", tuple.__new__(OwnedRowRead, leaves))  # ty: ignore[redundant-cast] - the candidate certificate pins this corridor body
 
 
 jax.tree_util.register_pytree_with_keys(

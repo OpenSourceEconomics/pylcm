@@ -75,7 +75,7 @@ def simulate_inputs() -> _SimulateInputs:
     updated_working_life = working_life.replace(
         actions={
             **working_life.actions,
-            "consumption": working_life.actions["consumption"].replace(stop=100),  # ty: ignore[unresolved-attribute]
+            "consumption": working_life.actions["consumption"].replace(stop=100),  # ty: ignore[missing-attribute]
         },
     )
     user_regimes = {"working_life": updated_working_life, "dead": dead}

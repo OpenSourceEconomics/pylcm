@@ -162,13 +162,13 @@ def _build_model(*, solver: NBEGM | NNBEGM) -> Model:
     )
 
 
-def test_nbegm_rejects_a_piece_that_hides_a_branch():
+def test_nbegm_rejects_a_piece_that_hides_a_branch() -> None:
     """A `jnp.where` inside a smooth piece fails NBEGM's smoothness gate."""
     with pytest.raises(NBEGMCaseError, match="smoothness gate"):
         _build_model(solver=_inner_nbegm())
 
 
-def test_nnbegm_rejects_a_piece_that_hides_a_branch():
+def test_nnbegm_rejects_a_piece_that_hides_a_branch() -> None:
     """The nested solver applies its inner NBEGM's smoothness gate too."""
     solver = NNBEGM(
         inner=_inner_nbegm(),

@@ -8,7 +8,7 @@ import json
 
 from _lcm_regime_finder import find_regimes, verify_certificate
 from _lcm_regime_finder.facts import Record
-from .exhaustive_oracle import FiniteOracle
+from .exhaustive_oracle import FiniteOracle, OracleResult
 from . import fixtures
 
 
@@ -27,7 +27,7 @@ maxDiff = 3000
 
 def _check_analysis(
     problem: fixtures.Problem, compare_optimum: bool = True
-) -> tuple[Record, Record, FiniteOracle]:
+) -> tuple[Record, OracleResult, FiniteOracle]:
     oracle = FiniteOracle(problem)
     expected = oracle.exhaustive()
     report = find_regimes(problem)
@@ -129,7 +129,7 @@ def test_nontransitive_greedy_counterexample() -> None:
         oracle.segment((), 2, 3),
         oracle.segment((), 3, 4),
     ]
-    assert (sum(s["work"] for s in left_greedy)) == (14)
+    assert (sum(s["work"] for s in left_greedy)) == (14)  # ty: ignore[not-subscriptable] - each greedy interval is admissible
     assert (expected["cost"]["work"]) == (13)
     assert ([r["ages"] for r in report["recommended"]["regimes"]]) == (
         [[0], [1, 2], [3]]

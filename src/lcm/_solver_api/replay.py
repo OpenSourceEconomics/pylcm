@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import (
+    TYPE_CHECKING,
     Protocol,
     runtime_checkable,
 )
@@ -38,6 +39,14 @@ from lcm.typing import (
 )
 
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
+
+if TYPE_CHECKING:
+    from _lcm.typing import FlatParams
+else:
+    # The engine's typing module imports the solver API, so the engine's flat
+    # parameters are named for the type checker only; the engine builds them, and
+    # the claw checks nothing here rather than import the engine at load time.
+    type FlatParams = object
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -173,7 +182,7 @@ class ReplayInputs:
     """The stored next-period values this regime's decision reads, by target regime,
     in the engine's layout (a trailing axis of each target's members)."""
 
-    flat_params: Mapping[str, object]
+    flat_params: FlatParams
     """The engine's flat parameters (regimes and edges), as solve kernels get them."""
 
     taste_shock_noise: FloatND | None = None

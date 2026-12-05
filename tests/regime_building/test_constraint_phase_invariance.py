@@ -16,6 +16,8 @@ has no solve-phase producer and is rejected early. Both carried-state cases are
 covered in `tests/test_carried_states.py`.
 """
 
+from collections.abc import Callable, Mapping
+
 import jax.numpy as jnp
 import pytest
 
@@ -31,8 +33,17 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ModelInitializationError
+from lcm.regime import ConstraintEntry, FunctionEntry, StateTransitionEntry
 from lcm.transition import AgeSpecializedFunction
-from lcm.typing import DiscreteAction, DiscreteState, FloatND, Period, ScalarInt
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    FunctionName,
+    Period,
+    ScalarInt,
+    StateName,
+)
 
 
 @categorical(ordered=True)
@@ -78,7 +89,12 @@ def _last_regime() -> Regime:
     ).replace()
 
 
-def _model(*, live_functions, state_transitions, constraints) -> Model:
+def _model(
+    *,
+    live_functions: Mapping[FunctionName, FunctionEntry],
+    state_transitions: Mapping[StateName, StateTransitionEntry],
+    constraints: Mapping[FunctionName, ConstraintEntry],
+) -> Model:
     live = Regime(
         state_transitions=state_transitions,
         states={"stock": DiscreteGrid(category_class=Stock)},
@@ -101,7 +117,7 @@ def _model(*, live_functions, state_transitions, constraints) -> Model:
     )
 
 
-def test_constraint_reading_a_phased_next_state_is_rejected():
+def test_constraint_reading_a_phased_next_state_is_rejected() -> None:
     """A bare constraint whose `next_<state>` is `Phased` gets a phase-specific
     feasible set -- solve deems `stay` feasible, simulate deems `switch` feasible.
     Model build must reject it, naming the phase-varying dependency.
@@ -120,7 +136,7 @@ def test_constraint_reading_a_phased_next_state_is_rejected():
         )
 
 
-def test_constraint_reading_a_phased_helper_is_rejected():
+def test_constraint_reading_a_phased_helper_is_rejected() -> None:
     """The same hazard through a `Phased` helper rather than the outer law."""
 
     def stay_ok_belief() -> FloatND:
@@ -143,7 +159,7 @@ def test_constraint_reading_a_phased_helper_is_rejected():
         )
 
 
-def test_phase_invariant_constraint_still_builds():
+def test_phase_invariant_constraint_still_builds() -> None:
     """A constraint reading only phase-invariant nodes must NOT be rejected: the
     guard is ancestry-specific, not a blanket ban whenever any `Phased` exists.
     """
@@ -162,7 +178,9 @@ def test_phase_invariant_constraint_still_builds():
     assert model is not None
 
 
-def test_constraint_reaching_phased_helper_through_age_specialized_marker_is_rejected():
+def test_constraint_reaching_phased_helper_through_age_specialized_marker_is_rejected() -> (  # noqa: E501 - the test name alone fills the line
+    None
+):
     """A phase-varying helper is caught behind an age-specialized one.
 
     The constraint `capacity` reads the age-specialized helper `policy_target`,
@@ -179,7 +197,7 @@ def test_constraint_reaching_phased_helper_through_age_specialized_marker_is_rej
     def threshold_simulate() -> ScalarInt:
         return jnp.array(Move.switch)
 
-    def _policy_target_of_age(_age: float):
+    def _policy_target_of_age(_age: float) -> Callable[[ScalarInt], ScalarInt]:
         def policy_target(threshold: ScalarInt) -> ScalarInt:
             return threshold
 
@@ -202,7 +220,7 @@ def test_constraint_reaching_phased_helper_through_age_specialized_marker_is_rej
         )
 
 
-def test_per_target_phased_next_state_is_rejected():
+def test_per_target_phased_next_state_is_rejected() -> None:
     """A per-target law that varies by phase is rejected under its plain name.
 
     A per-target state law is keyed `next_stock__<target>`, while the constraint
@@ -227,7 +245,7 @@ def test_per_target_phased_next_state_is_rejected():
         )
 
 
-def test_constraint_reading_a_fixed_current_state_still_builds():
+def test_constraint_reading_a_fixed_current_state_still_builds() -> None:
     """A constraint reading a state held fixed by `fixed_transition` still builds.
 
     `fixed_transition` rebuilds its identity law on every collection, so the two

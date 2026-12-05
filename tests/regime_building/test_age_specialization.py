@@ -19,6 +19,7 @@ from _lcm.regime_building.age_specialization import (
 )
 from _lcm.regime_building.processing import _fail_if_phase_state_nodes_disagree
 from _lcm.regime_law import bind_regime_law
+from _lcm.typing import DataclassInstance
 from _lcm.user_regime_validation import (
     _validate_law_consistency,
     _validate_logical_consistency,
@@ -26,11 +27,11 @@ from _lcm.user_regime_validation import (
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.transition import AgeSpecializedFunction, StochasticTransition
-from lcm.typing import Float1D
+from lcm.typing import Float1D, FloatND
 from tests.mock_regime import MockRegime
 
 
-def test_tree_signature_helper_is_invariant_to_key_insertion_order():
+def test_tree_signature_helper_is_invariant_to_key_insertion_order() -> None:
     """`_tree_signature` sorts keys, so insertion order cannot affect the result."""
     tree_a = {"b": "second", "a": "first"}
     tree_b = {"a": "first", "b": "second"}
@@ -40,7 +41,7 @@ def test_tree_signature_helper_is_invariant_to_key_insertion_order():
     )
 
 
-def test_tree_signature_helper_recurses_regardless_of_leaf_signature():
+def test_tree_signature_helper_recurses_regardless_of_leaf_signature() -> None:
     """A different `leaf_signature` still descends into nested mappings."""
     nested = {"outer": {"inner": "value"}}
 
@@ -49,7 +50,9 @@ def test_tree_signature_helper_recurses_regardless_of_leaf_signature():
     )
 
 
-def test_age_specialized_regime_transition_is_rejected(binary_category_class):
+def test_age_specialized_regime_transition_is_rejected(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """An age-specialized regime transition law is rejected."""
     law = bind_regime_law(
         AgeSpecializedFunction(
@@ -73,7 +76,9 @@ def test_age_specialized_regime_transition_is_rejected(binary_category_class):
         )
 
 
-def test_markov_transition_wrapping_age_specialized_is_rejected(binary_category_class):
+def test_markov_transition_wrapping_age_specialized_is_rejected(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A stochastic transition whose probability law is policy-specialized.
 
     `StochasticTransition(func=AgeSpecializedFunction(...))` is out of scope for v1 and
@@ -98,8 +103,8 @@ def test_markov_transition_wrapping_age_specialized_is_rejected(binary_category_
 
 
 def test_age_specialized_deterministic_state_transition_is_rejected(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A deterministic state transition cannot itself be `AgeSpecializedFunction`.
 
     Policy-dependent laws of motion are expressed as a plain transition reading an
@@ -122,7 +127,9 @@ def test_age_specialized_deterministic_state_transition_is_rejected(
         _validate_logical_consistency(regime)
 
 
-def test_age_specialized_in_terminal_regime_is_rejected(binary_category_class):
+def test_age_specialized_in_terminal_regime_is_rejected(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A terminal regime cannot contain `AgeSpecializedFunction` functions/constraints.
 
     The terminal value program is built once and shared across all periods, so a
@@ -148,8 +155,8 @@ def test_age_specialized_in_terminal_regime_is_rejected(binary_category_class):
 
 
 def test_regime_transition_reading_age_specialized_helper_is_rejected(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A plain regime transition cannot read an `AgeSpecializedFunction` helper.
 
     Regime-transition probabilities are built once, not per period, so a
@@ -157,7 +164,7 @@ def test_regime_transition_reading_age_specialized_helper_is_rejected(
     age's policy closure across all periods. It must raise instead.
     """
 
-    def next_regime(policy_threshold):
+    def next_regime(policy_threshold: FloatND) -> FloatND:
         return policy_threshold
 
     law = bind_regime_law(StochasticTransition(func=next_regime))
@@ -180,8 +187,8 @@ def test_regime_transition_reading_age_specialized_helper_is_rejected(
 
 
 def test_regime_transition_reading_age_specialized_constraint_is_rejected(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A plain regime transition cannot read an `AgeSpecializedFunction` in
     `constraints`.
 
@@ -191,7 +198,7 @@ def test_regime_transition_reading_age_specialized_constraint_is_rejected(
     specialized value must scan `constraints` too, not just `functions`.
     """
 
-    def next_regime(policy_threshold):
+    def next_regime(policy_threshold: FloatND) -> FloatND:
         return policy_threshold
 
     law = bind_regime_law(StochasticTransition(func=next_regime))
@@ -214,8 +221,8 @@ def test_regime_transition_reading_age_specialized_constraint_is_rejected(
 
 
 def test_regime_transition_with_transitive_age_specialized_ancestor_is_rejected(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """The regime-transition guard follows dependencies through plain functions.
 
     `next_regime` reads a plain function which itself reads an `AgeSpecializedFunction`
@@ -223,10 +230,10 @@ def test_regime_transition_with_transitive_age_specialized_ancestor_is_rejected(
     raise.
     """
 
-    def eligibility(policy_threshold):
+    def eligibility(policy_threshold: FloatND) -> FloatND:
         return policy_threshold
 
-    def next_regime(eligibility):
+    def next_regime(eligibility: FloatND) -> FloatND:
         return eligibility
 
     law = bind_regime_law(StochasticTransition(func=next_regime))
@@ -268,7 +275,7 @@ def _table(
     )
 
 
-def test_agreeing_phase_state_nodes_are_accepted():
+def test_agreeing_phase_state_nodes_are_accepted() -> None:
     """A regime whose two phases resolve the same nodes per period builds."""
     table = _table({0: {"illiquid": _nodes(0.0, 1.0, 2.0)}})
 
@@ -279,14 +286,14 @@ def test_agreeing_phase_state_nodes_are_accepted():
     )
 
 
-def test_an_age_invariant_regime_carries_no_node_tables_and_is_accepted():
+def test_an_age_invariant_regime_carries_no_node_tables_and_is_accepted() -> None:
     """A regime with no age-specialized state resolves `None` in both phases."""
     _fail_if_phase_state_nodes_disagree(
         regime_name="working", solve_nodes=None, simulate_axes=None
     )
 
 
-def test_phase_state_nodes_differing_in_value_are_rejected():
+def test_phase_state_nodes_differing_in_value_are_rejected() -> None:
     """Two phases resolving different nodes for one period's state is refused."""
     with pytest.raises(RegimeInitializationError, match="illiquid"):
         _fail_if_phase_state_nodes_disagree(
@@ -296,7 +303,7 @@ def test_phase_state_nodes_differing_in_value_are_rejected():
         )
 
 
-def test_a_node_table_present_in_only_one_phase_is_rejected():
+def test_a_node_table_present_in_only_one_phase_is_rejected() -> None:
     """A regime whose solve resolves per-period nodes and whose simulation does
     not is refused, rather than letting simulation fall back to the published
     grid and admit against different endpoints than the solve certified."""
@@ -308,7 +315,7 @@ def test_a_node_table_present_in_only_one_phase_is_rejected():
         )
 
 
-def test_phase_state_nodes_differing_in_length_are_rejected():
+def test_phase_state_nodes_differing_in_length_are_rejected() -> None:
     """Two phases resolving a different number of nodes for one state is refused."""
     with pytest.raises(RegimeInitializationError, match="illiquid"):
         _fail_if_phase_state_nodes_disagree(
@@ -318,7 +325,7 @@ def test_phase_state_nodes_differing_in_length_are_rejected():
         )
 
 
-def test_a_node_disagreement_names_the_offending_values():
+def test_a_node_disagreement_names_the_offending_values() -> None:
     """The refusal reports where two equal-length axes part and what they hold.
 
     Two axes of the same length differ somewhere in their values, so a message

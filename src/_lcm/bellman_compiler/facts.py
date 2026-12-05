@@ -415,7 +415,7 @@ def piece_function(
             value = value / c if divide else value * c
         return sign * value if sign != 1 else value
 
-    piece.__signature__ = inspect.Signature(  # ty: ignore[unresolved-attribute]
+    piece.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
         [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in signature]
     )
     piece.__name__ = f"{facts.name}_piece"

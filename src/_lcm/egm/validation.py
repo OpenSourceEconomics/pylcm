@@ -85,6 +85,7 @@ from _lcm.typing import (
     StateName,
     StateOrActionName,
 )
+from _lcm.user_regime_validation import inherits_shipped_form
 from _lcm.utils.functools import array_result
 from lcm.consumption_savings_regime import _DIRECT_RESOURCES_FUNCTION
 from lcm.exceptions import (
@@ -170,9 +171,11 @@ def fail_if_custom_koopmans_aggregator(
 
     An Euler inversion hard-codes `W = utility + discount_factor * CE`, so a
     custom *solve-phase* aggregator would silently change the meaning of the
-    solution. A `Phased` aggregator whose solve variant is the default is
-    accepted — an Euler solver never reads the simulate variant, so a naive
-    present-bias regime (`koopmans_aggregator=Phased(solve=LinearAggregator(),
+    solution. A subclass of `LinearAggregator` that defines its own `__call__`
+    is custom; one that inherits `__call__` is the default. A `Phased`
+    aggregator whose solve variant is the default is accepted — an Euler
+    solver never reads the simulate variant, so a naive present-bias regime
+    (`koopmans_aggregator=Phased(solve=LinearAggregator(),
     simulate=beta_delta_W)`) is admissible: the present bias enters only the
     simulate-phase re-optimization, outside the Euler inversion.
 
@@ -191,14 +194,17 @@ def fail_if_custom_koopmans_aggregator(
 
     """
     solve_W = user_regime.get_koopmans_aggregator(phase="solve")
-    if solve_W is not None and not isinstance(solve_W, LinearAggregator):
+    if solve_W is not None and not inherits_shipped_form(
+        obj=solve_W, form=LinearAggregator, methods=("__call__",)
+    ):
         msg = (
             f"Regime '{regime_name}' declares a custom solve-phase Koopmans "
-            f"aggregator. The {solver_name} solver hard-codes the default "
-            "aggregator `W = utility + discount_factor * CE` at solve time; "
-            "remove the custom `koopmans_aggregator` (a `Phased` one whose "
-            "solve variant is `LinearAggregator()` is accepted) or use the "
-            "brute-force solver."
+            f"aggregator, {type(solve_W).__name__}. The {solver_name} solver "
+            "solves `W = utility + discount_factor * CE` only, and a subclass "
+            "of `LinearAggregator` with its own `__call__` is a different "
+            "aggregator. Remove the custom `koopmans_aggregator` (a `Phased` "
+            "one whose solve variant is `LinearAggregator()` is accepted) or "
+            "use `solver=GridSearch()`."
         )
         raise ModelInitializationError(msg)
 

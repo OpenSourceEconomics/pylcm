@@ -2,7 +2,9 @@
 
 Status: accepted on 2026-11-17; superseded by
 [ADR 4](0004-one-noun-members-and-the-rule-of-the-deciding-regime.md), which lists the
-sections of this record that remain in force.
+sections of this record that remain in force. Where this record limits a change of
+composition to one per period, ADR 4 limits an agent to one per step, within the step of
+departure only.
 
 ## Context
 

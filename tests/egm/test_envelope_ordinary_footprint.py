@@ -44,7 +44,7 @@ def _temp_bytes(*, n_candidates: int) -> int:
     return analysis.temp_size_in_bytes
 
 
-def test_the_ordinary_envelope_holds_its_scratch_memory_as_candidates_grow():
+def test_the_ordinary_envelope_holds_its_scratch_memory_as_candidates_grow() -> None:
     """Eight times the candidates must not cost eight times the scratch memory.
 
     A streamed reduction reserves scratch for one block of candidates and the

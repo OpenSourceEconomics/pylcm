@@ -76,7 +76,7 @@ def _host_envelope(
     return reads.max(axis=0), marginal_reads[winner, np.arange(x_query.shape[0])]
 
 
-def test_query_side_envelope_matches_host_max_of_reads_at_event_abscissae():
+def test_query_side_envelope_matches_host_max_of_reads_at_event_abscissae() -> None:
     """`outer_envelope_at_query` equals the pointwise max of candidate reads.
 
     Keeper `K(x) = x` and adjuster `A(x) = 1.5 - x` cross at `x = 0.75`. The
@@ -111,7 +111,7 @@ def test_query_side_envelope_matches_host_max_of_reads_at_event_abscissae():
     )
 
 
-def test_query_side_envelope_marginal_is_the_winner_slope_across_the_crossing():
+def test_query_side_envelope_marginal_is_the_winner_slope_across_the_crossing() -> None:
     """The published marginal switches to the winner on each side of a crossing.
 
     With keeper `K(x) = x` (slope `+1`) winning above the crossing at `0.75` and
@@ -133,7 +133,7 @@ def test_query_side_envelope_marginal_is_the_winner_slope_across_the_crossing():
     np.testing.assert_allclose(float(marginal[1]), 1.0, atol=1e-9)
 
 
-def test_stacked_carry_lifts_candidates_into_common_coh_and_round_trips():
+def test_stacked_carry_lifts_candidates_into_common_coh_and_round_trips() -> None:
     """A stacked carry read at the query reproduces the exact `max_j V_j`.
 
     The keeper occupies coh space directly; the adjuster carries its value in its
@@ -186,7 +186,7 @@ def test_stacked_carry_lifts_candidates_into_common_coh_and_round_trips():
     np.testing.assert_allclose(np.asarray(marginal), host_marginal, atol=1e-9)
 
 
-def test_query_below_every_candidate_support_is_masked_out():
+def test_query_below_every_candidate_support_is_masked_out() -> None:
     """A query below every candidate's first finite node yields `(-inf, 0)`.
 
     Both candidates' support starts at `x = 1.0`; a query at `0.5` is below both,
@@ -210,7 +210,7 @@ def test_query_below_every_candidate_support_is_masked_out():
     assert float(marginal[0]) == 0.0
 
 
-def test_poisoned_candidate_row_propagates_nan_through_the_envelope():
+def test_poisoned_candidate_row_propagates_nan_through_the_envelope() -> None:
     """An all-NaN (poisoned) candidate row makes the envelope value NaN.
 
     A poisoned carry row marks an upstream overflow; the envelope must surface
@@ -233,7 +233,7 @@ def test_poisoned_candidate_row_propagates_nan_through_the_envelope():
     assert bool(jnp.isnan(value[0]))
 
 
-def test_singleton_candidate_clamps_to_its_node():
+def test_singleton_candidate_clamps_to_its_node() -> None:
     """A one-node candidate reads its node's pair at the node and clamps above.
 
     A candidate whose valid prefix is a single coh node is a constant-clamp
@@ -258,7 +258,7 @@ def test_singleton_candidate_clamps_to_its_node():
     np.testing.assert_array_equal(np.asarray(marginal), [0.0, 2.0, 0.0])
 
 
-def test_exact_candidate_tie_publishes_the_right_continuous_marginal():
+def test_exact_candidate_tie_publishes_the_right_continuous_marginal() -> None:
     """At an exact crossing the winner is the candidate that wins to the right.
 
     Keeper `K(q) = 1 - q` (marginal `-1`) and adjuster `A(q) = q` (marginal `+1`)
@@ -282,7 +282,7 @@ def test_exact_candidate_tie_publishes_the_right_continuous_marginal():
     np.testing.assert_allclose(float(marginal[0]), 1.0, atol=1e-9)
 
 
-def test_tie_owner_follows_the_limited_value_slope_not_the_raw_marginal():
+def test_tie_owner_follows_the_limited_value_slope_not_the_raw_marginal() -> None:
     """At a tie the winner is decided by the value read's actual right slope.
 
     Candidate A carries a raw node marginal of `100` at the tie, but its value
@@ -308,7 +308,7 @@ def test_tie_owner_follows_the_limited_value_slope_not_the_raw_marginal():
     np.testing.assert_allclose(float(marginal[0]), 1.0, atol=1e-9)
 
 
-def test_tie_at_the_upper_clamp_keeps_the_clamped_candidate_available():
+def test_tie_at_the_upper_clamp_keeps_the_clamped_candidate_available() -> None:
     """A candidate clamped constant above its last knot still competes at a tie.
 
     Candidate A ends exactly at the tie query and clamps to the constant `1.0`
@@ -333,7 +333,7 @@ def test_tie_at_the_upper_clamp_keeps_the_clamped_candidate_available():
     np.testing.assert_allclose(float(marginal[0]), 1.0, atol=1e-9)
 
 
-def test_tie_rank_orders_extreme_slopes_exactly_at_float32():
+def test_tie_rank_orders_extreme_slopes_exactly_at_float32() -> None:
     """Extreme right slopes at a tie are compared exactly, not through a squash.
 
     Two candidates tie in value at their shared first node with float32 right
@@ -357,7 +357,7 @@ def test_tie_rank_orders_extreme_slopes_exactly_at_float32():
     np.testing.assert_allclose(float(marginal[0]), float(np.float32(2e20)))
 
 
-def test_tie_with_equal_right_slopes_is_owned_by_the_higher_curvature():
+def test_tie_with_equal_right_slopes_is_owned_by_the_higher_curvature() -> None:
     """Equal first right derivatives at a tie resolve by the read's curvature.
 
     Both candidates tie at `q = 1` with limited right derivative exactly 3 (A's
@@ -381,7 +381,7 @@ def test_tie_with_equal_right_slopes_is_owned_by_the_higher_curvature():
     np.testing.assert_allclose(float(marginal[0]), 3.0, atol=1e-9)
 
 
-def test_tie_against_a_dying_right_bracket_is_owned_by_the_finite_branch():
+def test_tie_against_a_dying_right_bracket_is_owned_by_the_finite_branch() -> None:
     """A candidate whose read dies to `-inf` immediately right loses the tie.
 
     Both candidates read value 1 at `q = 1`, but A's right bracket ends in
@@ -404,7 +404,7 @@ def test_tie_against_a_dying_right_bracket_is_owned_by_the_finite_branch():
     np.testing.assert_allclose(float(marginal[0]), 0.0, atol=1e-9)
 
 
-def test_tie_at_a_support_edge_prefers_the_candidate_that_continues_right():
+def test_tie_at_a_support_edge_prefers_the_candidate_that_continues_right() -> None:
     """A candidate whose support ends at the tie point loses to one continuing.
 
     Candidate A spans `[0, 1]` with the steeper marginal but ends exactly at the
@@ -428,7 +428,9 @@ def test_tie_at_a_support_edge_prefers_the_candidate_that_continues_right():
 
 
 @pytest.mark.parametrize("steep_loser_index", [0, 1])
-def test_terminal_tie_is_owned_by_the_left_envelope_owner(steep_loser_index: int):
+def test_terminal_tie_is_owned_by_the_left_envelope_owner(
+    steep_loser_index: int,
+) -> None:
     """At a shared terminal abscissa the left-neighborhood owner's marginal wins.
 
     Both candidates end at `x = 2` with value 2 and identical clamp right germs
@@ -462,7 +464,7 @@ def test_terminal_tie_is_owned_by_the_left_envelope_owner(steep_loser_index: int
 @pytest.mark.parametrize("left_owner_index", [0, 1])
 def test_terminal_duplicate_left_owner_publishes_its_left_record_marginal(
     left_owner_index: int,
-):
+) -> None:
     """A left-germ winner ending in a duplicated abscissa publishes its left record.
 
     The left owner's terminal abscissa is duplicated (left and right marginal
@@ -496,7 +498,9 @@ def test_terminal_duplicate_left_owner_publishes_its_left_record_marginal(
 
 
 @pytest.mark.parametrize("early_index", [0, 1])
-def test_earlier_ending_clamp_winner_publishes_zero_marginal(early_index):
+def test_earlier_ending_clamp_winner_publishes_zero_marginal(
+    early_index: int,
+) -> None:
     """A winner queried past its own support publishes marginal 0, not a stale record.
 
     One candidate's support ends at coh 1, where its value clamps at 2; the

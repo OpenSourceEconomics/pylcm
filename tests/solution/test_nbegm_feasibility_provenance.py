@@ -41,27 +41,27 @@ def _one_ulp_above(value: float) -> float:
     return float(np.nextafter(dtype.type(value), dtype.type(np.inf)))
 
 
-def test_fixed_savings_corner_keeps_a_budget_positive_by_one_ulp():
+def test_fixed_savings_corner_keeps_a_budget_positive_by_one_ulp() -> None:
     """A budget of one ULP is an attainable action and carries a finite value."""
     tiny = _one_ulp_above(0.0) * 2.0**60
     value = _corner_value(jnp.asarray([tiny, 10.0]))
     assert np.isfinite(value[0])
 
 
-def test_fixed_savings_corner_is_unchanged_by_a_far_away_grid_node():
+def test_fixed_savings_corner_is_unchanged_by_a_far_away_grid_node() -> None:
     """Extending the budget grid upward leaves the other nodes' values untouched."""
     near = _corner_value(jnp.asarray([1.0, 2.0]))
     far = _corner_value(jnp.asarray([1.0, 1.0 / jnp.finfo(jnp.result_type(1.0)).eps]))
     np.testing.assert_array_equal(far[0], near[0])
 
 
-def test_fixed_savings_corner_kills_an_exactly_zero_budget():
+def test_fixed_savings_corner_kills_an_exactly_zero_budget() -> None:
     """A budget of exactly zero affords no action, at any grid scale."""
     value = _corner_value(jnp.asarray([0.0, 10.0]))
     assert np.isnan(value[0])
 
 
-def test_fixed_savings_corner_kills_a_negative_budget():
+def test_fixed_savings_corner_kills_a_negative_budget() -> None:
     """A negative budget affords no action, at any grid scale."""
     value = _corner_value(jnp.asarray([-1e-30, 10.0]))
     assert np.isnan(value[0])

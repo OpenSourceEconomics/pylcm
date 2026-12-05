@@ -5,8 +5,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from lcm.solver_api import SolutionResult
 from tests.conftest import X64_ENABLED
 from tests.test_models.processes import (
+    DistributionType,
     RegimeId,
     get_initial_income,
     get_model,
@@ -16,7 +18,9 @@ from tests.test_models.processes import (
 pytestmark = pytest.mark.skipif(not X64_ENABLED, reason="Parity is a float64 check.")
 
 
-def _solve_and_simulate(distribution_type):
+def _solve_and_simulate(
+    distribution_type: DistributionType,
+) -> tuple[SolutionResult, pd.DataFrame]:
     model = get_model(n_periods=4, distribution_type=distribution_type)
     params = get_params(distribution_type)
     solution = model.solve(params=params, log_level="off")
@@ -37,7 +41,7 @@ def _solve_and_simulate(distribution_type):
 
 
 @pytest.mark.parametrize("period", [0, 1, 2])
-def test_lognormal_values_equal_normal_values(period):
+def test_lognormal_values_equal_normal_values(period: int) -> None:
     """Both variants draw the same income levels, so their values coincide."""
     lognormal, _ = _solve_and_simulate("lognormal")
     normal, _ = _solve_and_simulate("normal")
@@ -49,7 +53,7 @@ def test_lognormal_values_equal_normal_values(period):
     )
 
 
-def test_lognormal_panel_is_normal_panel_with_income_in_levels():
+def test_lognormal_panel_is_normal_panel_with_income_in_levels() -> None:
     """Under one seed the lognormal draw is the exponential of the normal draw."""
     _, lognormal = _solve_and_simulate("lognormal")
     _, normal = _solve_and_simulate("normal")

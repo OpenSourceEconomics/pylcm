@@ -275,7 +275,7 @@ def _keeper_no_adjustment_function(
             durable_state=durable_state, no_adjustment_func=no_adjustment_func
         )
     )
-    keep_outer_post_decision.__name__ = outer_post_decision  # ty: ignore[unresolved-attribute]
+    keep_outer_post_decision.__name__ = outer_post_decision  # ty: ignore[missing-attribute]
     return cast("UserFunction", keep_outer_post_decision)
 
 

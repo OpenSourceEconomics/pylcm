@@ -27,6 +27,7 @@ from lcm.solvers import (
     RFCEnvelope,
     TwoMarginSolver,
 )
+from lcm.typing import ContinuousState
 
 _GRID = LinSpacedGrid(start=0.0, stop=10.0, n_points=11)
 
@@ -48,7 +49,7 @@ def _liquid() -> LiquidMargin:
     )
 
 
-def _next_assets(savings):
+def _next_assets(savings: ContinuousState) -> ContinuousState:
     return savings
 
 

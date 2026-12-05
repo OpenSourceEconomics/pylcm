@@ -1,4 +1,5 @@
 import itertools
+from collections.abc import Callable
 from types import MappingProxyType
 
 import jax
@@ -14,6 +15,7 @@ from _lcm.utils.dispatchers import (
 )
 from _lcm.utils.functools import allow_args
 from lcm.exceptions import FunctionDispatchError
+from lcm.typing import ActionName, FloatND, IntND, StateName, StateOrActionName
 
 
 @pytest.mark.parametrize(("batch_size", "expected"), [(0, "vmap"), (2, "lax")])
@@ -26,13 +28,21 @@ def test_map_over_leading_axis_selects_the_declared_execution_window(
     original_vmap = jax.vmap
 
     # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
-    def lax_spy(func, xs, *, batch_size=None):
+    def lax_spy(
+        func: Callable[[jax.Array], jax.Array],
+        xs: jax.Array,
+        *,
+        batch_size: int | None = None,
+    ) -> jax.Array:
         selected.append(("lax", batch_size))
         return original_lax_map(func, xs, batch_size=batch_size)
 
-    def vmap_spy(func, *args, **kwargs):
+    def vmap_spy(
+        func: Callable[..., jax.Array], *args: int | None, **kwargs: int | None
+    ) -> Callable[..., jax.Array]:
         selected.append(("vmap", None))
-        return original_vmap(func, *args, **kwargs)
+        # The spy forwards `jax.vmap`'s keywords unchanged, whatever their types.
+        return original_vmap(func, *args, **kwargs)  # ty: ignore[invalid-argument-type]
 
     monkeypatch.setattr(jax.lax, "map", lax_spy)
     monkeypatch.setattr(jax, "vmap", vmap_spy)
@@ -50,7 +60,7 @@ def _scan_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
     """Row body with a scan inside, so the trace is not a single primitive."""
 
     # keyword-only-exempt: library-callback=jax.lax.scan
-    def step(carry, value):
+    def step(carry: jax.Array, value: jax.Array) -> tuple[jax.Array, jax.Array]:
         carry = carry * row["scale"] + value
         return carry, carry
 
@@ -114,10 +124,13 @@ def test_map_over_leading_axis_leaves_covered_or_empty_axes_alone(
     seen: list[tuple[int, ...]] = []
     original_vmap = jax.vmap
 
-    def vmap_spy(func, *args, **kwargs):
-        def record(xs):
+    def vmap_spy(
+        func: Callable[..., jax.Array], *args: int | None, **kwargs: int | None
+    ) -> Callable[[jax.Array], jax.Array]:
+        def record(xs: jax.Array) -> jax.Array:
             seen.append(tuple(leaf.shape for leaf in jax.tree.leaves(xs)))
-            return original_vmap(func, *args, **kwargs)(xs)
+            # The spy forwards `jax.vmap`'s keywords unchanged, whatever their types.
+            return original_vmap(func, *args, **kwargs)(xs)  # ty: ignore[invalid-argument-type]
 
         return record
 
@@ -145,7 +158,7 @@ def test_map_over_leading_axis_padded_rows_never_reach_the_outputs(
 
 
 # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.productmap
-def f(a, *, b, c):
+def f(a: FloatND, *, b: FloatND | float, c: FloatND) -> FloatND:
     """Tests that dispatchers can handle standard arguments and keyword-only arguments.
 
     a is positional-or-keyword, b and c are keyword-only
@@ -154,7 +167,7 @@ def f(a, *, b, c):
 
 
 @pytest.fixture
-def setup_productmap_f():
+def setup_productmap_f() -> dict[str, FloatND]:
     return {
         "a": jnp.linspace(-5, 5, 10),
         "b": jnp.linspace(0, 3, 7),
@@ -163,7 +176,7 @@ def setup_productmap_f():
 
 
 @pytest.fixture
-def expected_productmap_f():
+def expected_productmap_f() -> FloatND:
     grids = {
         "a": jnp.linspace(-5, 5, 10),
         "b": jnp.linspace(0, 3, 7),
@@ -180,7 +193,14 @@ def expected_productmap_f():
         (f, ["a", "b", "c"], "setup_productmap_f", "expected_productmap_f"),
     ],
 )
-def test_productmap_with_all_arguments_mapped(*, func, args, grids, expected, request):
+def test_productmap_with_all_arguments_mapped(
+    *,
+    func: Callable[..., FloatND],
+    args: list[StateOrActionName],
+    grids: str,
+    expected: str,
+    request: pytest.FixtureRequest,
+) -> None:
     grids = request.getfixturevalue(grids)
     expected = request.getfixturevalue(expected)
 
@@ -193,7 +213,9 @@ def test_productmap_with_all_arguments_mapped(*, func, args, grids, expected, re
     aaae(calculated, expected)
 
 
-def test_productmap_with_positional_args(setup_productmap_f):
+def test_productmap_with_positional_args(
+    setup_productmap_f: dict[str, FloatND],
+) -> None:
     decorated = productmap(
         func=f, variables=("a", "b", "c"), batch_sizes=dict.fromkeys(("a", "b", "c"), 0)
     )
@@ -205,7 +227,9 @@ def test_productmap_with_positional_args(setup_productmap_f):
         decorated(*setup_productmap_f.values())  # ty: ignore[missing-argument]
 
 
-def test_productmap_change_arg_order(*, setup_productmap_f, expected_productmap_f):
+def test_productmap_change_arg_order(
+    *, setup_productmap_f: dict[str, FloatND], expected_productmap_f: FloatND
+) -> None:
     expected = jnp.transpose(expected_productmap_f, (1, 0, 2))
 
     decorated = productmap(
@@ -216,7 +240,7 @@ def test_productmap_change_arg_order(*, setup_productmap_f, expected_productmap_
     aaae(calculated, expected)
 
 
-def test_productmap_with_all_arguments_mapped_some_len_one():
+def test_productmap_with_all_arguments_mapped_some_len_one() -> None:
     grids = {
         "a": jnp.array([1]),
         "b": jnp.array([2]),
@@ -234,7 +258,7 @@ def test_productmap_with_all_arguments_mapped_some_len_one():
     aaae(calculated, expected)
 
 
-def test_productmap_with_some_arguments_mapped():
+def test_productmap_with_some_arguments_mapped() -> None:
     grids = {
         "a": jnp.linspace(-5, 5, 10),
         "b": 1,
@@ -253,13 +277,13 @@ def test_productmap_with_some_arguments_mapped():
 
 
 @pytest.mark.parametrize("batch_size", [0, 1, 2])
-def test_productmap_batch_size_produces_same_result(batch_size):
+def test_productmap_batch_size_produces_same_result(batch_size: int) -> None:
     grids = {
         "a": jnp.linspace(-5, 5, 4),
         "b": jnp.linspace(1, 5, 3),
     }
 
-    def h(*, a, b):
+    def h(*, a: FloatND, b: FloatND) -> FloatND:
         return a**2 + b
 
     reference = productmap(
@@ -273,7 +297,7 @@ def test_productmap_batch_size_produces_same_result(batch_size):
     aaae(batched, reference)
 
 
-def test_productmap_with_some_argument_mapped_twice():
+def test_productmap_with_some_argument_mapped_twice() -> None:
     error_msg = "Same argument provided more than once."
     with pytest.raises(ValueError, match=error_msg):
         productmap(
@@ -283,9 +307,9 @@ def test_productmap_with_some_argument_mapped_twice():
         )
 
 
-def test_productmap_rejects_positional_only():
+def test_productmap_rejects_positional_only() -> None:
     # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.productmap
-    def h(a, /, *, b):
+    def h(a: FloatND, /, *, b: FloatND) -> FloatND:
         return a + b
 
     with pytest.raises(FunctionDispatchError, match="POSITIONAL_ONLY"):
@@ -293,7 +317,7 @@ def test_productmap_rejects_positional_only():
 
 
 @pytest.fixture
-def setup_spacemap():
+def setup_spacemap() -> tuple[dict[str, FloatND], dict[str, FloatND]]:
     value_grid = {
         "a": jnp.array([1.0, 2, 3]),
         "b": jnp.array([3.0, 4]),
@@ -312,7 +336,7 @@ def setup_spacemap():
 
 
 @pytest.fixture
-def expected_spacemap():
+def expected_spacemap() -> FloatND:
     value_grid = {
         "a": jnp.array([1.0, 2, 3]),
         "b": jnp.array([3.0, 4]),
@@ -330,9 +354,9 @@ def expected_spacemap():
 
 def test_spacemap_all_arguments_mapped(
     *,
-    setup_spacemap,
-    expected_spacemap,
-):
+    setup_spacemap: tuple[dict[str, FloatND], dict[str, FloatND]],
+    expected_spacemap: FloatND,
+) -> None:
     product_vars, combination_vars = setup_spacemap
 
     decorated = simulation_spacemap(
@@ -360,15 +384,20 @@ def test_spacemap_all_arguments_mapped(
         ),
     ],
 )
-def test_spacemap_arguments_overlap(*, error_msg, product_vars, combination_vars):
+def test_spacemap_arguments_overlap(
+    *,
+    error_msg: str,
+    product_vars: tuple[ActionName, ...],
+    combination_vars: tuple[StateName, ...],
+) -> None:
     with pytest.raises(ValueError, match=error_msg):
         simulation_spacemap(
             func=f, action_names=product_vars, state_names=combination_vars
         )
 
 
-def test_vmap_1d():
-    def func(*, a, b, c):
+def test_vmap_1d() -> None:
+    def func(*, a: IntND, b: IntND, c: int) -> IntND:
         return c * (a + b)
 
     vmapped = vmap_1d(func=func, variables=("a", "b"))
@@ -379,12 +408,12 @@ def test_vmap_1d():
     aaae(got, exp)
 
 
-def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable():
+def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     """A co-mapped pytree argument is sliced along each leaf's leading axis in
     lockstep with the mapped variable, so the body sees only the matching slice."""
     table = MappingProxyType({"r": jnp.arange(6).reshape(3, 2)})
 
-    def func(*, idx, table):  # noqa: ARG001
+    def func(*, idx: IntND, table: MappingProxyType[str, IntND]) -> IntND:  # noqa: ARG001
         # `table["r"]` is already the per-idx slice (shape (2,)); a leftover
         # leading axis would make this the full (3, 2) and break the stack.
         return table["r"]
@@ -399,16 +428,17 @@ def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable():
     aaae(got, table["r"])
 
 
-def test_vmap_1d_error():
-    def func(a):
+def test_vmap_1d_error() -> None:
+    def func(a: IntND) -> IntND:
         return a
 
     with pytest.raises(ValueError, match=r"Same argument provided more than once."):
         vmap_1d(func=func, variables=("a", "a"))
 
 
-def test_vmap_1d_callable_with_only_args():
-    def func(a):
+def test_vmap_1d_callable_with_only_args() -> None:
+    def func(a: IntND | int) -> IntND | int:
+
         return a
 
     vmapped = vmap_1d(func=func, variables=("a",), callable_with="only_args")
@@ -423,8 +453,8 @@ def test_vmap_1d_callable_with_only_args():
         vmapped(a=1)
 
 
-def test_nested_vmap_1d_callable_with_only_args_preserves_positional_origin():
-    def func(*, a, b):
+def test_nested_vmap_1d_callable_with_only_args_preserves_positional_origin() -> None:
+    def func(*, a: IntND, b: IntND) -> IntND:
         return 10 * a + b
 
     positional_func = allow_args(func)
@@ -436,8 +466,8 @@ def test_nested_vmap_1d_callable_with_only_args_preserves_positional_origin():
     aaae(got, jnp.array([[13, 14], [23, 24]]))
 
 
-def test_vmap_1d_callable_with_only_kwargs():
-    def func(a):
+def test_vmap_1d_callable_with_only_kwargs() -> None:
+    def func(a: IntND) -> IntND:
         return a
 
     vmapped = vmap_1d(func=func, variables=("a",), callable_with="only_kwargs")
@@ -452,11 +482,12 @@ def test_vmap_1d_callable_with_only_kwargs():
         vmapped(a)
 
 
-def _identity_utility(consumption):
+def _identity_utility(consumption: FloatND) -> FloatND:
+
     return consumption
 
 
-def test_productmap_publishes_the_name_of_the_mapped_function():
+def test_productmap_publishes_the_name_of_the_mapped_function() -> None:
     """The product map carries the mapped function's name, as `wraps` would."""
     mapped = productmap(
         func=_identity_utility,
@@ -467,7 +498,7 @@ def test_productmap_publishes_the_name_of_the_mapped_function():
     assert mapped.__name__ == "_identity_utility"
 
 
-def test_productmap_accepts_jax_instrumentation_that_reads_the_name():
+def test_productmap_accepts_jax_instrumentation_that_reads_the_name() -> None:
     """`jax.named_call` reads the callable's name and then runs the product map."""
     mapped = productmap(
         func=_identity_utility,

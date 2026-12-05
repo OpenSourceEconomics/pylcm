@@ -12,6 +12,8 @@ and `9` is worth exactly `sqrt(1 * 9) = 3`. Weighting the raw values instead and
 inverting afterwards would give `exp(0.5 · 1 + 0.5 · 9) = exp(5) ≈ 148.4`.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -26,7 +28,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.typing import ScalarInt
+from lcm.typing import ContinuousState, FloatND, RegimeName, ScalarInt
 from tests.conftest import DECIMAL_PRECISION
 
 _LOW_PAYOFF = 1.0
@@ -42,12 +44,14 @@ class RegimeId:
     high: ScalarInt
 
 
-def _no_flow_payoff(wealth):
+def _no_flow_payoff(wealth: ContinuousState) -> FloatND:
     """Return zero flow utility, reading `wealth` so the state counts as used."""
     return jnp.zeros_like(wealth)
 
 
-def _solve_with_geometric_certainty_equivalent():
+def _solve_with_geometric_certainty_equivalent() -> Mapping[
+    int, Mapping[RegimeName, FloatND]
+]:
     """Solve a model whose only continuation is an even stateless lottery."""
     alive_law = {
         "low": StochasticTransition(func=lambda: jnp.array(0.5)),
@@ -83,7 +87,7 @@ def _solve_with_geometric_certainty_equivalent():
     return model.solve(params=params, log_level="debug").values
 
 
-def test_stateless_targets_enter_the_certainty_equivalent_transformed():
+def test_stateless_targets_enter_the_certainty_equivalent_transformed() -> None:
     """An even geometric lottery over stateless payoffs 1 and 9 is worth 3."""
     solution = _solve_with_geometric_certainty_equivalent()
     alive = np.asarray(solution[0]["alive"])

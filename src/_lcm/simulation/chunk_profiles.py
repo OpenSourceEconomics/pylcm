@@ -140,6 +140,16 @@ type _GateRouteOutput = tuple[
     Mapping[str, ShapeDtypePytree], jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
 ]
 
+# Output descriptors of an external replay route's operation: the actions, the
+# value, the feasibility, the physical current shocks and the invalid-law flags.
+type _ExternalReplayProfile = tuple[
+    ShapeDtypePytree,
+    jax.ShapeDtypeStruct,
+    ShapeDtypePytree,
+    ShapeDtypePytree,
+    ShapeDtypePytree,
+]
+
 
 # Keep setup, per-unit publication and period cleanup in their lifetime order.
 def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
@@ -466,8 +476,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 # the external reader and the engine's scoring of its actions,
                 # one profiled producer (`external_replay_operation`)
                 actions, value, _, physical, _ = cast(
-                    "tuple[ShapeDtypePytree, jax.ShapeDtypeStruct, ShapeDtypePytree, "
-                    "dict, ShapeDtypePytree]",
+                    "_ExternalReplayProfile",
                     _record_core(
                         inventory=inventory,
                         profile=cores["external_replay"],

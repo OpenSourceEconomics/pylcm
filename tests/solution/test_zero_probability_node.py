@@ -64,7 +64,11 @@ def _entry_income(next_health: DiscreteState) -> FloatND:
     return jnp.asarray(_ENTRY_VALUES)[next_health]
 
 
-def _build(*, health_probabilities, certainty_equivalent=None) -> Model:
+def _build(
+    *,
+    health_probabilities: tuple[float, float, float],
+    certainty_equivalent: CertaintyEquivalent | None = None,
+) -> Model:
     def _health_probabilities() -> FloatND:
         return jnp.asarray(health_probabilities)
 
@@ -107,7 +111,7 @@ def _build(*, health_probabilities, certainty_equivalent=None) -> Model:
     ids=["first_only", "last_only", "even_split", "uneven_split"],
 )
 def test_an_impossible_node_may_name_a_value_outside_the_targets_support(
-    *, health_probabilities, expected
+    *, health_probabilities: tuple[float, float, float], expected: float
 ) -> None:
     """The continuation is the average over the nodes that can occur.
 

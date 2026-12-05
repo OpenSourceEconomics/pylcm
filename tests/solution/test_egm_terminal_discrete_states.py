@@ -247,7 +247,7 @@ def _get_params() -> UserParams:
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_dcegm_terminal_bequest_by_pref_type_matches_brute_force():
+def test_dcegm_terminal_bequest_by_pref_type_matches_brute_force() -> None:
     """DC-EGM matches a dense brute-force spec at every working-life period.
 
     Each `pref_type` slice of the published value-function array agrees with
@@ -272,7 +272,7 @@ def test_dcegm_terminal_bequest_by_pref_type_matches_brute_force():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_dcegm_terminal_bequest_differs_by_pref_type():
+def test_dcegm_terminal_bequest_differs_by_pref_type() -> None:
     """The two `pref_type` slices carry materially different value functions.
 
     Guards the comparison: if the per-type bequests were identical, a swapped
@@ -289,7 +289,7 @@ def test_dcegm_terminal_bequest_differs_by_pref_type():
     assert np.all(strong[N_BRUTE_UNSTABLE_NODES:] > impatient[N_BRUTE_UNSTABLE_NODES:])
 
 
-def test_terminal_discrete_state_not_carried_by_parent_is_rejected():
+def test_terminal_discrete_state_not_carried_by_parent_is_rejected() -> None:
     """A terminal discrete state the parent neither carries nor seeds is rejected.
 
     The target's value function has a `pref_type` axis, but the source has no

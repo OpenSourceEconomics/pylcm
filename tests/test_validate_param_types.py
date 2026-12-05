@@ -6,6 +6,8 @@ Python scalars) reaches the validator as a JAX array or Python scalar
 and is accepted.
 """
 
+from typing import cast
+
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
@@ -94,14 +96,14 @@ def test_jax_array_param_kept_at_canonical_dtype() -> None:
     internal = model._process_params(
         params={"bonus": jnp.asarray(1.0), "discount_factor": 0.95}
     )
-    bonus = internal["working"]["utility__bonus"]
-    assert bonus.dtype == canonical_float_dtype()  # ty: ignore[unresolved-attribute]
+    bonus = cast("Array", internal["working"]["utility__bonus"])
+    assert bonus.dtype == canonical_float_dtype()
 
 
 def test_python_float_param_cast_to_canonical_dtype() -> None:
     """A Python `float` param is cast to `canonical_float_dtype()`."""
     model = _make_model()
     internal = model._process_params(params={"bonus": 1.0, "discount_factor": 0.95})
-    bonus = internal["working"]["utility__bonus"]
-    assert float(bonus) == 1.0  # ty: ignore[invalid-argument-type]
-    assert bonus.dtype == canonical_float_dtype()  # ty: ignore[unresolved-attribute]
+    bonus = cast("Array", internal["working"]["utility__bonus"])
+    assert float(bonus) == 1.0
+    assert bonus.dtype == canonical_float_dtype()

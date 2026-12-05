@@ -9,6 +9,8 @@ point. A mixed-kind schedule whose thresholds arrive out of declaration order is
 refused rather than solved.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -16,10 +18,13 @@ import pytest
 from _lcm.solution.nbegm import _partition_jumps, _ride_along_jump_config
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import InvalidValueFunctionError
+from lcm.typing import FloatND, RegimeName
 from tests.test_models import nbegm_mixed_toy as toy
 
 
-def _solve(*, cliff: float, exemption: float, log_level: LogLevel):
+def _solve(
+    *, cliff: float, exemption: float, log_level: LogLevel
+) -> Mapping[int, Mapping[RegimeName, FloatND]]:
     model = toy.build_model(
         variant="nbegm", n_liquid=30, n_savings=40, savings_max=24.0
     )
@@ -29,13 +34,13 @@ def _solve(*, cliff: float, exemption: float, log_level: LogLevel):
     ).values
 
 
-def test_thresholds_in_declared_ascending_order_solve():
+def test_thresholds_in_declared_ascending_order_solve() -> None:
     """The declared order `(cliff, exemption)` ascends, so the solve runs."""
     solution = _solve(cliff=6.0, exemption=16.0, log_level="debug")
     assert not np.isnan(np.asarray(solution[0]["alive"])).any()
 
 
-def test_thresholds_arriving_out_of_declared_order_are_refused():
+def test_thresholds_arriving_out_of_declared_order_are_refused() -> None:
     """A draw putting the kink below the jump is refused, not solved.
 
     Swapping the two values leaves the jump mask pointing at the exemption and
@@ -45,7 +50,7 @@ def test_thresholds_arriving_out_of_declared_order_are_refused():
         _solve(cliff=16.0, exemption=6.0, log_level="debug")
 
 
-def test_a_single_variable_mixed_schedule_recovers_its_jump_positions():
+def test_a_single_variable_mixed_schedule_recovers_its_jump_positions() -> None:
     """A jump index refers to the *sorted* partition, not the declared order.
 
     The threshold-to-asset preimage divides by a slope of either sign, so one

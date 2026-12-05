@@ -8,6 +8,8 @@ heterogeneous vectorized brackets, invalid-mask propagation, NaN-probe
 sanitization, JIT/vmap composition, and x64 determinism.
 """
 
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -217,7 +219,12 @@ def test_negative_iterations_raise() -> None:
 
 
 def _search(
-    *, path: str, objective, lower: FloatND, upper: FloatND, iterations: int
+    *,
+    path: str,
+    objective: Callable[[FloatND], FloatND],
+    lower: FloatND,
+    upper: FloatND,
+    iterations: int,
 ) -> GoldenSectionResult:
     """Run the plain search, or the status search with the abscissa as companion."""
     if path == "plain":

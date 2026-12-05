@@ -75,7 +75,7 @@ F3_A = (9.0, 10.0, 4.875, 5.0)
 F3_B = (9.5, 10.5, 4.75, 5.25)
 
 
-def test_exact_node_aligned_crossing_is_a_certified_tie():
+def test_exact_node_aligned_crossing_is_a_certified_tie() -> None:
     """Two links meeting exactly at a node have margin sign 0 there."""
     assert _sign_at(a=F3_A, b=F3_B, x=10.0) == 0
 
@@ -83,7 +83,7 @@ def test_exact_node_aligned_crossing_is_a_certified_tie():
 @pytest.mark.parametrize(("x_query", "expected"), [(9.9, 1), (10.1, -1)])
 def test_margin_sign_matches_the_exact_rational_sign_around_the_crossing(
     *, x_query: float, expected: int
-):
+) -> None:
     """The certified sign matches the exact rational sign on both sides."""
     assert _exact_line_margin(a=F3_A, b=F3_B, x=x_query) == expected
     assert _sign_at(a=F3_A, b=F3_B, x=x_query) == expected
@@ -105,7 +105,7 @@ def _few_ulp_gap_at_a_large_level() -> tuple[float, float]:
     return level, 2.0 * float(jnp.spacing(jnp.asarray(level)))
 
 
-def test_strict_dominance_survives_a_large_common_value_level():
+def test_strict_dominance_survives_a_large_common_value_level() -> None:
     """A few-ULP gap at a large value level is a strict winner, not a tie."""
     level, gap = _few_ulp_gap_at_a_large_level()
     a = (0.0, 1.0, level, level + gap)
@@ -116,7 +116,7 @@ def test_strict_dominance_survives_a_large_common_value_level():
     assert _sign_at(a=a, b=b, x=0.5) == -1
 
 
-def test_margin_sign_is_invariant_to_a_common_additive_shift():
+def test_margin_sign_is_invariant_to_a_common_additive_shift() -> None:
     """Adding a common constant to every value cannot change the sign."""
     shift, gap = _few_ulp_gap_at_a_large_level()
     a = (0.0, 1.0, 0.0, gap)
@@ -127,7 +127,7 @@ def test_margin_sign_is_invariant_to_a_common_additive_shift():
     assert _sign_at(a=a, b=b, x=0.5) == _sign_at(a=shifted_a, b=shifted_b, x=0.5) == -1
 
 
-def test_links_that_round_to_the_same_representation_are_a_certified_tie():
+def test_links_that_round_to_the_same_representation_are_a_certified_tie() -> None:
     """When rounding collapses two lines into one, the tie is exact, not a guess."""
     level = 1.0e12 if jnp.zeros(()).dtype == jnp.float64 else 1.0e5
     below_one_ulp = 0.1 * float(jnp.spacing(jnp.asarray(level)))
@@ -137,12 +137,12 @@ def test_links_that_round_to_the_same_representation_are_a_certified_tie():
     assert _sign_at(a=a, b=b, x=0.5) == 0
 
 
-def test_identical_links_are_a_certified_tie():
+def test_identical_links_are_a_certified_tie() -> None:
     """A link compared with itself has an exactly zero margin."""
     assert _sign_at(a=F3_A, b=F3_A, x=9.5) == 0
 
 
-def test_non_finite_input_is_unresolved_rather_than_a_silent_sign():
+def test_non_finite_input_is_unresolved_rather_than_a_silent_sign() -> None:
     """A dead (NaN) endpoint cannot certify a sign."""
     dead = (9.0, 10.0, float("nan"), 5.0)
     assert _sign_at(a=dead, b=F3_B, x=9.75) == UNRESOLVED_STATUS
@@ -177,7 +177,7 @@ def _flushed_distance_witness() -> tuple[
     return a, b, query
 
 
-def test_a_distance_in_the_subnormal_band_yields_the_exact_sign():
+def test_a_distance_in_the_subnormal_band_yields_the_exact_sign() -> None:
     """A margin resting on a subnormal distance is decided, not refused.
 
     The distance between the two abscissae is below the smallest normal, so any
@@ -217,7 +217,7 @@ def _flushed_endpoint_product_witness() -> tuple[
     return a, b, query
 
 
-def test_a_margin_carried_by_a_flushed_product_is_not_certified_as_a_tie():
+def test_a_margin_carried_by_a_flushed_product_is_not_certified_as_a_tie() -> None:
     """Strictly ordered links whose separating product underflows are refused."""
     a, b, query = _flushed_endpoint_product_witness()
     # `A` is strictly below `B` at the query, so a tie is not one of the honest
@@ -246,7 +246,7 @@ def _crossing_links_read_beside_their_crossing() -> tuple[
     return a, b, query
 
 
-def test_links_whose_products_differ_below_resolution_are_not_certified_equal():
+def test_links_whose_products_differ_below_resolution_are_not_certified_equal() -> None:
     """A determinant lost to underflow is refused rather than read as a tie.
 
     Where the two products the determinant subtracts are distinct but separated
@@ -259,7 +259,7 @@ def test_links_whose_products_differ_below_resolution_are_not_certified_equal():
     assert _sign_at(a=a, b=b, x=query) in (-1, UNRESOLVED_STATUS)
 
 
-def test_certified_sign_matches_the_rational_oracle_on_randomized_links():
+def test_certified_sign_matches_the_rational_oracle_on_randomized_links() -> None:
     """Whenever the primitive certifies a sign it equals the exact rational sign."""
     key = jax.random.key(20260727)
     keys = jax.random.split(key, 400)
@@ -281,7 +281,7 @@ def test_certified_sign_matches_the_rational_oracle_on_randomized_links():
     assert unresolved == 0
 
 
-def test_certified_sign_is_jit_and_vmap_compatible():
+def test_certified_sign_is_jit_and_vmap_compatible() -> None:
     """The primitive runs under jit and vmap with static shapes."""
     a_x0 = jnp.array([9.0, 0.0])
     a_x1 = jnp.array([10.0, 1.0])

@@ -7,14 +7,21 @@ the one artifact an external route must read.
 """
 
 import dataclasses
+import logging
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
+from typing import cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.core import Tracer
 
+from _lcm.continuation import ContinuationPayload
+from _lcm.execution.core_program import CoreProgramGraphAware
+from _lcm.time import TimeAxis
+from _lcm.typing import FlatParams, PytreeValue
 from lcm import AgeGrid, ExecutionConfig, LinSpacedGrid, Model, Regime, categorical
 from lcm.shocks import GaussHermite, Normal, PhysicalValues, Product, ShockGroup
 from lcm.solver_api import (
@@ -30,14 +37,21 @@ from lcm.solver_api import (
     ReplayMode,
     ReplayRouteIdentity,
     ReplayRouteRequirements,
+    ReplayRouteSnapshot,
+    SimulationBuildContext,
+    SolverIdentity,
 )
 from lcm.solvers import (
     CoreExecutionRequirements,
+    CoreProgram,
     GridSearch,
     KernelOutput,
+    PeriodKernel,
     ProgramScope,
+    ReplayModelContext,
     SolutionKernels,
     SolverBuildContext,
+    StateActionSpace,
     StateAxesLeading,
 )
 from lcm.typing import (
@@ -46,6 +60,8 @@ from lcm.typing import (
     ContinuousAction,
     ContinuousState,
     FloatND,
+    IntND,
+    RegimeName,
     ScalarInt,
     StateName,
 )
@@ -85,11 +101,11 @@ def _next_wealth(
 class _WithMarker:
     """The replay program: GridSearch's outputs, then the scalar marker."""
 
-    def __init__(self, function: Callable) -> None:
+    def __init__(self, function: Callable[..., PytreeValue]) -> None:
         self.function = function
 
-    def __call__(self, **arguments: object) -> tuple:
-        out = self.function(**arguments)
+    def __call__(self, **arguments: PytreeValue) -> tuple[PytreeValue, ...]:
+        out = cast("tuple[jax.Array, ...]", self.function(**arguments))
         return (*out, jnp.zeros((), dtype=out[0].dtype))
 
 
@@ -97,11 +113,11 @@ class _WithMarker:
 class _CapturedReplay:
     """Hand GridSearch's kernel the replay outputs without the marker."""
 
-    replay: Callable
-    marker: list
+    replay: Callable[..., PytreeValue]
+    marker: list[jax.Array]
 
-    def __call__(self, **arguments: object) -> tuple:
-        *out, marker = self.replay(**arguments)
+    def __call__(self, **arguments: PytreeValue) -> tuple[PytreeValue, ...]:
+        *out, marker = cast("tuple[jax.Array, ...]", self.replay(**arguments))
         self.marker.append(marker)
         return tuple(out)
 
@@ -110,28 +126,48 @@ class _CapturedReplay:
 class _MarkerKernel:
     """GridSearch's period kernel with a replay program retaining the marker."""
 
-    inner: object
-    programs: Mapping
+    inner: PeriodKernel
+    programs: Mapping[str, CoreProgram]
 
-    def core_programs(self) -> Mapping:
+    def core_programs(self) -> Mapping[str, CoreProgram]:
         return self.programs
 
-    def with_fixed_params(self, *, fixed_flat_params: Mapping) -> _MarkerKernel:
+    def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _MarkerKernel:
         if self.inner.with_fixed_params(fixed_flat_params=fixed_flat_params) is not (
             self.inner
         ):
             raise NotImplementedError("The test model has no fixed parameters.")
         return self
 
-    def __call__(self, *, compiled_cores: Mapping, **kwargs: object) -> KernelOutput:
+    def __call__(
+        self,
+        *,
+        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        state_action_space: StateActionSpace,
+        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        flat_params: FlatParams,
+        period: int,
+        ages: TimeAxis,
+        logger: logging.Logger,
+    ) -> KernelOutput:
+        inputs = {
+            "state_action_space": state_action_space,
+            "next_regime_to_V_arr": next_regime_to_V_arr,
+            "next_regime_to_continuation": next_regime_to_continuation,
+            "flat_params": flat_params,
+            "period": period,
+            "ages": ages,
+            "logger": logger,
+        }
         if "replay" not in compiled_cores:
-            return self.inner(compiled_cores=compiled_cores, **kwargs)
-        marker: list = []
+            return self.inner(compiled_cores=compiled_cores, **inputs)
+        marker: list[jax.Array] = []
         output = self.inner(
             compiled_cores={
                 "main": _CapturedReplay(replay=compiled_cores["replay"], marker=marker)
             },
-            **kwargs,
+            **inputs,
         )
         return dataclasses.replace(output, replay={_MARKER_KEY: marker[0]})
 
@@ -140,7 +176,7 @@ class _MarkerKernel:
 class _RecordingReader:
     """Record the engine's inputs and choose the lowest consumption."""
 
-    seen: list
+    seen: list[ReplayInputs]
 
     def __call__(
         self,
@@ -157,8 +193,8 @@ class _RecordingReader:
 class _RecordingRoute:
     """An external route reading the marker and the engine's `ReplayInputs`."""
 
-    plugin: object
-    seen: list = dataclasses.field(default_factory=list)
+    plugin: SolverIdentity
+    seen: list[ReplayInputs] = dataclasses.field(default_factory=list)
 
     reads_replay_inputs = True
     identity = _ROUTE
@@ -169,16 +205,27 @@ class _RecordingRoute:
     consumer_route = _ROUTE.route_id
 
     @property
-    def plugin_identity(self) -> object:
+    def plugin_identity(self) -> SolverIdentity:
         return self.plugin
 
-    def requirements(self, *, context: object) -> ReplayRouteRequirements:  # noqa: ARG002
+    def requirements(
+        self,
+        *,
+        context: ReplayModelContext,  # noqa: ARG002
+    ) -> ReplayRouteRequirements:
         return ReplayRouteRequirements(required_artifacts=frozenset({_MARKER_KEY}))
 
-    def validate(self, *, snapshot: object, context: object) -> None:
+    def validate(
+        self, *, snapshot: ReplayRouteSnapshot, context: SimulationBuildContext
+    ) -> None:
         pass
 
-    def build_reader(self, *, snapshot: object, context: object) -> _RecordingReader:  # noqa: ARG002
+    def build_reader(
+        self,
+        *,
+        snapshot: ReplayRouteSnapshot,  # noqa: ARG002
+        context: SimulationBuildContext,  # noqa: ARG002
+    ) -> _RecordingReader:
         return _RecordingReader(seen=self.seen)
 
 
@@ -227,7 +274,9 @@ def _read_by_replay(
 class _RecordingGridSearch(GridSearch):
     """GridSearch solving, an external route deciding in simulation."""
 
-    route: list = dataclasses.field(default_factory=list, compare=False, hash=False)
+    route: list[_RecordingRoute] = dataclasses.field(
+        default_factory=list, compare=False, hash=False
+    )
 
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         kernels = super().build_period_kernels(context=context)
@@ -235,7 +284,9 @@ class _RecordingGridSearch(GridSearch):
         replays: dict[int, _WithMarker] = {}  # one replay callable per core
         period_kernels = {}
         for period, kernel in kernels.period_kernels.items():
+            assert isinstance(kernel, CoreProgramGraphAware)
             main = kernel.core_programs()["main"]
+            assert isinstance(main.output_roles, tuple)
             function = replays.setdefault(id(main.function), _WithMarker(main.function))
             period_kernels[period] = _MarkerKernel(
                 inner=kernel,
@@ -328,17 +379,15 @@ def test_external_route_reads_each_agents_current_shocks(
     ).to_dataframe()
 
     (route,) = solver.route
-    concrete = [
-        inputs
-        for inputs in route.seen
-        if not isinstance(inputs.current_shocks["income"], jax.core.Tracer)
-    ]
-    assert {inputs.period for inputs in concrete} == {0, 1, 2}
-    for inputs in concrete:
-        assert set(inputs.current_shocks) == {"income"}
-        np.testing.assert_allclose(
-            np.asarray(inputs.current_shocks["income"]), _DRAWS[:, inputs.period]
-        )
+    concrete: list[tuple[int, Mapping[str, FloatND | IntND]]] = []
+    for inputs in route.seen:
+        assert inputs.current_shocks is not None
+        if not isinstance(inputs.current_shocks["income"], Tracer):
+            concrete.append((inputs.period, inputs.current_shocks))
+    assert {period for period, _ in concrete} == {0, 1, 2}
+    for period, shocks in concrete:
+        assert set(shocks) == {"income"}
+        np.testing.assert_allclose(np.asarray(shocks["income"]), _DRAWS[:, period])
     alive = panel.query("regime_name == 'alive'").sort_values(["period", "agent_id"])
     np.testing.assert_allclose(alive["income"], _DRAWS[:, :3].T.reshape(-1))
     # the decision is the reader's, not a recomputed grid search

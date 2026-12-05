@@ -30,7 +30,7 @@ import numpy as np
 import pytest
 
 from _lcm.egm import interp
-from lcm.typing import Float1D, FloatND
+from lcm.typing import Float1D, FloatND, ScalarFloat, ScalarInt
 from tests.conftest import X64_ENABLED
 from tests.solution._outer_envelope_reference import (
     interp_left_germ_on_padded_grid,
@@ -54,7 +54,7 @@ else:
     }
 
 
-def test_matches_numpy_interp_on_clean_grid():
+def test_matches_numpy_interp_on_clean_grid() -> None:
     """On an unpadded strictly ascending grid, results equal `np.interp`."""
     xp = jnp.array([1.0, 2.0, 4.0, 8.0])
     fp = jnp.array([0.0, 3.0, 5.0, 6.0])
@@ -66,7 +66,7 @@ def test_matches_numpy_interp_on_clean_grid():
     np.testing.assert_allclose(got, expected, atol=1e-12)
 
 
-def test_nan_tail_is_ignored():
+def test_nan_tail_is_ignored() -> None:
     """NaN padding in the tail does not affect interpolation on the prefix."""
     xp = jnp.array([1.0, 2.0, 4.0, jnp.nan, jnp.nan])
     fp = jnp.array([0.0, 3.0, 5.0, jnp.nan, jnp.nan])
@@ -78,7 +78,7 @@ def test_nan_tail_is_ignored():
     np.testing.assert_allclose(got, expected, atol=1e-12)
 
 
-def test_below_support_extrapolates_and_above_support_clamps():
+def test_below_support_extrapolates_and_above_support_clamps() -> None:
     """Below the first node the first bracket's secant continues; above clamps.
 
     Below support the carry read matches the canonical state-grid read
@@ -101,7 +101,7 @@ def test_below_support_extrapolates_and_above_support_clamps():
     np.testing.assert_allclose(got, jnp.array([below, above]), atol=1e-12)
 
 
-def test_out_of_range_reads_ignore_the_hermite_correction():
+def test_out_of_range_reads_ignore_the_hermite_correction() -> None:
     """With slopes, out-of-range queries follow the slope-free convention.
 
     The Hermite correction vanishes at the bracket endpoints, so extending it
@@ -120,7 +120,7 @@ def test_out_of_range_reads_ignore_the_hermite_correction():
     np.testing.assert_allclose(got, jnp.array([-1.5, 5.0]), atol=1e-12)
 
 
-def test_duplicated_abscissa_is_tie_safe():
+def test_duplicated_abscissa_is_tie_safe() -> None:
     """A zero-width bracket (envelope kink) yields finite one-sided values."""
     xp = jnp.array([0.0, 1.0, 1.0, 2.0])
     fp = jnp.array([0.0, 10.0, 20.0, 30.0])
@@ -133,7 +133,7 @@ def test_duplicated_abscissa_is_tie_safe():
     np.testing.assert_allclose(got[1], 20.0, atol=1e-12)
 
 
-def test_neg_inf_node_yields_neg_inf_inside_brackets():
+def test_neg_inf_node_yields_neg_inf_inside_brackets() -> None:
     """A `-inf` node forces its bracket interiors to `-inf`, never NaN.
 
     Value rows may carry `-inf` at a node (e.g. a terminal bequest at zero
@@ -149,7 +149,7 @@ def test_neg_inf_node_yields_neg_inf_inside_brackets():
     np.testing.assert_array_equal(np.asarray(got), [-np.inf, -np.inf, 3.0, 4.0])
 
 
-def test_all_neg_inf_row_yields_neg_inf_everywhere():
+def test_all_neg_inf_row_yields_neg_inf_everywhere() -> None:
     """An all-`-inf` row (infeasible combo) interpolates to `-inf`, never NaN."""
     xp = jnp.array([0.0, 1.0, 2.0, jnp.nan])
     fp = jnp.array([-jnp.inf, -jnp.inf, -jnp.inf, jnp.nan])
@@ -160,7 +160,7 @@ def test_all_neg_inf_row_yields_neg_inf_everywhere():
     assert bool(jnp.isneginf(got).all())
 
 
-def test_singleton_row_clamps_to_its_node():
+def test_singleton_row_clamps_to_its_node() -> None:
     """A row with one valid node reads that node's value at every query.
 
     The edge clamp applies on both sides of a single-node row: the value read
@@ -182,7 +182,7 @@ def test_singleton_row_clamps_to_its_node():
     np.testing.assert_array_equal(np.asarray(marginal), [2.0, 2.0, 2.0])
 
 
-def test_singleton_row_is_constant_under_autodiff():
+def test_singleton_row_is_constant_under_autodiff() -> None:
     """A singleton row's constant clamp differentiates as a constant.
 
     `jax.grad` with respect to the query must be exactly zero (finite, not
@@ -194,7 +194,7 @@ def test_singleton_row_is_constant_under_autodiff():
     fp = jnp.array([5.0, jnp.nan, jnp.nan])
     slopes = jnp.array([2.0, jnp.nan, jnp.nan])
 
-    def read(query):
+    def read(query: ScalarFloat) -> FloatND:
         return interp.interp_on_padded_grid(
             x_query=query, xp=xp, fp=fp, fp_slopes=slopes
         )
@@ -205,7 +205,7 @@ def test_singleton_row_is_constant_under_autodiff():
     np.testing.assert_allclose(float(derivative), 0.0, atol=1e-12)
 
 
-def test_singleton_row_passes_its_node_values_tangent_through():
+def test_singleton_row_passes_its_node_values_tangent_through() -> None:
     """The singleton clamp is the node's value: unit derivative in that node.
 
     Differentiating the read with respect to the row's single valid value must
@@ -215,7 +215,7 @@ def test_singleton_row_passes_its_node_values_tangent_through():
     xp = jnp.array([1.0, jnp.nan, jnp.nan])
     slopes = jnp.array([2.0, jnp.nan, jnp.nan])
 
-    def read(node_value):
+    def read(node_value: ScalarFloat) -> FloatND:
         fp = jnp.array([jnp.nan, jnp.nan, jnp.nan]).at[0].set(node_value)
         return interp.interp_on_padded_grid(
             x_query=jnp.asarray(2.0), xp=xp, fp=fp, fp_slopes=slopes
@@ -226,7 +226,7 @@ def test_singleton_row_passes_its_node_values_tangent_through():
     np.testing.assert_allclose(float(derivative), 1.0, atol=1e-12)
 
 
-def test_singleton_row_stays_constant_under_vmap_and_autodiff():
+def test_singleton_row_stays_constant_under_vmap_and_autodiff() -> None:
     """The zero query derivative survives per-row `vmap` batching.
 
     The production readers map the row read over a stacked candidate axis, so
@@ -238,9 +238,9 @@ def test_singleton_row_stays_constant_under_vmap_and_autodiff():
     fp = jnp.array([[1.0, 4.0, 9.0], [5.0, jnp.nan, jnp.nan]])
     slopes = jnp.array([[2.0, 4.0, 6.0], [2.0, jnp.nan, jnp.nan]])
 
-    def summed_read(query):
+    def summed_read(query: ScalarFloat) -> ScalarFloat:
         # keyword-only-exempt: library-callback=jax.vmap
-        def read_row(xp_row, fp_row, slopes_row):
+        def read_row(xp_row: Float1D, fp_row: Float1D, slopes_row: Float1D) -> FloatND:
             return interp.interp_on_padded_grid(
                 x_query=query, xp=xp_row, fp=fp_row, fp_slopes=slopes_row
             )
@@ -254,7 +254,7 @@ def test_singleton_row_stays_constant_under_vmap_and_autodiff():
     np.testing.assert_allclose(float(derivative), 5.0, atol=1e-12)
 
 
-def test_nan_query_reads_nan_on_a_singleton_row():
+def test_nan_query_reads_nan_on_a_singleton_row() -> None:
     """A NaN query stays NaN even where the singleton clamp is constant.
 
     A NaN query marks an upstream failure; the constant clamp must not convert
@@ -270,7 +270,7 @@ def test_nan_query_reads_nan_on_a_singleton_row():
     np.testing.assert_allclose(float(got[1]), 5.0, atol=1e-12)
 
 
-def test_empty_row_reads_nan():
+def test_empty_row_reads_nan() -> None:
     """An all-NaN (poisoned) row reads NaN at every query, never a finite value.
 
     An empty valid prefix only arises from an already-poisoned carry; the read
@@ -289,7 +289,7 @@ def test_empty_row_reads_nan():
     assert bool(jnp.isnan(hermite).all())
 
 
-def test_exact_slopes_reproduce_a_monotone_cubic():
+def test_exact_slopes_reproduce_a_monotone_cubic() -> None:
     """With exact node slopes, a monotone cubic is interpolated exactly.
 
     Per bracket the interpolant matches endpoint values and derivatives — four
@@ -308,7 +308,7 @@ def test_exact_slopes_reproduce_a_monotone_cubic():
     np.testing.assert_allclose(got, np.asarray(x_query) ** 3, atol=1e-12)
 
 
-def test_slopes_keep_nan_tail_boundary_reads_and_node_values():
+def test_slopes_keep_nan_tail_boundary_reads_and_node_values() -> None:
     """The Hermite path preserves NaN-tail handling, boundary reads, and nodes."""
     xp = jnp.array([1.0, 2.0, 4.0, jnp.nan])
     fp = jnp.array([0.0, 3.0, 5.0, jnp.nan])
@@ -326,7 +326,7 @@ def test_slopes_keep_nan_tail_boundary_reads_and_node_values():
     )
 
 
-def test_slopes_keep_duplicated_abscissa_tie_safe():
+def test_slopes_keep_duplicated_abscissa_tie_safe() -> None:
     """Zero-width kink brackets yield the same one-sided values as linear."""
     xp = jnp.array([0.0, 1.0, 1.0, 2.0])
     fp = jnp.array([0.0, 10.0, 20.0, 30.0])
@@ -340,7 +340,7 @@ def test_slopes_keep_duplicated_abscissa_tie_safe():
     np.testing.assert_allclose(got, jnp.array([20.0]), atol=1e-12)
 
 
-def test_slopes_on_neg_inf_bracket_fall_back_to_linear_rule():
+def test_slopes_on_neg_inf_bracket_fall_back_to_linear_rule() -> None:
     """A `-inf` endpoint forces its bracket interior to `-inf` with slopes given.
 
     Carry rows store slope `0.0` at `-inf` value nodes; the bracket must
@@ -359,7 +359,7 @@ def test_slopes_on_neg_inf_bracket_fall_back_to_linear_rule():
     np.testing.assert_array_equal(np.asarray(got), [-np.inf, -np.inf, 3.0, 4.0])
 
 
-def test_steep_slopes_are_limited_to_keep_monotonicity():
+def test_steep_slopes_are_limited_to_keep_monotonicity() -> None:
     """Node slopes far above the secant cannot produce non-monotone output.
 
     An unlimited cubic Hermite with endpoint slopes ten times the secant
@@ -430,7 +430,7 @@ _PREPARED_GRID_CASES = {
 
 
 @pytest.mark.parametrize("case", list(_PREPARED_GRID_CASES))
-def test_prepared_grid_interpolation_matches_padded_grid(case):
+def test_prepared_grid_interpolation_matches_padded_grid(case: str) -> None:
     """Preparing the row then interpolating equals interpolating the padded row.
 
     The query mesh spans the non-NaN range plus out-of-range clamps, kink
@@ -456,7 +456,7 @@ def test_prepared_grid_interpolation_matches_padded_grid(case):
     np.testing.assert_array_equal(np.asarray(prepared), np.asarray(padded))
 
 
-def test_prepare_padded_grid_reports_inf_key_and_valid_length():
+def test_prepare_padded_grid_reports_inf_key_and_valid_length() -> None:
     """The search key replaces the NaN tail with `+inf`; valid length counts the
     non-NaN prefix."""
     xp = jnp.array([1.0, 2.0, 4.0, jnp.nan, jnp.nan])
@@ -469,7 +469,7 @@ def test_prepare_padded_grid_reports_inf_key_and_valid_length():
     assert int(valid_length) == 3
 
 
-def test_prepared_interpolation_holds_no_grid_by_query_intermediate():
+def test_prepared_interpolation_holds_no_grid_by_query_intermediate() -> None:
     """A row prepared once and read at many queries holds no grid-by-query mesh.
 
     This is the transient-memory contract: with the search key and valid length
@@ -483,7 +483,14 @@ def test_prepared_interpolation_holds_no_grid_by_query_intermediate():
     fp = jnp.sqrt(xp)
     queries = jnp.linspace(0.0, n_grid, n_query)
 
-    def read_many(*, search_grid, valid_length, xp, fp, queries):
+    def read_many(
+        *,
+        search_grid: Float1D,
+        valid_length: ScalarInt,
+        xp: Float1D,
+        fp: Float1D,
+        queries: Float1D,
+    ) -> FloatND:
         return interp.interp_on_prepared_grid(
             x_query=queries,
             search_grid=search_grid,
@@ -536,7 +543,7 @@ def _interp_and_derivative_on_padded_grid(
     )
 
 
-def test_paired_read_derivative_at_an_interior_node_is_the_right_side_slope():
+def test_paired_read_derivative_at_an_interior_node_is_the_right_side_slope() -> None:
     """At an exact interior node the paired derivative is the right piece's slope.
 
     The value read at a node selects the right bracket (`side="right"`), whose
@@ -557,7 +564,7 @@ def test_paired_read_derivative_at_an_interior_node_is_the_right_side_slope():
     np.testing.assert_allclose(np.asarray(derivative), 0.0, atol=1e-12)
 
 
-def test_paired_read_derivative_uses_node_slopes_at_first_and_last_node():
+def test_paired_read_derivative_uses_node_slopes_at_first_and_last_node() -> None:
     """The first node reads its right-side slope, the last its left-side slope.
 
     With exact node slopes that pass the monotonicity limiter untouched, the
@@ -582,7 +589,7 @@ def test_paired_read_derivative_uses_node_slopes_at_first_and_last_node():
 
 def test_paired_read_derivative_matches_finite_differences_off_node(
     x64_enabled: None,
-):
+) -> None:
     """Between nodes the paired derivative is the value read's exact slope."""
     xp = jnp.array([1.0, 1.5, 2.0])
     fp = xp**3
@@ -606,7 +613,7 @@ def test_paired_read_derivative_matches_finite_differences_off_node(
         )
 
 
-def test_paired_read_derivative_out_of_support_matches_the_value_conventions():
+def test_paired_read_derivative_out_of_support_matches_the_value_conventions() -> None:
     """Below support the derivative is the first bracket's secant; above it is zero.
 
     The value read extends the first bracket's secant below support and clamps
@@ -628,7 +635,9 @@ def test_paired_read_derivative_out_of_support_matches_the_value_conventions():
     np.testing.assert_allclose(np.asarray(above), 0.0, atol=1e-12)
 
 
-def test_paired_read_derivative_at_a_duplicated_abscissa_reads_the_right_piece():
+def test_paired_read_derivative_at_a_duplicated_abscissa_reads_the_right_piece() -> (
+    None
+):
     """At a duplicated kink abscissa the derivative belongs to the right piece.
 
     The value read at the duplicate returns the right value (`side="right"`);
@@ -646,7 +655,7 @@ def test_paired_read_derivative_at_a_duplicated_abscissa_reads_the_right_piece()
     np.testing.assert_allclose(np.asarray(derivative), 1.0, atol=1e-12)
 
 
-def test_paired_read_derivative_is_zero_on_neg_inf_brackets():
+def test_paired_read_derivative_is_zero_on_neg_inf_brackets() -> None:
     """A `-inf` endpoint pins the paired derivative to zero, matching the value.
 
     Infeasible (`-inf`) values read as `-inf` with exactly zero marginal, so
@@ -662,7 +671,7 @@ def test_paired_read_derivative_is_zero_on_neg_inf_brackets():
     np.testing.assert_allclose(np.asarray(derivative), 0.0, atol=1e-12)
 
 
-def test_paired_read_linear_derivative_at_a_node_is_the_right_secant():
+def test_paired_read_linear_derivative_at_a_node_is_the_right_secant() -> None:
     """Without slopes, an exact-node read pairs with the right bracket's secant."""
     xp = jnp.array([0.0, 1.0, 2.0])
     fp = jnp.array([1.0, 2.0, 4.0])
@@ -678,7 +687,7 @@ def test_paired_read_linear_derivative_at_a_node_is_the_right_secant():
     np.testing.assert_allclose(np.asarray(at_last), 2.0, atol=1e-12)
 
 
-def test_value_read_on_a_singleton_row_is_the_constant_node_value():
+def test_value_read_on_a_singleton_row_is_the_constant_node_value() -> None:
     """A one-node row reads as the constant `fp[0]` at any query."""
     xp = jnp.array([0.0, jnp.nan, jnp.nan])
     fp = jnp.array([5.0, jnp.nan, jnp.nan])
@@ -688,7 +697,7 @@ def test_value_read_on_a_singleton_row_is_the_constant_node_value():
     np.testing.assert_allclose(np.asarray(value), 5.0, atol=1e-12)
 
 
-def test_paired_read_on_a_singleton_row_is_the_node_value_with_zero_slope():
+def test_paired_read_on_a_singleton_row_is_the_node_value_with_zero_slope() -> None:
     """A one-node row's paired read is the constant pair `(fp[0], 0)`."""
     xp = jnp.array([0.0, jnp.nan, jnp.nan])
     fp = jnp.array([5.0, jnp.nan, jnp.nan])
@@ -702,7 +711,7 @@ def test_paired_read_on_a_singleton_row_is_the_node_value_with_zero_slope():
     np.testing.assert_allclose(np.asarray(derivative), 0.0, atol=1e-12)
 
 
-def test_reads_on_an_empty_row_propagate_nan():
+def test_reads_on_an_empty_row_propagate_nan() -> None:
     """An all-NaN (poisoned) row reads as NaN, never as a finite constant.
 
     A poisoned carry row must surface in the runtime NaN diagnostics; a read
@@ -771,7 +780,7 @@ def _host_right_germ(
 
 def test_paired_left_read_at_a_duplicated_terminal_returns_the_left_piece_slope(
     x64_enabled: None,
-):
+) -> None:
     """`side="left"` pairs a duplicated terminal query with its left piece.
 
     On `xp = [0, 1, 2, 2]` with values `[10, 11, 12, 12]` and node slopes
@@ -812,7 +821,7 @@ def test_paired_left_read_at_a_duplicated_terminal_returns_the_left_piece_slope(
 
 def test_paired_left_read_matches_the_right_read_strictly_inside_a_bracket(
     x64_enabled: None,
-):
+) -> None:
     """Strictly interior queries locate the same bracket under either side.
 
     On a strictly increasing row both side conventions gather the identical
@@ -847,7 +856,7 @@ def test_paired_left_read_matches_the_right_read_strictly_inside_a_bracket(
     assert float(left_pair[1]) == float(right_pair[1])
 
 
-def test_right_germ_reproduces_a_cubic_interior_derivatives():
+def test_right_germ_reproduces_a_cubic_interior_derivatives() -> None:
     """With exact node slopes the germ of `x**3` is `(3x², 6x, 6)`.
 
     A cubic with exact endpoint values and slopes is reproduced exactly by the
@@ -870,7 +879,7 @@ def test_right_germ_reproduces_a_cubic_interior_derivatives():
     np.testing.assert_allclose(third, np.full(4, 6.0), rtol=1e-9)
 
 
-def test_right_germ_at_a_node_uses_the_right_brackets_limited_slope():
+def test_right_germ_at_a_node_uses_the_right_brackets_limited_slope() -> None:
     """At a node the first right derivative is the right bracket's limited slope.
 
     The value row rises by `0.1` per bracket while the node carries a raw slope
@@ -889,7 +898,7 @@ def test_right_germ_at_a_node_uses_the_right_brackets_limited_slope():
     np.testing.assert_allclose(float(first[0]), 0.3, atol=_GERM_ATOL)
 
 
-def test_right_germ_is_flat_and_finite_on_the_clamp_rays():
+def test_right_germ_is_flat_and_finite_on_the_clamp_rays() -> None:
     """The read clamps outside the valid range: right-finite, all derivatives zero.
 
     Strictly below the first node and at or above the last valid node the value
@@ -910,7 +919,7 @@ def test_right_germ_is_flat_and_finite_on_the_clamp_rays():
     np.testing.assert_allclose(float(third[0]), 0.0, atol=1e-12)
 
 
-def test_right_germ_flags_a_neg_inf_bracket_as_not_right_finite():
+def test_right_germ_flags_a_neg_inf_bracket_as_not_right_finite() -> None:
     """A `-inf` bracket endpoint is not right-finite; derivatives are zero.
 
     The read is `-inf` on the bracket's interior, so a candidate tied at a
@@ -932,7 +941,7 @@ def test_right_germ_flags_a_neg_inf_bracket_as_not_right_finite():
     np.testing.assert_allclose(np.asarray(third), [0.0, 0.0], atol=1e-12)
 
 
-def test_right_germ_matches_scalar_host_on_random_rows():
+def test_right_germ_matches_scalar_host_on_random_rows() -> None:
     """The vectorized right germ equals an independent scalar reference.
 
     Random strictly-ascending rows with arbitrary finite values and slopes are
@@ -971,7 +980,7 @@ def test_right_germ_matches_scalar_host_on_random_rows():
             )
 
 
-def test_left_germ_reproduces_a_cubic_interior_derivatives():
+def test_left_germ_reproduces_a_cubic_interior_derivatives() -> None:
     """With exact node slopes the left germ of `x**3` is `(3x², 6x, 6)`.
 
     The Hermite bracket reproduces a cubic exactly, so the left germ — the
@@ -994,7 +1003,7 @@ def test_left_germ_reproduces_a_cubic_interior_derivatives():
     np.testing.assert_allclose(third, np.full(5, 6.0), rtol=1e-9)
 
 
-def test_left_germ_at_a_node_uses_the_left_brackets_limited_slope():
+def test_left_germ_at_a_node_uses_the_left_brackets_limited_slope() -> None:
     """At a node the first left derivative is the left bracket's limited slope.
 
     The value row rises by `0.1` per bracket while the node carries a raw slope
@@ -1014,7 +1023,7 @@ def test_left_germ_at_a_node_uses_the_left_brackets_limited_slope():
     np.testing.assert_allclose(float(first[0]), 0.3, atol=_GERM_ATOL)
 
 
-def test_left_germ_is_dead_at_and_below_the_first_node():
+def test_left_germ_is_dead_at_and_below_the_first_node() -> None:
     """At or below the first valid node the left germ is dead with zeros.
 
     The stacked readers mask a candidate to `-inf` below its first finite
@@ -1037,7 +1046,7 @@ def test_left_germ_is_dead_at_and_below_the_first_node():
     np.testing.assert_allclose(np.asarray(third)[[0, 1, 3]], 0.0, atol=1e-12)
 
 
-def test_left_germ_flags_a_neg_inf_bracket_as_not_left_finite():
+def test_left_germ_flags_a_neg_inf_bracket_as_not_left_finite() -> None:
     """A `-inf` left-bracket endpoint is not left-finite; derivatives are zero.
 
     The read is `-inf` on the bracket's interior immediately left of the

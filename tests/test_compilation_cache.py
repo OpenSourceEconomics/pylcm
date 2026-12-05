@@ -66,7 +66,7 @@ def _project(*, root: Path, name: str) -> Path:
     return project
 
 
-def test_import_zeroes_min_compile_time_even_when_jax_is_imported_first():
+def test_import_zeroes_min_compile_time_even_when_jax_is_imported_first() -> None:
     """Importing `lcm` zeroes the cache threshold, also after a prior `import jax`."""
     env = {k: v for k, v in os.environ.items() if k != _MIN_COMPILE_TIME_VAR}
     stdout = _run_in_fresh_interpreter(
@@ -77,7 +77,7 @@ def test_import_zeroes_min_compile_time_even_when_jax_is_imported_first():
     assert float(stdout) == 0.0
 
 
-def test_import_respects_user_min_compile_time():
+def test_import_respects_user_min_compile_time() -> None:
     """A user-set compile-time threshold survives the `lcm` import."""
     env = {**os.environ, _MIN_COMPILE_TIME_VAR: "1.5"}
     stdout = _run_in_fresh_interpreter(
@@ -88,7 +88,7 @@ def test_import_respects_user_min_compile_time():
     assert float(stdout) == 1.5
 
 
-def test_fast_compilation_populates_the_persistent_cache(tmp_path: Path):
+def test_fast_compilation_populates_the_persistent_cache(tmp_path: Path) -> None:
     """Compiling a sub-second kernel writes an entry to the persistent cache."""
     env = {
         k: v
@@ -106,7 +106,9 @@ jax.jit(lambda x: jnp.sin(x) + 1.0)(jnp.arange(3.0)).block_until_ready()
     assert len(list(tmp_path.iterdir())) > 0
 
 
-def test_import_sets_the_cache_dir_even_when_jax_is_imported_first(tmp_path: Path):
+def test_import_sets_the_cache_dir_even_when_jax_is_imported_first(
+    tmp_path: Path,
+) -> None:
     """`lcm` supplies the default cache directory after a prior `import jax`.
 
     The directory is exported as an environment variable, which JAX only consults
@@ -122,7 +124,7 @@ def test_import_sets_the_cache_dir_even_when_jax_is_imported_first(tmp_path: Pat
     assert stdout == str(tmp_path / ".cache" / "jax" / "some-project")
 
 
-def test_default_cache_dir_is_separated_per_project(tmp_path: Path):
+def test_default_cache_dir_is_separated_per_project(tmp_path: Path) -> None:
     """Two projects get two cache directories, named after each project's own root.
 
     A single shared directory makes every project on the machine a concurrent
@@ -148,7 +150,7 @@ def test_default_cache_dir_is_separated_per_project(tmp_path: Path):
     assert second == str(tmp_path / ".cache" / "jax" / "attanasio2018")
 
 
-def test_default_cache_dir_is_the_same_from_any_subdirectory(tmp_path: Path):
+def test_default_cache_dir_is_the_same_from_any_subdirectory(tmp_path: Path) -> None:
     """One project keeps one cache directory wherever inside it the run starts.
 
     Naming the directory after the working directory alone would give a project's
@@ -171,7 +173,7 @@ def test_default_cache_dir_is_the_same_from_any_subdirectory(tmp_path: Path):
     assert from_nested == from_root
 
 
-def test_default_cache_dir_populates_when_jax_is_imported_first(tmp_path: Path):
+def test_default_cache_dir_populates_when_jax_is_imported_first(tmp_path: Path) -> None:
     """A kernel compiled after a jax-first import lands in the default cache.
 
     The end-to-end property the directory exists for: without it every fresh
@@ -191,7 +193,7 @@ jax.jit(lambda x: jnp.sin(x) + 1.0)(jnp.arange(3.0)).block_until_ready()
     assert len(list(cache.iterdir())) > 0
 
 
-def test_cache_name_can_be_set_explicitly(tmp_path: Path):
+def test_cache_name_can_be_set_explicitly(tmp_path: Path) -> None:
     """`LCM_COMPILATION_CACHE_NAME` names the leaf under the shared cache root.
 
     A repository holding several independent models that run concurrently — one
@@ -215,7 +217,7 @@ def test_cache_name_can_be_set_explicitly(tmp_path: Path):
     assert stdout == str(tmp_path / ".cache" / "jax" / "somePaper2016")
 
 
-def test_an_explicit_cache_dir_outranks_an_explicit_cache_name(tmp_path: Path):
+def test_an_explicit_cache_dir_outranks_an_explicit_cache_name(tmp_path: Path) -> None:
     """A directory given outright wins over a name; the two do not compose."""
     chosen = tmp_path / "chosen"
     chosen.mkdir()
@@ -231,7 +233,7 @@ def test_an_explicit_cache_dir_outranks_an_explicit_cache_name(tmp_path: Path):
     assert stdout == str(chosen)
 
 
-def test_import_respects_a_user_supplied_cache_dir(tmp_path: Path):
+def test_import_respects_a_user_supplied_cache_dir(tmp_path: Path) -> None:
     """An explicitly exported cache directory survives the `lcm` import."""
     chosen = tmp_path / "chosen"
     chosen.mkdir()

@@ -208,7 +208,7 @@ def test_piecewise_grid_rejects_invalid_bounds(
 
 
 def test_piecewise_grid_rejects_bounds_collapsed_by_canonical_precision(
-    x64_disabled,
+    x64_disabled: None,
 ) -> None:
     """Distinct inputs must remain distinct after canonical float conversion."""
     assert x64_disabled is None

@@ -6,6 +6,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope.cell_hull import hull_owners
 from _lcm.egm.upper_envelope.double_double import (
@@ -14,7 +15,7 @@ from _lcm.egm.upper_envelope.double_double import (
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 
-def _dtype():
+def _dtype() -> DTypeLike:
     """The jax dtype matching the configured working precision."""
     return jnp.float64 if X64_ENABLED else jnp.float32
 

@@ -18,6 +18,7 @@ from _lcm.params.edges import regime_kernel_params
 from _lcm.solution.negm import _with_outer_post_decision
 from _lcm.typing import FlatParams
 from lcm.exceptions import InvalidNameError
+from lcm.typing import FloatND, RegimeName
 
 _SOURCES = ("alive", "retired")
 _OUTER_NODE = "new_illiquid"
@@ -37,11 +38,11 @@ _EDGE_KEYS = (
 )
 
 
-def _other_source(source):
+def _other_source(source: RegimeName) -> RegimeName:
     return "retired" if source == "alive" else "alive"
 
 
-def _flat_params(*, source, has_own, edge_layout):
+def _flat_params(*, source: RegimeName, has_own: bool, edge_layout: str) -> FlatParams:
     """Use the alive/retired/dead layout of `test_nested_edge_namespace`."""
     own = {"utility__rho": jnp.asarray(2.0)} if has_own else {}
     root = {
@@ -65,10 +66,11 @@ def _flat_params(*, source, has_own, edge_layout):
             )
             edge_root[source] = MappingProxyType(selected)
         root["edges"] = MappingProxyType(edge_root)
-    return cast("FlatParams", MappingProxyType(root))
+    # The cast names the layout the dict literal builds; ty already infers it.
+    return cast("FlatParams", MappingProxyType(root))  # ty: ignore[redundant-cast]
 
 
-def _bind(*, flat_params, source, value):
+def _bind(*, flat_params: FlatParams, source: RegimeName, value: FloatND) -> FlatParams:
     return _with_outer_post_decision(
         flat_params=flat_params,
         regime_name=source,
@@ -77,7 +79,9 @@ def _bind(*, flat_params, source, value):
     )
 
 
-def _assert_binding_contract(*, original, bound, source, value):
+def _assert_binding_contract(
+    *, original: FlatParams, bound: FlatParams, source: RegimeName, value: FloatND
+) -> None:
     """Independent ownership checks followed by the actual production union."""
     _assert_only_the_own_branch_changed(
         original=original, bound=bound, source=source, value=value
@@ -87,7 +91,9 @@ def _assert_binding_contract(*, original, bound, source, value):
     )
 
 
-def _assert_only_the_own_branch_changed(*, original, bound, source, value):
+def _assert_only_the_own_branch_changed(
+    *, original: FlatParams, bound: FlatParams, source: RegimeName, value: FloatND
+) -> None:
     """The own branch gains the outer node; every other root keeps its object."""
     assert bound is not original
     assert isinstance(bound, MappingProxyType)
@@ -108,16 +114,19 @@ def _assert_only_the_own_branch_changed(*, original, bound, source, value):
             assert bound["edges"][edge_source] is branch
 
 
-def _assert_the_kernel_pool_unites_own_and_edges(*, original, bound, source, value):
+def _assert_the_kernel_pool_unites_own_and_edges(
+    *, original: FlatParams, bound: FlatParams, source: RegimeName, value: FloatND
+) -> None:
     """The strict resolver unites the own branch and the source's edge branch."""
     selected_edges = original.get("edges", {}).get(source, {})
     pool = regime_kernel_params(bound, regime_name=source)
-    assert set(pool) == set(original[source]) | {_OUTER_NODE} | set(selected_edges)
+    # `edges` holds a source-keyed branch, which `FlatParams` types as a leaf union.
+    assert set(pool) == set(original[source]) | {_OUTER_NODE} | set(selected_edges)  # ty: ignore[invalid-argument-type]
     assert pool[_OUTER_NODE] is value
     for key, leaf in original[source].items():
         if key != _OUTER_NODE:
             assert pool[key] is leaf
-    for key, leaf in selected_edges.items():
+    for key, leaf in selected_edges.items():  # ty: ignore[missing-union-attribute]
         assert pool[key] is leaf
     if not selected_edges:
         assert pool is bound[source]
@@ -127,7 +136,9 @@ def _assert_the_kernel_pool_unites_own_and_edges(*, original, bound, source, val
 @pytest.mark.parametrize("has_own", [False, True], ids=["empty-own", "nonempty-own"])
 @pytest.mark.parametrize("edge_layout", _EDGE_LAYOUTS)
 @pytest.mark.parametrize("outer_value", [-0.0, 5.0], ids=["negative-zero", "positive"])
-def test_outer_binding_namespace_matrix(*, source, has_own, edge_layout, outer_value):
+def test_outer_binding_namespace_matrix(
+    *, source: RegimeName, has_own: bool, edge_layout: str, outer_value: float
+) -> None:
     """40 cases: own pools, missing/empty/nonempty edges, sources and nodes."""
     original = _flat_params(source=source, has_own=has_own, edge_layout=edge_layout)
     original_own_items = tuple(original[source].items())
@@ -143,8 +154,8 @@ def test_outer_binding_namespace_matrix(*, source, has_own, edge_layout, outer_v
 @pytest.mark.parametrize("first_source", _SOURCES)
 @pytest.mark.parametrize("has_own", [False, True], ids=["empty-own", "nonempty-own"])
 def test_binding_multiple_sources_then_rebinding_keeps_prior_roots(
-    *, first_source, has_own
-):
+    *, first_source: RegimeName, has_own: bool
+) -> None:
     """Four cases: independent source binding and replacement of one outer node."""
     original = _flat_params(
         source=first_source,
@@ -179,7 +190,9 @@ def test_binding_multiple_sources_then_rebinding_keeps_prior_roots(
 @pytest.mark.parametrize(
     "same_value", [False, True], ids=["different-value", "same-object"]
 )
-def test_actual_own_edge_collision_remains_refused(*, source, key, same_value):
+def test_actual_own_edge_collision_remains_refused(
+    *, source: RegimeName, key: str, same_value: bool
+) -> None:
     """Eight negative controls: equal values do not make duplicate ownership legal."""
     value = jnp.asarray(5.0)
     edge_value = value if same_value else jnp.asarray(6.0)
@@ -219,7 +232,9 @@ def test_actual_own_edge_collision_remains_refused(*, source, key, same_value):
 
 @pytest.mark.parametrize("source", _SOURCES)
 @pytest.mark.parametrize("copied_key", _EDGE_KEYS)
-def test_copyback_mutation_is_detected_by_the_strict_resolver(*, source, copied_key):
+def test_copyback_mutation_is_detected_by_the_strict_resolver(
+    *, source: RegimeName, copied_key: str
+) -> None:
     """Ten mutations: copying any edge shape into own is refused as a collision.
 
     A positive control reaches the real resolver first. Each local mutant then
@@ -233,7 +248,8 @@ def test_copyback_mutation_is_detected_by_the_strict_resolver(*, source, copied_
     value = jnp.asarray(5.0)
     bound = _bind(flat_params=original, source=source, value=value)
     _assert_binding_contract(original=original, bound=bound, source=source, value=value)
-    copied_leaf = bound["edges"][source][copied_key]
+    # `edges` holds a source-keyed branch, which `FlatParams` types as a leaf union.
+    copied_leaf = bound["edges"][source][copied_key]  # ty: ignore[not-subscriptable]
     mutant = cast(
         "FlatParams",
         MappingProxyType(

@@ -12,27 +12,31 @@ the solve's floored, capped outer grid, so the simulated policy never steps onto
 an out-of-bounds house.
 """
 
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import pytest
 
 from lcm import LinSpacedGrid
+from lcm.typing import BoolND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.test_models import ds_app2_housing as m
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 
 
-def _bounds_constraint():
+def _bounds_constraint() -> tuple[Callable[..., BoolND], float, float]:
     """Build the model and return its housing-bounds constraint plus the bounds."""
     model = m.build_model(n_grid=8, n_periods=3, n_consumption=60)
     working = model.user_regimes["working"]
     constraint = working.constraints["housing_stays_in_bounds"]
     housing_state = working.states["housing"]
     assert isinstance(housing_state, LinSpacedGrid)
-    return constraint, housing_state.start, housing_state.stop
+    # The model declares this constraint as a plain function.
+    return constraint, housing_state.start, housing_state.stop  # ty: ignore[invalid-explicit-return]
 
 
-def test_next_housing_below_the_floor_is_infeasible():
+def test_next_housing_below_the_floor_is_infeasible() -> None:
     """A next house below `housing_min` is masked out.
 
     The symmetric investment grid can drive `next_housing` below the floor, into
@@ -43,7 +47,7 @@ def test_next_housing_below_the_floor_is_infeasible():
     assert bool(constraint(new_housing=below_floor)) is False
 
 
-def test_next_housing_above_the_cap_is_infeasible():
+def test_next_housing_above_the_cap_is_infeasible() -> None:
     """A next house above `housing_max` is masked out.
 
     The symmetric investment grid can drive `next_housing` above the top outer
@@ -54,7 +58,7 @@ def test_next_housing_above_the_cap_is_infeasible():
     assert bool(constraint(new_housing=above_cap)) is False
 
 
-def test_next_housing_inside_the_grid_is_feasible():
+def test_next_housing_inside_the_grid_is_feasible() -> None:
     """A next house strictly inside `[housing_min, housing_max]` is feasible."""
     constraint, housing_min, housing_max = _bounds_constraint()
     interior = jnp.asarray(0.5 * (housing_min + housing_max))

@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 from jax import vmap
 
-from _lcm.current_iid import CurrentIIDDrawPlan
+from _lcm.current_iid import AdmittedGroupParams, CurrentIIDDrawPlan
 from _lcm.current_iid_node_adapter import NodeAxisInputs
 from _lcm.egm.interp import interp_on_indexed_rows, interp_on_padded_grid
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
@@ -1806,7 +1806,8 @@ def _read_external_replay(
                 fallback_actions=fallback_actions,
             )
             if replay_inputs is None
-            else reader(
+            # a route declaring `reads_replay_inputs` built a reader taking them
+            else cast("Callable[..., ActionOutput]", reader)(
                 states=MappingProxyType(dict(states)),
                 fallback_actions=fallback_actions,
                 inputs=replay_inputs,
@@ -1880,25 +1881,33 @@ def realise_current_shocks(
     """
 
     def one(
+        *,
         keys_i: Mapping[str, PRNGKeyND],
         states_i: Mapping[str, FloatND | IntND],
         overrides_i: Mapping[str, CurrentIIDOverride],
     ) -> tuple[Mapping[str, FloatND | IntND], BoolND]:
         frame = plan.realise(
             keys=keys_i,
-            group_params=group_params,
+            group_params=cast("AdmittedGroupParams", group_params),
             arguments={**states_i, "period": period, "age": age},
+            # inside the vmap every override leaf is a concrete per-agent value
             overrides={
-                name: BaseInnovations(values=item.values)
+                name: BaseInnovations(values=cast("FloatND | IntND", item.values))
                 if item.kind == "base"
-                else PhysicalValues(values=item.values)
+                else PhysicalValues(values=cast("FloatND | IntND", item.values))
                 for name, item in overrides_i.items()
             },
-            override_active={name: item.active for name, item in overrides_i.items()},
+            override_active={
+                name: cast("BoolND", item.active) for name, item in overrides_i.items()
+            },
         )
         return dict(frame.physical), ~frame.valid
 
-    return jax.vmap(one)(dict(keys), dict(state_inputs), dict(overrides))
+    return jax.vmap(
+        lambda keys_i, states_i, overrides_i: one(
+            keys_i=keys_i, states_i=states_i, overrides_i=overrides_i
+        )
+    )(dict(keys), dict(state_inputs), dict(overrides))
 
 
 def _realise_external_current_shocks(
@@ -2566,7 +2575,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 ]
                 taste_shock_noise = jax.vmap(
                     lambda k: draw_taste_shock_noise(
-                        key=k, shape=(n_combinations,), scale=scale
+                        key=k,
+                        shape=(n_combinations,),
+                        scale=cast("FloatND", scale),
                     )
                 )(gumbel_keys)
             replay_inputs = ReplayInputs(

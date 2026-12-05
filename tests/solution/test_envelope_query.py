@@ -6,14 +6,17 @@ the cases that distinguish the topology contract: a clean crossing, a folded
 branch, and a non-bridging branch the inference backends get wrong.
 """
 
+from collections.abc import Sequence
 from fractions import Fraction
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.framed_arithmetic import framed_difference
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import FloatND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 from tests.solution._envelope_oracle import exact_envelope
 
@@ -35,7 +38,7 @@ _JNP_DTYPES = [jnp.float32, pytest.param(jnp.float64, marks=_NEEDS_X64)]
 _NP_DTYPES = [np.float32, pytest.param(np.float64, marks=_NEEDS_X64)]
 
 
-def _marginal(*, endog_grid, value, segment_id):
+def _marginal(*, endog_grid: FloatND, value: FloatND, segment_id: FloatND) -> FloatND:
     """Per-node segment slope, the marginal a piecewise-linear branch carries."""
     grid = np.asarray(endog_grid)
     val = np.asarray(value)
@@ -72,8 +75,13 @@ def _marginal(*, endog_grid, value, segment_id):
     ],
 )
 def test_query_envelope_matches_oracle(
-    *, endog_grid, policy, value, segment_id, x_query
-):
+    *,
+    endog_grid: list[float] | FloatND,
+    policy: list[float] | FloatND,
+    value: list[float] | FloatND,
+    segment_id: list[float] | FloatND,
+    x_query: list[float] | FloatND,
+) -> None:
     """Value and policy from the query backend equal the exact oracle."""
     endog_grid = jnp.asarray(endog_grid)
     policy = jnp.asarray(policy)
@@ -102,7 +110,7 @@ def test_query_envelope_matches_oracle(
 
 
 @pytest.mark.parametrize("block_size", [1, 2, 3, 4])
-def test_blocked_segment_scan_matches_the_dense_reduction(block_size):
+def test_blocked_segment_scan_matches_the_dense_reduction(block_size: int) -> None:
     """`segment_block_size` is a memory knob: same value, policy, marginal.
 
     The blocked scan reproduces the dense `(n_query, n_segment)` reduction —
@@ -150,7 +158,9 @@ def test_blocked_segment_scan_matches_the_dense_reduction(block_size):
         )
 
 
-def test_inclusive_bracket_reads_the_boundary_owning_value_at_a_shared_abscissa():
+def test_inclusive_bracket_reads_the_boundary_owning_value_at_a_shared_abscissa() -> (
+    None
+):
     """At a duplicated abscissa the inclusive bracket picks the higher segment.
 
     Value jumps ride on carry rows as duplicated abscissae: two segments end and
@@ -172,7 +182,7 @@ def test_inclusive_bracket_reads_the_boundary_owning_value_at_a_shared_abscissa(
     np.testing.assert_allclose(np.asarray(env_value), [5.0])
 
 
-def test_exact_node_tie_selects_the_segment_that_continues_right():
+def test_exact_node_tie_selects_the_segment_that_continues_right() -> None:
     """At a node where one segment ends and another starts, the right-continuous
     winner is the one that continues to the right, even if the ending segment is
     steeper.
@@ -202,7 +212,9 @@ def test_exact_node_tie_selects_the_segment_that_continues_right():
         (jnp.float32, 1.0e6, 0.01),
     ],
 )
-def test_exact_stored_tie_at_a_node_is_right_continuous(*, dtype, base, gap):
+def test_exact_stored_tie_at_a_node_is_right_continuous(
+    *, dtype: DTypeLike, base: float, gap: float
+) -> None:
     """Right-continuity applies to an EXACT stored tie — at any magnitude.
 
     A stored node value carries no evaluation error, so only bitwise-equal
@@ -239,8 +251,8 @@ def test_exact_stored_tie_at_a_node_is_right_continuous(*, dtype, base, gap):
 )
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
 def test_strict_represented_gap_selects_the_higher_branch(
-    *, dtype, base, gap, block_size
-):
+    *, dtype: DTypeLike, base: float, gap: float, block_size: int
+) -> None:
     """A strict represented gap at a node is decisive — never a tie.
 
     The stored node values are candidate data and are compared exactly. Segment
@@ -269,7 +281,9 @@ def test_strict_represented_gap_selects_the_higher_branch(
 
 
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
-def test_common_value_translation_does_not_change_a_strict_winner(block_size):
+def test_common_value_translation_does_not_change_a_strict_winner(
+    block_size: int,
+) -> None:
     """Adding a constant to every branch value cannot flip a strict winner.
 
     Segment A ends at the shared node ``q=1`` with a strict float32 gap of
@@ -301,8 +315,8 @@ def test_common_value_translation_does_not_change_a_strict_winner(block_size):
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 def test_node_event_selection_matches_the_exact_oracle_across_scales(
-    *, order, block_size
-):
+    *, order: str, block_size: int
+) -> None:
     """Node events resolve by exact comparison across dtypes and scales.
 
     Two branches share the node ``q=1``: the ending branch carries
@@ -372,8 +386,8 @@ def test_node_event_selection_matches_the_exact_oracle_across_scales(
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2])
 def test_one_ulp_interior_gap_resolves_to_the_higher_branch(
-    *, dtype, order, block_size
-):
+    *, dtype: DTypeLike, order: str, block_size: int
+) -> None:
     """The compensated interior evaluation certifies even a one-ULP gap.
 
     Branch H sits exactly one ULP above branch L at both stored endpoints of the
@@ -408,7 +422,9 @@ def test_one_ulp_interior_gap_resolves_to_the_higher_branch(
 
 @pytest.mark.parametrize("dtype", _JNP_DTYPES)
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
-def test_near_equal_slope_tie_picks_the_larger_slope_branch(*, dtype, block_size):
+def test_near_equal_slope_tie_picks_the_larger_slope_branch(
+    *, dtype: DTypeLike, block_size: int
+) -> None:
     """A value tie between two branches with near-equal slopes must resolve to the
     larger-slope branch in BOTH the dense and blocked paths.
 
@@ -463,7 +479,7 @@ def test_near_equal_slope_tie_picks_the_larger_slope_branch(*, dtype, block_size
     )
 
 
-def test_query_outside_all_branches_is_nan():
+def test_query_outside_all_branches_is_nan() -> None:
     """A query beyond every branch's support yields NaN value/policy/marginal."""
     got_value, got_policy, got_marginal = envelope_at_query(
         endog_grid=jnp.array([1.0, 2.0]),
@@ -478,7 +494,7 @@ def test_query_outside_all_branches_is_nan():
     assert bool(np.isnan(np.asarray(got_marginal)).all())
 
 
-def test_lone_candidate_wins_at_its_own_abscissa():
+def test_lone_candidate_wins_at_its_own_abscissa() -> None:
     """A branch holding a single candidate is visible where a query lands on it.
 
     Segment 1 carries one point at `R=1` worth `5.0`; segment 0 spans `[0, 2]` and
@@ -498,7 +514,7 @@ def test_lone_candidate_wins_at_its_own_abscissa():
     assert np.isclose(float(policy), 9.0)
 
 
-def test_lone_candidate_does_not_displace_a_right_extending_chain():
+def test_lone_candidate_does_not_displace_a_right_extending_chain() -> None:
     """Where a multi-point branch continues right of the query, it still wins a tie.
 
     Segment 0 spans `[0, 2]` and segment 1 holds one point at `R=1` with exactly
@@ -522,8 +538,8 @@ def test_lone_candidate_does_not_displace_a_right_extending_chain():
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
 @pytest.mark.parametrize("denominator", [3, 5, 7, 9, 11, 13, 17, 31, 63, 127])
 def test_exact_interior_tie_takes_the_right_continuous_branch(
-    *, dtype, order, block_size, denominator
-):
+    *, dtype: DTypeLike, order: str, block_size: int, denominator: int
+) -> None:
     """A TRUE interior tie must be recognised as a tie, not as a strict win.
 
     Branch A runs `(0, 0) -> (d, 1)` and branch B runs `(-1, 1) -> (2d-1, 2-d)`.
@@ -562,7 +578,14 @@ def test_exact_interior_tie_takes_the_right_continuous_branch(
     assert float(got_value[0]) == pytest.approx(1.0 / denominator, rel=1e-6), context
 
 
-def _slope_collision_pairs(*, dtype, seed, target=1.0 / 3.0, draws=40_000, want=3):
+def _slope_collision_pairs(
+    *,
+    dtype: type[np.float32 | np.float64],
+    seed: int,
+    target: float = 1.0 / 3.0,
+    draws: int = 40_000,
+    want: int = 3,
+) -> list[tuple[tuple[Fraction, float, float], ...]]:
     """Segment pairs whose exact slopes differ but whose `fl(rise/run)` keys agree.
 
     Each candidate segment runs from the shared node `(1, 0)` to `(x1, rise)`. The
@@ -604,7 +627,9 @@ def _slope_collision_pairs(*, dtype, seed, target=1.0 / 3.0, draws=40_000, want=
     return pairs
 
 
-_SLOPE_COLLISIONS = {
+_SLOPE_COLLISIONS: dict[
+    type[np.float32 | np.float64], list[tuple[tuple[Fraction, float, float], ...]]
+] = {
     np.float32: _slope_collision_pairs(dtype=np.float32, seed=20260728),
     np.float64: _slope_collision_pairs(dtype=np.float64, seed=20260764),
 }
@@ -615,8 +640,8 @@ _SLOPE_COLLISIONS = {
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 def test_exact_value_tie_orders_by_exact_slope_not_the_rounded_key(
-    *, dtype, case, order, block_size
-):
+    *, dtype: type[np.float32 | np.float64], case: int, order: str, block_size: int
+) -> None:
     """An exact VALUE tie must be broken by the exact slope, not a rounded key.
 
     Both branches leave the stored node `(1, 0)`,
@@ -661,8 +686,8 @@ def test_exact_value_tie_orders_by_exact_slope_not_the_rounded_key(
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 def test_exactly_equal_slopes_fall_back_to_the_earliest_candidate(
-    *, dtype, order, block_size
-):
+    *, dtype: DTypeLike, order: str, block_size: int
+) -> None:
     """Candidate order decides only when the exact slopes are genuinely equal.
 
     The counterpart to the collision test above: branches `(1, 0) -> (4, 1)` and
@@ -694,8 +719,8 @@ def test_exactly_equal_slopes_fall_back_to_the_earliest_candidate(
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 def test_interior_exact_tie_also_orders_by_exact_slope(
-    *, dtype, case, order, block_size
-):
+    *, dtype: type[np.float32 | np.float64], case: int, order: str, block_size: int
+) -> None:
     """The colliding-key class at a STRICTLY INTERIOR query, not just at a node.
 
     The audit witness put the tie on a stored node, where the value comparison
@@ -715,7 +740,7 @@ def test_interior_exact_tie_also_orders_by_exact_slope(
     low_run, high_run = dtype(low_node) - one, dtype(high_node) - one
     low_rise, high_rise = dtype(low_rise), dtype(high_rise)
 
-    def native_key(*, rise, run):
+    def native_key(*, rise: np.floating, run: np.floating) -> np.floating:
         """Exactly what the selector computes: `fl((v1 - v0) / (x1 - x0))`."""
         return dtype(dtype(rise - -rise) / dtype(run - -run))
 
@@ -745,10 +770,15 @@ def test_interior_exact_tie_also_orders_by_exact_slope(
 # split multiplies by `2**s + 1`, so it needs `|a| < 2**(emax - s)`. These are the
 # thresholds the selector must respect; a scale test that stays below them does
 # not exercise splitting overflow.
-_SPLIT_OVERFLOW_EXPONENT = {np.float32: 127 - 12, np.float64: 1023 - 27}
+_SPLIT_OVERFLOW_EXPONENT: dict[type[np.float32 | np.float64], int] = {
+    np.float32: 127 - 12,
+    np.float64: 1023 - 27,
+}
 
 
-def _rescaling_exponents(*, entries, dtype):
+def _rescaling_exponents(
+    *, entries: Sequence[np.floating], dtype: type[np.float32 | np.float64]
+) -> list[int]:
     """Power-of-two exponents keeping every entry finite normal, spanning the range.
 
     Derived from the case's own magnitudes rather than hardcoded, so the ladder
@@ -769,8 +799,8 @@ def _rescaling_exponents(*, entries, dtype):
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 3])
 def test_selection_survives_a_power_of_two_rescaling_of_the_whole_model(
-    *, dtype, order, block_size
-):
+    *, dtype: type[np.float32 | np.float64], order: str, block_size: int
+) -> None:
     """Choosing a unit must not choose a policy.
 
     Multiplying every grid and value coordinate by one positive power of two is
@@ -828,7 +858,7 @@ def test_selection_survives_a_power_of_two_rescaling_of_the_whole_model(
         assert float(got_marginal[0]) == 20.0, context
 
 
-def _far_segment_exponents(dtype):
+def _far_segment_exponents(dtype: type[np.float32 | np.float64]) -> list[int]:
     """Exponents for a remote segment that stay finite normal, spanning the range.
 
     Includes the top of the range deliberately: that is where a whole-array
@@ -844,8 +874,12 @@ def _far_segment_exponents(dtype):
 @pytest.mark.parametrize("block_size", [0, 3])
 @pytest.mark.parametrize("far_first", [False, True])
 def test_a_non_bracketing_segment_cannot_change_the_local_envelope(
-    *, dtype, order, block_size, far_first
-):
+    *,
+    dtype: type[np.float32 | np.float64],
+    order: str,
+    block_size: int,
+    far_first: bool,
+) -> None:
     """A candidate that cannot bracket the query is mathematically irrelevant.
 
     Candidate-local framing prevents a remote segment's scale from coalescing
@@ -901,7 +935,9 @@ def test_a_non_bracketing_segment_cannot_change_the_local_envelope(
         assert float(got_marginal[0]) == 20.0, context
 
 
-def _slope_overflow_cases(dtype):
+def _slope_overflow_cases(
+    dtype: type[np.float32 | np.float64],
+) -> list[tuple[int, int]]:
     """(value_exponent, width_exponent) pairs whose rounded slope is not finite.
 
     Derived from the representable range rather than pinned: the screen key is
@@ -926,8 +962,8 @@ def _slope_overflow_cases(dtype):
 @pytest.mark.parametrize("dtype", _NP_DTYPES)
 @pytest.mark.parametrize("block_size", [0, 3])
 def test_an_overflowing_slope_screen_defers_to_the_exact_comparison(
-    *, dtype, block_size
-):
+    *, dtype: type[np.float32 | np.float64], block_size: int
+) -> None:
     """An overflowing rounded slope must defer to exact ownership.
 
     A large value gap over a small grid width can overflow the working-format
@@ -988,7 +1024,9 @@ def test_an_overflowing_slope_screen_defers_to_the_exact_comparison(
         assert seen["AB"][2] == 20.0, context
 
 
-def _smallest_scale_case(dtype):
+def _smallest_scale_case(
+    dtype: type[np.float32 | np.float64],
+) -> tuple[np.floating, np.floating, np.floating]:
     """A bracketing segment whose own WIDTH sits at the bottom of the range.
 
     `x0 = tiny`, `q = 1.5*tiny`, `x1 = 2*tiny` -- three distinct finite NORMAL
@@ -1011,8 +1049,8 @@ def _smallest_scale_case(dtype):
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 def test_a_segment_at_the_smallest_scale_keeps_its_interpolation_fraction(
-    *, dtype, order, block_size
-):
+    *, dtype: type[np.float32 | np.float64], order: str, block_size: int
+) -> None:
     """A subnormal `q - x0` must not be flushed away before it is used.
 
     At the bottom of the range, the difference between two distinct normals can
@@ -1049,7 +1087,9 @@ def test_a_segment_at_the_smallest_scale_keeps_its_interpolation_fraction(
     assert float(got_marginal[0]) == 1.0, context
 
 
-def _smallest_value_scale_case(dtype):
+def _smallest_value_scale_case(
+    dtype: type[np.float32 | np.float64],
+) -> tuple[np.floating, np.floating]:
     """Two branches whose VALUES sit at the bottom of the range, on a unit grid.
 
     The grid axis is deliberately ordinary -- `[0, 1]` -- so nothing here can be
@@ -1078,7 +1118,13 @@ def _smallest_value_scale_case(dtype):
     return lower, upper
 
 
-def _rounded_between(*, exact, lower, upper, dtype):
+def _rounded_between(
+    *,
+    exact: Fraction,
+    lower: np.floating,
+    upper: np.floating,
+    dtype: type[np.float32 | np.float64],
+) -> np.floating:
     """Round `exact` (a `Fraction` in `[lower, upper]`) to nearest, ties to even.
 
     `lower` and `upper` are consecutive floats, so they are the only candidates
@@ -1100,8 +1146,12 @@ def _rounded_between(*, exact, lower, upper, dtype):
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 @pytest.mark.parametrize("fraction", [0.25, 0.5, 0.625, 0.75])
 def test_a_one_ulp_value_gap_at_the_smallest_scale_reaches_the_published_value(
-    *, dtype, order, block_size, fraction
-):
+    *,
+    dtype: type[np.float32 | np.float64],
+    order: str,
+    block_size: int,
+    fraction: float,
+) -> None:
     """A one-ULP endpoint gap must survive affine interpolation.
 
     The grid lift exists because differencing can lose a difference; the value
@@ -1157,7 +1207,9 @@ def test_a_one_ulp_value_gap_at_the_smallest_scale_reaches_the_published_value(
 
 @pytest.mark.parametrize("dtype", _NP_DTYPES)
 @pytest.mark.parametrize("block_size", [0, 2])
-def test_a_power_of_two_value_rescaling_cannot_change_the_winner(*, dtype, block_size):
+def test_a_power_of_two_value_rescaling_cannot_change_the_winner(
+    *, dtype: type[np.float32 | np.float64], block_size: int
+) -> None:
     """Scaling every value by an exact power of two is an ordering isomorphism.
 
     Multiplying all four stored values by `2**k` leaves the exact comparison
@@ -1194,7 +1246,9 @@ def test_a_power_of_two_value_rescaling_cannot_change_the_winner(*, dtype, block
     assert tiny_value / float(tiny) == unit_value, context
 
 
-def _wide_segment_case(dtype):
+def _wide_segment_case(
+    dtype: type[np.float32 | np.float64],
+) -> tuple[np.floating, np.floating, np.floating, np.floating, Fraction]:
     """A bracketing segment whose own endpoints span most of the exponent range.
 
     `x0 = 1`, `q = nextafter(1)`, `x1 = 2**(maxexp-2)` with values `(0, x1)`, so
@@ -1219,8 +1273,8 @@ def _wide_segment_case(dtype):
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
 def test_a_wide_segments_own_range_cannot_erase_its_interpolation_fraction(
-    *, dtype, order, block_size
-):
+    *, dtype: type[np.float32 | np.float64], order: str, block_size: int
+) -> None:
     """`q - x0` must survive a segment whose own endpoints span many binades.
 
     Scaling `q` and `x0` before subtracting can map two
@@ -1279,7 +1333,16 @@ def test_a_wide_segments_own_range_cannot_erase_its_interpolation_fraction(
 # wide enough that no term can fall out of it.
 
 
-def _cancelling_pair_case(*, dtype, value_exponent, grid_exponent, ulp_offset):
+type _Row = tuple[list[np.floating], list[np.floating], float, float]
+
+
+def _cancelling_pair_case(
+    *,
+    dtype: type[np.float32 | np.float64],
+    value_exponent: int,
+    grid_exponent: int,
+    ulp_offset: int,
+) -> tuple[_Row, _Row, np.floating, np.floating]:
     """Branch A cancelling to exactly zero against a finite-normal constant B.
 
     `A` runs from `+a/2` to `-a/2` across the segment, so its exact value at the
@@ -1311,7 +1374,9 @@ def _cancelling_pair_case(*, dtype, value_exponent, grid_exponent, ulp_offset):
     return a_row, b_row, midpoint, gap
 
 
-def _assemble(rows):
+def _assemble(
+    rows: list[_Row],
+) -> tuple[list[np.floating], list[np.floating], list[float], list[float], list[float]]:
     grid, value, policy, marginal, segment_id = [], [], [], [], []
     for sid, (g, v, p, m) in enumerate(rows):
         grid += list(g)
@@ -1327,8 +1392,12 @@ def _assemble(rows):
 @pytest.mark.parametrize("order", ["AB", "BA"])
 @pytest.mark.parametrize("ulp_offset", [0, 1, 64])
 def test_a_completely_cancelling_branch_still_outranks_a_lower_constant(
-    *, dtype, block_size, order, ulp_offset
-):
+    *,
+    dtype: type[np.float32 | np.float64],
+    block_size: int,
+    order: str,
+    ulp_offset: int,
+) -> None:
     """A strict gap must survive however far the decisive terms sit below the rest.
 
     Branch A's numerator cancels to exactly zero, so its own terms carry no
@@ -1366,7 +1435,9 @@ def test_a_completely_cancelling_branch_still_outranks_a_lower_constant(
 
 
 @pytest.mark.parametrize("dtype", _NP_DTYPES)
-def test_a_framed_difference_is_exact_at_the_top_of_the_range(dtype):
+def test_a_framed_difference_is_exact_at_the_top_of_the_range(
+    dtype: type[np.float32 | np.float64],
+) -> None:
     """The live NB-EGM geometry helper preserves opposite top-binade inputs.
 
     A raw subtraction overflows even though the exact difference is representable
@@ -1389,8 +1460,8 @@ def test_a_framed_difference_is_exact_at_the_top_of_the_range(dtype):
 @pytest.mark.parametrize("fraction", [0.25, 0.5, 0.75])
 @pytest.mark.parametrize("order", [0, 1])
 def test_a_top_binade_segment_still_publishes_its_envelope(
-    *, dtype, axis, fraction, order
-):
+    *, dtype: type[np.float32 | np.float64], axis: str, fraction: float, order: str
+) -> None:
     """A finite exact envelope must never be published as three NaNs.
 
     Two overflow axes are covered: a segment whose abscissa SPAN is not
@@ -1474,7 +1545,9 @@ def test_a_top_binade_segment_still_publishes_its_envelope(
 @pytest.mark.parametrize("dtype", _NP_DTYPES)
 @pytest.mark.parametrize("family", ["tiny-fraction", "opposite-sign"])
 @pytest.mark.parametrize("block_size", [0, 2, 3])
-def test_every_published_channel_survives_its_own_affine(*, dtype, family, block_size):
+def test_every_published_channel_survives_its_own_affine(
+    *, dtype: type[np.float32 | np.float64], family: str, block_size: int
+) -> None:
     """Policy and marginal must be as certified as the value they accompany.
 
     Directly evaluating `left + fraction * (right - left)` can lose finite

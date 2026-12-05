@@ -13,10 +13,12 @@ helpers — the two routes share only the geometry.
 """
 
 import itertools
+from collections.abc import Iterator, Sequence
 from fractions import Fraction
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import (
@@ -29,12 +31,16 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 
 ABSTENTIONS = (UNRESOLVED_STATUS,)
 
+# A link is `(x0, x1, v0, v1)`; a case is `(a, b, query)`.
+type _Link = tuple[np.floating, np.floating, np.floating, np.floating]
+type _Case = tuple[_Link, _Link, np.floating]
 
-def _dtype():
+
+def _dtype() -> type[np.floating]:
     return np.float64 if X64_ENABLED else np.float32
 
 
-def _exponent_ladder():
+def _exponent_ladder() -> tuple[int, ...]:
     """Powers of two from the bottom of the normal range to the top, and near one.
 
     The magnitudes that matter are the ones no single scaling can serve at once,
@@ -46,7 +52,7 @@ def _exponent_ladder():
     return (minexp, minexp + 3, -20, -1, 0, 1, 20, maxexp - 3, maxexp)
 
 
-def _geometries():
+def _geometries() -> Iterator[_Case]:
     """Yield `(a, b, query)` triples spanning the exponent range in both links.
 
     Each link is `(x0, x1, v0, v1)`. Widths are positive by construction, which
@@ -87,21 +93,21 @@ def _geometries():
                     yield a, b, query
 
 
-def _exact_sign(*, a, b, query):
+def _exact_sign(*, a: _Link, b: _Link, query: np.floating) -> int:
     """Return the exact sign of `A(query) - B(query)` in rational arithmetic."""
 
-    def numerator(link):
+    def numerator(link: _Link) -> Fraction:
         x0, x1, v0, v1 = (Fraction(float(item)) for item in link)
         return v0 * (x1 - Fraction(float(query))) + v1 * (Fraction(float(query)) - x0)
 
-    def width(link):
+    def width(link: _Link) -> Fraction:
         return Fraction(float(link[1])) - Fraction(float(link[0]))
 
     determinant = numerator(a) * width(b) - numerator(b) * width(a)
     return (determinant > 0) - (determinant < 0)
 
 
-def _observed_signs(cases):
+def _observed_signs(cases: Sequence[_Case]) -> npt.NDArray[np.int32]:
     """Return the certificate's verdict for each case, evaluated as one batch."""
     columns = [
         jnp.asarray(np.asarray([case[index][field] for case in cases]))
@@ -123,7 +129,7 @@ def _observed_signs(cases):
     )
 
 
-def _disagreements():
+def _disagreements() -> list[tuple[_Case, int, int]]:
     """Return every geometry whose published verdict is not the exact one."""
     cases = list(_geometries())
     observed = _observed_signs(cases)
@@ -146,7 +152,7 @@ def _disagreements():
     ]
 
 
-def test_no_tie_is_certified_where_exact_arithmetic_finds_a_strict_sign():
+def test_no_tie_is_certified_where_exact_arithmetic_finds_a_strict_sign() -> None:
     """A `0` verdict means the two lines meet, and licenses any choice between them."""
     fabricated = [item for item in _disagreements() if item[1] == 0]
     assert not fabricated, (
@@ -156,7 +162,7 @@ def test_no_tie_is_certified_where_exact_arithmetic_finds_a_strict_sign():
     )
 
 
-def test_no_strict_verdict_is_the_opposite_of_the_exact_one():
+def test_no_strict_verdict_is_the_opposite_of_the_exact_one() -> None:
     """A published `+1` or `-1` states which line is higher, and must be right.
 
     Deciding an ordering the format itself cannot see is the certificate's
@@ -174,7 +180,7 @@ def test_no_strict_verdict_is_the_opposite_of_the_exact_one():
     )
 
 
-def test_the_oracle_would_catch_a_wrong_strict_verdict():
+def test_the_oracle_would_catch_a_wrong_strict_verdict() -> None:
     """The comparison above is able to fail, on a verdict known to be wrong.
 
     Without this, a run in which every geometry abstained and a run in which the
@@ -189,7 +195,7 @@ def test_the_oracle_would_catch_a_wrong_strict_verdict():
     assert exact != 1, "the oracle must separate the two strict verdicts"
 
 
-def test_a_flattened_contribution_never_certifies_the_tie_it_did_not_earn():
+def test_a_flattened_contribution_never_certifies_the_tie_it_did_not_earn() -> None:
     """A term the scaling drove under the format still forbids a certified tie.
 
     The two links here span more of the exponent range than one scaling can
@@ -222,7 +228,9 @@ def test_a_flattened_contribution_never_certifies_the_tie_it_did_not_earn():
 
 
 @pytest.mark.parametrize("case_index", [0, 1])
-def test_a_link_read_at_its_own_node_is_certified_against_the_stored_value(case_index):
+def test_a_link_read_at_its_own_node_is_certified_against_the_stored_value(
+    case_index: int,
+) -> None:
     """At a shared node the verdict is the ordering of the two stored values."""
     dtype = _dtype()
     huge = dtype(np.ldexp(1.0, int(np.finfo(dtype).maxexp) - 1))

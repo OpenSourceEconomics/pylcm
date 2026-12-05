@@ -22,11 +22,13 @@ import itertools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 from dags import concatenate_functions
+from numpy.typing import NDArray
 
 from _lcm.engine import Regime, SimulationPhase, SolutionPhase
 from _lcm.grids import Grid
@@ -321,7 +323,11 @@ class _Program:
             for name in self.member_reads
         } | {name: jnp.asarray(others[:, i]) for i, name in enumerate(self.other_names)}
         nexts, feasible = jax.vmap(self.func)(**kwargs) if kwargs else self.func()
-        feasible = np.broadcast_to(np.asarray(feasible), (len(histories),))
+        # A boolean mask by construction: `self.func` returns the feasibility flag.
+        feasible = cast(
+            "NDArray[np.bool_]",
+            np.broadcast_to(np.asarray(feasible), (len(histories),)),
+        )
         # Wide enough for any law output, so the domain filter sees the true code.
         successors = histories.astype(np.int64)
         for member in self.law_members:

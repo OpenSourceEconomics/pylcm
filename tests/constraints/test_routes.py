@@ -89,7 +89,9 @@ def _key(
     )
 
 
-def _route(*sites: ConstraintSite, phase: str = "solve", path: str = "grid_search"):
+def _route(
+    *sites: ConstraintSite, phase: str = "solve", path: str = "grid_search"
+) -> ConstraintRoute:
     return ConstraintRoute(key=_key(phase=phase, solver_path=(path,)), sites=sites)
 
 
@@ -177,7 +179,9 @@ def test_a_constraint_falls_through_to_the_first_site_that_can_read_it() -> None
 
     plan = _plan(route)
 
-    assert plan.entries[0].disposition.stage == "savings_stage"  # ty: ignore[unresolved-attribute]
+    disposition = plan.entries[0].disposition
+    assert isinstance(disposition, Evaluate)
+    assert disposition.stage == "savings_stage"
 
 
 def test_a_constraint_no_site_can_read_is_refused() -> None:
@@ -195,7 +199,9 @@ def test_a_refusal_names_the_route_it_could_not_be_met_on() -> None:
 
     plan = _plan(route)
 
-    assert "dcegm" in plan.entries[0].disposition.reason  # ty: ignore[unresolved-attribute]
+    disposition = plan.entries[0].disposition
+    assert isinstance(disposition, Reject)
+    assert "dcegm" in disposition.reason
 
 
 def test_one_constraint_can_carry_different_dispositions_on_two_routes() -> None:
@@ -330,7 +336,9 @@ def test_a_refusal_names_what_the_constraint_could_not_read() -> None:
 
     plan = _plan(route)
 
-    assert "consumption" in plan.entries[0].disposition.reason  # ty: ignore[unresolved-attribute]
+    disposition = plan.entries[0].disposition
+    assert isinstance(disposition, Reject)
+    assert "consumption" in disposition.reason
 
 
 def test_a_site_restricting_nothing_evaluates_whatever_it_is_handed() -> None:

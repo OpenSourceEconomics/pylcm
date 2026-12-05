@@ -269,7 +269,7 @@ def test_source_precision_panel_and_budget_mutations_are_refused(
     manifest = valid_manifest()
     # The parametrized key names one manifest field and its replacement value, a
     # pairing a TypedDict key check cannot follow.
-    manifest[key] = value  # ty: ignore[invalid-key]
+    manifest[key] = value  # ty: ignore[non-literal-typed-dict-key]
     with pytest.raises(ValueError, match=r"Source, precision"):
         admit_capture(manifest=manifest, precision=32, source_sha="a" * 64)
 

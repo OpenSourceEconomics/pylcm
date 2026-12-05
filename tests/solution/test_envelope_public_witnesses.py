@@ -13,11 +13,15 @@ differencing them, so the infinite divisor that made that family unreadable
 never forms.
 """
 
+from collections.abc import Sequence
 from fractions import Fraction
+from typing import Protocol
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax import Array
+from jax.typing import ArrayLike
 
 from _lcm.egm.upper_envelope.query import envelope_at_query
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
@@ -35,10 +39,28 @@ BLOCK_SIZES = (0, 2, 3)
 DTYPES = (jnp.float32, jnp.float64) if X64_ENABLED else (jnp.float32,)
 
 
-def _published_triple(*, grid, value, policy, marginal, x_query, dtype, block):
+class _JaxFloatType(Protocol):
+    """`jnp.float32` or `jnp.float64`: a dtype that is also a constructor."""
+
+    @property
+    def dtype(self) -> np.dtype[np.floating]: ...
+
+    def __call__(self, x: ArrayLike, /) -> Array: ...
+
+
+def _published_triple(
+    *,
+    grid: Sequence[ArrayLike],
+    value: Sequence[ArrayLike],
+    policy: Sequence[ArrayLike],
+    marginal: Sequence[ArrayLike],
+    x_query: ArrayLike,
+    dtype: _JaxFloatType,
+    block: int,
+) -> tuple[float, ...]:
     """Return the published `(value, policy, marginal)` at `x_query`."""
 
-    def array(seq):
+    def array(seq: Sequence[ArrayLike]) -> Array:
         return jnp.asarray(np.asarray(seq, dtype=dtype))
 
     published = envelope_at_query(
@@ -53,14 +75,16 @@ def _published_triple(*, grid, value, policy, marginal, x_query, dtype, block):
     return tuple(float(np.asarray(entry)[0]) for entry in published)
 
 
-def _huge(dtype):
+def _huge(dtype: _JaxFloatType) -> np.floating:
     """The largest power of two that is still a finite normal in `dtype`."""
     return np.ldexp(1.0, int(np.finfo(dtype).maxexp) - 1)
 
 
 @pytest.mark.parametrize("block", BLOCK_SIZES)
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_a_segment_whose_value_gap_overflows_still_publishes_its_owner(*, dtype, block):
+def test_a_segment_whose_value_gap_overflows_still_publishes_its_owner(
+    *, dtype: _JaxFloatType, block: int
+) -> None:
     """The winning segment is the one that is higher, at any representable gap.
 
     The two candidates' values differ by `2 * huge`, which is not representable.
@@ -82,8 +106,8 @@ def test_a_segment_whose_value_gap_overflows_still_publishes_its_owner(*, dtype,
 @pytest.mark.parametrize("block", BLOCK_SIZES)
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_a_segment_whose_abscissa_span_overflows_still_publishes_its_owner(
-    *, dtype, block
-):
+    *, dtype: _JaxFloatType, block: int
+) -> None:
     """`x1 - x0` is `+inf` here while both endpoints are finite normals.
 
     The certified winner decodes the stored abscissae exactly rather than forming
@@ -105,7 +129,9 @@ def test_a_segment_whose_abscissa_span_overflows_still_publishes_its_owner(
 
 @pytest.mark.parametrize("block", BLOCK_SIZES)
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_a_subnormal_interpolation_fraction_still_moves_the_outputs(*, dtype, block):
+def test_a_subnormal_interpolation_fraction_still_moves_the_outputs(
+    *, dtype: _JaxFloatType, block: int
+) -> None:
     """The fraction underflows, but `fraction * span` is a finite normal.
 
     Exact result is one ulp of 1; a materialized fraction publishes 0 instead.
@@ -135,7 +161,9 @@ def test_a_subnormal_interpolation_fraction_still_moves_the_outputs(*, dtype, bl
 
 @pytest.mark.parametrize("block", BLOCK_SIZES)
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_opposite_signed_outputs_publish_their_finite_midpoint(*, dtype, block):
+def test_opposite_signed_outputs_publish_their_finite_midpoint(
+    *, dtype: _JaxFloatType, block: int
+) -> None:
     """`right - left` is `-inf` here while the exact midpoint is exactly 0."""
     huge = _huge(dtype)
     working = np.dtype(jnp.dtype(dtype))

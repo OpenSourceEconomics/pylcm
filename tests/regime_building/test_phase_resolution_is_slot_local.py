@@ -162,7 +162,7 @@ def _simulate(tag_law: UserFunction | Phased) -> pd.DataFrame:
     )
 
 
-def test_an_unphased_slot_keeps_the_solve_behaviour_even_next_to_a_phased_one():
+def test_an_unphased_slot_keeps_the_solve_behaviour_even_next_to_a_phased_one() -> None:
     """Phasing `new_stock` does NOT phase `tag`, which calls the solve helper directly.
 
     This asserts the trap, not a wish: the two slots consume the SAME quantity and
@@ -186,7 +186,7 @@ def test_an_unphased_slot_keeps_the_solve_behaviour_even_next_to_a_phased_one():
     )
 
 
-def test_phasing_every_consumer_closes_the_gap():
+def test_phasing_every_consumer_closes_the_gap() -> None:
     """The repair: phase the second slot too, and both follow the simulate law.
 
     Note what the fix is NOT -- nothing about the `new_stock` declaration changed.

@@ -69,7 +69,7 @@ def _brute_where_feasible() -> np.ndarray:
     )
 
 
-def test_case_step_publishes_nan_where_cash_on_hand_is_non_positive():
+def test_case_step_publishes_nan_where_cash_on_hand_is_non_positive() -> None:
     """The per-case step has no candidate below a zero budget, so it reports NaN."""
     value, _marginal, _policy = _case_step(
         next_value=NEXT_VALUE,
@@ -88,7 +88,7 @@ def test_case_step_publishes_nan_where_cash_on_hand_is_non_positive():
     assert np.isnan(np.asarray(value)[INFEASIBLE]).all()
 
 
-def test_case_step_matches_the_dense_brute_on_the_feasible_nodes():
+def test_case_step_matches_the_dense_brute_on_the_feasible_nodes() -> None:
     """A dropped infeasible corner leaves the feasible nodes at the true optimum."""
     value, _marginal, _policy = _case_step(
         next_value=NEXT_VALUE,
@@ -111,7 +111,9 @@ def test_case_step_matches_the_dense_brute_on_the_feasible_nodes():
     )
 
 
-def test_multi_interval_step_publishes_minus_inf_where_cash_on_hand_is_non_positive():
+def test_multi_interval_step_publishes_minus_inf_where_cash_on_hand_is_non_positive() -> (  # noqa: E501
+    None
+):
     """The piecewise-affine step drops its borrowing corner below a zero budget and
     publishes the infeasible carry there."""
     value, _marginal, _policy = nbegm_multi_interval_step(
@@ -131,7 +133,7 @@ def test_multi_interval_step_publishes_minus_inf_where_cash_on_hand_is_non_posit
     assert np.isneginf(np.asarray(value)[INFEASIBLE]).all()
 
 
-def test_recurring_jump_case_marks_its_non_positive_corner_dead():
+def test_recurring_jump_case_marks_its_non_positive_corner_dead() -> None:
     """The recurring-cliff case emits no live corner at a non-positive budget."""
     _value, _policy, _marginal, endog, _segment = _recurring_jump_case(
         next_value=NEXT_VALUE,
@@ -152,7 +154,7 @@ def test_recurring_jump_case_marks_its_non_positive_corner_dead():
     assert np.isnan(corner_endog[INFEASIBLE]).all()
 
 
-def test_interval_corner_is_dead_when_the_whole_floor_is_infeasible():
+def test_interval_corner_is_dead_when_the_whole_floor_is_infeasible() -> None:
     """A flat interval whose budget is non-positive publishes no corner at all.
 
     On a flat (hard-constraint) interval the budget is the constant intercept.
@@ -163,7 +165,7 @@ def test_interval_corner_is_dead_when_the_whole_floor_is_infeasible():
     assert np.isnan(_infeasible_interval_corner_value(flat=True)).all()
 
 
-def test_interval_corner_is_dead_on_a_sloped_non_positive_budget():
+def test_interval_corner_is_dead_on_a_sloped_non_positive_budget() -> None:
     """A sloped interval whose budget is non-positive publishes no corner either."""
     assert np.isnan(_infeasible_interval_corner_value(flat=False)).all()
 

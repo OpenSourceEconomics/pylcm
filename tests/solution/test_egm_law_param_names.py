@@ -13,16 +13,30 @@ same arithmetic on the same nodes, so any difference at all would mean a name
 reached a slot it should never have reached.
 """
 
+from collections.abc import Mapping
+from typing import overload
+
 import numpy as np
 from dags import rename_arguments
 
-from lcm.solvers import EGM
+from lcm.solvers import EGM, Solver
+from lcm.typing import (
+    FloatND,
+    RegimeName,
+    UserFacingParamsTemplate,
+    UserFunction,
+    UserParams,
+    UserParamsNode,
+)
 from tests.solution.test_egm_continuation_grid_provenance import (
     _N_PERIODS,
     _SAVINGS_GRID,
 )
 from tests.test_models.deterministic import ds_pension as ds
 from tests.test_models.deterministic.ds_pension import get_model, get_params
+
+# A node of the params template below its regime level.
+type _TemplateNode = str | Mapping[str, _TemplateNode]
 
 # The modeller's spellings, deliberately unlike anything the kernel could guess.
 _RENAMED = {
@@ -35,7 +49,7 @@ _RENAMED = {
 }
 
 
-def _renamed_laws():
+def _renamed_laws() -> dict[str, UserFunction]:
     """The DS pension laws with every parameter renamed, behaviour untouched."""
     return {
         "next_liquid_working": rename_arguments(
@@ -53,7 +67,15 @@ def _renamed_laws():
     }
 
 
-def _rename_params(params):
+@overload
+def _rename_params(params: UserParams) -> UserParams: ...
+
+
+@overload
+def _rename_params(params: UserParamsNode) -> UserParamsNode: ...
+
+
+def _rename_params(params: UserParamsNode) -> UserParamsNode:
     """Rewrite every law's leaf names in a params tree, leaving the shape alone."""
     if not isinstance(params, dict):
         return params
@@ -62,12 +84,12 @@ def _rename_params(params):
     }
 
 
-def _solvers():
+def _solvers() -> dict[str, Solver]:
     """One declaration, used for both spellings — it names no parameter."""
     return {"retired": EGM(savings_grid=_SAVINGS_GRID)}
 
 
-def _solve_default():
+def _solve_default() -> Mapping[int, Mapping[RegimeName, FloatND]]:
     return (
         get_model(n_periods=_N_PERIODS, solvers=_solvers())
         .solve(params=get_params(), log_level="debug")
@@ -75,7 +97,7 @@ def _solve_default():
     )
 
 
-def _solve_renamed():
+def _solve_renamed() -> Mapping[int, Mapping[RegimeName, FloatND]]:
     return (
         get_model(n_periods=_N_PERIODS, solvers=_solvers(), laws=_renamed_laws())
         .solve(params=_rename_params(get_params()), log_level="debug")
@@ -83,7 +105,7 @@ def _solve_renamed():
     )
 
 
-def test_renaming_every_law_parameter_leaves_the_solution_unchanged():
+def test_renaming_every_law_parameter_leaves_the_solution_unchanged() -> None:
     """The solution is invariant to what the law's parameters are called."""
     regime = "retired"
     default = _solve_default()
@@ -99,12 +121,12 @@ def test_renaming_every_law_parameter_leaves_the_solution_unchanged():
     assert compared > 0
 
 
-def test_the_params_template_asks_for_the_modellers_names():
+def test_the_params_template_asks_for_the_modellers_names() -> None:
     """The template names the modeller's parameters, never the kernel's roles."""
     model = get_model(n_periods=_N_PERIODS, solvers=_solvers(), laws=_renamed_laws())
     leaves = set()
 
-    def walk(node):
+    def walk(node: UserFacingParamsTemplate | _TemplateNode) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
                 leaves.add(key)

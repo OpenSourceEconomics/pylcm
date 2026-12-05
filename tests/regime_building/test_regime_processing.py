@@ -25,6 +25,7 @@ from _lcm.regime_building.transition_support import (
 )
 from _lcm.regime_law import RegimeLaw, bind_regime_law
 from _lcm.solution.contract import SolutionKernels, SolverBuildContext
+from _lcm.typing import DataclassInstance
 from _lcm.variables import from_regime, get_grids
 from lcm import (
     AgeRange,
@@ -43,8 +44,13 @@ from lcm.solver_api import EGM_CONTINUATION
 from lcm.solvers import DCEGM, EGM, NBEGM, NEGM, GridSearch, Solver
 from lcm.typing import (
     ActionName,
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
     FloatND,
     FunctionName,
+    IntND,
     ScalarInt,
     StateName,
     UserFunction,
@@ -69,11 +75,17 @@ class _FixtureKwargs(TypedDict):
     functions: dict[FunctionName, UserFunction]
 
 
-def test_variables_from_regime_tags_kind_and_topology(binary_category_class):
-    def utility(c):
+def test_variables_from_regime_tags_kind_and_topology(
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    # Stub: only its signature is read, it is never called.
+    def utility(
+        c: DiscreteState,
+    ) -> FloatND:  # ty: ignore[invalid-implicit-return-in-function-with-stub-body]
         pass
 
-    def next_c(*, a, b):
+    # Stub: only its signature is read, it is never called.
+    def next_c(*, a: DiscreteAction, b: DiscreteState) -> DiscreteState:  # ty: ignore[invalid-implicit-return-in-function-with-stub-body]
         pass
 
     mock_regime = MockRegime(
@@ -98,8 +110,9 @@ def test_variables_from_regime_tags_kind_and_topology(binary_category_class):
     assert got["c"] == VariableInfo(kind="state", topology="discrete", is_process=False)
 
 
-def test_get_grids(binary_category_class):
-    def next_c(*, a, b):
+def test_get_grids(binary_category_class: type[DataclassInstance]) -> None:
+    # Stub: only its signature is read, it is never called.
+    def next_c(*, a: DiscreteAction, b: DiscreteState) -> DiscreteState:  # ty: ignore[invalid-implicit-return-in-function-with-stub-body]
         pass
 
     mock_regime = MockRegime(
@@ -124,8 +137,11 @@ def test_get_grids(binary_category_class):
     assert got["c"].codes == (0, 1)
 
 
-def test_get_grids_reorder(binary_category_class):
-    def next_state(*, a, b):
+def test_get_grids_reorder(binary_category_class: type[DataclassInstance]) -> None:
+    # Stub: only its signature is read, it is never called.
+    def next_state(
+        *, a: DiscreteAction, b: DiscreteState
+    ) -> DiscreteState | ContinuousState:  # ty: ignore[invalid-implicit-return-in-function-with-stub-body]
         pass
 
     mock_regime = MockRegime(
@@ -154,7 +170,7 @@ def test_get_grids_reorder(binary_category_class):
     assert list(got.keys()) == ["c", "b", "d", "e", "f", "a"]
 
 
-def test_process_regimes():
+def test_process_regimes() -> None:
     ages = AgeGrid(start=0, inclusive_stop=4, step="Y")
     user_regimes = {"working_life": working_life, "dead": dead}
     laws = bind_laws(
@@ -230,10 +246,10 @@ def test_process_regimes():
     assert "utility" in working_regime.solution.functions
 
 
-def test_variables_excludes_constraint_names():
+def test_variables_excludes_constraint_names() -> None:
     """Constraint functions do not appear as variables in the Variables container."""
 
-    def wealth_constraint(wealth):
+    def wealth_constraint(wealth: ContinuousState) -> BoolND:
         return wealth > 200
 
     working_copy = working_life.replace(
@@ -249,10 +265,10 @@ def test_variables_excludes_constraint_names():
 def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
     """Two non-terminal regimes that share underlying user functions."""
 
-    def next_x(x):
+    def next_x(x: ContinuousState) -> ContinuousState:
         return x
 
-    def regime_transition(age):
+    def regime_transition(age: ScalarInt) -> IntND:
         return jnp.where(age >= 1, 2, 1)
 
     early = UserRegime(
@@ -323,10 +339,10 @@ def test_simulate_functions_use_per_regime_callables(
     assert id(early_func) != id(late_func)
 
 
-def test_rename_params_to_qnames_with_partial():
+def test_rename_params_to_qnames_with_partial() -> None:
     """Regression: dags >=0.5.1 renames bound partial keywords to qualified names."""
 
-    def utility(*, consumption, risk_aversion):
+    def utility(*, consumption: float, risk_aversion: float) -> float:
         return consumption ** (1 - risk_aversion)
 
     func = functools.partial(utility, risk_aversion=2.0)
@@ -384,7 +400,7 @@ def _pair_handover_regime() -> tuple[UserRegime, RegimeLaw]:
     ), bind_regime_law(next_regime)
 
 
-def test_carried_law_registered_for_carried_only_target():
+def test_carried_law_registered_for_carried_only_target() -> None:
     """A target regime sharing only the carried state still receives `next_<name>`.
 
     A regime can hand over nothing but its carried state (retirement keeps
@@ -405,7 +421,7 @@ def test_carried_law_registered_for_carried_only_target():
     assert "retired" in canonical["pension_wealth"]
 
 
-def test_carried_state_counts_as_covered_for_reachability():
+def test_carried_state_counts_as_covered_for_reachability() -> None:
     """A target carrying a carried state stays reachable when per-target
     transitions exist.
 
@@ -468,7 +484,7 @@ def test_carried_state_counts_as_covered_for_reachability():
     assert "retired" in canonical["pension_wealth"]
 
 
-def test_mock_regime_get_all_functions_matches_real_regime():
+def test_mock_regime_get_all_functions_matches_real_regime() -> None:
     """`MockRegime.get_all_functions` exposes the same keys as the real method.
 
     The mock is the test double for canonical processing; a key set that

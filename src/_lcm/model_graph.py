@@ -230,12 +230,12 @@ def naming_cells_without_edges(
             raise
         if dropped.law_over_all_targets and outside is None:
             raise
-        source = error.unit_mass_violation[0]  # ty: ignore[unresolved-attribute]
+        source = error.unit_mass_violation[0]  # ty: ignore[missing-attribute]
         cells = ", ".join(
             f"(age {dropped.age}, '{source}' -> '{target}')" for target in targets
         )
         msg = (
-            f"{error.mass_detail}\n"  # ty: ignore[unresolved-attribute]
+            f"{error.mass_detail}\n"  # ty: ignore[missing-attribute]
             f"The regime law of '{source}' at age {dropped.age} has cells for "
             f"{cells}, but the graph declares no edge for them. Those cells are "
             "dropped, so their probability mass is missing. Declare these edges "

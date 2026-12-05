@@ -282,9 +282,11 @@ class QueryNode:
     read: QueryRead
     """Mapped context and kind of this action problem.
 
-    A destination is read as Raw, the destination's problem without its own
-    composition action, because an agent decides on its composition at most once per
-    period. A consent target is read as
+    A destination of the same step is read as Raw, the destination's problem without
+    its own composition action, because an agent decides on its composition at most
+    once per step. The limit holds within the step of departure only: a destination
+    of a later stage is read at its occurrence, see `landing`. A consent target is
+    read as
     Participating: the formed couple applies its own rule for staying, and the
     targets of that rule are read as Raw.
     """
@@ -2486,14 +2488,17 @@ def _landing_answer(
 
     The value is the one stored at the occurrence, interpolated on the target's
     grid there: the target decides later in the period, undiscounted. The read
-    chooses no action. It is supported where its guard holds and the target's
-    problem at the occurrence has a feasible action at the mapped states.
+    chooses no action. It is supported where its guard holds and the target has a
+    way forward at the mapped states at the occurrence: a feasible action of its
+    problem, or its own composition action, which is where its stored value is
+    finite.
     """
     context = node.context
     target = node.read.target
+    landing = cast("int", node.landing)
     info = (
         (context.period_to_regime_v_interp or {})
-        .get(cast("int", node.landing), {})
+        .get(landing, {})
         .get(target, context.regime_to_v_interpolation_info[target])
     )
     interpolate = get_V_interpolator(
@@ -2512,6 +2517,8 @@ def _landing_answer(
         )
     )
     support, law_valid = _landing_support(node=node, arguments=arguments)
+    if context.user_regimes_at(period=landing)[target].composition_action is not None:
+        support |= jnp.any(jnp.isfinite(value))
     valid = (
         law_valid
         & ~jnp.any(jnp.isnan(value))

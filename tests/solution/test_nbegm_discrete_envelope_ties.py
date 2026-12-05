@@ -14,7 +14,9 @@ import numpy as np
 from _lcm.solution.nbegm import _discrete_envelope_over_branches
 
 
-def test_hard_max_envelope_at_a_value_tie_takes_the_lower_index_branch_marginal():
+def test_hard_max_envelope_at_a_value_tie_takes_the_lower_index_branch_marginal() -> (
+    None
+):
     """At a value tie the enveloped marginal is the lower-index tied branch's."""
     # Column 0: both branches value 1.0 (a tie); column 1: branch 1 strictly wins.
     value_stack = jnp.array([[1.0, 2.0], [1.0, 5.0]])
@@ -31,7 +33,7 @@ def test_hard_max_envelope_at_a_value_tie_takes_the_lower_index_branch_marginal(
     np.testing.assert_allclose(np.asarray(marginal), [0.3, 0.9])
 
 
-def test_hard_max_envelope_marginal_is_the_winning_branch_marginal():
+def test_hard_max_envelope_marginal_is_the_winning_branch_marginal() -> None:
     """Away from ties the enveloped marginal is the strictly-winning branch's."""
     value_stack = jnp.array([[4.0, 1.0], [2.0, 6.0]])
     marginal_stack = jnp.array([[0.5, 0.1], [0.2, 0.8]])

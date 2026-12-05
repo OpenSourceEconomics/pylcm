@@ -742,7 +742,10 @@ def _external_current_shocks(
         _current_iid_key_descriptors(
             plan=plan, n_agents=n_agents, ordinary_key=ordinary_key, agent=agent
         ),
-        {name: cast("Mapping", flat_params).get(name, {}) for name in plan.bindings},
+        {
+            name: cast("Mapping[str, ShapeDtypePytree]", flat_params).get(name, {})
+            for name in plan.bindings
+        },
         {name: states[name] for name in plan.state_inputs},
         current_iid_override_prototype(
             schema=current_iid_override_schema,

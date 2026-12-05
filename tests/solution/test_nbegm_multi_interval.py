@@ -8,6 +8,8 @@ kinked-but-monotone cash-on-hand; the step must reproduce the dense-consumption
 Bellman max where both are exact.
 """
 
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -18,11 +20,12 @@ from _lcm.egm.nbegm_step import (
     nbegm_recurring_jump_step,
     nbegm_unified_step,
 )
+from lcm.typing import FloatND
 from tests.solution._crra_preferences import crra_preferences
 from tests.solution._nbegm_step_helpers import crra_utility, dense_brute_value
 
 
-def test_multi_interval_step_matches_brute_through_a_continuous_tax_kink():
+def test_multi_interval_step_matches_brute_through_a_continuous_tax_kink() -> None:
     """A continuous tax-bracket kink in the budget reproduces the dense oracle.
 
     Cash-on-hand is `liquid + base` below an exemption and taxed above it, so its
@@ -41,13 +44,13 @@ def test_multi_interval_step_matches_brute_through_a_continuous_tax_kink():
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         return liquid + base - rate * jnp.maximum(liquid - exemption, 0.0)
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     # Below the kink: coh = liquid + base (slope 1). Above: coh = (1-rate)*liquid +
@@ -87,7 +90,7 @@ def test_multi_interval_step_matches_brute_through_a_continuous_tax_kink():
     )
 
 
-def test_multi_interval_step_matches_brute_through_a_convex_kink():
+def test_multi_interval_step_matches_brute_through_a_convex_kink() -> None:
     """A convex budget kink (slope rising with liquid) still tracks the oracle.
 
     A subsidy that phases in above a threshold makes cash-on-hand convex in liquid,
@@ -106,17 +109,17 @@ def test_multi_interval_step_matches_brute_through_a_convex_kink():
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         return (
             base
             + slope_low * jnp.minimum(liquid, knot)
             + slope_high * jnp.maximum(liquid - knot, 0.0)
         )
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     coh_slopes = jnp.asarray([slope_low, slope_high])
@@ -152,7 +155,7 @@ def test_multi_interval_step_matches_brute_through_a_convex_kink():
     )
 
 
-def test_multi_interval_step_matches_brute_through_two_continuous_kinks():
+def test_multi_interval_step_matches_brute_through_two_continuous_kinks() -> None:
     """Two bracket edges (three affine segments) still reproduce the dense oracle.
 
     A two-bracket tax bends cash-on-hand twice, partitioning the liquid axis into
@@ -172,7 +175,7 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks():
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         return (
             liquid
             + base
@@ -180,10 +183,10 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks():
             - rate_high * jnp.maximum(liquid - knot_high, 0.0)
         )
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     # Segment slopes: 1, 1-rate_low, 1-rate_low-rate_high; intercepts continuous.
@@ -226,7 +229,7 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks():
     )
 
 
-def test_multi_interval_step_matches_brute_through_a_hard_constraint_floor():
+def test_multi_interval_step_matches_brute_through_a_hard_constraint_floor() -> None:
     """A cash-on-hand floor (a slope-0 segment) yields a flat value where it binds.
 
     Cash-on-hand is topped up to a floor below a threshold liquid level, so its
@@ -245,13 +248,13 @@ def test_multi_interval_step_matches_brute_through_a_hard_constraint_floor():
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         return jnp.maximum(liquid + base, floor)
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     coh_slopes = jnp.asarray([0.0, 1.0])
@@ -288,7 +291,7 @@ def test_multi_interval_step_matches_brute_through_a_hard_constraint_floor():
     )
 
 
-def test_jump_step_matches_brute_through_two_additive_cliffs():
+def test_jump_step_matches_brute_through_two_additive_cliffs() -> None:
     """Two downward subsidy cliffs (three levels) reproduce the dense oracle.
 
     Cash-on-hand jumps down as liquid crosses each asset cliff (the subsidy drops),
@@ -305,14 +308,14 @@ def test_jump_step_matches_brute_through_two_additive_cliffs():
     liquid_grid = jnp.linspace(0.1, 30.0, 200)
     savings_grid = jnp.linspace(0.0, 28.0, 220)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         interval = jnp.searchsorted(jump_breakpoints, liquid, side="right")
         return liquid + subsidy_levels[interval]
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     value, _marginal, _policy = nbegm_recurring_jump_step(
@@ -347,7 +350,7 @@ def test_jump_step_matches_brute_through_two_additive_cliffs():
     )
 
 
-def test_unified_step_matches_brute_through_a_jump_then_a_kink():
+def test_unified_step_matches_brute_through_a_jump_then_a_kink() -> None:
     """A budget with one jump and one continuous kink reproduces the dense oracle.
 
     Cash-on-hand jumps down at a subsidy cliff and bends at a tax bracket above it,
@@ -368,15 +371,15 @@ def test_unified_step_matches_brute_through_a_jump_then_a_kink():
     liquid_grid = jnp.linspace(0.1, 30.0, 200)
     savings_grid = jnp.linspace(0.0, 28.0, 220)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         subsidy = jnp.where(liquid < cliff, sub_high, sub_low)
         tax = rate * jnp.maximum(liquid - exemption, 0.0)
         return liquid + subsidy - tax
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     # Intervals: [0,cliff): coh=liquid+sub_high; [cliff,exemption): liquid+sub_low;
@@ -418,7 +421,7 @@ def test_unified_step_matches_brute_through_a_jump_then_a_kink():
     )
 
 
-def test_discrete_envelope_step_matches_brute_over_a_binary_choice():
+def test_discrete_envelope_step_matches_brute_over_a_binary_choice() -> None:
     """A binary discrete choice over two budgets reproduces the dense oracle.
 
     Two discrete options (e.g. buy private insurance or not) each shift cash-on-hand
@@ -436,16 +439,16 @@ def test_discrete_envelope_step_matches_brute_over_a_binary_choice():
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_yes(liquid):
+    def coh_yes(liquid: FloatND) -> FloatND:
         return liquid + base_yes
 
-    def coh_no(liquid):
+    def coh_no(liquid: FloatND) -> FloatND:
         return liquid + base_no
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     choices = (
@@ -475,7 +478,7 @@ def test_discrete_envelope_step_matches_brute_over_a_binary_choice():
     )
 
     # Dense brute over both the discrete choice and consumption.
-    def brute_choice(coh_of_liquid):
+    def brute_choice(coh_of_liquid: Callable[[FloatND], FloatND]) -> FloatND:
         return dense_brute_value(
             liquid_grid=liquid_grid,
             coh_of_liquid=coh_of_liquid,
@@ -495,7 +498,7 @@ def test_discrete_envelope_step_matches_brute_over_a_binary_choice():
     assert np.all(np.asarray(choice)[interior] == 0)
 
 
-def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock():
+def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock() -> None:
     """With a taste-shock scale the value is the scaled logsum over the choices.
 
     EV1 taste shocks smooth the discrete choice: the value is `scale * logsumexp`
@@ -513,10 +516,10 @@ def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock():
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     choices = (
@@ -546,7 +549,7 @@ def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock():
         taste_shock_scale=scale,
     )
 
-    def brute_choice(base):
+    def brute_choice(base: float) -> FloatND:
         return dense_brute_value(
             liquid_grid=liquid_grid,
             coh_of_liquid=lambda liquid: liquid + base,

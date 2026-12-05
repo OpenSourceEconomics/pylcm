@@ -13,6 +13,7 @@
 # limitations under the License.
 #
 # Modifications made by Tim Mensinger, 2024.
+from collections.abc import Callable
 from functools import partial
 
 import jax.numpy as jnp
@@ -23,6 +24,7 @@ import scipy.ndimage
 from numpy.testing import assert_allclose, assert_array_almost_equal
 
 import _lcm.regime_building.ndimage as lcm_ndimage
+from lcm.typing import FloatND
 from tests.conftest import DECIMAL_PRECISION, X64_ENABLED
 
 # Use 64-bit dtypes when x64 is enabled, 32-bit otherwise
@@ -47,7 +49,12 @@ TEST_COORDINATES_SHAPES = [
 ]
 
 
-def _make_test_data(*, shape, coordinates_shape, dtype):
+def _make_test_data(
+    *,
+    shape: tuple[int, ...],
+    coordinates_shape: tuple[int, ...],
+    dtype: type[np.number],
+) -> tuple[np.ndarray, list[np.ndarray]]:
     rng = np.random.default_rng()
     x = np.arange(np.prod(shape), dtype=dtype).reshape(shape)
     c = [(size - 1) * rng.random(coordinates_shape).astype(dtype) for size in shape]
@@ -59,8 +66,12 @@ def _make_test_data(*, shape, coordinates_shape, dtype):
 @pytest.mark.parametrize("coordinates_shape", TEST_COORDINATES_SHAPES)
 @pytest.mark.parametrize("dtype", TEST_DTYPES)
 def test_map_coordinates_against_scipy(
-    *, map_coordinates, shape, coordinates_shape, dtype
-):
+    *,
+    map_coordinates: Callable[..., jax.Array],
+    shape: tuple[int, ...],
+    coordinates_shape: tuple[int, ...],
+    dtype: type[np.number],
+) -> None:
     """Test that JAX and LCM implementations behave as scipy."""
     x, c = _make_test_data(
         shape=shape, coordinates_shape=coordinates_shape, dtype=dtype
@@ -77,7 +88,9 @@ def test_map_coordinates_against_scipy(
 
 @pytest.mark.parametrize("map_coordinates", JAX_BASED_IMPLEMENTATIONS)
 @pytest.mark.parametrize("dtype", TEST_DTYPES)
-def test_map_coordinates_round_half_against_scipy(*, map_coordinates, dtype):
+def test_map_coordinates_round_half_against_scipy(
+    *, map_coordinates: Callable[..., jax.Array], dtype: type[np.number]
+) -> None:
     """Test that JAX and LCM implementations round as scipy."""
     x = np.arange(-5, 5, dtype=dtype)
     c = np.array([[0.5, 1.5, 2.5, 6.5, 8.5]])
@@ -92,12 +105,12 @@ def test_map_coordinates_round_half_against_scipy(*, map_coordinates, dtype):
 
 
 @pytest.mark.parametrize("map_coordinates", JAX_BASED_IMPLEMENTATIONS)
-def test_gradients(map_coordinates):
+def test_gradients(map_coordinates: Callable[..., jax.Array]) -> None:
     """Test that JAX and LCM implementations exhibit same gradient behavior."""
     x = jnp.arange(9.0)
     border = 3  # square root of 9, as we are considering a parabola on x.
 
-    def f(step):
+    def f(step: float) -> FloatND:
         coordinates = x + step
         shifted = map_coordinates(input=x, coordinates=[coordinates])
         return ((x - shifted) ** 2)[border:-border].mean()

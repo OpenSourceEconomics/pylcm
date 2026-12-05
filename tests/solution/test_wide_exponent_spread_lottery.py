@@ -67,7 +67,7 @@ def _square_root(value: jnp.ndarray) -> jnp.ndarray:
     return jnp.sqrt(value)
 
 
-def test_normalizing_keeps_a_rare_node_at_its_own_probability():
+def test_normalizing_keeps_a_rare_node_at_its_own_probability() -> None:
     """Given unit mass, the rarest node's share is still the share it had."""
     coefficients, shifts, true_log2_ratio = _wide_spread_witness()
 
@@ -82,7 +82,7 @@ def test_normalizing_keeps_a_rare_node_at_its_own_probability():
     )
 
 
-def test_normalizing_leaves_no_node_at_a_represented_zero():
+def test_normalizing_leaves_no_node_at_a_represented_zero() -> None:
     """A node that can occur is still a coefficient the format holds."""
     coefficients, shifts, _ = _wide_spread_witness()
 
@@ -92,7 +92,9 @@ def test_normalizing_leaves_no_node_at_a_represented_zero():
 
 
 @pytest.mark.parametrize("compiled", [False, True], ids=["eager", "jit"])
-def test_a_wide_spread_lottery_prices_at_its_exact_continuation(*, compiled: bool):
+def test_a_wide_spread_lottery_prices_at_its_exact_continuation(
+    *, compiled: bool
+) -> None:
     """`(Σ w̃ v^p)^(1/p)` holds when the lottery spans more than the exponent range."""
     coefficients, shifts, true_log2_ratio = _wide_spread_witness()
     _, _, power_exponent = _witness()
@@ -110,7 +112,7 @@ def test_a_wide_spread_lottery_prices_at_its_exact_continuation(*, compiled: boo
     np.testing.assert_allclose(np.asarray(got), expected, rtol=_relative_tolerance())
 
 
-def test_a_wide_spread_lottery_loses_to_the_alternative_it_should_lose_to():
+def test_a_wide_spread_lottery_loses_to_the_alternative_it_should_lose_to() -> None:
     """The exact continuation sits below the competing one, so the choice is it."""
     coefficients, shifts, true_log2_ratio = _wide_spread_witness()
     _, _, power_exponent = _witness()
@@ -129,7 +131,7 @@ def test_a_wide_spread_lottery_loses_to_the_alternative_it_should_lose_to():
     assert float(np.asarray(got)) < _ALTERNATIVE
 
 
-def test_the_linear_mean_reads_a_node_at_the_scale_it_carries():
+def test_the_linear_mean_reads_a_node_at_the_scale_it_carries() -> None:
     """A node's scale is part of its probability, not a detail of its storage.
 
     Two nodes with the same coefficient and different scales are two different
@@ -148,7 +150,7 @@ def test_the_linear_mean_reads_a_node_at_the_scale_it_carries():
     np.testing.assert_allclose(float(np.asarray(got)), 1.0, rtol=_relative_tolerance())
 
 
-def test_a_rare_node_keeps_its_nan_through_a_general_transform():
+def test_a_rare_node_keeps_its_nan_through_a_general_transform() -> None:
     """`NaN` at a node that can occur survives a lottery reduced as numbers."""
     coefficients, shifts, _ = _wide_spread_witness()
     dtype = jnp.asarray(0.0).dtype
@@ -165,7 +167,7 @@ def test_a_rare_node_keeps_its_nan_through_a_general_transform():
     assert bool(jnp.isnan(got))
 
 
-def test_a_rare_node_whose_transform_is_infinite_carries_the_answer():
+def test_a_rare_node_whose_transform_is_infinite_carries_the_answer() -> None:
     """A node stays live on the finiteness of `g(v)`, not of `v`.
 
     Under the harmonic transform a value of zero is an infinity, and every
@@ -189,7 +191,7 @@ def test_a_rare_node_whose_transform_is_infinite_carries_the_answer():
     np.testing.assert_array_equal(np.asarray(got), np.zeros((), dtype=dtype))
 
 
-def test_a_rare_node_outside_the_transforms_domain_stays_poison():
+def test_a_rare_node_outside_the_transforms_domain_stays_poison() -> None:
     """A node whose transformed value is `NaN` fails loudly however rare it is.
 
     A negative value under a square-root transform is outside the transform's
@@ -211,7 +213,7 @@ def test_a_rare_node_outside_the_transforms_domain_stays_poison():
     assert bool(jnp.isnan(got))
 
 
-def test_a_node_that_cannot_occur_stays_outside_a_transforms_domain_safely():
+def test_a_node_that_cannot_occur_stays_outside_a_transforms_domain_safely() -> None:
     """A represented-zero node contributes nothing even where `g` is unbounded.
 
     Its value is replaced before the transform is applied, so an unbounded
@@ -231,7 +233,7 @@ def test_a_node_that_cannot_occur_stays_outside_a_transforms_domain_safely():
     np.testing.assert_allclose(np.asarray(got), 2.0, rtol=_relative_tolerance())
 
 
-def test_a_negative_coefficient_is_not_read_as_a_node_that_cannot_occur():
+def test_a_negative_coefficient_is_not_read_as_a_node_that_cannot_occur() -> None:
     """A negative weight stays visible where the shared scale cannot state it.
 
     `1.5` and `-0.5` sum to one while naming no lottery. A rule that read a
@@ -253,7 +255,7 @@ def test_a_negative_coefficient_is_not_read_as_a_node_that_cannot_occur():
     assert bool(jnp.isnan(got))
 
 
-def test_a_rare_node_keeps_its_infinity_through_a_general_transform():
+def test_a_rare_node_keeps_its_infinity_through_a_general_transform() -> None:
     """`-inf` at a node that can occur survives a lottery reduced as numbers."""
     coefficients, shifts, _ = _wide_spread_witness()
     dtype = jnp.asarray(0.0).dtype

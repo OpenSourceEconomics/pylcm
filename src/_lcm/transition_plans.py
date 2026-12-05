@@ -152,7 +152,7 @@ def declared_law_over_codes(
     def over_codes(**kwargs: EconFunctionArg) -> FloatND:
         return declared(**{k: v for k, v in kwargs.items() if k != state_name})
 
-    over_codes.__signature__ = signature  # ty: ignore[unresolved-attribute]
+    over_codes.__signature__ = signature  # ty: ignore[missing-attribute]
     over_codes.__name__ = f"next_{state_name}"
     return layout, over_codes
 

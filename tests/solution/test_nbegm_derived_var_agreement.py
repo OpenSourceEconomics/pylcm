@@ -37,7 +37,7 @@ def _solve(
     ).values
 
 
-def test_nbegm_matches_brute_in_every_ride_along_slice_every_age():
+def test_nbegm_matches_brute_in_every_ride_along_slice_every_age() -> None:
     """The derived-income schedule solve equals brute in both `kind` slices."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

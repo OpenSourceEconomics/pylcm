@@ -33,7 +33,7 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_nbegm_schedule_matches_brute_through_the_tax_kink_every_age():
+def test_nbegm_schedule_matches_brute_through_the_tax_kink_every_age() -> None:
     """The continuous-schedule solve equals brute at every working age, kink and all."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

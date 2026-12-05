@@ -104,7 +104,7 @@ def _nested_regime(
     )
 
 
-def test_negm_with_valid_fields_constructs():
+def test_negm_with_valid_fields_constructs() -> None:
     """A nested regime owns distinct liquid and outer margin declarations."""
     regime = _nested_regime()
     assert regime.liquid.state == "wealth"
@@ -113,32 +113,32 @@ def test_negm_with_valid_fields_constructs():
     assert regime.outer_continuous.no_adjustment == outer_unchanged
 
 
-def test_negm_with_no_adjustment_candidate_constructs():
+def test_negm_with_no_adjustment_candidate_constructs() -> None:
     """The optional state-specific no-adjustment declaration is accepted."""
     regime = _nested_regime(outer_no_adjustment_candidate="keep_illiquid")
     assert regime.outer_continuous.no_adjustment == "keep_illiquid"
 
 
-def test_negm_stochastic_outer_grid_is_rejected():
+def test_negm_stochastic_outer_grid_is_rejected() -> None:
     """A stochastic process cannot serve as the deterministic outer search grid."""
     process = NormalIIDProcess(n_points=5, gauss_hermite=True, mu=0.0, sigma=1.0)
     with pytest.raises(RegimeInitializationError, match="stochastic process"):
         _negm(outer_grid=process)
 
 
-def test_negm_outer_action_equal_to_inner_continuous_action_is_rejected():
+def test_negm_outer_action_equal_to_inner_continuous_action_is_rejected() -> None:
     """The outer durable margin must differ from the inner consumption action."""
     with pytest.raises(RegimeInitializationError, match="must not collide"):
         _nested_regime(outer_action="consumption")
 
 
-def test_negm_outer_post_decision_equal_to_inner_post_decision_is_rejected():
+def test_negm_outer_post_decision_equal_to_inner_post_decision_is_rejected() -> None:
     """The outer post-decision must differ from the inner liquid post-decision."""
     with pytest.raises(RegimeInitializationError, match="must not collide"):
         _nested_regime(outer_post_decision="liquid_savings")
 
 
-def test_negm_invalid_inner_dcegm_is_rejected_by_inner_guards():
+def test_negm_invalid_inner_dcegm_is_rejected_by_inner_guards() -> None:
     """An invalid inner `DCEGM` is rejected by its own guards before NEGM's.
 
     The composition reuses `DCEGM.__post_init__` wholesale, so a stochastic
@@ -150,7 +150,7 @@ def test_negm_invalid_inner_dcegm_is_rejected_by_inner_guards():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_negm_simulate_phase_synthesizes_inner_budget_constraint():
+def test_negm_simulate_phase_synthesizes_inner_budget_constraint() -> None:
     """A NEGM regime's simulate phase carries the inner DC-EGM budget mask.
 
     NEGM nests the same 1-D consumption-savings solve as `DCEGM`, so the

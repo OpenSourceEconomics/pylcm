@@ -35,7 +35,14 @@ from lcm import (
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
 from lcm.regime import Regime as UserRegime
 from lcm.solvers import DCEGM, RFCEnvelope
-from lcm.typing import BoolND, ContinuousAction, ContinuousState, FloatND, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    Float1D,
+    FloatND,
+    UserParams,
+)
 from lcm_examples.iskhakov_et_al_2017 import dead
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.test_models.deterministic.retirement_only import (
@@ -221,7 +228,7 @@ def _get_params(*, pension: float) -> UserParams:
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_means_tested_transfer_matches_dense_brute_force():
+def test_means_tested_transfer_matches_dense_brute_force() -> None:
     """DC-EGM with a flat-resources region matches dense brute force.
 
     The floor binds on the lower part of the wealth grid (resources are
@@ -251,7 +258,7 @@ def test_means_tested_transfer_matches_dense_brute_force():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_all_child_mass_in_flat_region_yields_consume_everything():
+def test_all_child_mass_in_flat_region_yields_consume_everything() -> None:
     """With the floor above the savings range, consuming everything is optimal.
 
     Saving has exactly zero marginal value (the child's resources are pinned
@@ -283,7 +290,7 @@ def test_all_child_mass_in_flat_region_yields_consume_everything():
         )
 
 
-def _flat_region_kink_candidates():
+def _flat_region_kink_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Candidates from a means-test kink in the marginal continuation.
 
     Two choice-specific segments as the Euler inversion produces them around
@@ -313,7 +320,7 @@ R_STAR = 3.0
 V_STAR = 2.0 + 0.5 * R_STAR
 
 
-def test_fues_cleans_flat_resources_continuation_kink():
+def test_fues_cleans_flat_resources_continuation_kink() -> None:
     """FUES keeps the analytic envelope of the flat-region/saver candidates.
 
     Dominated points of each branch are removed, the segment crossing is

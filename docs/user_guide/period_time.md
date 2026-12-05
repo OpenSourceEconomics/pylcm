@@ -195,18 +195,72 @@ agent's first stage.
   dates, the model's aggregator must be `LinearAggregator`.
 - **Into the next period**, the source applies intertemporal discounting once, even if
   the edge skips stages.
-- **For a composition action**, the destination must be in the current stage or a later
-  stage of the same period. A later-stage destination uses `GridSearch` and must have a
-  feasible action at the projected state for each shock node with positive weight. To
-  let the earlier decision observe a shock, draw it in the earlier stage and carry it
-  into the later stage as a state.
+- **For a composition action**, the value is the destination's value at its next
+  occurrence in the period, in the current stage or a later one, at the projected state,
+  with the composition action's `utility_adjustment` added once, at the departure. An
+  agent changes its composition at most once per step, and this limit holds within the
+  step of departure only. A destination in the current stage is therefore read without
+  its own composition action. A destination in a later stage is read with it: the
+  composition action carries no commitment across the stages in between, and when that
+  stage arrives the agent decides as any member of the destination, which can include a
+  new change of composition. To make the entry bind at the arrival, add a state that
+  records it. A later-stage destination must have a way forward at the projected state
+  for each shock node with positive weight: a feasible action, or its own composition
+  action where its value is finite.
+
+A composition action into a later occurrence has three limits. The first two are lifted
+by an explicit pass-through regime, declared as described
+[below](#explicit-pass-through):
+
+1. The destination's next occurrence must lie in the same period; a destination in an
+   earlier stage is refused. To enter it in the next period, let the composition action
+   name a pass-through in the stage of the departure whose edge crosses into the next
+   period to that destination; the period is then discounted once, at that edge. The
+   pass-through may omit `utility`: a regime that a composition action enters counts as
+   linked to the regime that takes it.
+1. A later-stage destination must be solved by `GridSearch`. For a destination solved by
+   an endogenous-grid method, let the composition action name a pass-through in the
+   stage of the departure or a stage in between whose edge leads to that destination.
+1. The composition action cannot observe a shock that is drawn in a later stage, by the
+   destination or by a regime a pass-through leads to; a pass-through does not help.
+   Draw the shock in the regime that takes the composition action, or in an earlier
+   stage, and carry it into the destination as a state. A shock the regime that takes
+   the composition action does not draw is observed only if a destination in the stage
+   of the departure, the counterparty under `Consent` included, both draws and reads it.
+   A read counts anywhere in the destination's `Regime`, also behind `Phased`, but not
+   in its regime transition law alone.
+
+A regime in a model with stages may omit `utility` if, at every age, a regime linked to
+it within the period declares one; it then has no utility flow. Either every path from
+it within the period meets a regime with utility, or every path into it does. At an age
+at which its edges cross into the next period, only the second can hold. A path into it
+also follows a composition action that enters it from a regime of its own or an earlier
+stage, at every age: whether the composition action is available is known only when the
+model is solved. A path that returns to a regime already on it is not followed. pylcm
+cannot see at which ages a composition action is open, so it counts the link at every
+age. A model whose composition action into a regime without utility is never open at an
+age where agents start the period in that regime is accepted; those agents meet no
+utility that period. A terminal regime always declares its utility. Under
+`LinearAggregator` such a regime adds nothing to the value and discounts as any other.
+If a regime that crosses into the next period uses another Koopmans aggregator, its own
+or the model's, the period has one utility flow: declare it in that regime, carry
+earlier choices there as states, and declare no utility in the regimes whose edges lead
+to it within the period. Such a regime takes the certainty equivalent of the later
+stage's value. A regime without utility crosses into the next period only under
+`LinearAggregator`. To declare an additive aggregator of your own, derive it from
+`LinearAggregator`; a subclass with its own `__call__` is solved with `GridSearch`.
 
 A regime that acts once per period, such as a single who only chooses spending, is
 declared only in that stage. It has a simulated row only when it acts. At each source
 date, all ordinary targets must land in the same period as one another. A gated edge or
-an edge into a regime with a continuous stochastic process cannot skip a stage. If you
-need an explicit intermediate regime, give it the states it passes on, one action, zero
-utility and no shock, and point its edge to the intended destination.
+an edge into a regime with a continuous stochastic process cannot skip a stage.
+
+(explicit-pass-through)=
+
+If you need an explicit intermediate regime, a pass-through, give it the same states, no
+action, no utility and no shock, and point its edge to the intended destination. If that
+edge crosses into the next period, the regime's Koopmans aggregator is
+`LinearAggregator`.
 
 For two players who move in turn, declare a regime for each move. Include both players
 in each regime, and assign all the Pareto weight to the player making that move. The

@@ -16,13 +16,21 @@ build with the offending name rather than dying inside a traced kernel:
 
 import copy
 import functools
+from collections.abc import Mapping
 
 import numpy as np
 import pytest
 
-from lcm import LinSpacedGrid
+from lcm import LinSpacedGrid, Model
 from lcm.exceptions import RegimeInitializationError
-from lcm.typing import ContinuousAction, ContinuousState, FloatND
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    FunctionName,
+    RegimeName,
+    UserFunction,
+)
 from tests.test_models import nbegm_tax_toy as tax_toy
 from tests.test_models.nbegm_common import (
     crra_utility,
@@ -57,7 +65,9 @@ def next_liquid_with_interest(
     return (1.0 + interest) * savings + income
 
 
-def _build(*, alive_functions, liquid_law):
+def _build(
+    *, alive_functions: Mapping[FunctionName, UserFunction], liquid_law: UserFunction
+) -> Model:
     return make_alive_dead_model(
         n_periods=3,
         n_liquid=20,
@@ -134,7 +144,7 @@ def test_a_budget_node_named_for_its_own_domain_still_satisfies_the_contract() -
     default.
     """
 
-    def solve(budget_name: str):
+    def solve(budget_name: str) -> Mapping[int, Mapping[RegimeName, FloatND]]:
         model = tax_toy.build_model(
             variant="nbegm",
             budget_name=budget_name,
@@ -268,7 +278,7 @@ def _wrapped_behavior_changing_budget(
     [_hand_written_budget, _rescaled_budget, _wrapped_behavior_changing_budget],
 )
 def test_a_hand_written_budget_node_is_refused_by_the_case_piece_route(
-    budget_node,
+    budget_node: UserFunction,
 ) -> None:
     """The case-piece route takes pylcm's own cash-on-hand, not a user callable.
 

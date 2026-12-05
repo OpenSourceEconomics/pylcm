@@ -463,7 +463,9 @@ def _model(
 ) -> Model:
     """Build the same tiny lifecycle around any solver under comparison."""
     return Model(
-        **({} if execution_config is None else {"execution_config": execution_config}),
+        execution_config=ExecutionConfig()
+        if execution_config is None
+        else execution_config,
         regimes={
             "active": Regime(
                 states={
@@ -2633,16 +2635,18 @@ class _InputsReader:
     """Decide as the reference reader and record the inputs the engine hands over."""
 
     reader: Callable[..., ActionOutput]
-    seen: list
+    seen: list[ReplayInputs]
 
     def __call__(
         self,
         *,
         states: Mapping[StateName, jax.Array],
         fallback_actions: Mapping[ActionName, jax.Array],
-        inputs: ReplayInputs,
+        inputs: ReplayInputs | None = None,
     ) -> ActionOutput:
         """Record `inputs`, then return the reference decision."""
+        # the default keeps this a `ReplayReader`; its route always passes `inputs`
+        assert inputs is not None
         self.seen.append(inputs)
         return self.reader(states=states, fallback_actions=fallback_actions)
 
@@ -2651,7 +2655,7 @@ class _InputsReader:
 class _InputsRoute(ReferenceReplayRoute):
     """A reference route that asks for the engine's decision inputs."""
 
-    seen: list = dataclasses.field(default_factory=list, compare=False)
+    seen: list[ReplayInputs] = dataclasses.field(default_factory=list, compare=False)
     reads_replay_inputs = True
 
     def build_reader(

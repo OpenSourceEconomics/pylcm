@@ -147,7 +147,7 @@ def retained_artifact_authority_buffers(
     return tuple(collector.arrays.values())
 
 
-def _is_registered_pytree_node(value: object) -> bool:
+def _is_registered_pytree_node(value: _RetainedValue) -> bool:
     """Whether `value` is a container JAX flattens by a registration of its type."""
     _, treedef = jax.tree.flatten(value)
     return not jax.tree_util.treedef_is_leaf(treedef)

@@ -12,11 +12,14 @@ point. Folding such a candidate into a live run instead would put its NaN into
 the run's own node list, where a link the hull query selects can read it.
 """
 
+from collections.abc import Sequence
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from lcm.typing import Float1D, ScalarInt
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -27,7 +30,9 @@ _POLICY = [0.4, 0.8, 1.1, 1.3, 1.4, 1.45]
 _N_REFINED = 24
 
 
-def _refine(*, grid, value, policy):
+def _refine(
+    *, grid: Sequence[float], value: Sequence[float], policy: Sequence[float]
+) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
     return refine_envelope_exact(
         endog_grid=jnp.asarray(grid),
         policy=jnp.asarray(policy),
@@ -39,7 +44,7 @@ def _refine(*, grid, value, policy):
 
 
 @pytest.mark.parametrize("index", [1, 2, 3, 4])
-def test_a_nan_value_makes_a_candidate_absent_like_a_nan_abscissa(index):
+def test_a_nan_value_makes_a_candidate_absent_like_a_nan_abscissa(index: int) -> None:
     """Killing a candidate by its value matches killing it by its abscissa."""
     by_value_grid, by_value = list(_GRID), list(_VALUE)
     by_value[index] = np.nan
@@ -61,7 +66,7 @@ def test_a_nan_value_makes_a_candidate_absent_like_a_nan_abscissa(index):
     np.testing.assert_array_equal(np.asarray(got_policy), np.asarray(want_policy))
 
 
-def test_a_nan_valued_candidate_does_not_poison_the_published_row():
+def test_a_nan_valued_candidate_does_not_poison_the_published_row() -> None:
     """The row stays publishable when one candidate's value is not a number."""
     value = list(_VALUE)
     value[2] = np.nan

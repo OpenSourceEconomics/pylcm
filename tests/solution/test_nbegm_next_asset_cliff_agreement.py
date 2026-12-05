@@ -47,7 +47,7 @@ def _solve(
     ).values
 
 
-def test_nbegm_matches_brute_with_a_next_asset_cliff_terminal_adjacent():
+def test_nbegm_matches_brute_with_a_next_asset_cliff_terminal_adjacent() -> None:
     """With a current-asset cliff in the next-asset law and a smooth (terminal)
     continuation, the per-interval solve equals brute across the asset interior in
     both `kind` slices, away from the one cell straddling the cliff jump."""
@@ -69,7 +69,7 @@ def test_nbegm_matches_brute_with_a_next_asset_cliff_terminal_adjacent():
         )
 
 
-def test_each_interval_uses_the_declared_positive_savings_floor():
+def test_each_interval_uses_the_declared_positive_savings_floor() -> None:
     """Each lower corner represents the first declared savings-grid node."""
     nbegm = _solve(variant="nbegm", savings_floor=1.0, discount_factor=0.0)
     brute = _solve(

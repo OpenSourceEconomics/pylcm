@@ -22,24 +22,24 @@ def _run_ids(*, grid: list[float], dead: list[bool] | None = None) -> list[int]:
     return monotone_run_ids(endog_grid=grid_arr, dead=dead_arr).tolist()
 
 
-def test_a_strictly_increasing_chain_is_one_run():
+def test_a_strictly_increasing_chain_is_one_run() -> None:
     """An unfolded candidate chain forms a single branch."""
     assert _run_ids(grid=[1.0, 2.0, 3.0, 4.0]) == [0, 0, 0, 0]
 
 
-def test_one_action_chain_folds_into_four_runs():
+def test_one_action_chain_folds_into_four_runs() -> None:
     """A single savings chain can fold repeatedly; each fold starts a new run."""
     resources = [10.0, 14.0, 11.0, 17.0, 12.0, 20.0, 13.0, 23.0]
     assert _run_ids(grid=resources) == [0, 0, 1, 1, 2, 2, 3, 3]
 
 
-def test_a_value_decrease_along_a_rising_grid_does_not_split_a_run():
+def test_a_value_decrease_along_a_rising_grid_does_not_split_a_run() -> None:
     """Run boundaries follow the resource order, not the value order."""
     # Values fall while resources rise; the candidates stay one connected run.
     assert _run_ids(grid=[1.0, 2.0, 3.0]) == [0, 0, 0]
 
 
-def test_a_repeated_abscissa_stays_within_one_run():
+def test_a_repeated_abscissa_stays_within_one_run() -> None:
     """Two candidates at one abscissa are the same branch touching itself.
 
     The zero-width link between them carries no value line, but it is not a fold:
@@ -49,7 +49,7 @@ def test_a_repeated_abscissa_stays_within_one_run():
     assert _run_ids(grid=[1.0, 2.0, 2.0, 3.0]) == [0, 0, 0, 0]
 
 
-def test_a_saturated_plateau_is_a_single_run():
+def test_a_saturated_plateau_is_a_single_run() -> None:
     """A chain that stops resolving distinct resources does not fold.
 
     Euler inversion saturates once the implied consumption dwarfs the savings
@@ -60,13 +60,13 @@ def test_a_saturated_plateau_is_a_single_run():
     assert set(_run_ids(grid=plateau)) == {0}
 
 
-def test_dead_candidates_are_unlabelled_and_split_their_neighbours():
+def test_dead_candidates_are_unlabelled_and_split_their_neighbours() -> None:
     """A dead candidate belongs to no run and cannot bridge across itself."""
     grid = [1.0, 2.0, float("nan"), 3.0, 4.0]
     assert _run_ids(grid=grid) == [0, 0, -1, 1, 1]
 
 
-def test_run_labelling_is_jit_and_vmap_compatible():
+def test_run_labelling_is_jit_and_vmap_compatible() -> None:
     """Labelling runs under jit and vmap keeps static shapes."""
     grids = jnp.array([[10.0, 14.0, 11.0, 17.0], [1.0, 2.0, 3.0, 4.0]])
     labelled = jax.jit(

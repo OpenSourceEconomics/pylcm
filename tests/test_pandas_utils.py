@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+from jax import Array
 from pandas.api.types import CategoricalDtype
 
 from _lcm.pandas_utils import (
@@ -64,22 +65,22 @@ class Occupation:
 
 
 def test_to_categorical_dtype_returns_correct_type() -> None:
-    result = Health.to_categorical_dtype()  # ty: ignore[unresolved-attribute]
+    result = Health.to_categorical_dtype()  # ty: ignore[missing-attribute]
     assert isinstance(result, CategoricalDtype)
 
 
 def test_to_categorical_dtype_has_correct_categories() -> None:
-    result = Health.to_categorical_dtype()  # ty: ignore[unresolved-attribute]
+    result = Health.to_categorical_dtype()  # ty: ignore[missing-attribute]
     assert list(result.categories) == ["bad", "good"]
 
 
 def test_to_categorical_dtype_preserves_order() -> None:
-    result = Occupation.to_categorical_dtype()  # ty: ignore[unresolved-attribute]
+    result = Occupation.to_categorical_dtype()  # ty: ignore[missing-attribute]
     assert list(result.categories) == ["blue_collar", "white_collar"]
 
 
 def test_to_categorical_dtype_is_not_ordered() -> None:
-    result = Occupation.to_categorical_dtype()  # ty: ignore[unresolved-attribute]
+    result = Occupation.to_categorical_dtype()  # ty: ignore[missing-attribute]
     assert result.ordered is False
 
 
@@ -90,7 +91,7 @@ def test_to_categorical_dtype_ordered() -> None:
         moderate: ScalarInt
         severe: ScalarInt
 
-    result = Severity.to_categorical_dtype()  # ty: ignore[unresolved-attribute]
+    result = Severity.to_categorical_dtype()  # ty: ignore[missing-attribute]
     assert result.ordered is True
     assert list(result.categories) == ["mild", "moderate", "severe"]
 
@@ -387,7 +388,7 @@ def test_array_from_series_transition_invalid_label_raises() -> None:
     arr = _make_partner_probs_array()
     series = _array_to_series(arr=arr, model=model)
     # Replace one label with an invalid one
-    new_index = series.index.set_levels(["single", "INVALID"], level="partner")  # ty: ignore[unresolved-attribute]
+    new_index = series.index.set_levels(["single", "INVALID"], level="partner")  # ty: ignore[missing-attribute]
     series.index = new_index
     func = model.user_regimes["working_life"].get_all_functions()["next_partner"]
     assert model.ages is not None
@@ -456,7 +457,7 @@ def test_array_from_series_surplus_ages_do_not_supply_missing_rows() -> None:
     arr = _make_partner_probs_array()
     series = _array_to_series(arr=arr, model=model)
     # Replace age level with invalid values
-    series.index = series.index.set_codes([0] * len(series), level="age").set_levels(  # ty: ignore[unresolved-attribute]
+    series.index = series.index.set_codes([0] * len(series), level="age").set_levels(  # ty: ignore[missing-attribute]
         [999.0], level="age"
     )
     func = model.user_regimes["working_life"].get_all_functions()["next_partner"]
@@ -640,7 +641,7 @@ def test_array_from_series_regime_transition_invalid_label_raises() -> None:
     model = get_regime_markov_model()
     arr = _make_regime_probs_array()
     series = _regime_array_to_series(arr=arr, model=model)
-    new_index = series.index.set_levels(["alive", "INVALID"], level="next_regime")  # ty: ignore[unresolved-attribute]
+    new_index = series.index.set_levels(["alive", "INVALID"], level="next_regime")  # ty: ignore[missing-attribute]
     series.index = new_index
     func = _alive_regime_law()
     assert model.ages is not None
@@ -913,11 +914,14 @@ def test_convert_series_function_level_series() -> None:
         declared_transitions=model._declared_transitions,
         declared_vocabulary=model._declared_edge_vocabulary,
     )
-    arr = regime_kernel_params(result, regime_name="working_life")[
-        "next_partner__probs_array"
-    ]
-    assert arr.shape == (3, 2, 2, 2)  # ty: ignore[unresolved-attribute]
-    assert float(arr[0, 0, 0, 0]) == pytest.approx(1.0)  # ty: ignore[not-subscriptable]
+    arr = cast(
+        "Array",
+        regime_kernel_params(result, regime_name="working_life")[
+            "next_partner__probs_array"
+        ],
+    )
+    assert arr.shape == (3, 2, 2, 2)
+    assert float(arr[0, 0, 0, 0]) == pytest.approx(1.0)
 
 
 def test_convert_series_model_level_scalar_passthrough() -> None:
@@ -964,10 +968,13 @@ def test_convert_series_regime_level_series() -> None:
         declared_transitions=model._declared_transitions,
         declared_vocabulary=model._declared_edge_vocabulary,
     )
-    arr = regime_kernel_params(result, regime_name="working_life")[
-        "next_partner__probs_array"
-    ]
-    assert arr.shape == (3, 2, 2, 2)  # ty: ignore[unresolved-attribute]
+    arr = cast(
+        "Array",
+        regime_kernel_params(result, regime_name="working_life")[
+            "next_partner__probs_array"
+        ],
+    )
+    assert arr.shape == (3, 2, 2, 2)
 
 
 def test_convert_series_mixed_dict() -> None:
@@ -998,7 +1005,8 @@ def test_convert_series_mixed_dict() -> None:
     )
     assert result["working_life"]["koopmans_aggregator__discount_factor"] == 0.95
     assert result["working_life"]["utility__disutility_of_work"] == 0.5
-    assert result["working_life"]["next_partner__probs_array"].shape == (3, 2, 2, 2)  # ty: ignore[unresolved-attribute]
+    probs = cast("Array", result["working_life"]["next_partner__probs_array"])
+    assert probs.shape == (3, 2, 2, 2)
     assert result["working_life"]["next_wealth__interest_rate"] == 0.05
     np.testing.assert_allclose(  # ty: ignore[no-matching-overload]
         result["working_life"]["labor_income__wage"], jnp.array([10.0])
@@ -1032,8 +1040,8 @@ def test_convert_series_mapping_leaf() -> None:
     )
     converted_leaf = result["working_life"]["next_partner__probs_array"]
     assert isinstance(converted_leaf, UserMappingLeaf)
-    arr = converted_leaf.data["sub_key"]
-    assert arr.shape == (3, 2, 2, 2)  # ty: ignore[unresolved-attribute]
+    arr = cast("Array", converted_leaf.data["sub_key"])
+    assert arr.shape == (3, 2, 2, 2)
 
 
 def test_convert_series_nested_mapping_leaf() -> None:
@@ -1067,7 +1075,7 @@ def test_convert_series_nested_mapping_leaf() -> None:
     inner_converted = converted.data["inner_leaf"]
     assert isinstance(inner_converted, UserMappingLeaf)
     assert not isinstance(inner_converted.data["sub"], pd.Series)
-    assert inner_converted.data["sub"].shape == (3, 2, 2, 2)  # ty: ignore[unresolved-attribute]
+    assert cast("Array", inner_converted.data["sub"]).shape == (3, 2, 2, 2)
 
 
 def test_convert_series_unknown_param_raises() -> None:
@@ -1157,8 +1165,8 @@ def test_convert_series_with_derived_categoricals() -> None:
         declared_transitions=model._declared_transitions,
         declared_vocabulary=model._declared_edge_vocabulary,
     )
-    arr = result["retirement"]["next_partner__probs_array"]
-    assert arr.shape == (3, 2, 2, 2)  # ty: ignore[unresolved-attribute]
+    arr = cast("Array", result["retirement"]["next_partner__probs_array"])
+    assert arr.shape == (3, 2, 2, 2)
 
 
 def test_convert_series_per_target_transition() -> None:
@@ -1247,8 +1255,8 @@ def test_convert_series_per_target_transition() -> None:
         declared_transitions=model._declared_transitions,
         declared_vocabulary=model._declared_edge_vocabulary,
     )
-    arr = result["working"]["working__next_health__probs_array"]
-    assert arr.shape == (3, 2, 2)  # ty: ignore[unresolved-attribute]
+    arr = cast("Array", result["working"]["working__next_health__probs_array"])
+    assert arr.shape == (3, 2, 2)
 
 
 def test_build_outcome_mapping_qualified_func_name() -> None:
@@ -1348,8 +1356,8 @@ def test_convert_series_structured_derived_categoricals() -> None:
         declared_transitions=model._declared_transitions,
         declared_vocabulary=model._declared_edge_vocabulary,
     )
-    assert result_both["regime_a"]["utility__rates"].shape == (2,)  # ty: ignore[unresolved-attribute]
-    assert result_both["regime_b"]["utility__rates"].shape == (3,)  # ty: ignore[unresolved-attribute]
+    assert cast("Array", result_both["regime_a"]["utility__rates"]).shape == (2,)
+    assert cast("Array", result_both["regime_b"]["utility__rates"]).shape == (3,)
 
 
 def test_convert_series_runtime_grid_param() -> None:
@@ -1543,10 +1551,12 @@ def test_convert_series_cross_grid_transition() -> None:
         declared_vocabulary=model._declared_edge_vocabulary,
     )
 
-    arr = result["pre65"]["post65__next_health__health_trans_probs_cross"]
+    arr = cast(
+        "Array", result["pre65"]["post65__next_health__health_trans_probs_cross"]
+    )
     # Shape: (n_ages=2, n_source_health=3, n_target_health=2)
     # The final period is unread by this transition and needs no observation.
-    assert arr.shape == (2, 3, 2)  # ty: ignore[unresolved-attribute]
+    assert arr.shape == (2, 3, 2)
 
 
 def test_resolve_categoricals_includes_derived_when_no_regime_name() -> None:

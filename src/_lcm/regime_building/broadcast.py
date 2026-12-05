@@ -756,14 +756,12 @@ def _valuation_roots(
     if not law.terminal:
         aggregator = regime.get_koopmans_aggregator(phase=phase) or koopmans_aggregator
         if aggregator is not None:
-            roots |= {
-                f"__{entry}": function
-                for entry, function in member_slots(
-                    base="koopmans_aggregator",
-                    declaration=aggregator,
-                    members=regime.members,
-                )
-            }
+            slots: tuple[tuple[str, UserFunction], ...] = member_slots(
+                base="koopmans_aggregator",
+                declaration=aggregator,
+                members=regime.members,
+            )
+            roots |= {f"__{entry}": function for entry, function in slots}
         objective = regime.get_objective_aggregator(phase=phase)
         if objective is not None:
             roots["__koopmans_aggregator__objective"] = objective

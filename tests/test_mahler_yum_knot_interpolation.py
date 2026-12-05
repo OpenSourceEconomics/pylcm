@@ -20,7 +20,7 @@ _KNOT_PERIODS, _ = _age_keys_to_periods(age_keyed_dict=_KNOTS)
 _FIRST, _LAST = int(_KNOT_PERIODS[0]), int(_KNOT_PERIODS[-1])
 
 
-def test_periods_inside_the_knot_range_interpolate():
+def test_periods_inside_the_knot_range_interpolate() -> None:
     """A period range covered by the knots returns finite interpolated values."""
     period_range = np.arange(_FIRST, _LAST + 1)
 
@@ -32,7 +32,7 @@ def test_periods_inside_the_knot_range_interpolate():
     assert len(values) == len(period_range)
 
 
-def test_a_period_past_the_last_knot_is_rejected():
+def test_a_period_past_the_last_knot_is_rejected() -> None:
     """Querying beyond the last knot raises instead of extrapolating."""
     with pytest.raises(ValueError, match="outside the knot range"):
         _interpolate_knots(
@@ -42,7 +42,7 @@ def test_a_period_past_the_last_knot_is_rejected():
         )
 
 
-def test_a_period_before_the_first_knot_is_rejected():
+def test_a_period_before_the_first_knot_is_rejected() -> None:
     """Querying below the first knot raises instead of extrapolating."""
     with pytest.raises(ValueError, match="outside the knot range"):
         _interpolate_knots(
@@ -52,7 +52,7 @@ def test_a_period_before_the_first_knot_is_rejected():
         )
 
 
-def test_periods_declared_flat_are_not_extrapolation():
+def test_periods_declared_flat_are_not_extrapolation() -> None:
     """`flat_after` periods take the last knot's value and are accepted."""
     values = _interpolate_knots(
         age_keyed_dict=_KNOTS,

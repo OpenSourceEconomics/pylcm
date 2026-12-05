@@ -16,8 +16,14 @@ two solvers are handed the identical `Regime` and must agree on the interior.
 import numpy as np
 import pytest
 
-from lcm import LinSpacedGrid
-from lcm.typing import BoolND, ContinuousAction, ContinuousState, FloatND
+from lcm import LinSpacedGrid, Model
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    UserParams,
+)
 from tests.test_models.nbegm_common import (
     make_alive_dead_model,
     resolve_solver,
@@ -56,7 +62,7 @@ def next_liquid_net_of_a_fixed_cost(
     return (1.0 + return_liquid) * savings + income - fixed_cost
 
 
-def _model(*, variant, n_consumption=120):
+def _model(*, variant: str, n_consumption: int = 120) -> Model:
     """The one-asset lifecycle whose law charges a fixed cost each period."""
     return make_alive_dead_model(
         n_periods=_N_PERIODS,
@@ -74,7 +80,7 @@ def _model(*, variant, n_consumption=120):
     )
 
 
-def _params():
+def _params() -> UserParams:
     budget = {
         "return_liquid": 0.03,
         "income": 1.0,
@@ -92,7 +98,7 @@ def _params():
 
 
 @pytest.mark.parametrize("period", [0, 1, 2])
-def test_a_fixed_cost_in_the_law_reaches_the_nbegm_value(period):
+def test_a_fixed_cost_in_the_law_reaches_the_nbegm_value(period: int) -> None:
     """`NBEGM` and a dense `GridSearch` agree on a law carrying a fixed cost."""
     params = _params()
     nbegm = _model(variant="nbegm").solve(params=params, log_level="off").values

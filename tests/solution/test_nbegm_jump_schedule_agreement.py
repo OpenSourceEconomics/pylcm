@@ -33,7 +33,7 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_jump_schedule_matches_brute_through_the_cliff_every_age():
+def test_jump_schedule_matches_brute_through_the_cliff_every_age() -> None:
     """The jump-schedule solve equals brute across the cliff at every working age."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

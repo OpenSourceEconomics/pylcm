@@ -8,12 +8,15 @@ inverse. A value match with a wrong or zero gradient is the failure mode the
 implicit-derivative contract exists to prevent.
 """
 
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from _lcm.egm.numeric_inverse import numeric_inverse_marginal_utility
+from lcm.typing import FloatND, ScalarFloat
 from tests.conftest import X64_ENABLED
 
 # Root-finding accuracy scales with the float eps of the active precision:
@@ -24,14 +27,14 @@ _RESIDUAL_BOUND = 1e-7 if X64_ENABLED else 1e-6
 _NEWTON_RTOL = 1e-9 if X64_ENABLED else 1e-7
 
 
-def _crra_marginal(crra):
+def _crra_marginal(crra: float) -> Callable[[ScalarFloat], ScalarFloat]:
     """The CRRA marginal utility `u'(c) = c^{-crra}` as a callable of `c`."""
     return lambda c: c ** (-crra)
 
 
 @pytest.mark.parametrize("crra", [1.5, 2.0, 3.0])
 @pytest.mark.parametrize("m", [0.01, 0.1, 0.5, 1.0, 5.0])
-def test_numeric_inverse_matches_crra_analytic_value(*, crra, m):
+def test_numeric_inverse_matches_crra_analytic_value(*, crra: float, m: float) -> None:
     """The root of `c^{-crra} = m` equals the analytic `m^{-1/crra}`."""
     c = numeric_inverse_marginal_utility(
         marginal_continuation=jnp.asarray(m),
@@ -45,7 +48,9 @@ def test_numeric_inverse_matches_crra_analytic_value(*, crra, m):
 
 @pytest.mark.parametrize("crra", [1.5, 2.0, 3.0])
 @pytest.mark.parametrize("m", [0.05, 0.5, 2.0])
-def test_numeric_inverse_derivative_matches_crra_analytic(*, crra, m):
+def test_numeric_inverse_derivative_matches_crra_analytic(
+    *, crra: float, m: float
+) -> None:
     """`d c*/d m` from the inverter equals the analytic CRRA derivative.
 
     For `c* = m^{-1/crra}`, `d c*/d m = -(1/crra) m^{-1/crra - 1}`. The implicit
@@ -53,7 +58,7 @@ def test_numeric_inverse_derivative_matches_crra_analytic(*, crra, m):
     would not.
     """
 
-    def invert(m_value):
+    def invert(m_value: ScalarFloat) -> ScalarFloat:
         return numeric_inverse_marginal_utility(
             marginal_continuation=m_value,
             marginal_utility=_crra_marginal(crra),
@@ -71,7 +76,7 @@ def test_numeric_inverse_derivative_matches_crra_analytic(*, crra, m):
     np.testing.assert_allclose(grad, finite_diff, rtol=_FD_RTOL)
 
 
-def test_numeric_inverse_converges_for_non_closed_form_utility():
+def test_numeric_inverse_converges_for_non_closed_form_utility() -> None:
     """For `u'(c) = c^{-2} + e^{-c}` (no closed-form inverse) the residual vanishes.
 
     Both terms are strictly decreasing in `c`, so `u'` is invertible; the root
@@ -79,7 +84,7 @@ def test_numeric_inverse_converges_for_non_closed_form_utility():
     though no algebraic inverse exists.
     """
 
-    def marginal(c):
+    def marginal(c: FloatND) -> FloatND:
         return c ** (-2.0) + jnp.exp(-c)
 
     targets = jnp.linspace(0.05, 3.0, 25)
@@ -96,7 +101,7 @@ def test_numeric_inverse_converges_for_non_closed_form_utility():
     assert float(jnp.max(jnp.abs(residual))) < _RESIDUAL_BOUND
 
 
-def test_numeric_inverse_clamps_unbracketed_target_with_zero_gradient():
+def test_numeric_inverse_clamps_unbracketed_target_with_zero_gradient() -> None:
     """A target outside the bracket clamps to the bound with an active-set gradient.
 
     With `u'(c) = c^{-2}` on `[0.5, 2.0]` the marginal spans `[0.25, 4.0]`; a target
@@ -106,7 +111,7 @@ def test_numeric_inverse_clamps_unbracketed_target_with_zero_gradient():
     gradient w.r.t. `m` is exactly `0`.
     """
 
-    def invert(m_value):
+    def invert(m_value: ScalarFloat) -> ScalarFloat:
         return numeric_inverse_marginal_utility(
             marginal_continuation=m_value,
             marginal_utility=_crra_marginal(2.0),
@@ -118,7 +123,7 @@ def test_numeric_inverse_clamps_unbracketed_target_with_zero_gradient():
     assert float(jax.grad(invert)(jnp.asarray(100.0))) == 0.0
 
 
-def test_a_root_below_the_positive_floor_returns_the_floor_itself():
+def test_a_root_below_the_positive_floor_returns_the_floor_itself() -> None:
     """The numerical positive floor remains an active lower bound."""
     got = numeric_inverse_marginal_utility(
         marginal_continuation=jnp.asarray(100.0),
@@ -143,7 +148,7 @@ def test_numeric_inverse_expands_an_initial_upper_bracket() -> None:
 def test_expanded_numeric_inverse_keeps_the_implicit_derivative() -> None:
     """Bracket expansion does not replace the analytical root derivative by zero."""
 
-    def invert(m_value):
+    def invert(m_value: ScalarFloat) -> ScalarFloat:
         return numeric_inverse_marginal_utility(
             marginal_continuation=m_value,
             marginal_utility=_crra_marginal(1.0),
@@ -156,7 +161,9 @@ def test_expanded_numeric_inverse_keeps_the_implicit_derivative() -> None:
 
 
 @pytest.mark.parametrize("crra", [1.5, 2.0, 3.0])
-def test_numeric_inverse_converges_in_few_iterations_on_a_wide_bracket(crra):
+def test_numeric_inverse_converges_in_few_iterations_on_a_wide_bracket(
+    crra: float,
+) -> None:
     """A handful of safeguarded-Newton steps suffice where bisection cannot.
 
     On the wide bracket `[1e-8, 1e6]`, `15` bisection steps shrink it by only
@@ -177,7 +184,7 @@ def test_numeric_inverse_converges_in_few_iterations_on_a_wide_bracket(crra):
     np.testing.assert_allclose(float(c), analytic, rtol=_NEWTON_RTOL)
 
 
-def test_numeric_inverse_fails_loud_on_nonpositive_target():
+def test_numeric_inverse_fails_loud_on_nonpositive_target() -> None:
     """A non-positive Euler target violates the log-space precondition → NaN.
 
     The log-consumption solve needs `m > 0`. A target `m <= 0` (which a valid
@@ -193,7 +200,7 @@ def test_numeric_inverse_fails_loud_on_nonpositive_target():
     assert bool(jnp.isnan(c))
 
 
-def test_numeric_inverse_fails_loud_when_marginal_turns_nonpositive():
+def test_numeric_inverse_fails_loud_when_marginal_turns_nonpositive() -> None:
     """A marginal that goes non-positive on the bracket → NaN, not a wrong root.
 
     For `u'(c) = 1 - c` on `[0.5, 2.0]` the marginal is negative at the upper
@@ -209,7 +216,7 @@ def test_numeric_inverse_fails_loud_when_marginal_turns_nonpositive():
     assert bool(jnp.isnan(c))
 
 
-def test_numeric_inverse_fails_loud_when_bracket_marginal_overflows():
+def test_numeric_inverse_fails_loud_when_bracket_marginal_overflows() -> None:
     """A bracket marginal that overflows to `+inf` violates the precondition → NaN.
 
     A power-law `u'(c) = c^{-crra}` with a steep `crra` and a near-zero `c_lower`
@@ -229,7 +236,7 @@ def test_numeric_inverse_fails_loud_when_bracket_marginal_overflows():
     assert bool(jnp.isnan(c))
 
 
-def test_numeric_inverse_is_vmappable_and_jittable():
+def test_numeric_inverse_is_vmappable_and_jittable() -> None:
     """The inverter vmaps over targets and jit-compiles (kernel requirements)."""
     targets = jnp.linspace(0.1, 4.0, 16)
     fn = jax.jit(

@@ -113,7 +113,7 @@ def translate_validation_errors[T](
 
         cls.__init__ = __init__  # ty: ignore[invalid-assignment]
         # Show the declared types, not the validators attached to them.
-        cls.__signature__ = _plain_signature(signature)  # ty: ignore[unresolved-attribute]
+        cls.__signature__ = _plain_signature(signature)  # ty: ignore[missing-attribute]
         return cls
 
     return decorate

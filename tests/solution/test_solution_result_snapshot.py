@@ -320,7 +320,7 @@ class _NonEmptyTupleSubclass[Value](tuple[Value]):
     unflatten_count: ClassVar[int] = 0
 
     def __new__(cls, value: Value) -> Self:
-        return cast("Self", tuple.__new__(cls, (value,)))
+        return tuple.__new__(cls, (value,))
 
     def tree_flatten(self) -> tuple[tuple[Value], None]:
         type(self).flatten_count += 1

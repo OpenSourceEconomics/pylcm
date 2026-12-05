@@ -190,7 +190,7 @@ def test_graph_snapshot_owns_immutable_source_age_selectors() -> None:
     with pytest.raises(TypeError):
         model.graph.edges.solve["work"]["perceived"] = frozenset({0})  # ty: ignore[invalid-assignment] -- intentional mutation
     with pytest.raises(AttributeError):
-        model.graph.edges.solve["work"]["perceived"].add(2)  # ty: ignore[unresolved-attribute] -- intentional mutation
+        model.graph.edges.solve["work"]["perceived"].add(2)  # ty: ignore[missing-attribute] -- intentional mutation
 
 
 def test_fixed_zero_graph_edge_keeps_declared_topology_and_pruning_reason() -> None:

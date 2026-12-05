@@ -10,11 +10,13 @@ model build.
 
 import re
 from dataclasses import replace
+from typing import TypedDict, Unpack
 
 import pytest
 from numpy.testing import assert_array_equal
 
 from _lcm.execution.core_program import core_program_graph
+from _lcm.grids import ContinuousGrid
 from _lcm.solution.backward_induction import _func_dedup_key
 from lcm import (
     AgeGrid,
@@ -79,13 +81,13 @@ def _valid_dcegm() -> DCEGM:
     )
 
 
-def test_regime_solver_defaults_to_grid_search():
+def test_regime_solver_defaults_to_grid_search() -> None:
     """A regime with no solver specified uses `GridSearch()`."""
     assert working_life.solver == GridSearch()
 
 
 @pytest.mark.slow
-def test_explicit_grid_search_matches_default_solution():
+def test_explicit_grid_search_matches_default_solution() -> None:
     """Setting `solver=GridSearch()` explicitly yields the same value function
     as leaving the solver at its default — the polymorphic dispatch changes no
     numerics."""
@@ -100,7 +102,7 @@ def test_explicit_grid_search_matches_default_solution():
             assert_array_equal(V_arr, explicit[period][regime_name])
 
 
-def test_dcegm_config_constructs():
+def test_dcegm_config_constructs() -> None:
     """A `DCEGM` config exposes numerical settings while the regime owns names."""
     cfg = _valid_dcegm()
     assert cfg.savings_grid is WEALTH_GRID
@@ -109,7 +111,7 @@ def test_dcegm_config_constructs():
     assert cfg.envelope.max_runs == 24
 
 
-def test_model_with_dcegm_solver_builds():
+def test_model_with_dcegm_solver_builds() -> None:
     """Selecting the DC-EGM solver builds the model: the engine wires the
     solver's kernels in rather than rejecting the configuration.
 
@@ -128,17 +130,25 @@ _BASE_DCEGM = DCEGM(
 )
 
 
-def _dcegm(**overrides) -> DCEGM:
+class _DCEGMOverrides(TypedDict, total=False):
+    """The `DCEGM` fields the validation tests vary."""
+
+    savings_grid: ContinuousGrid
+    refined_grid_factor: float
+    n_constrained_points: int
+
+
+def _dcegm(**overrides: Unpack[_DCEGMOverrides]) -> DCEGM:
     return replace(_BASE_DCEGM, **overrides)
 
 
-def test_dcegm_defaults_construct_without_error():
+def test_dcegm_defaults_construct_without_error() -> None:
     """The documented defaults pass validation."""
     solver = _dcegm()
     assert solver.savings_grid is _SAVINGS_GRID
 
 
-def test_dcegm_stochastic_savings_grid_is_rejected():
+def test_dcegm_stochastic_savings_grid_is_rejected() -> None:
     """A stochastic process cannot serve as the deterministic savings grid."""
     process = NormalIIDProcess(n_points=5, gauss_hermite=True, mu=0.0, sigma=1.0)
     with pytest.raises(RegimeInitializationError, match="stochastic process"):
@@ -147,15 +157,17 @@ def test_dcegm_stochastic_savings_grid_is_rejected():
 
 @pytest.mark.parametrize("refined_grid_factor", [1.0, 0.9, float("nan"), float("inf")])
 def test_dcegm_non_finite_or_too_small_refined_grid_factor_is_rejected(
-    refined_grid_factor,
-):
+    refined_grid_factor: float,
+) -> None:
     """The headroom factor must be finite and exceed 1.0 (NaN/inf rejected too)."""
     with pytest.raises(RegimeInitializationError, match="refined_grid_factor"):
         _dcegm(refined_grid_factor=refined_grid_factor)
 
 
 @pytest.mark.parametrize("jump_thresh", [0.0, -1.0, float("nan"), float("inf")])
-def test_fues_non_finite_or_non_positive_jump_thresh_is_rejected(jump_thresh):
+def test_fues_non_finite_or_non_positive_jump_thresh_is_rejected(
+    jump_thresh: float,
+) -> None:
     """The segment-switch threshold must be finite and positive (NaN/inf rejected)."""
     with pytest.raises(
         RegimeInitializationError, match=re.escape("FUESEnvelope.jump_thresh")
@@ -164,25 +176,27 @@ def test_fues_non_finite_or_non_positive_jump_thresh_is_rejected(jump_thresh):
 
 
 @pytest.mark.parametrize("n_constrained_points", [1, 0])
-def test_dcegm_too_few_constrained_points_is_rejected(n_constrained_points):
+def test_dcegm_too_few_constrained_points_is_rejected(
+    n_constrained_points: int,
+) -> None:
     """The constrained segment needs at least two closed-form points."""
     with pytest.raises(RegimeInitializationError, match="n_constrained_points"):
         _dcegm(n_constrained_points=n_constrained_points)
 
 
-def test_fues_zero_points_to_scan_is_rejected():
+def test_fues_zero_points_to_scan_is_rejected() -> None:
     """The FUES forward scan must inspect at least one point."""
     with pytest.raises(RegimeInitializationError, match="n_points_to_scan"):
         FUESEnvelope(n_points_to_scan=0)
 
 
-def test_backend_specific_controls_are_not_fields_on_other_backends():
+def test_backend_specific_controls_are_not_fields_on_other_backends() -> None:
     """A backend configuration cannot carry controls belonging to another backend."""
     with pytest.raises(TypeError, match="n_points_to_scan"):
         LTMEnvelope(n_points_to_scan=8)  # ty: ignore[unknown-argument]
 
 
-def test_period_kernels_sharing_a_config_reuse_one_compiled_core():
+def test_period_kernels_sharing_a_config_reuse_one_compiled_core() -> None:
     """Periods of a grid-search regime that share a Q-and-F configuration wrap
     the same jitted core, so AOT compilation lowers it once.
 

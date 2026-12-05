@@ -80,7 +80,7 @@ def _expected_consumption() -> np.ndarray:
     return np.where(interior_value >= corner_value, interior_consumption, current)
 
 
-def test_the_step_solves_the_declared_felicity():
+def test_the_step_solves_the_declared_felicity() -> None:
     """A subsistence-floor felicity yields its own optimum, not a CRRA one."""
     next_grid = jnp.asarray(_NEXT_GRID)
     _value, _marginal, consumption = nbegm_one_asset_step(
@@ -106,7 +106,7 @@ def test_the_step_solves_the_declared_felicity():
     )
 
 
-def test_a_subsistence_floor_is_not_a_crra_policy():
+def test_a_subsistence_floor_is_not_a_crra_policy() -> None:
     """The witness separates the two families, so the test above can discriminate.
 
     Without this, a step that ignored the bundle and solved CRRA could still match

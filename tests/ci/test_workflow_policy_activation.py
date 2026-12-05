@@ -12,11 +12,13 @@ module does not repeat; both files identify the exemption through the same
 """
 
 import shlex
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 import yaml
 
+from tests.ci._workflow_types import WorkflowStep
 from tests.ci.cpu_suite_invocations import (
     cpu_suite_invocation_argvs,
     is_isolated_four_device_invocation,
@@ -25,7 +27,7 @@ from tests.ci.cpu_suite_invocations import (
 _WORKFLOWS = Path(".github/workflows")
 
 
-def _steps(path: Path):
+def _steps(path: Path) -> Iterator[tuple[str, str, WorkflowStep]]:
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
     for job_name, job in workflow["jobs"].items():
         for step in job.get("steps", ()):

@@ -25,8 +25,12 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 @pytest.mark.parametrize("runtime_checks", [False, True])
 @pytest.mark.parametrize("enable_jit", [False, True])
 def test_public_interior_corner_family(
-    *, stock, runtime_checks, enable_jit, monkeypatch
-):
+    *,
+    stock: float,
+    runtime_checks: bool,
+    enable_jit: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     observed = observe_public_corner(
         stock=stock,
         runtime_checks=runtime_checks,
@@ -37,7 +41,7 @@ def test_public_interior_corner_family(
 
 
 @pytest.mark.parametrize("stock", [0.0, 1.0])
-def test_exact_passive_node_is_a_nondiscriminating_control(*, stock):
+def test_exact_passive_node_is_a_nondiscriminating_control(*, stock: float) -> None:
     """At one nonzero source weight the two arithmetic frames coincide."""
     expected = actual_corner(stock=stock)
     assert node_budget_substitution(stock=stock) == (expected.value, expected.marginal)
@@ -53,7 +57,9 @@ def test_exact_passive_node_is_a_nondiscriminating_control(*, stock):
         "resource_chain_twice",
     ],
 )
-def test_scalar_oracle_distinguishes_specific_wrong_corner_rules(*, mutant):
+def test_scalar_oracle_distinguishes_specific_wrong_corner_rules(
+    *, mutant: str
+) -> None:
     expected = actual_corner(resource_slope=2.0)
     nodal_value, nodal_marginal = node_budget_substitution(resource_slope=2.0)
     wrong = {

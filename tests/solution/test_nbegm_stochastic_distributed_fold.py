@@ -18,7 +18,7 @@ import numpy as np
 from tests.test_models import nbegm_stochastic_node_toy as toy
 
 
-def test_stochastic_fold_is_invariant_to_distributing_a_ride_state():
+def test_stochastic_fold_is_invariant_to_distributing_a_ride_state() -> None:
     """Distributing the fixed `kind` ride state leaves the solved value unchanged."""
     params = toy.build_params(with_kind=True)
     plain = (

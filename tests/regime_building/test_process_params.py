@@ -7,13 +7,16 @@ import pytest
 
 from _lcm.engine import Regime
 from _lcm.params.processing import create_params_template
+from _lcm.typing import ParamsTemplate, RegimeName
 from lcm.exceptions import InvalidNameError, InvalidParamsError
 from tests.params._process_params import as_template, process_params
 
 type _TemplateNode = str | Mapping[str, _TemplateNode]
 
 
-def _expected_flat_keys(*, params_template, regime):
+def _expected_flat_keys(
+    *, params_template: ParamsTemplate, regime: RegimeName
+) -> set[str]:
     return {
         f"{func}__{arg}"
         for func, func_params in params_template[regime].items()
@@ -22,7 +25,7 @@ def _expected_flat_keys(*, params_template, regime):
 
 
 @pytest.fixture
-def params_template():
+def params_template() -> ParamsTemplate:
     """Fixture providing a params_template with two regimes and two functions each."""
     return as_template(
         {
@@ -38,7 +41,7 @@ def params_template():
     )
 
 
-def test_params_at_function_level(params_template):
+def test_params_at_function_level(params_template: ParamsTemplate) -> None:
     """Test 1: Passing params at the function level (same structure as template)."""
     params = {
         "regime_0": {
@@ -61,7 +64,7 @@ def test_params_at_function_level(params_template):
         )
 
 
-def test_params_at_regime_level(params_template):
+def test_params_at_regime_level(params_template: ParamsTemplate) -> None:
     """Test 2: Passing parameters for a regime at the regime level."""
     params = {
         "regime_0": {"arg_0": 0.0, "arg_1": 1.0},
@@ -80,7 +83,7 @@ def test_params_at_regime_level(params_template):
         )
 
 
-def test_params_mixed_regime_function_level(params_template):
+def test_params_mixed_regime_function_level(params_template: ParamsTemplate) -> None:
     """Test 3: Passing parameters as a mix of regime/function level."""
     params = {
         "regime_0": {
@@ -103,7 +106,7 @@ def test_params_mixed_regime_function_level(params_template):
         )
 
 
-def test_params_at_model_level(params_template):
+def test_params_at_model_level(params_template: ParamsTemplate) -> None:
     """Test 4: Passing all parameters at the model level."""
     params = {"arg_0": 0.0, "arg_1": 1.0}
     flat_params = process_params(params=params, params_template=params_template)
@@ -116,7 +119,7 @@ def test_params_at_model_level(params_template):
         )
 
 
-def test_ambiguous_regime_function_level(params_template):
+def test_ambiguous_regime_function_level(params_template: ParamsTemplate) -> None:
     """Test 5: Passing ambiguously at regime/function level should raise error."""
     params = {
         "regime_0": {
@@ -133,7 +136,7 @@ def test_ambiguous_regime_function_level(params_template):
         process_params(params=params, params_template=params_template)
 
 
-def test_ambiguous_model_function_level(params_template):
+def test_ambiguous_model_function_level(params_template: ParamsTemplate) -> None:
     """Test 6: Passing ambiguously at model/function level should raise error."""
     params = {
         "arg_0": 0.0,  # arg_0 at model level
@@ -150,7 +153,7 @@ def test_ambiguous_model_function_level(params_template):
         process_params(params=params, params_template=params_template)
 
 
-def test_ambiguous_model_regime_level(params_template):
+def test_ambiguous_model_regime_level(params_template: ParamsTemplate) -> None:
     """Test 7: Passing ambiguously at model/regime level should raise error."""
     params = {
         "arg_0": 0.0,  # arg_0 at model level
@@ -188,7 +191,7 @@ class MockRegime(Regime):
         object.__setattr__(self, "active_periods", (0,))
 
 
-def test_function_params_no_qname_separator():
+def test_function_params_no_qname_separator() -> None:
     """Function parameters should not contain the qname separator."""
     regimes = {
         "regime_0": MockRegime(
@@ -199,7 +202,7 @@ def test_function_params_no_qname_separator():
         create_params_template(regimes=MappingProxyType(regimes))
 
 
-def test_regime_name_no_qname_separator():
+def test_regime_name_no_qname_separator() -> None:
     """Regime names should not contain the qname separator."""
     regimes = {
         "regime__0": MockRegime(  # Invalid: contains '__'
@@ -210,7 +213,7 @@ def test_regime_name_no_qname_separator():
         create_params_template(regimes=MappingProxyType(regimes))
 
 
-def test_function_name_no_qname_separator():
+def test_function_name_no_qname_separator() -> None:
     """Function names should not contain the qname separator."""
     regimes = {
         "regime_0": MockRegime(
@@ -221,7 +224,7 @@ def test_function_name_no_qname_separator():
         create_params_template(regimes=MappingProxyType(regimes))
 
 
-def test_regime_function_names_disjoint():
+def test_regime_function_names_disjoint() -> None:
     """Regime names and function names must be disjoint."""
     # Case: function name same as regime name
     regimes = {
@@ -233,7 +236,7 @@ def test_regime_function_names_disjoint():
         create_params_template(regimes=MappingProxyType(regimes))
 
 
-def test_regime_argument_names_disjoint():
+def test_regime_argument_names_disjoint() -> None:
     """Regime names and argument names must be disjoint."""
     # Case: argument name same as regime name
     regimes = {
@@ -245,7 +248,7 @@ def test_regime_argument_names_disjoint():
         create_params_template(regimes=MappingProxyType(regimes))
 
 
-def test_missing_parameter_raises_error(params_template):
+def test_missing_parameter_raises_error(params_template: ParamsTemplate) -> None:
     """Test that missing required parameters raise InvalidParamsError."""
     # Only provide arg_0, but arg_1 is also required in the template
     params = {"arg_0": 0.0}
@@ -253,7 +256,7 @@ def test_missing_parameter_raises_error(params_template):
         process_params(params=params, params_template=params_template)
 
 
-def test_unknown_keys_raises_error(params_template):
+def test_unknown_keys_raises_error(params_template: ParamsTemplate) -> None:
     """Test that unknown parameter keys raise InvalidParamsError."""
     params = {
         "arg_0": 0.0,
@@ -264,7 +267,7 @@ def test_unknown_keys_raises_error(params_template):
         process_params(params=params, params_template=params_template)
 
 
-def test_passing_same_params_to_regimes_with_different_templates():
+def test_passing_same_params_to_regimes_with_different_templates() -> None:
     """Test that passing same params dict to regimes with different templates fails.
 
     This documents expected behavior when:
@@ -320,7 +323,7 @@ def test_passing_same_params_to_regimes_with_different_templates():
         process_params(params=params, params_template=params_template)
 
 
-def test_process_params_via_regular_params():
+def test_process_params_via_regular_params() -> None:
     """Test that stochastic-process params can be passed via regular params.
 
     ShockGrid discretization parameters now appear in the params_template under the

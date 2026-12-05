@@ -20,11 +20,12 @@ from _lcm.egm.nbegm_step import (
     nbegm_multi_interval_step,
     nbegm_unified_step,
 )
+from lcm.typing import FloatND
 from tests.solution._crra_preferences import crra_preferences
 from tests.solution._nbegm_step_helpers import crra_utility, dense_brute_value
 
 
-def test_boundary_inverse_rejects_a_target_outside_the_law_image():
+def test_boundary_inverse_rejects_a_target_outside_the_law_image() -> None:
     """A clamped inverse is not credited with an unreachable landing point."""
     savings = jnp.asarray([0.0, 5.0, 10.0])
     landing = jnp.asarray([0.0, 5.0, 10.0])
@@ -39,7 +40,7 @@ def test_boundary_inverse_rejects_a_target_outside_the_law_image():
     assert bool(jnp.isnan(recovered))
 
 
-def test_boundary_inverse_nudges_fp32_savings_onto_the_requested_side():
+def test_boundary_inverse_nudges_fp32_savings_onto_the_requested_side() -> None:
     """A rounded inverse lands strictly above a strict upper-side boundary."""
     dtype = jnp.float32
     savings = jnp.linspace(
@@ -60,7 +61,7 @@ def test_boundary_inverse_nudges_fp32_savings_onto_the_requested_side():
     assert bool(reached > boundary)
 
 
-def test_multi_interval_step_drops_off_grid_inverse_at_the_upper_boundary():
+def test_multi_interval_step_drops_off_grid_inverse_at_the_upper_boundary() -> None:
     """A continuous-kink budget never values above the dense feasible optimum, even
     where many savings nodes imply an off-grid endogenous cash-on-hand."""
     crra = 2.0
@@ -77,13 +78,13 @@ def test_multi_interval_step_drops_off_grid_inverse_at_the_upper_boundary():
     liquid_grid = jnp.linspace(0.1, 6.0, 160)
     savings_grid = jnp.linspace(0.0, 200.0, 240)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         return liquid + base - rate * jnp.maximum(liquid - exemption, 0.0)
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     coh_slopes = jnp.asarray([1.0, 1.0 - rate])
@@ -121,7 +122,7 @@ def test_multi_interval_step_drops_off_grid_inverse_at_the_upper_boundary():
     assert np.max(excess) <= 5e-3, f"max(step - brute) = {np.max(excess)}"
 
 
-def test_unified_step_drops_off_grid_inverse_at_the_upper_boundary():
+def test_unified_step_drops_off_grid_inverse_at_the_upper_boundary() -> None:
     """The mixed jump-and-kink step's top case must also drop off-grid inverses.
 
     The top case has an unbounded upper edge, so a clipped off-grid endogenous
@@ -139,15 +140,15 @@ def test_unified_step_drops_off_grid_inverse_at_the_upper_boundary():
     liquid_grid = jnp.linspace(0.1, 6.0, 160)
     savings_grid = jnp.linspace(0.0, 200.0, 240)
 
-    def coh_of_liquid(liquid):
+    def coh_of_liquid(liquid: FloatND) -> FloatND:
         # A downward subsidy cliff at `cliff`: coh = liquid + base + subsidy below,
         # liquid + base above (a jump down of `subsidy`).
         return liquid + base + subsidy * (liquid < cliff)
 
-    def next_value_of_liquid(liquid):
+    def next_value_of_liquid(liquid: FloatND) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid):
+    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
         return liquid ** (-crra)
 
     coh_slopes = jnp.asarray([1.0, 1.0])

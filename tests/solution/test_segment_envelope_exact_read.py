@@ -11,6 +11,7 @@ from fractions import Fraction
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import ArrayLike, DTypeLike
 
 from _lcm.egm.upper_envelope.segment_envelope import _line_read
 from tests import conftest
@@ -20,18 +21,20 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 
 
 @pytest.fixture(name="dtype")
-def _fixture_dtype():
+def _fixture_dtype() -> DTypeLike:
     """Return the float type the suite's `--precision` selects."""
     return jnp.float64 if conftest.X64_ENABLED else jnp.float32
 
 
-def _bits(*, value, dtype) -> int:
+def _bits(*, value: ArrayLike, dtype: DTypeLike) -> int:
     """Return the stored bit pattern of `value` in `dtype`."""
     unsigned = np.uint64 if dtype == jnp.float64 else np.uint32
     return int(np.asarray(value, dtype=dtype).view(unsigned))
 
 
-def _cancelling_link(*, dtype):
+def _cancelling_link(
+    *, dtype: DTypeLike
+) -> tuple[np.floating, np.floating, np.floating]:
     """Return endpoints whose midpoint is the smallest subnormal.
 
     Both ordinates are normal and nearly opposite, so the midpoint is their sum
@@ -46,7 +49,9 @@ def _cancelling_link(*, dtype):
     return v0, v1, smallest_subnormal
 
 
-def test_line_read_publishes_a_subnormal_result_from_normal_endpoints(dtype):
+def test_line_read_publishes_a_subnormal_result_from_normal_endpoints(
+    dtype: DTypeLike,
+) -> None:
     """A link whose read cancels to the smallest subnormal publishes it, not zero."""
     v0, v1, smallest_subnormal = _cancelling_link(dtype=dtype)
 
@@ -71,7 +76,7 @@ def test_line_read_publishes_a_subnormal_result_from_normal_endpoints(dtype):
     )
 
 
-def test_line_read_returns_the_stored_ordinate_at_a_node(dtype):
+def test_line_read_returns_the_stored_ordinate_at_a_node(dtype: DTypeLike) -> None:
     """Read at an endpoint, a link takes exactly the value stored there."""
     endog_grid = jnp.asarray([0.0, 4.0], dtype=dtype)
     ordinate = jnp.asarray([2.5, -7.25], dtype=dtype)
@@ -88,7 +93,7 @@ def test_line_read_returns_the_stored_ordinate_at_a_node(dtype):
     assert _bits(value=at_low, dtype=dtype) == _bits(value=ordinate[0], dtype=dtype)
 
 
-def test_line_read_is_correctly_rounded_on_an_ordinary_link(dtype):
+def test_line_read_is_correctly_rounded_on_an_ordinary_link(dtype: DTypeLike) -> None:
     """An ordinary read is the exact quotient rounded once to the target format."""
     endog_grid = jnp.asarray([1.0, 3.0], dtype=dtype)
     ordinate = jnp.asarray([1.0, 2.0], dtype=dtype)

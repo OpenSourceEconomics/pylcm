@@ -1106,8 +1106,10 @@ class _QueryGraphBuilder:
                 for state in target.projection
             }
             operand = f"composition_action_{member}"
-            # An agent changes its composition at most once per period, so a target
-            # is read as its problem, without its own composition action. A formed
+            # An agent changes its composition at most once per step, so a target of
+            # the same step is read as its problem, without its own composition
+            # action. The limit holds within the step of departure only: a target of
+            # a later stage is read at its occurrence, including its own. A formed
             # couple keeps its rule for staying. The values of its outside options
             # are again problems.
             producer = self.make(

@@ -52,14 +52,14 @@ def certified_tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_the_committed_tree_passes_the_seal_check():
+def test_the_committed_tree_passes_the_seal_check() -> None:
     """Both seal files agree with the checked-in sources."""
     result = _run(repo_root=_REPO_ROOT)
 
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_a_drifted_source_is_named_with_both_digests(certified_tree: Path):
+def test_a_drifted_source_is_named_with_both_digests(certified_tree: Path) -> None:
     """An edited certified source fails the check, naming the file and digests."""
     result = _run(repo_root=certified_tree)
 
@@ -69,7 +69,7 @@ def test_a_drifted_source_is_named_with_both_digests(certified_tree: Path):
     assert "--fix" in result.stdout
 
 
-def test_fix_reseals_both_files_so_the_check_passes(certified_tree: Path):
+def test_fix_reseals_both_files_so_the_check_passes(certified_tree: Path) -> None:
     """`--fix` rewrites the inventory and the seal map to the edited source's digest."""
     digest = sha256_file(certified_tree / _DRIFTED_SOURCE)
 
@@ -91,7 +91,7 @@ def test_fix_reseals_both_files_so_the_check_passes(certified_tree: Path):
     assert f'LOGSUM_SOURCE: "{digest}",' in seal_map
 
 
-def test_fix_leaves_a_clean_tree_untouched():
+def test_fix_leaves_a_clean_tree_untouched() -> None:
     """On a tree that already passes, `--fix` rewrites nothing."""
     before = {
         path: path.read_bytes()

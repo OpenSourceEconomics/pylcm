@@ -74,12 +74,12 @@ def _validate(regime: UserRegime) -> None:
     validate_negm_regime(regime_name="alive", user_regime=regime, law=_LAWS["alive"])
 
 
-def test_valid_kinked_toy_negm_regime_passes_validation():
+def test_valid_kinked_toy_negm_regime_passes_validation() -> None:
     """The kinked-toy NEGM regime satisfies the nesting contract."""
     _validate(_VALID)
 
 
-def test_outer_action_absent_is_rejected_with_dcegm_pointer():
+def test_outer_action_absent_is_rejected_with_dcegm_pointer() -> None:
     """A regime with no outer continuous action is a pure 1-D problem.
 
     Dropping the durable action (and the durable state it moves) leaves a
@@ -93,7 +93,7 @@ def test_outer_action_absent_is_rejected_with_dcegm_pointer():
         _validate(regime)
 
 
-def test_outer_post_decision_not_declared_is_rejected():
+def test_outer_post_decision_not_declared_is_rejected() -> None:
     """An outer post-decision that is neither a function nor a transition fails."""
     outer = dataclasses.replace(
         _VALID.outer_continuous, post_decision_state="not_a_function"
@@ -103,7 +103,9 @@ def test_outer_post_decision_not_declared_is_rejected():
         _validate(regime)
 
 
-def test_margin_distinctness_recheck_rejects_outer_action_equal_to_inner_action():
+def test_margin_distinctness_recheck_rejects_outer_action_equal_to_inner_action() -> (
+    None
+):
     """The model-build re-check rejects an outer action equal to the inner one.
 
     `NEGM.__post_init__` enforces distinctness at construction (so a coincident
@@ -121,7 +123,9 @@ def test_margin_distinctness_recheck_rejects_outer_action_equal_to_inner_action(
         )
 
 
-def test_margin_distinctness_recheck_rejects_outer_equal_to_inner_post_decision():
+def test_margin_distinctness_recheck_rejects_outer_equal_to_inner_post_decision() -> (
+    None
+):
     """The model-build re-check rejects a coincident post-decision function."""
     solver = cast("_BoundNEGM", _VALID.solver)
     inner_post_clashes = dataclasses.replace(
@@ -145,7 +149,7 @@ def _euler_law_reading_outer_margin(
     return (1.0 + rate) * liquid_savings + 0.01 * next_illiquid
 
 
-def test_outer_margin_entering_inner_euler_law_is_rejected_with_2d_pointer():
+def test_outer_margin_entering_inner_euler_law_is_rejected_with_2d_pointer() -> None:
     """The DS pension coupling fails fast with a pointer to the 2-D foundation.
 
     When the inner Euler-state transition reads the outer post-decision, the
@@ -174,7 +178,7 @@ def _utility_coupling_consumption_and_durable_move(
     return flow ** (1.0 - 2.0) / (1.0 - 2.0)
 
 
-def test_utility_coupling_the_two_margins_is_rejected_with_2d_pointer():
+def test_utility_coupling_the_two_margins_is_rejected_with_2d_pointer() -> None:
     """A non-additively-separable utility cross-term fails fast.
 
     NEGM treats the outer margin's utility term as a constant in the inner Euler
@@ -228,7 +232,7 @@ def _is_working(labor_supply: DiscreteAction) -> FloatND:
     return labor_supply == _Work.work
 
 
-def test_taste_shocked_discrete_choice_is_rejected_with_ordering_explanation():
+def test_taste_shocked_discrete_choice_is_rejected_with_ordering_explanation() -> None:
     """A taste-shocked discrete choice violates the aggregation ordering.
 
     NEGM wraps its outer search around the inner solve (which performs the
@@ -251,7 +255,7 @@ def test_taste_shocked_discrete_choice_is_rejected_with_ordering_explanation():
         _validate(regime)
 
 
-def test_hard_discrete_action_is_rejected_with_carry_layout_explanation():
+def test_hard_discrete_action_is_rejected_with_carry_layout_explanation() -> None:
     """A hard (untaste-shocked) discrete action violates the carry layout.
 
     The stacked outer continuation carry places the candidate axis directly
@@ -273,7 +277,7 @@ def test_hard_discrete_action_is_rejected_with_carry_layout_explanation():
         _validate(regime)
 
 
-def test_passive_state_after_the_durable_is_order_independent():
+def test_passive_state_after_the_durable_is_order_independent() -> None:
     """A passive state may follow the durable in declaration order.
 
     State names determine the carry layout. The durable axis is located by name,
@@ -299,7 +303,7 @@ def _credited_reading_the_euler_state(
     return (1.0 + 0.01 * wealth) * (next_illiquid - illiquid)
 
 
-def test_outer_cost_reading_the_euler_state_is_rejected():
+def test_outer_cost_reading_the_euler_state_is_rejected() -> None:
     """The declared outer cost may read only the durable, the target, and params.
 
     A cost that reads the liquid Euler state varies along the cash-on-hand axis,
@@ -324,7 +328,7 @@ def _base_reading_the_outer_margin(
     return wealth + 5.0 + 0.01 * new_durable
 
 
-def test_resources_base_reading_the_outer_margin_is_rejected():
+def test_resources_base_reading_the_outer_margin_is_rejected() -> None:
     """The cost-free resources base must be independent of the outer margin.
 
     With a declared outer cost, pylcm composes `resources = base - cost`, so
@@ -360,7 +364,7 @@ def _cost_free_base(wealth: ContinuousState) -> FloatND:
     return wealth + 5.0
 
 
-def test_negm_regime_rejects_nonlinear_certainty_equivalent():
+def test_negm_regime_rejects_nonlinear_certainty_equivalent() -> None:
     """NEGM, like every continuation-based solver, rejects a nonlinear CE.
 
     The rejection is keyed on the solver requiring a continuation, not on the
@@ -378,7 +382,7 @@ def test_negm_regime_rejects_nonlinear_certainty_equivalent():
         )
 
 
-def test_user_defined_resources_with_a_declared_outer_cost_is_rejected():
+def test_user_defined_resources_with_a_declared_outer_cost_is_rejected() -> None:
     """With a declared outer cost the resources function is composed by pylcm.
 
     Affineness of resources in the cost holds by construction only when pylcm
@@ -402,7 +406,7 @@ def test_user_defined_resources_with_a_declared_outer_cost_is_rejected():
         )
 
 
-def test_missing_resources_base_with_a_declared_outer_cost_is_rejected():
+def test_missing_resources_base_with_a_declared_outer_cost_is_rejected() -> None:
     """A declared outer cost requires the cost-free resources base function."""
     regime = _VALID.replace(
         functions={
@@ -421,7 +425,7 @@ def test_missing_resources_base_with_a_declared_outer_cost_is_rejected():
         )
 
 
-def test_finalize_composes_resources_as_base_minus_outer_cost():
+def test_finalize_composes_resources_as_base_minus_outer_cost() -> None:
     """With a declared outer cost, `resources = base - cost` is injected.
 
     The finalized regime carries a synthesized resources function whose inputs
@@ -455,7 +459,7 @@ def test_finalize_composes_resources_as_base_minus_outer_cost():
     ) == pytest.approx(5.0)
 
 
-def test_finalize_composes_resources_with_a_phased_base():
+def test_finalize_composes_resources_with_a_phased_base() -> None:
     """A `Phased` cost-free base still yields the composed resources function.
 
     The synthesized resources function reads the base and the cost by name, so
@@ -488,7 +492,7 @@ def test_finalize_composes_resources_with_a_phased_base():
     ) == pytest.approx(5.0)
 
 
-def test_missing_outer_cost_with_costful_resources_is_rejected():
+def test_missing_outer_cost_with_costful_resources_is_rejected() -> None:
     """A plain `liquid.resources` reading the outer margin is rejected.
 
     With `outer_cost=None` the user defines the resources function directly and
@@ -508,7 +512,7 @@ def test_missing_outer_cost_with_costful_resources_is_rejected():
         _validate(regime)
 
 
-def test_undeclared_outer_cost_function_is_rejected():
+def test_undeclared_outer_cost_function_is_rejected() -> None:
     """An `outer_cost` name that is not a regime function fails at model build."""
     resources_spec = _VALID.liquid.resources
     assert isinstance(resources_spec, NetOfAdjustmentCost)
@@ -526,7 +530,7 @@ def _keep_reading_the_euler_state(
     return illiquid + 0.0 * wealth
 
 
-def test_no_adjustment_candidate_with_extra_arguments_is_rejected():
+def test_no_adjustment_candidate_with_extra_arguments_is_rejected() -> None:
     """The no-adjustment candidate must be a unary function of the durable.
 
     The keeper's no-adjustment level is evaluated as `keep(durable)` in both
@@ -548,17 +552,19 @@ def test_no_adjustment_candidate_with_extra_arguments_is_rejected():
         _validate(regime)
 
 
-def _next_wealth_from_savings(liquid_savings):
+def _next_wealth_from_savings(liquid_savings: FloatND) -> ContinuousState:
     """An inner Euler law: next period's wealth is what was saved."""
     return liquid_savings
 
 
-def _outer_law_reading_a_sibling_law(*, new_durable, next_wealth):
+def _outer_law_reading_a_sibling_law(
+    *, new_durable: ContinuousState, next_wealth: ContinuousState
+) -> ContinuousState:
     """An outer law that reaches the inner margin through a sibling law."""
     return new_durable + 0.1 * next_wealth
 
 
-def test_outer_law_coupled_through_another_transition_is_rejected():
+def test_outer_law_coupled_through_another_transition_is_rejected() -> None:
     """An outer law reaching the inner margin via a sibling law is rejected.
 
     Chained state transitions are supported, so a law may read another law's
@@ -577,17 +583,19 @@ def test_outer_law_coupled_through_another_transition_is_rejected():
         _validate(regime)
 
 
-def _next_wealth_from_the_state_alone(wealth):
+def _next_wealth_from_the_state_alone(wealth: ContinuousState) -> ContinuousState:
     """A sibling law that reads a state and nothing else."""
     return wealth
 
 
-def _outer_law_reading_an_independent_sibling(*, new_durable, next_wealth):
+def _outer_law_reading_an_independent_sibling(
+    *, new_durable: ContinuousState, next_wealth: ContinuousState
+) -> ContinuousState:
     """An outer law chained only through a law that never sees the inner margin."""
     return new_durable + 0.1 * next_wealth
 
 
-def test_outer_law_chained_through_an_independent_law_is_accepted():
+def test_outer_law_chained_through_an_independent_law_is_accepted() -> None:
     """A chain that never reaches the inner margin is legitimate and builds.
 
     Rejecting every chained law would forbid the supported pattern rather than
@@ -602,7 +610,7 @@ def test_outer_law_chained_through_an_independent_law_is_accepted():
     _validate(regime)
 
 
-def test_a_declared_lower_bound_matching_the_savings_grid_is_accepted():
+def test_a_declared_lower_bound_matching_the_savings_grid_is_accepted() -> None:
     """Stating the limit the nested solve already enforces passes validation."""
     regime = _VALID.replace(
         constraints={
@@ -615,7 +623,7 @@ def test_a_declared_lower_bound_matching_the_savings_grid_is_accepted():
     _validate(regime)
 
 
-def test_a_declared_lower_bound_disagreeing_with_the_savings_grid_is_refused():
+def test_a_declared_lower_bound_disagreeing_with_the_savings_grid_is_refused() -> None:
     """A NEGM regime's declared limit is checked against its own savings grid.
 
     The lowest node of the inner savings grid is the limit the nested solve
@@ -635,7 +643,7 @@ def test_a_declared_lower_bound_disagreeing_with_the_savings_grid_is_refused():
         _validate(regime)
 
 
-def test_the_refusal_names_the_nested_savings_grids_lowest_node():
+def test_the_refusal_names_the_nested_savings_grids_lowest_node() -> None:
     """The message carries the number the NEGM savings grid actually enforces."""
     grid_start = float(negm_kinked_toy.SAVINGS_GRID.start)
     regime = _VALID.replace(

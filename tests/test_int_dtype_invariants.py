@@ -1,11 +1,13 @@
 """Integer dtypes are pinned to int32 across pylcm regardless of x64 mode."""
 
 from types import MappingProxyType
+from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+from jax import Array
 
 from _lcm.grids import Grid
 from _lcm.params.sequence_leaf import SequenceLeaf
@@ -117,9 +119,9 @@ def test_process_params_casts_python_int_to_int32() -> None:
         params_template=template,
     )
 
-    final_age = out["regime_a"]["fun__final_age"]
-    assert int(final_age) == 65  # ty: ignore[invalid-argument-type]
-    assert final_age.dtype == jnp.int32  # ty: ignore[unresolved-attribute]
+    final_age = cast("Array", out["regime_a"]["fun__final_age"])
+    assert int(final_age) == 65
+    assert final_age.dtype == jnp.int32
 
 
 def test_process_params_casts_int64_array_to_int32() -> None:
@@ -139,8 +141,8 @@ def test_process_params_casts_int64_array_to_int32() -> None:
         params_template=template,
     )
 
-    schedule = out["regime_a"]["fun__schedule"]
-    assert schedule.dtype == jnp.int32  # ty: ignore[unresolved-attribute]
+    schedule = cast("Array", out["regime_a"]["fun__schedule"])
+    assert schedule.dtype == jnp.int32
 
 
 def test_process_params_int_array_overflow_raises_with_qualified_name() -> None:
@@ -184,10 +186,8 @@ def test_process_params_casts_int_array_inside_mapping_leaf_to_int32(key: str) -
         params_template=template,
     )
 
-    assert (
-        out["regime_a"]["fun__sched"].data[key].dtype  # ty: ignore[unresolved-attribute, invalid-argument-type]
-        == jnp.int32
-    )
+    sched = cast("MappingLeaf", out["regime_a"]["fun__sched"])
+    assert cast("Array", sched.data[key]).dtype == jnp.int32
 
 
 @pytest.mark.parametrize("index", [0, 1])
@@ -214,10 +214,8 @@ def test_process_params_casts_int_array_inside_sequence_leaf_to_int32(
         params_template=template,
     )
 
-    assert (
-        out["regime_a"]["fun__sched"].data[index].dtype  # ty: ignore[unresolved-attribute, invalid-argument-type]
-        == jnp.int32
-    )
+    sched = cast("SequenceLeaf", out["regime_a"]["fun__sched"])
+    assert cast("Array", sched.data[index]).dtype == jnp.int32
 
 
 def test_simulate_accepts_int64_regime_initial_condition_and_round_trips() -> None:

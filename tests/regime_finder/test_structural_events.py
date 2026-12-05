@@ -7,9 +7,12 @@ from _lcm_regime_finder.structural_arrays import NativeWriter
 from _lcm_regime_finder.structural_check import Reader
 from _lcm_regime_finder.structural_events import source_anchor, compare_source
 from _lcm_regime_finder.structural_transport import reseal
+from _lcm_regime_finder.facts import Record
 
 
-def _capture(source):
+def _capture(
+    source: object,  # noqa: PAN001 - structural capture accepts any Python value graph
+) -> tuple[Record, Record]:
     anchor = source_anchor(
         source,
         source_context={"file": "test-input"},

@@ -132,7 +132,7 @@ def _simulate(law: StateTransitionEntry) -> pd.DataFrame:
     )
 
 
-def test_stochastic_solve_deterministic_simulate():
+def test_stochastic_solve_deterministic_simulate() -> None:
     """Perceived law is a kernel; the world realizes a point value."""
     df = _simulate(
         Phased(
@@ -144,7 +144,7 @@ def test_stochastic_solve_deterministic_simulate():
     assert (df[df["period"] == 1]["good"] == "bad").all(), "draw must follow TRUTH"
 
 
-def test_deterministic_solve_stochastic_simulate():
+def test_deterministic_solve_stochastic_simulate() -> None:
     """Perceived law is a point value; the world realizes from a kernel."""
     df = _simulate(
         Phased(

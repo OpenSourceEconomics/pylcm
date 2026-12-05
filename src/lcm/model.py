@@ -1571,12 +1571,13 @@ class Model:
         validate_time_declarations(regimes=merged_regimes, laws=laws, ages=self._time)
         validate_regimes(regimes=merged_regimes, laws=laws)
         validate_composition_action_targets(regimes=merged_regimes, laws=laws)
-        linked = validate_stages(
+        linked, without_utility = validate_stages(
             regimes=merged_regimes,
             laws=laws,
             edges=graph_edges,
             time=self._time,
             shocks=shocks,
+            koopmans_aggregator=koopmans_aggregator,
         )
         # What each regime declares before demand prunes any: a declared law
         # reads these as variables at every horizon, never as parameters, and a
@@ -1722,6 +1723,7 @@ class Model:
             value_grids_by_regime=value_grids_by_regime,
             adapters=adapters,
             linked=linked,
+            without_utility=without_utility,
         )
         # The process states whose node position each regime's readers take,
         # so a supplied value off those nodes is refused before it is read.
@@ -6410,7 +6412,7 @@ class Model:
         age_values = np.ravel(np.asarray(ages))
         if code_values.size != age_values.size:
             return
-        ids_to_names = {
+        ids_to_names: dict[object, RegimeName] = {  # noqa: PAN001 - looked up by raw user codes
             int(code): name for name, code in self.regime_names_to_ids.items()
         }
         periods, on_grid = resolve_initial_periods(

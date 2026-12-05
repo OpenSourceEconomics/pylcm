@@ -641,7 +641,7 @@ def route_gated_edges(
                 batched_kwargs=candidate_target_states,
                 static_kwargs={
                     **bind_provenance_params(
-                        provenance=simulate_gate_evaluator.arg_provenance,  # ty: ignore[unresolved-attribute]
+                        provenance=simulate_gate_evaluator.arg_provenance,  # ty: ignore[missing-attribute]
                         flat_params=flat_params,
                         source_name=regime.name,
                         target_name=target_name,
@@ -707,7 +707,7 @@ def route_gated_edges(
             # (`backward_induction._evaluate_edge_fold`), so any other binding
             # writes the row into the right fallback REGIME at a STATE the
             # solved policy never priced, and carries it into the next period.
-            projector_provenance = projector.arg_provenance  # ty: ignore[unresolved-attribute]
+            projector_provenance = projector.arg_provenance  # ty: ignore[missing-attribute]
             # A projection is an ordinary model function, written for ONE
             # agent's scalar state — the solve-side fold evaluates it at one
             # target grid cell — so the population is mapped over, exactly as the

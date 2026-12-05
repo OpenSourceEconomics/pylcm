@@ -9,6 +9,8 @@ A source carrying the very same process is untouched: nothing is placed there, b
 the process transitions under its own law.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -22,7 +24,8 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.regime import StateEntry, StateTransitionEntry
+from lcm.typing import ScalarFloat, ScalarInt, StateName
 
 _RUNTIME_PROCESS = NormalIIDProcess(n_points=3, gauss_hermite=False)
 _SHOCK_PARAMS = {"mu": 1.0, "sigma": 0.5, "n_std": 2.0}
@@ -50,7 +53,11 @@ def _reset_shock(shock: ScalarFloat) -> ScalarFloat:
     return jnp.float32(1)
 
 
-def _build(*, source_states, source_state_transitions) -> Model:
+def _build(
+    *,
+    source_states: Mapping[StateName, StateEntry],
+    source_state_transitions: Mapping[StateName, StateTransitionEntry],
+) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={

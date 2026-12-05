@@ -16,19 +16,24 @@ is invisible to it, so a map whose slope is three linearizes as one — the walk
 to see the arithmetic, not its derivative.
 """
 
+from collections.abc import Callable
 from fractions import Fraction
+from typing import Never
 
 import jax
 import jax.numpy as jnp
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.outer_affine_structure import (
     _PASS_THROUGH_PRIMS,
+    OuterAffineCertificate,
     certify_outer_coefficient,
 )
+from lcm.typing import FloatND
 
 
-def _certify(func):
+def _certify(func: Callable[..., FloatND]) -> OuterAffineCertificate:
     """Certify `func(state, action)` in the outer action, at scalar fills."""
     return certify_outer_coefficient(
         func=func,
@@ -74,7 +79,9 @@ def _certify(func):
         ),
     ],
 )
-def test_an_affine_map_certifies_its_exact_coefficient(*, func, expected) -> None:
+def test_an_affine_map_certifies_its_exact_coefficient(
+    *, func: Callable[..., FloatND], expected: Fraction
+) -> None:
     """An affine dependence on the outer action reports its coefficient exactly."""
     assert _certify(func).coefficient == expected
 
@@ -127,7 +134,9 @@ def test_the_secant_and_the_walk_disagree_where_it_matters() -> None:
         pytest.param(lambda state, action: state + jnp.exp(action), id="exp"),
     ],
 )
-def test_a_map_that_is_not_affine_in_the_outer_action_is_refused(func) -> None:
+def test_a_map_that_is_not_affine_in_the_outer_action_is_refused(
+    func: Callable[..., FloatND],
+) -> None:
     """A non-affine dependence reports no coefficient and names what it saw."""
     certificate = _certify(func)
     assert certificate.coefficient is None
@@ -163,7 +172,7 @@ def test_a_jit_wrapped_law_is_certified_through_its_sub_jaxpr() -> None:
 def test_an_untraceable_map_is_refused_rather_than_assumed() -> None:
     """A map that will not trace is refused; an unverified slope is not a slope."""
 
-    def hostile(*, _state, _action):
+    def hostile(*, _state: FloatND, _action: FloatND) -> Never:
         raise RuntimeError("cannot trace")
 
     certificate = _certify(hostile)
@@ -176,7 +185,7 @@ def test_an_untraceable_map_is_refused_rather_than_assumed() -> None:
     [jnp.float16, jnp.bfloat16, jnp.int32],
     ids=["float16", "bfloat16", "int32"],
 )
-def test_a_lossy_action_conversion_is_refused(dtype) -> None:
+def test_a_lossy_action_conversion_is_refused(dtype: DTypeLike) -> None:
     """A dtype conversion that quantizes the action is not an affine identity.
 
     `convert_element_type` preserves array shape while discarding action bits, so
@@ -198,7 +207,7 @@ def test_a_lossy_action_conversion_is_refused(dtype) -> None:
     [jnp.float16, jnp.bfloat16],
     ids=["float16", "bfloat16"],
 )
-def test_a_widening_action_conversion_is_refused_too(dtype) -> None:
+def test_a_widening_action_conversion_is_refused_too(dtype: DTypeLike) -> None:
     """A conversion is refused for being a conversion, not for losing bits here.
 
     Widening the action back out of a narrow dtype preserves every value it
@@ -224,7 +233,7 @@ def test_a_conversion_hidden_inside_a_jit_wrapper_is_still_refused() -> None:
     """
 
     @jax.jit
-    def quantize(action):
+    def quantize(action: FloatND) -> FloatND:
         return action.astype(jnp.float16).astype(jnp.float32)
 
     certificate = _certify(lambda state, action: state + quantize(action))

@@ -33,6 +33,7 @@ import pytest
 
 from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.zero_safe import zero_safe_weighted_term
+from lcm.typing import FloatND, IntND
 
 # Both settings of the subnormal flag must satisfy every property in this module.
 ACCOUNTED = pytest.mark.parametrize(
@@ -42,7 +43,9 @@ ACCOUNTED = pytest.mark.parametrize(
 
 @ACCOUNTED
 @pytest.mark.parametrize("value", [-jnp.inf, jnp.inf, jnp.nan])
-def test_zero_weight_still_annihilates_a_nonfinite_value(*, value, accounted):
+def test_zero_weight_still_annihilates_a_nonfinite_value(
+    *, value: float, accounted: bool
+) -> None:
     """The load-bearing property: a zero weight kills any value, never yielding nan."""
     got = zero_safe_weighted_term(
         weight=jnp.asarray(0.0),
@@ -53,7 +56,10 @@ def test_zero_weight_still_annihilates_a_nonfinite_value(*, value, accounted):
 
 
 @ACCOUNTED
-def test_a_nonzero_weight_still_propagates_an_infinite_value(accounted):
+def test_a_nonzero_weight_still_propagates_an_infinite_value(
+    *,
+    accounted: bool,
+) -> None:
     """Only the ZERO-weight case is neutralized; -inf must survive a live weight."""
     got = zero_safe_weighted_term(
         weight=jnp.asarray(1.0),
@@ -64,7 +70,10 @@ def test_a_nonzero_weight_still_propagates_an_infinite_value(accounted):
 
 
 @ACCOUNTED
-def test_values_are_numerically_equal_to_the_unrestricted_mask(accounted):
+def test_values_are_numerically_equal_to_the_unrestricted_mask(
+    *,
+    accounted: bool,
+) -> None:
     """Restricting the mask to non-finite values moves no finite result.
 
     `0 * v == 0` exactly for finite `v`, so masking it or not cannot change the
@@ -91,7 +100,10 @@ def test_values_are_numerically_equal_to_the_unrestricted_mask(accounted):
 
 
 @ACCOUNTED
-def test_the_equality_above_is_numerical_and_not_bitwise_at_signed_zero(accounted):
+def test_the_equality_above_is_numerical_and_not_bitwise_at_signed_zero(
+    *,
+    accounted: bool,
+) -> None:
     """Pin the ONE case where the two forms differ in bits: `+0` weight, negative value.
 
     The two forms are numerically equal but not bit-identical, and no check
@@ -125,7 +137,7 @@ def test_the_equality_above_is_numerical_and_not_bitwise_at_signed_zero(accounte
     assert summed_new.tobytes() == summed_old.tobytes()
 
 
-def test_map_coordinates_gradient_is_correct_on_node():
+def test_map_coordinates_gradient_is_correct_on_node() -> None:
     """The regression this came from: interpolating a quadratic on its own nodes.
 
     With ``grid[i] = i**2`` the correct slope on ``[i, i+1]`` is
@@ -135,7 +147,7 @@ def test_map_coordinates_gradient_is_correct_on_node():
     """
     grid = jnp.arange(10.0) ** 2
 
-    def interpolate(coordinate):
+    def interpolate(coordinate: FloatND) -> FloatND | IntND:
         return map_coordinates(input=grid, coordinates=[jnp.atleast_1d(coordinate)])[0]
 
     for node in (1.0, 2.0, 3.0):

@@ -988,7 +988,7 @@ def test_sharded_state_from_execution_config_shards_the_value() -> None:
     solution = _make_three_type_model(distributed=False, sharded=("type1",)).solve(
         params=_PARAMS, log_level="off"
     )
-    mesh = solution.values[0]["working"].sharding.mesh  # ty: ignore[unresolved-attribute]
+    mesh = solution.values[0]["working"].sharding.mesh  # ty: ignore[missing-attribute]
 
     assert tuple(device.id for device in mesh.devices.flat) == (0, 1, 2)
 
@@ -1090,7 +1090,7 @@ def test_a_three_valued_type_is_sharded_over_three_devices() -> None:
     )
     value = solution.values[0]["working"]
 
-    mesh = value.sharding.mesh  # ty: ignore[unresolved-attribute]
+    mesh = value.sharding.mesh  # ty: ignore[missing-attribute]
 
     assert tuple(device.id for device in mesh.devices.flat) == (0, 1, 2)
 

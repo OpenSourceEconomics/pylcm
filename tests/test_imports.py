@@ -25,7 +25,7 @@ from lcm.consumption_savings_regime import (
 )
 
 
-def test_engine_submodule_imports_without_lcm_first():
+def test_engine_submodule_imports_without_lcm_first() -> None:
     """An `_lcm` engine submodule imports cleanly in a fresh interpreter.
 
     Importing `_lcm.utils.dispatchers` as the first pylcm import — with no
@@ -81,7 +81,7 @@ def test_current_entry_modules_import_before_the_public_model(*, first: str) -> 
     assert result.returncode == 0, result.stderr
 
 
-def test_every_public_name_is_bound():
+def test_every_public_name_is_bound() -> None:
     """Every name `lcm.__all__` advertises resolves, so `from lcm import *` works.
 
     A name left in `__all__` after its implementation is dropped turns a star
@@ -101,7 +101,7 @@ def test_every_solver_api_public_name_is_bound() -> None:
     assert unbound == []
 
 
-def test_solver_names_live_only_in_the_solvers_module():
+def test_solver_names_live_only_in_the_solvers_module() -> None:
     """Solver declarations are published under `lcm.solvers`, not `lcm`."""
     solver_names = set(lcm.solvers.__all__)
 
@@ -113,7 +113,7 @@ def test_solver_names_live_only_in_the_solvers_module():
     ] == []
 
 
-def test_consumption_savings_declarations_share_their_own_module():
+def test_consumption_savings_declarations_share_their_own_module() -> None:
     """Specialized regime declarations are importable from their named module."""
     assert lcm.ConsumptionSavingsRegime is ConsumptionSavingsRegime
     assert lcm.NestedConsumptionSavingsRegime is NestedConsumptionSavingsRegime
@@ -166,7 +166,7 @@ def test_model_import_keeps_runtime_type_checking_decoratable() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_importing_lcm_leaves_gpu_preallocation_to_jax():
+def test_importing_lcm_leaves_gpu_preallocation_to_jax() -> None:
     """`import lcm` does not turn off JAX's GPU preallocation behind the user's back.
 
     The default device-memory budget is derived from the preallocated pool, and
@@ -192,7 +192,7 @@ def test_importing_lcm_leaves_gpu_preallocation_to_jax():
     assert result.stdout.strip().splitlines()[-1] == "None"
 
 
-def test_importing_the_mahler_yum_example_builds_no_model():
+def test_importing_the_mahler_yum_example_builds_no_model() -> None:
     """The example's module-level model is built on first access, not at import.
 
     Building a `Model` resolves its execution config, which a device-default

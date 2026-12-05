@@ -20,7 +20,7 @@ import jax
 from _lcm.egm.carry import _EGM_CARRY_FIELDS, EGMCarry, build_template_egm_carry
 
 
-def test_egm_carry_fields_include_the_optional_policy_row():
+def test_egm_carry_fields_include_the_optional_policy_row() -> None:
     """The carry keeps Euler rows and optional policy and query payloads.
 
     `policy` must appear in `_EGM_CARRY_FIELDS`: that tuple defines the pytree
@@ -44,7 +44,7 @@ def test_egm_carry_fields_include_the_optional_policy_row():
     assert EGMCarry.__dataclass_fields__["query_data"].default is None
 
 
-def test_template_carry_has_no_policy_leaf():
+def test_template_carry_has_no_policy_leaf() -> None:
     """The template carry exposes one leaf per kept field, none for policy."""
     template = build_template_egm_carry(n_rows=8, leading_shape=(3,))
     leaves = jax.tree_util.tree_leaves(template)

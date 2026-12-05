@@ -107,7 +107,7 @@ def _record_dispatched_programs(
 @pytest.mark.parametrize("route", list(_MODELS))
 def test_a_values_only_solve_runs_main_alone(
     *, route: str, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     recorded = _record_dispatched_programs(monkeypatch)
     model, params = _MODELS[route]()
 
@@ -119,7 +119,7 @@ def test_a_values_only_solve_runs_main_alone(
 
 def test_a_standalone_regime_runs_replay_and_retains_its_policy(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     recorded = _record_dispatched_programs(monkeypatch)
     model, params = _standalone()
 
@@ -147,7 +147,7 @@ def test_a_standalone_regime_runs_replay_and_retains_its_policy(
 @pytest.mark.parametrize("route", ["finite", "adaptive"])
 def test_a_nested_replay_solve_runs_replay_alone(
     *, route: str, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     recorded = _record_dispatched_programs(monkeypatch)
     model, params = _nested(route)
 
@@ -178,7 +178,7 @@ def test_all_persistable_dispatches_the_replay_program(
 
 
 @pytest.mark.parametrize("route", list(_MODELS))
-def test_values_only_and_replay_solves_publish_the_same_values(*, route: str):
+def test_values_only_and_replay_solves_publish_the_same_values(*, route: str) -> None:
     model, params = _MODELS[route]()
 
     values_only = model.solve(
@@ -203,7 +203,7 @@ def test_values_only_and_replay_solves_publish_the_same_values(*, route: str):
 
 def test_a_values_only_finite_nested_solve_never_assembles_candidate_banks(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     calls: list[int] = []
     original = nnbegm_module._conditional_nnbegm_banks
 
@@ -228,7 +228,7 @@ def test_a_values_only_finite_nested_solve_never_assembles_candidate_banks(
 
 def test_a_values_only_adaptive_nested_solve_publishes_no_policy_or_authority(
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> None:
     results: list[KernelOutput] = []
     original = backward_induction._run_period_kernel
 
@@ -252,7 +252,7 @@ def test_a_values_only_adaptive_nested_solve_publishes_no_policy_or_authority(
 @pytest.mark.parametrize("runtime_checks", [True, False])
 def test_diagnostics_follow_runtime_checks_under_a_values_only_retention(
     *, log_level: Literal["warning", "off"], runtime_checks: bool
-):
+) -> None:
     model, params = _nested("adaptive")
 
     solution = model.solve(
