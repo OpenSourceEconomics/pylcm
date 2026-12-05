@@ -27,7 +27,7 @@ _POLICY = jnp.array([0.0, 0.0, 10.0, 10.0, 5.0, 5.0])
 _SEGMENT = jnp.array([0.0, 0.0, 1.0, 1.0, 2.0, 2.0])
 
 
-def _published_value_at(*, x_query):
+def _published_value_at(*, x_query: float) -> float:
     grid, _policy, value, _n = ltm.refine_envelope(
         endog_grid=_ENDOG,
         policy=_POLICY,
@@ -40,7 +40,7 @@ def _published_value_at(*, x_query):
     )
 
 
-def test_backend_matches_oracle_on_a_non_bridging_branch():
+def test_backend_matches_oracle_on_a_non_bridging_branch() -> None:
     """Given explicit topology the backend reports branch C, not the A-to-B bridge.
 
     The exact envelope at x=1.5 is branch C's 0.5. Inferring topology from the

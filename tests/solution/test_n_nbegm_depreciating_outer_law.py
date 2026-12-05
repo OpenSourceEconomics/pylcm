@@ -13,6 +13,7 @@ solving the same model and their gap would widen well beyond what the shared
 grid quantization explains.
 """
 
+from collections.abc import Callable
 from itertools import pairwise
 
 import numpy as np
@@ -29,7 +30,7 @@ DEPRECIATION = 0.7
 APPRECIATION = 1.2
 
 
-def _scaled_law(alpha: float):
+def _scaled_law(alpha: float) -> Callable[[ContinuousState], ContinuousState]:
     """The durable law `Z' = alpha * s'`, in the vocabulary every variant reads."""
 
     def durable_transition(new_illiquid: ContinuousState) -> ContinuousState:
@@ -44,7 +45,7 @@ def _solve_period0_alive(*, variant: str, alpha: float) -> np.ndarray:
     return np.asarray(solution[0]["alive"])
 
 
-def test_n_nbegm_tracks_the_oracle_no_worse_when_the_stock_depreciates():
+def test_n_nbegm_tracks_the_oracle_no_worse_when_the_stock_depreciates() -> None:
     """Depreciation does not widen the gap to the grid-search twin.
 
     The two methods never agree exactly — the nested solver's consumption margin
@@ -67,7 +68,7 @@ def test_n_nbegm_tracks_the_oracle_no_worse_when_the_stock_depreciates():
     assert float(gap_depreciating) < 2.5 * float(gap_control)
 
 
-def test_the_value_rises_with_the_share_of_the_stock_that_survives():
+def test_the_value_rises_with_the_share_of_the_stock_that_survives() -> None:
     """More of the chosen stock surviving is worth weakly more, everywhere.
 
     Without this, the agreement test above would still pass if both twins

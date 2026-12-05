@@ -9,10 +9,12 @@ The order in which two regimes' states resolve is covered by W10, in
 `tests/solution/test_egm_continuation_axis_order.py`.
 """
 
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
 import numpy as np
+import numpy.typing as npt
 import yaml
 
 from lcm import (
@@ -30,6 +32,7 @@ from lcm.typing import (
     ContinuousState,
     FloatND,
     ScalarInt,
+    UserParams,
 )
 
 _N_PERIODS = 5
@@ -50,7 +53,9 @@ _CONTRACT = yaml.safe_load(
 _ONE_ASSET_SENTINEL = _CONTRACT["workloads"]["one_asset_egm"]["sentinel"]
 
 
-def _assert_within_sentinel(*, rel, sentinel):
+def _assert_within_sentinel(
+    *, rel: npt.NDArray[np.floating], sentinel: Mapping[str, float]
+) -> None:
     """Both declared statistics of the regret sample are inside the sentinel.
 
     Both are asserted, never one. A median is insensitive to a minority of badly
@@ -62,7 +67,9 @@ def _assert_within_sentinel(*, rel, sentinel):
     assert np.max(rel) < sentinel["max_value_regret"]
 
 
-def _renamed_one_asset_model(*, solver, n_consumption=14):
+def _renamed_one_asset_model(
+    *, solver: EGM | GridSearch, n_consumption: int = 14
+) -> Model:
     """A 1-D consumption--saving model whose state is `wealth`, not `liquid`.
 
     Structurally identical to the DS pension retired sub-problem, but the
@@ -142,7 +149,7 @@ def _renamed_one_asset_model(*, solver, n_consumption=14):
     )
 
 
-def _renamed_one_asset_params():
+def _renamed_one_asset_params() -> UserParams:
     """Params for the renamed 1-D model, in the user's own vocabulary."""
     law = {"return_liquid": 0.02, "retirement_income": 0.5}
     return {
@@ -156,7 +163,7 @@ def _renamed_one_asset_params():
     }
 
 
-def test_w5_egm_does_not_require_the_state_to_be_named_liquid():
+def test_w5_egm_does_not_require_the_state_to_be_named_liquid() -> None:
     """W5 (D3, one asset). The kernel's private role vocabulary stays private.
 
     A modeller naming the single continuous state `wealth`, with a law of motion

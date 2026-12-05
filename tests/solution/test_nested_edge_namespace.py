@@ -19,7 +19,7 @@ from numpy.typing import NDArray
 from _lcm.params.edges import regime_kernel_params
 from _lcm.solution.negm import _with_outer_post_decision
 from _lcm.typing import FlatParams
-from lcm.solvers import AdaptiveOuterMesh
+from lcm.solvers import AdaptiveOuterMesh, OuterSearch
 from lcm.typing import FloatND, ParameterName, RegimeName
 from tests.test_models import n_nbegm_toy as toy
 
@@ -43,14 +43,18 @@ _MESH = AdaptiveOuterMesh(
 
 
 @pytest.mark.parametrize("edge_branch", _EDGE_BRANCHES)
-def test_outer_node_joins_only_the_source_own_parameters(edge_branch):
+def test_outer_node_joins_only_the_source_own_parameters(
+    edge_branch: Mapping[ParameterName, FloatND],
+) -> None:
     """The source's own branch holds its own parameters plus the outer node."""
     bound = _bind_outer_node(flat_params=_flat_params(edge_branch=edge_branch))
     assert set(bound["alive"]) == {"utility__rho", "new_illiquid"}
 
 
 @pytest.mark.parametrize("edge_branch", _EDGE_BRANCHES)
-def test_outer_node_binding_keeps_every_edge_branch(edge_branch):
+def test_outer_node_binding_keeps_every_edge_branch(
+    edge_branch: Mapping[ParameterName, FloatND],
+) -> None:
     """Every source's edge branch, the bound source's included, is unchanged."""
     flat_params = _flat_params(edge_branch=edge_branch)
     bound = _bind_outer_node(flat_params=flat_params)
@@ -59,8 +63,8 @@ def test_outer_node_binding_keeps_every_edge_branch(edge_branch):
 
 @pytest.mark.parametrize("edge_branch", _EDGE_BRANCHES)
 def test_kernel_parameters_after_outer_node_binding_join_both_namespaces(
-    edge_branch,
-):
+    edge_branch: Mapping[ParameterName, FloatND],
+) -> None:
     """The inner kernel reads own parameters, the outer node and edge parameters."""
     bound = _bind_outer_node(flat_params=_flat_params(edge_branch=edge_branch))
     assert set(regime_kernel_params(bound, regime_name="alive")) == {
@@ -78,7 +82,9 @@ def test_kernel_parameters_after_outer_node_binding_join_both_namespaces(
         pytest.param("n_nbegm", _MESH, id="nnbegm-adaptive-outer-mesh"),
     ],
 )
-def test_free_regime_law_parameter_solves_like_the_fixed_one(*, variant, outer_search):
+def test_free_regime_law_parameter_solves_like_the_fixed_one(
+    *, variant: str, outer_search: OuterSearch | None
+) -> None:
     """A free `final_age_alive` gives byte-identical values to the fixed one.
 
     Every value array agrees in its period and regime keys, shape, dtype and

@@ -108,7 +108,7 @@ def _unflatten_bound_status(
     leaves = tuple(children)
     if len(leaves) != 2:  # noqa: PLR2004
         raise TypeError("A bound-integrity record has exactly two leaves.")
-    return cast("BoundInputStatus", tuple.__new__(BoundInputStatus, leaves))
+    return cast("BoundInputStatus", tuple.__new__(BoundInputStatus, leaves))  # ty: ignore[redundant-cast] - the candidate certificate pins this corridor body
 
 
 jax.tree_util.register_pytree_with_keys(
@@ -162,7 +162,7 @@ def _unflatten_query_input_status(
     leaves = tuple(children)
     if len(leaves) != 3:  # noqa: PLR2004
         raise TypeError("A query-integrity record has exactly three leaves.")
-    return cast("QueryInputStatus", tuple.__new__(QueryInputStatus, leaves))
+    return cast("QueryInputStatus", tuple.__new__(QueryInputStatus, leaves))  # ty: ignore[redundant-cast] - the candidate certificate pins this corridor body
 
 
 jax.tree_util.register_pytree_with_keys(
@@ -220,7 +220,7 @@ def _unflatten_continuation_read_counts(
     leaves = tuple(children)
     if len(leaves) != 2:  # noqa: PLR2004
         raise TypeError("A continuation-read record has exactly two leaves.")
-    return cast("ContinuationReadCounts", tuple.__new__(ContinuationReadCounts, leaves))
+    return cast("ContinuationReadCounts", tuple.__new__(ContinuationReadCounts, leaves))  # ty: ignore[redundant-cast] - the candidate certificate pins this corridor body
 
 
 jax.tree_util.register_pytree_with_keys(

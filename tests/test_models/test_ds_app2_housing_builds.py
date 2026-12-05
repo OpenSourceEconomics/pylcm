@@ -42,7 +42,7 @@ _COST_RTOL = 1e-12 if X64_ENABLED else 1e-5
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_model_builds_at_small_grid_without_solving():
+def test_model_builds_at_small_grid_without_solving() -> None:
     """The DS App.2 housing model builds at a tiny grid as a valid `Model`.
 
     Building the model runs the full regime-processing pipeline, including the
@@ -54,7 +54,7 @@ def test_model_builds_at_small_grid_without_solving():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_negm_contract_accepts_the_housing_regimes():
+def test_negm_contract_accepts_the_housing_regimes() -> None:
     """`validate_negm_regime` accepts the working and retired NEGM regimes.
 
     The `Model` constructor runs `validate_negm_regime` on each NEGM regime; a
@@ -75,7 +75,7 @@ def test_negm_contract_accepts_the_housing_regimes():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_expected_regimes_states_and_actions_are_present():
+def test_expected_regimes_states_and_actions_are_present() -> None:
     """The model carries the working/retired/dead regimes with their variables.
 
     - liquid assets `liquid` and housing `housing` are the two continuous
@@ -104,7 +104,7 @@ def test_expected_regimes_states_and_actions_are_present():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_keeper_and_adjuster_are_solver_internal_not_user_actions():
+def test_keeper_and_adjuster_are_solver_internal_not_user_actions() -> None:
     """The adjust/keep choice is the NEGM dual core, not a discrete action.
 
     NEGM builds the keeper (`H' = H`) and adjuster (`H'` chosen, paying the
@@ -120,7 +120,7 @@ def test_keeper_and_adjuster_are_solver_internal_not_user_actions():
     assert working.outer_continuous.no_adjustment == outer_unchanged
 
 
-def test_build_params_threads_the_transaction_cost():
+def test_build_params_threads_the_transaction_cost() -> None:
     """`build_params(tau=...)` places the transaction cost on the housing law.
 
     The proportional transaction cost `τ` is the durable-margin friction; it
@@ -140,7 +140,7 @@ def test_build_params_threads_the_transaction_cost():
     assert high_cost["tau"] == 0.12
 
 
-def test_keeping_the_house_is_free():
+def test_keeping_the_house_is_free() -> None:
     """Holding the house (`H' = H`) incurs no transaction cost.
 
     The keep branch of the DS adjust/keep choice pays nothing — the NEGM keeper
@@ -157,7 +157,7 @@ def test_keeping_the_house_is_free():
 
 
 @pytest.mark.parametrize("new_housing", [6.0, 2.5])
-def test_adjusting_pays_the_eq12_round_trip_cost(new_housing: float):
+def test_adjusting_pays_the_eq12_round_trip_cost(new_housing: float) -> None:
     """Adjusting the house pays the DS eq. 12 round-trip cost.
 
     The adjuster sells the whole old house at `(1 + r_H)·H` and rebuys the whole
@@ -176,7 +176,7 @@ def test_adjusting_pays_the_eq12_round_trip_cost(new_housing: float):
     np.testing.assert_allclose(float(cost), expected, rtol=_COST_RTOL)
 
 
-def test_round_trip_cost_creates_an_inaction_wedge():
+def test_round_trip_cost_creates_an_inaction_wedge() -> None:
     """Any adjustment jumps the cost discretely above the free keep.
 
     The round-trip cost charges the proportional `τ` on the *whole* new stock, so
@@ -205,7 +205,7 @@ def test_round_trip_cost_creates_an_inaction_wedge():
 
 @pytest.mark.requires(device="gpu")
 @pytest.mark.coverage(backends=("gpu-small", "gpu-large"), precisions="representative")
-def test_reduced_housing_model_solves_on_gpu():
+def test_reduced_housing_model_solves_on_gpu() -> None:
     """A reduced DS App.2 model exercises the nested solve on every pull request.
 
     The small grids preserve the liquid-inner / housing-outer route while the
@@ -224,7 +224,7 @@ def test_reduced_housing_model_solves_on_gpu():
 @pytest.mark.coverage(backends=("gpu-small", "gpu-large"), precisions="both")
 @pytest.mark.isolation(process="fresh")
 @pytest.mark.ci(tier="nightly")
-def test_production_housing_model_solves_on_gpu():
+def test_production_housing_model_solves_on_gpu() -> None:
     """The production DS App.2 grid remains available to nightly and full runs."""
     model = ds_app2_housing.build_model(n_grid=250)
     params = ds_app2_housing.build_params(tau=0.05)
@@ -234,7 +234,7 @@ def test_production_housing_model_solves_on_gpu():
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 @pytest.mark.parametrize("cell_width", [1, 4])
-def test_cell_width_reaches_the_models_execution_plan(cell_width: int):
+def test_cell_width_reaches_the_models_execution_plan(cell_width: int) -> None:
     """Housing state-cell widths belong to the model's execution plan."""
     model = ds_app2_housing.build_model(
         n_grid=5,
@@ -244,7 +244,7 @@ def test_cell_width_reaches_the_models_execution_plan(cell_width: int):
     assert dict(model._execution.axis_widths) == {"cell": cell_width}
 
 
-def test_euler_coupled_housing_law_would_be_rejected():
+def test_euler_coupled_housing_law_would_be_rejected() -> None:
     """An Euler-coupled housing law trips the NEGM contract, as a guardrail.
 
     If the outer housing post-decision fed the inner liquid Euler-state

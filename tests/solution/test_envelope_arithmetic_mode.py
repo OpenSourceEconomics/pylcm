@@ -21,7 +21,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.egm.comparison_arithmetic import ComparisonArithmetic
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import FloatND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -37,7 +39,7 @@ _MARGINAL = jnp.asarray([1 / 3, 1 / 3, 1 / 3, 2.0, 2.0, 2.0])
 _X_QUERY = jnp.asarray([10.0, 10.5, 11.0, 11.1, 11.5, 12.0])
 
 
-def _envelope(arithmetic):
+def _envelope(arithmetic: ComparisonArithmetic) -> tuple[FloatND, FloatND, FloatND]:
     return envelope_at_query(
         endog_grid=_ENDOG_GRID,
         policy=_POLICY,
@@ -51,15 +53,15 @@ def _envelope(arithmetic):
 
 @pytest.mark.parametrize("channel", [0, 1, 2])
 def test_the_ordinary_read_decides_a_well_scaled_envelope_as_the_certified_one_does(
-    channel,
-):
+    channel: int,
+) -> None:
     """On a well-scaled crossing both arithmetics publish the same envelope."""
     certified = _envelope("certified")[channel]
     ordinary = _envelope("ordinary")[channel]
     np.testing.assert_allclose(ordinary, certified, rtol=1e-12, atol=1e-12)
 
 
-def test_the_ordinary_read_emits_none_of_the_certified_machinery():
+def test_the_ordinary_read_emits_none_of_the_certified_machinery() -> None:
     """Selecting the ordinary mode leaves the exact kernel out of the program.
 
     The choice is made in Python rather than traced, so the certified path is

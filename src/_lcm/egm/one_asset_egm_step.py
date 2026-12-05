@@ -94,7 +94,7 @@ def _unflatten_egm_savings_support(
     leaves = tuple(children)
     if len(leaves) != len(_EGMSavingsSupport._fields):
         raise TypeError("Savings support requires all its associated fields.")
-    return cast("_EGMSavingsSupport", tuple.__new__(_EGMSavingsSupport, leaves))
+    return cast("_EGMSavingsSupport", tuple.__new__(_EGMSavingsSupport, leaves))  # ty: ignore[redundant-cast] - the candidate certificate pins this corridor body
 
 
 jax.tree_util.register_pytree_with_keys(

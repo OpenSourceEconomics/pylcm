@@ -688,9 +688,9 @@ def _publish_fixed_component_law(
     def forwarded(*args: EconFunctionArg, **kwargs: EconFunctionArg) -> FloatND:
         return bound(*args, **kwargs)
 
-    forwarded.__wrapped__ = bound  # ty: ignore[unresolved-attribute]
+    forwarded.__wrapped__ = bound  # ty: ignore[missing-attribute]
     signature = inspect.signature(provenance.restricted)
-    forwarded.__signature__ = signature  # ty: ignore[unresolved-attribute]
+    forwarded.__signature__ = signature  # ty: ignore[missing-attribute]
     forwarded.__annotations__ = dict(
         getattr(provenance.restricted, "__annotations__", {})
     )
@@ -758,7 +758,7 @@ def _restricted_law(
         full = func(**call_arguments)
         return full[..., parts_table[:, fixed_table[arguments[state_name]]]]
 
-    restricted.__signature__ = signature  # ty: ignore[unresolved-attribute]
+    restricted.__signature__ = signature  # ty: ignore[missing-attribute]
     restricted.__annotations__ = dict(getattr(func, "__annotations__", {}))
     if not reads_state_directly:
         restricted.__annotations__[state_name] = DiscreteState
@@ -777,7 +777,7 @@ def _recombine(*, name: str, code_by_parts: np.ndarray) -> Callable[..., Discret
         index = kwargs[rest] * n_fixed + kwargs[fixed]
         return _gather_codes(table=table, index=index)
 
-    recombine.__signature__ = inspect.Signature(  # ty: ignore[unresolved-attribute]
+    recombine.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
         [
             inspect.Parameter(
                 rest, inspect.Parameter.KEYWORD_ONLY, annotation=DiscreteState

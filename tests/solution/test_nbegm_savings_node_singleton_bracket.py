@@ -14,21 +14,22 @@ import numpy as np
 
 from _lcm.egm.nbegm_step import nbegm_multi_interval_step_savings
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import FloatND
 from tests.solution._crra_preferences import crra_preferences
 
 _CRRA = 2.0
 _DISCOUNT = 0.95
 
 
-def _utility_of_action(consumption):
+def _utility_of_action(consumption: FloatND) -> FloatND:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
-def test_single_point_savings_node_action_stays_on_the_envelope():
+def test_single_point_savings_node_action_stays_on_the_envelope() -> None:
     """Each liquid point's value is at least its best feasible savings-node action.
 
     A high-savings node feasible only at the top liquid point is a lone
@@ -77,7 +78,7 @@ def test_single_point_savings_node_action_stays_on_the_envelope():
     )
 
 
-def test_envelope_brackets_a_lone_candidate_at_its_own_abscissa():
+def test_envelope_brackets_a_lone_candidate_at_its_own_abscissa() -> None:
     """A live candidate with no same-segment neighbour still wins at its abscissa.
 
     A lone point — a boundary-collapsed interior Euler candidate or any singleton

@@ -19,11 +19,11 @@ from _lcm.typing import DataclassInstance
 from _lcm.utils.dispatchers import productmap
 from lcm import LinSpacedGrid
 from lcm.grids import DiscreteGrid
-from lcm.typing import ScalarInt
+from lcm.typing import ContinuousState, DiscreteState, FloatND, ScalarInt
 
 
 @pytest.fixture
-def binary_discrete_grid():
+def binary_discrete_grid() -> DiscreteGrid:
     # `make_dataclass` is typed as returning a bare `type`.
     cls = cast(
         "type[DataclassInstance]",
@@ -35,11 +35,11 @@ def binary_discrete_grid():
 
 
 @pytest.fixture
-def dummy_continuous_grid():
+def dummy_continuous_grid() -> LinSpacedGrid:
     return LinSpacedGrid(start=0, stop=1, n_points=2)
 
 
-def test_function_evaluator_with_one_continuous_variable():
+def test_function_evaluator_with_one_continuous_variable() -> None:
     wealth_grid = LinSpacedGrid(start=-3, stop=3, n_points=7)
 
     v_interpolation_info = VInterpolationInfo(
@@ -70,7 +70,9 @@ def test_function_evaluator_with_one_continuous_variable():
     assert jnp.allclose(got, expected)
 
 
-def test_function_evaluator_with_one_discrete_variable(binary_discrete_grid):
+def test_function_evaluator_with_one_discrete_variable(
+    binary_discrete_grid: DiscreteGrid,
+) -> None:
     next_V_arr = jnp.array([1, 2])
 
     v_interpolation_info = VInterpolationInfo(
@@ -94,7 +96,7 @@ def test_function_evaluator_with_one_discrete_variable(binary_discrete_grid):
     assert func(next_working=1) == 2
 
 
-def test_function_evaluator(binary_discrete_grid):
+def test_function_evaluator(binary_discrete_grid: DiscreteGrid) -> None:
     """Test get_precalculated_function_evaluator in simple example.
 
     - One discrete state variable: retired (True, False)
@@ -161,7 +163,7 @@ def test_function_evaluator(binary_discrete_grid):
     assert jnp.allclose(out, 801.5)
 
 
-def test_get_lookup_function():
+def test_get_lookup_function() -> None:
     array = jnp.arange(6).reshape(3, 2)
     func = _get_lookup_function(array_name="my_array", axis_names=["a", "b"])
 
@@ -170,7 +172,7 @@ def test_get_lookup_function():
     assert calculated == 4
 
 
-def test_get_coordinate_finder():
+def test_get_coordinate_finder() -> None:
     find_coordinate = _get_coordinate_finder(
         in_name="wealth",
         grid=LinSpacedGrid(start=0, stop=10, n_points=21),
@@ -180,13 +182,13 @@ def test_get_coordinate_finder():
     assert calculated == 11.5
 
 
-def test_get_interpolator():
+def test_get_interpolator() -> None:
     interpolate = _get_interpolator(
         name_of_values_on_grid="vf",
         axis_names=["wealth", "working"],
     )
 
-    def _utility(*, wealth, working):
+    def _utility(*, wealth: ContinuousState, working: DiscreteState) -> FloatND:
         return 2 * wealth - working
 
     prod_utility = productmap(
@@ -206,7 +208,7 @@ def test_get_interpolator():
 
 
 @pytest.mark.illustrative
-def test_get_function_evaluator_illustrative():
+def test_get_function_evaluator_illustrative() -> None:
     a_grid = LinSpacedGrid(start=0, stop=1, n_points=3)
 
     v_interpolation_info = VInterpolationInfo(
@@ -238,7 +240,7 @@ def test_get_function_evaluator_illustrative():
 
 
 @pytest.mark.illustrative
-def test_get_lookup_function_illustrative():
+def test_get_lookup_function_illustrative() -> None:
     values = jnp.array([0, 1, 4])
     func = _get_lookup_function(array_name="xyz", axis_names=["a"])
     pure_lookup_func = partial(func, xyz=values)
@@ -247,7 +249,7 @@ def test_get_lookup_function_illustrative():
 
 
 @pytest.mark.illustrative
-def test_get_coordinate_finder_illustrative():
+def test_get_coordinate_finder_illustrative() -> None:
     find_coordinate = _get_coordinate_finder(
         in_name="a",
         grid=LinSpacedGrid(start=0, stop=1, n_points=3),
@@ -259,13 +261,13 @@ def test_get_coordinate_finder_illustrative():
 
 
 @pytest.mark.illustrative
-def test_get_interpolator_illustrative():
+def test_get_interpolator_illustrative() -> None:
     interpolate = _get_interpolator(
         name_of_values_on_grid="test_name",
         axis_names=["a", "b"],
     )
 
-    def f(*, a, b):
+    def f(*, a: FloatND, b: FloatND) -> FloatND:
         return a - b
 
     prod_f = productmap(
@@ -281,7 +283,9 @@ def test_get_interpolator_illustrative():
 
 
 @pytest.mark.illustrative
-def test_fail_if_interpolation_axes_are_not_last_illustrative(dummy_continuous_grid):
+def test_fail_if_interpolation_axes_are_not_last_illustrative(
+    dummy_continuous_grid: LinSpacedGrid,
+) -> None:
     # Empty intersection of var_names and continuous_vars
 
     v_interpolation_info = VInterpolationInfo(
@@ -330,7 +334,7 @@ def test_fail_if_interpolation_axes_are_not_last_illustrative(dummy_continuous_g
         _fail_if_interpolation_axes_are_not_last(v_interpolation_info)
 
 
-def test_function_evaluator_performs_linear_extrapolation():
+def test_function_evaluator_performs_linear_extrapolation() -> None:
     wealth_grid = LinSpacedGrid(start=0, stop=3, n_points=7)
 
     v_interpolation_info = VInterpolationInfo(

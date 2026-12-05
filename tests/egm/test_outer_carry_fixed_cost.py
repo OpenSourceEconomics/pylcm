@@ -17,7 +17,10 @@ from _lcm.egm.outer_candidates import (
     OuterCandidateResult,
     build_outer_candidate_bank,
 )
-from _lcm.egm.outer_carry import collapse_continuous_candidate_bank
+from _lcm.egm.outer_carry import (
+    ContinuousCollapse,
+    collapse_continuous_candidate_bank,
+)
 from _lcm.egm.outer_search import AdaptiveOuterMesh
 from lcm import LinSpacedGrid
 from lcm.typing import FloatND
@@ -78,7 +81,7 @@ def _analytic_bank() -> OuterCandidateBank:
     return build_outer_candidate_bank(outer_nodes=_NODES, results=results)
 
 
-def _collapse(scale: float | None):
+def _collapse(scale: float | None) -> ContinuousCollapse:
     bank = _analytic_bank()
     keeper = _carry(value=_keeper_value(_M), marginal=_keeper_marginal(_M))
     return collapse_continuous_candidate_bank(

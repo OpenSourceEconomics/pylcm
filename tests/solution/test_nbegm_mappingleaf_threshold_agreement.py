@@ -54,7 +54,7 @@ def _terminal_adjacent_period(
     return max(period for period in solved if "alive" in solved[period])
 
 
-def test_nbegm_mappingleaf_threshold_matches_brute_across_each_cliff():
+def test_nbegm_mappingleaf_threshold_matches_brute_across_each_cliff() -> None:
     """A sub-key threshold places each slice's cliff at the right asset preimage.
 
     With the cliff table nested in the `tax_schedule` mapping leaf, the

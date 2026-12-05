@@ -11,7 +11,7 @@ assuming it is zero.
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.egm.one_asset_egm_step import egm_one_asset_step
+from _lcm.egm.one_asset_egm_step import RetiredEGMResult, egm_one_asset_step
 from tests.conftest import DECIMAL_PRECISION
 from tests.solution._crra_preferences import crra_preferences
 
@@ -25,7 +25,7 @@ _INCOME = 1.0
 _NEXT_VALUE_LEVEL = -0.25
 
 
-def _step():
+def _step() -> RetiredEGMResult:
     """One step whose continuation is flat, so saving carries no marginal value."""
     gross_return = 1.0 + _RETURN
     return egm_one_asset_step(
@@ -41,7 +41,7 @@ def _step():
     )
 
 
-def test_a_borrowing_household_consumes_its_wealth_plus_the_limit():
+def test_a_borrowing_household_consumes_its_wealth_plus_the_limit() -> None:
     """With no marginal value of saving the household borrows to the limit.
 
     Saving nothing is not the corner where borrowing is allowed: the household
@@ -55,7 +55,7 @@ def test_a_borrowing_household_consumes_its_wealth_plus_the_limit():
     )
 
 
-def test_the_constrained_value_discounts_the_landing_point_at_the_limit():
+def test_the_constrained_value_discounts_the_landing_point_at_the_limit() -> None:
     """The continuation is reached from the limit, not from zero savings."""
     preferences = crra_preferences(crra=2.0)
     expected = (

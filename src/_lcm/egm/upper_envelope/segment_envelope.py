@@ -1069,7 +1069,7 @@ def _unflatten_owned_envelope(
     leaves = tuple(children)
     if len(leaves) != len(OwnedEnvelope._fields):
         raise TypeError("Owned envelope reconstruction requires its exact fields.")
-    return cast("OwnedEnvelope", tuple.__new__(OwnedEnvelope, leaves))
+    return cast("OwnedEnvelope", tuple.__new__(OwnedEnvelope, leaves))  # ty: ignore[redundant-cast] - the candidate certificate pins this corridor body
 
 
 jax.tree_util.register_pytree_with_keys(

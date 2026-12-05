@@ -1539,7 +1539,7 @@ def test_certainty_equivalent_subclass_must_supply_an_aggregation() -> None:
 
     with pytest.raises(TypeError, match="aggregate"):
         # The instantiation the type checker rejects is the behaviour under test.
-        OnlyParamNames()  # ty: ignore[call-non-callable]
+        OnlyParamNames()  # ty: ignore[abstract-class-instantiation]
 
 
 @pytest.mark.parametrize("overridden", ["transform", "inverse"])

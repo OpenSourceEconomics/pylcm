@@ -19,6 +19,8 @@ law the FLOW resolves. That isolates the flow: a build that took the flow's oute
 `next_<state>` from the solve bundle chooses the opposite action.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import pandas as pd
 
@@ -32,7 +34,15 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import DiscreteAction, FloatND, Period, ScalarInt
+from lcm.regime import FunctionEntry, StateTransitionEntry
+from lcm.typing import (
+    DiscreteAction,
+    FloatND,
+    FunctionName,
+    Period,
+    ScalarInt,
+    StateName,
+)
 
 
 @categorical(ordered=True)
@@ -97,7 +107,11 @@ PARAMS = {"discount_factor": 0.95, "live": {}, "last": {}}
 IC = pd.DataFrame({"regime_name": "live", "age": 0, "stock": ["bad"] * 8})
 
 
-def _simulate(*, live_functions, state_transitions) -> pd.DataFrame:
+def _simulate(
+    *,
+    live_functions: Mapping[FunctionName, FunctionEntry],
+    state_transitions: Mapping[StateName, StateTransitionEntry],
+) -> pd.DataFrame:
     live = Regime(
         state_transitions=state_transitions,
         states={"stock": DiscreteGrid(category_class=Stock)},
@@ -137,7 +151,7 @@ def _simulate(*, live_functions, state_transitions) -> pd.DataFrame:
     )
 
 
-def test_flow_reads_the_simulate_variant_of_a_phased_chosen_stock():
+def test_flow_reads_the_simulate_variant_of_a_phased_chosen_stock() -> None:
     """A `Phased` `new_stock` read by utility resolves to its simulate variant.
 
     The stock chosen this period is a deterministic consequence of the agent's own
@@ -160,7 +174,7 @@ def test_flow_reads_the_simulate_variant_of_a_phased_chosen_stock():
     )
 
 
-def test_flow_reads_the_simulate_variant_of_a_phased_helper():
+def test_flow_reads_the_simulate_variant_of_a_phased_helper() -> None:
     """The flow sub-DAG is closed: a `Phased` HELPER under `new_stock` is simulate too.
 
     Complements the chosen-stock case: here `new_stock` is a single bare function and

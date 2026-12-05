@@ -12,13 +12,16 @@ the same answer wherever the geometry is separated by far more than the format's
 resolution.
 """
 
-from typing import NamedTuple
+from collections.abc import Sequence
+from typing import NamedTuple, TypedDict
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.egm.comparison_arithmetic import ComparisonArithmetic
 from _lcm.egm.upper_envelope.query import envelope_at_query
+from lcm.typing import FloatND
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -29,7 +32,15 @@ _ROUTES = (
 )
 
 
-def _envelope(*, endog, value, segment, query, arithmetic, block_size=0):
+def _envelope(
+    *,
+    endog: Sequence[float],
+    value: Sequence[float],
+    segment: Sequence[float],
+    query: Sequence[float],
+    arithmetic: ComparisonArithmetic,
+    block_size: int = 0,
+) -> tuple[FloatND, FloatND, FloatND]:
     """Evaluate the envelope, taking policy as half the value and a unit marginal."""
     grid = jnp.asarray(endog)
     return envelope_at_query(
@@ -42,6 +53,15 @@ def _envelope(*, endog, value, segment, query, arithmetic, block_size=0):
         segment_block_size=block_size,
         arithmetic=arithmetic,
     )
+
+
+class _EnvelopeCase(TypedDict):
+    """The geometry `_envelope` reads, without the arithmetic and the route."""
+
+    endog: Sequence[float]
+    value: Sequence[float]
+    segment: Sequence[float]
+    query: Sequence[float]
 
 
 class _Straddle(NamedTuple):
@@ -70,7 +90,9 @@ _STRADDLED = {
 
 @pytest.mark.parametrize("block_size", _ROUTES)
 @pytest.mark.parametrize("position", sorted(_STRADDLED))
-def test_a_straddled_lone_point_owns_the_query_it_brackets(*, position, block_size):
+def test_a_straddled_lone_point_owns_the_query_it_brackets(
+    *, position: str, block_size: int
+) -> None:
     """A lone point storing the larger value wins against a rival passing over it."""
     case = _STRADDLED[position]
     published, _, _ = _envelope(
@@ -89,8 +111,8 @@ def test_a_straddled_lone_point_owns_the_query_it_brackets(*, position, block_si
 @pytest.mark.parametrize("block_size", _ROUTES)
 @pytest.mark.parametrize("position", sorted(_STRADDLED))
 def test_a_straddled_lone_point_loses_to_a_rival_reading_higher(
-    *, position, block_size
-):
+    *, position: str, block_size: int
+) -> None:
     """A lone point storing the smaller value does not take the query from the rival."""
     case = _STRADDLED[position]
     published, _, _ = _envelope(
@@ -107,10 +129,12 @@ def test_a_straddled_lone_point_loses_to_a_rival_reading_higher(
 
 
 @pytest.mark.parametrize("position", sorted(_STRADDLED))
-def test_the_certified_route_matches_the_ordinary_read_at_a_lone_point(position):
+def test_the_certified_route_matches_the_ordinary_read_at_a_lone_point(
+    position: str,
+) -> None:
     """Where the geometry is well separated, the certificate costs no answers."""
     case = _STRADDLED[position]
-    shared = {
+    shared: _EnvelopeCase = {
         "endog": case.endog,
         "value": [5.0, 0.0, 9.0],
         "segment": [1.0, 0.0, 0.0],
@@ -123,7 +147,7 @@ def test_the_certified_route_matches_the_ordinary_read_at_a_lone_point(position)
     )
 
 
-def test_a_lone_point_is_read_at_its_own_abscissa_and_nowhere_else():
+def test_a_lone_point_is_read_at_its_own_abscissa_and_nowhere_else() -> None:
     """A single point contributes its value at its own abscissa only.
 
     Away from it the lone point brackets nothing, so the rival branch owns the
@@ -142,7 +166,9 @@ def test_a_lone_point_is_read_at_its_own_abscissa_and_nowhere_else():
 
 
 @pytest.mark.parametrize("position", sorted(_STRADDLED))
-def test_coincident_nodes_storing_different_values_publish_the_larger(position):
+def test_coincident_nodes_storing_different_values_publish_the_larger(
+    position: str,
+) -> None:
     """Where a branch takes two values at one abscissa, the envelope takes the larger.
 
     The link between two coincident nodes carries no affine line and settles
@@ -163,7 +189,11 @@ def test_coincident_nodes_storing_different_values_publish_the_larger(position):
     )
 
 
-def _straddled_case(*, rng, dtype):
+def _straddled_case(
+    *,
+    rng: np.random.Generator,  # noqa: PAN006 - numpy's random `Generator` is not generic; the hook reads its bare name
+    dtype: np.dtype,
+) -> _EnvelopeCase:
     """Draw one lone point at zero with a rival strictly straddling it.
 
     The rival's endpoints are placed so its reading at zero is a definite
@@ -194,7 +224,7 @@ def _straddled_case(*, rng, dtype):
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2, 3, 4])
-def test_the_certified_owner_at_zero_agrees_with_the_ordinary_read(seed):
+def test_the_certified_owner_at_zero_agrees_with_the_ordinary_read(seed: int) -> None:
     """Over the straddled-lone-point class, the certificate costs no answers.
 
     The class is a lone point at abscissa zero — the arrangement whose flat line
@@ -222,7 +252,9 @@ def test_the_certified_owner_at_zero_agrees_with_the_ordinary_read(seed):
             )
 
 
-def _step_ulps(*, value, steps, dtype):
+def _step_ulps(
+    *, value: np.floating, steps: int, dtype: type[np.floating]
+) -> np.floating:
     """Return `value` moved `steps` representable steps, signed toward ±inf."""
     out = dtype(value)
     toward = dtype(np.inf if steps > 0 else -np.inf)
@@ -235,8 +267,8 @@ def _step_ulps(*, value, steps, dtype):
 @pytest.mark.parametrize("width_exponent", [-8, -60, -120, -400, -1000])
 @pytest.mark.parametrize("lone_point_is_higher", [True, False])
 def test_the_higher_line_owns_the_abscissa_at_any_width_ratio(
-    *, lone_point_is_higher, width_exponent, block_size
-):
+    *, lone_point_is_higher: bool, width_exponent: int, block_size: int
+) -> None:
     """Whichever line reads higher owns the abscissa however narrow the rival is.
 
     The rival's width and the gap being decided are independent quantities: a

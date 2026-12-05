@@ -22,6 +22,8 @@ on and is not covered here.
 No case may raise a confusing missing-argument failure from deep in the target DAG.
 """
 
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import pandas as pd
 from numpy.testing import assert_array_almost_equal as aaae
@@ -36,6 +38,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.result import SimulationResult
 from lcm.typing import DiscreteAction, FloatND, Period, ScalarInt
 from tests.conftest import DECIMAL_PRECISION
 
@@ -91,7 +94,9 @@ PARAMS = {"discount_factor": 0.95, "live": {}, "last": {}}
 IC = pd.DataFrame({"regime_name": "live", "age": 0, "stock": ["bad"] * 8})
 
 
-def _simulated(new_stock=_new_stock):
+def _simulated(
+    new_stock: Callable[[DiscreteAction], FloatND] | Phased = _new_stock,
+) -> SimulationResult:
     live = Regime(
         state_transitions={"stock": _carry_new_stock},
         states={"stock": DiscreteGrid(category_class=Stock)},
@@ -127,7 +132,7 @@ def _simulated(new_stock=_new_stock):
     )
 
 
-def test_service_flow_utility_under_a_bare_rule_is_a_realized_target():
+def test_service_flow_utility_under_a_bare_rule_is_a_realized_target() -> None:
     """A phase-invariant `new_stock` makes the service flow realized, so it computes.
 
     `utility = 1.0 * new_stock` and `new_stock` is `good` (code 1) after `stay`
@@ -142,13 +147,13 @@ def test_service_flow_utility_under_a_bare_rule_is_a_realized_target():
     )
 
 
-def test_ordinary_utility_still_computes():
+def test_ordinary_utility_still_computes() -> None:
     """A regime whose utility reads no chosen stock is unaffected."""
     df = _simulated().to_dataframe(additional_targets=["utility"]).reset_index()
     assert df[df["period"] == 2]["utility"].notna().all()
 
 
-def test_service_flow_under_a_phased_rule_is_realized_at_the_true_variant():
+def test_service_flow_under_a_phased_rule_is_realized_at_the_true_variant() -> None:
     """A `Phased` `new_stock` stays realized, and reports the TRUE service flow.
 
     The flow is *now*, so it is priced under the simulate variant even though the

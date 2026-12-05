@@ -8,22 +8,33 @@ authority failures are prerequisite failures, not a semantic disagreement.
 """
 
 from fractions import Fraction
+from typing import NotRequired, Unpack
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.dcegm_query import DCEGMQuery, FiniteNEGMQueryResult
+from _lcm.egm.dcegm_query import (
+    DCEGMChoiceResult,
+    DCEGMQuery,
+    FiniteNEGMQueryResult,
+)
 from _lcm.egm.query_data import QueryNodeKind
+from _lcm.solution.feasibility import ContinuationReadCounts
 from _lcm.solution.negm import _NEGMPeriodKernel
 from lcm import Model
 from lcm.typing import ContinuousAction, ContinuousState, FloatND
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 from tests.egm._finite_negm_mixed_corner_witness import blend_then_choose
+from tests.egm.test_dynamic_dcegm_passive_consumers import _ChoiceInputs
 from tests.egm.test_finite_negm_public_actual_corner import make_model as make_seed
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
+
+
+class _CountedChoiceInputs(_ChoiceInputs):
+    collect_continuation_read_counts: NotRequired[bool]
 
 
 def quadratic(*, consumption: ContinuousAction) -> FloatND:
@@ -55,7 +66,13 @@ def make_model(*, stock: float, enable_jit: bool) -> Model:
     )
 
 
-def observe_mixed(*, stock: float, runtime_checks: bool, enable_jit: bool, monkeypatch):
+def observe_mixed(
+    *,
+    stock: float,
+    runtime_checks: bool,
+    enable_jit: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[dict[str, np.ndarray]]:
     model = make_model(stock=stock, enable_jit=enable_jit)
     authority = model._regimes["child"].solution.query_authority
     assert authority is not None
@@ -72,16 +89,18 @@ def observe_mixed(*, stock: float, runtime_checks: bool, enable_jit: bool, monke
         model._regimes["parent"].solution.period_kernels[0], _NEGMPeriodKernel
     )
     original = DCEGMQuery.read_choices
-    observed = []
+    observed: list[dict[str, np.ndarray]] = []
 
-    def record(**item):
+    def record(**item: np.ndarray) -> None:
         if (
             float(np.asarray(item.pop("liquid"))) == 1.0
             and float(np.asarray(item.pop("stock"))) == stock
         ):
             observed.append({name: np.array(value) for name, value in item.items()})
 
-    def observed_read(self, **kwargs):
+    def observed_read(
+        self: DCEGMQuery, **kwargs: Unpack[_CountedChoiceInputs]
+    ) -> DCEGMChoiceResult | tuple[DCEGMChoiceResult, ContinuationReadCounts]:
         result = original(self, **kwargs)
         if self.model.authority is authority:
             pair = result if isinstance(result, FiniteNEGMQueryResult) else result[0]
@@ -151,7 +170,9 @@ def observe_mixed(*, stock: float, runtime_checks: bool, enable_jit: bool, monke
     return observed
 
 
-def assert_blended_mixed(*, observed, stock: float, runtime_checks: bool):
+def assert_blended_mixed(
+    *, observed: list[dict[str, np.ndarray]], stock: float, runtime_checks: bool
+) -> None:
     tolerance = 10.0 ** (-DECIMAL_PRECISION)
     reference = blend_then_choose(stock=Fraction(stock))
     for item in observed:
@@ -233,8 +254,8 @@ def assert_blended_mixed(*, observed, stock: float, runtime_checks: bool):
 
 @pytest.mark.parametrize("runtime_checks", [False, True])
 def test_public_mixed_corner_blends_each_kind_before_choosing(
-    *, runtime_checks, monkeypatch
-):
+    *, runtime_checks: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     observed = observe_mixed(
         stock=0.5,
         runtime_checks=runtime_checks,

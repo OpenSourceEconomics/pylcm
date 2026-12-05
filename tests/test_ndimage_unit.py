@@ -12,7 +12,7 @@ from _lcm.regime_building.ndimage import (
 )
 
 
-def test_map_coordinates_wrong_input_dimensions():
+def test_map_coordinates_wrong_input_dimensions() -> None:
     values = jnp.arange(2, dtype=jnp.int32)  # ndim = 1
     coordinates = [
         jnp.array([0], dtype=jnp.int32),
@@ -22,7 +22,7 @@ def test_map_coordinates_wrong_input_dimensions():
         map_coordinates(input=values, coordinates=coordinates)
 
 
-def test_map_coordinates_extrapolation():
+def test_map_coordinates_extrapolation() -> None:
     x = jnp.arange(3.0)
     c = [jnp.array([-2.0, -1.0, 5.0, 10.0])]
 
@@ -32,7 +32,7 @@ def test_map_coordinates_extrapolation():
     assert_array_equal(got, expected)
 
 
-def test_nonempty_sum():
+def test_nonempty_sum() -> None:
     a = jnp.arange(3, dtype=jnp.int32)
 
     expected = a + a + a
@@ -41,7 +41,7 @@ def test_nonempty_sum():
     assert_array_equal(got, expected)
 
 
-def test_nonempty_prod():
+def test_nonempty_prod() -> None:
     a = jnp.arange(3, dtype=jnp.int32)
 
     expected = a * a * a
@@ -50,12 +50,12 @@ def test_nonempty_prod():
     assert_array_equal(got, expected)
 
 
-def test_round_half_away_from_zero_integer():
+def test_round_half_away_from_zero_integer() -> None:
     a = jnp.array([1, 2], dtype=jnp.int32)
     assert_array_equal(_round_half_away_from_zero(a), a)
 
 
-def test_round_half_away_from_zero_float():
+def test_round_half_away_from_zero_float() -> None:
     a = jnp.array([0.5, 1.5], dtype=jnp.float32)
 
     expected = jnp.array([1, 2], dtype=jnp.int32)
@@ -64,7 +64,7 @@ def test_round_half_away_from_zero_float():
     assert_array_equal(got, expected)
 
 
-def test_linear_indices_and_weights_inside_domain():
+def test_linear_indices_and_weights_inside_domain() -> None:
     """Test that the indices and weights are correct for a points inside the domain."""
     coordinates = jnp.array([0, 0.5, 1])
 
@@ -78,7 +78,7 @@ def test_linear_indices_and_weights_inside_domain():
     assert_array_equal(weight_high, jnp.array([0, 0.5, 1], dtype=jnp.float32))
 
 
-def test_linear_indices_and_weights_outside_domain():
+def test_linear_indices_and_weights_outside_domain() -> None:
     coordinates = jnp.array([-1.0, 2.0])
 
     (idx_low, weight_low), (idx_high, weight_high) = _compute_indices_and_weights(
@@ -91,7 +91,7 @@ def test_linear_indices_and_weights_outside_domain():
     assert_array_equal(weight_high, jnp.array([-1, 2], dtype=jnp.float32))
 
 
-def test_linear_indices_and_weights_read_the_coordinate_once():
+def test_linear_indices_and_weights_read_the_coordinate_once() -> None:
     """Index and weights derive from one materialized copy of the coordinate.
 
     Left free, the compiler may recompute the coordinate separately for the

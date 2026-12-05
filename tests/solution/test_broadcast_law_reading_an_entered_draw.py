@@ -13,6 +13,8 @@ declaration yields as many integrands as there are targets,
 and the value differs from what any one target's nodes alone would give.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -26,7 +28,8 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import ContinuousState, ScalarFloat, ScalarInt
+from lcm.regime import StateTransitionEntry
+from lcm.typing import ContinuousState, ScalarFloat, ScalarInt, StateName
 
 # `sigma=0.5, n_std=2` at three points puts symmetric nodes on `mu + (-1, 0, 1)`, so
 # each draw has mean `mu` whatever weights the discretization assigns its nodes.
@@ -66,7 +69,7 @@ def _next_wealth_from_draw(next_shock: ContinuousState) -> ScalarFloat:
     return 2.0 * next_shock
 
 
-def _build(state_transitions) -> Model:
+def _build(state_transitions: Mapping[StateName, StateTransitionEntry]) -> Model:
     """Two targets whose processes are centred three units apart."""
     return Model(
         regimes={

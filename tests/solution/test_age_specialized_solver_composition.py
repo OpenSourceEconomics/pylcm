@@ -16,23 +16,28 @@ be solved on each period's own nodes.
 """
 
 import dataclasses
+from collections.abc import Mapping
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.grids.base import Grid
 from _lcm.regime_building import processing
+from _lcm.solution.contract import SolverBuildContext
 from lcm import (
     AgeGrid,
     AgeRange,
     AgeSpecializedGrid,
     DeterministicTransition,
+    IrregSpacedGrid,
     LinSpacedGrid,
     Model,
     Transition,
 )
 from lcm.solvers import FiniteOuterGrid
 from lcm.transition import AgeSpecializedFunction
+from lcm.typing import FloatND, RegimeName
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.test_models import (
     n_nbegm_toy,
@@ -59,7 +64,7 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 _NEGM_PARAMS = {"discount_factor": 0.95, "alive": {}}
 
 
-def _dcegm_twin_with_wealth_grid(wealth_grid) -> Model:
+def _dcegm_twin_with_wealth_grid(wealth_grid: Grid | AgeSpecializedGrid) -> Model:
     """The DC-EGM twin, with its `wealth` state declared on `wealth_grid`."""
     solver = dataclasses.replace(DCEGM_SOLVER)
     return Model(
@@ -82,7 +87,7 @@ def _dcegm_twin_with_wealth_grid(wealth_grid) -> Model:
     )
 
 
-def test_dcegm_accepts_an_age_specialized_euler_state():
+def test_dcegm_accepts_an_age_specialized_euler_state() -> None:
     """A DC-EGM regime may declare its Euler state on an `AgeSpecializedGrid`.
 
     The grid is the state's, not the solver's, so which solver consumes the state
@@ -94,7 +99,7 @@ def test_dcegm_accepts_an_age_specialized_euler_state():
     assert "wealth" in model.user_regimes["working_life"].states
 
 
-def test_age_invariant_specialized_grid_reproduces_the_plain_dcegm_solve():
+def test_age_invariant_specialized_grid_reproduces_the_plain_dcegm_solve() -> None:
     """An age-invariant `AgeSpecializedGrid` equals the plain-grid DC-EGM solve.
 
     With the same grid at every age the per-period machinery has nothing to vary, so
@@ -133,7 +138,9 @@ def test_age_invariant_specialized_grid_reproduces_the_plain_dcegm_solve():
 
 
 @pytest.mark.parametrize("shift_per_year", [0.0, 0.25])
-def test_dcegm_solves_an_age_varying_euler_state_finitely(shift_per_year):
+def test_dcegm_solves_an_age_varying_euler_state_finitely(
+    shift_per_year: float,
+) -> None:
     """A DC-EGM regime with a moving Euler grid solves to a finite value function.
 
     Every node of every age's grid stays a reachable wealth level, so nothing is
@@ -141,7 +148,7 @@ def test_dcegm_solves_an_age_varying_euler_state_finitely(shift_per_year):
     at coordinates that period's grid never covers.
     """
 
-    def shifted(age):
+    def shifted(age: float) -> IrregSpacedGrid:
         shift = shift_per_year * (age - MIN_AGE)
         return dataclasses.replace(
             WEALTH_GRID, points=jnp.asarray(WEALTH_GRID.to_jax()) + shift
@@ -165,7 +172,7 @@ def test_dcegm_solves_an_age_varying_euler_state_finitely(shift_per_year):
     assert offending == [], f"NaN in the value function at {offending}"
 
 
-def _negm_toy_with_illiquid_grid(illiquid_grid) -> Model:
+def _negm_toy_with_illiquid_grid(illiquid_grid: Grid | AgeSpecializedGrid) -> Model:
     """The kinked NEGM toy, with its durable `illiquid` state on `illiquid_grid`."""
     final_age_alive = 20 + (negm_kinked_toy.N_PERIODS - 2) * 5
     alive = negm_kinked_toy.build_alive_regime()
@@ -194,7 +201,7 @@ def _negm_toy_with_illiquid_grid(illiquid_grid) -> Model:
     )
 
 
-def test_negm_reads_the_durable_grid_of_each_period():
+def test_negm_reads_the_durable_grid_of_each_period() -> None:
     """NEGM's durable nodes come from the period being solved, not one fixed age.
 
     Backward induction is causal: a period's value function can depend only on that
@@ -243,14 +250,16 @@ def test_negm_reads_the_durable_grid_of_each_period():
         )
 
 
-def _nbegm_toy_with_liquid_grid(liquid_grid) -> Model:
+def _nbegm_toy_with_liquid_grid(liquid_grid: Grid | AgeSpecializedGrid) -> Model:
     """The Medicaid case-piece toy, with its `liquid` state on `liquid_grid`."""
     return nbegm_medicaid_toy.build_model(
-        variant="nbegm", n_periods=4, liquid_grid=liquid_grid
+        variant="nbegm",
+        n_periods=4,
+        liquid_grid=liquid_grid,  # ty: ignore[invalid-argument-type] - the toy builder annotates `Grid | None`, but the regime it builds accepts an `AgeSpecializedGrid` too
     )
 
 
-def test_nbegm_reads_the_liquid_grid_of_each_period():
+def test_nbegm_reads_the_liquid_grid_of_each_period() -> None:
     """NBEGM's liquid nodes come from the period being solved, not one fixed age.
 
     Backward induction is causal: a period's value function can depend only on that
@@ -300,7 +309,7 @@ def test_nbegm_reads_the_liquid_grid_of_each_period():
             )
 
 
-def test_nbegm_reads_its_ride_along_continuation_on_the_next_period_s_grid():
+def test_nbegm_reads_its_ride_along_continuation_on_the_next_period_s_grid() -> None:
     """NBEGM interpolates `V_{t+1}` over a co-state on that co-state's `t+1` nodes.
 
     A ride-along co-state is passive: the period-`t` kernel reads its continuation by
@@ -323,7 +332,9 @@ def test_nbegm_reads_its_ride_along_continuation_on_the_next_period_s_grid():
         build=lambda _age: shifted, signature=lambda _age: 1.0
     )
 
-    def solve(wage_grid):
+    def solve(
+        wage_grid: AgeSpecializedGrid,
+    ) -> Mapping[int, Mapping[RegimeName, FloatND]]:
         return (
             nbegm_continuous_ride_along_toy.build_model(
                 variant="nbegm", n_periods=4, n_liquid=60, wage_grid=wage_grid
@@ -352,7 +363,7 @@ def test_nbegm_reads_its_ride_along_continuation_on_the_next_period_s_grid():
             )
 
 
-def test_nnbegm_reads_its_durable_continuation_on_the_next_period_s_grid():
+def test_nnbegm_reads_its_durable_continuation_on_the_next_period_s_grid() -> None:
     """NNBEGM's keeper rides the durable along, and reads it at `period + 1`.
 
     The nested solver holds the durable stock fixed and hands the inner NB-EGM a
@@ -382,7 +393,9 @@ def test_nnbegm_reads_its_durable_continuation_on_the_next_period_s_grid():
         grid=dataclasses.replace(n_nbegm_toy.OUTER_GRID, start=2.0)
     )
 
-    def solve(illiquid_grid):
+    def solve(
+        illiquid_grid: AgeSpecializedGrid,
+    ) -> Mapping[int, Mapping[RegimeName, FloatND]]:
         return (
             n_nbegm_toy.build_model(
                 variant="n_nbegm",
@@ -412,7 +425,9 @@ def test_nnbegm_reads_its_durable_continuation_on_the_next_period_s_grid():
             )
 
 
-def test_no_age_marker_reaches_a_solver_build_context(monkeypatch):
+def test_no_age_marker_reaches_a_solver_build_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Solvers never see an `AgeSpecializedGrid` or `AgeSpecializedFunction`.
 
     Age normalization is the single boundary that turns the markers into concrete
@@ -423,7 +438,7 @@ def test_no_age_marker_reaches_a_solver_build_context(monkeypatch):
     seen = []
     original = processing.SolverBuildContext
 
-    def spy(**kwargs):
+    def spy(**kwargs) -> SolverBuildContext:  # noqa: ANN003, RUF100 - forwards every SolverBuildContext field verbatim; no keyword type mirrors them
         context = original(**kwargs)
         seen.append(context)
         return context

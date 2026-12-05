@@ -15,14 +15,23 @@ import dataclasses
 
 import pytest
 
+from _lcm.typing import DataclassInstance
 from lcm import Model
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import IrregSpacedGrid
+from lcm.typing import RegimeName
 from tests.test_models import n_nbegm_toy, nbegm_common, nbegm_tax_toy
 from tests.test_models.initial_nodes import initial_nodes_of
 
 
-def _rebuilt(*, model, regime_id_class, regime_name, kind, name):
+def _rebuilt(
+    *,
+    model: Model,
+    regime_id_class: type[DataclassInstance],
+    regime_name: RegimeName,
+    kind: str,
+    name: str,
+) -> Model:
     """The model with one grid slot replaced by a runtime-supplied grid."""
     regime = model.user_regimes[regime_name]
     if kind in {"states", "actions"}:
@@ -30,21 +39,23 @@ def _rebuilt(*, model, regime_id_class, regime_name, kind, name):
         grids[name] = IrregSpacedGrid(n_points=int(grids[name].n_points))
         regime = dataclasses.replace(regime, **{kind: grids})
     elif kind == "outer_search":
+        # The declared `Solver` type hides the EGM-family fields this test replaces.
         solver = regime.solver
-        search = solver.outer_search
+        search = solver.outer_search  # ty: ignore[missing-attribute]
         runtime = IrregSpacedGrid(n_points=int(getattr(search, name).n_points))
         solver = dataclasses.replace(
-            solver,
+            solver,  # ty: ignore[invalid-argument-type]
             outer_search=dataclasses.replace(search, **{name: runtime}),
         )
         regime = dataclasses.replace(regime, solver=solver)
     else:
+        # The declared `Solver` type hides the EGM-family fields this test replaces.
         solver = regime.solver
-        holder = solver if kind == "solver" else solver.inner
+        holder = solver if kind == "solver" else solver.inner  # ty: ignore[missing-attribute]
         runtime = IrregSpacedGrid(n_points=int(getattr(holder, name).n_points))
-        holder = dataclasses.replace(holder, **{name: runtime})
+        holder = dataclasses.replace(holder, **{name: runtime})  # ty: ignore[invalid-argument-type]
         solver = (
-            holder if kind == "solver" else dataclasses.replace(solver, inner=holder)
+            holder if kind == "solver" else dataclasses.replace(solver, inner=holder)  # ty: ignore[invalid-argument-type]
         )
         regime = dataclasses.replace(regime, solver=solver)
     return Model(
@@ -56,7 +67,7 @@ def _rebuilt(*, model, regime_id_class, regime_name, kind, name):
     )
 
 
-def _nbegm(*, kind, name):
+def _nbegm(*, kind: str, name: str) -> Model:
     return _rebuilt(
         model=nbegm_tax_toy.build_model(variant="nbegm", n_periods=3),
         regime_id_class=nbegm_common.RegimeId,
@@ -66,7 +77,7 @@ def _nbegm(*, kind, name):
     )
 
 
-def _nnbegm(*, kind, name):
+def _nnbegm(*, kind: str, name: str) -> Model:
     return _rebuilt(
         model=n_nbegm_toy.build_model(variant="n_nbegm"),
         regime_id_class=n_nbegm_toy.RegimeId,
@@ -83,17 +94,19 @@ def _nnbegm(*, kind, name):
         ("states", "liquid", "grid of the liquid state 'liquid'"),
     ],
 )
-def test_nbegm_names_a_runtime_supplied_grid_its_kernel_reads(*, kind, name, role):
+def test_nbegm_names_a_runtime_supplied_grid_its_kernel_reads(
+    *, kind: str, name: str, role: str
+) -> None:
     """The refusal identifies the regime and what the grid is to the solver."""
     with pytest.raises(ModelInitializationError, match=f"{role} in regime 'alive'"):
         _nbegm(kind=kind, name=name)
 
 
-def test_nbegm_accepts_a_runtime_supplied_continuous_action_grid():
+def test_nbegm_accepts_a_runtime_supplied_continuous_action_grid() -> None:
     """The consumption grid may withhold its points: no build step reads it."""
     model = _nbegm(kind="actions", name="consumption")
 
-    assert model.user_regimes["alive"].actions["consumption"].pass_points_at_runtime
+    assert model.user_regimes["alive"].actions["consumption"].pass_points_at_runtime  # ty: ignore[missing-attribute]
 
 
 @pytest.mark.parametrize(
@@ -105,15 +118,17 @@ def test_nbegm_accepts_a_runtime_supplied_continuous_action_grid():
         ("states", "wealth", "grid of the liquid state 'wealth'"),
     ],
 )
-def test_nnbegm_names_a_runtime_supplied_grid_its_kernel_reads(*, kind, name, role):
+def test_nnbegm_names_a_runtime_supplied_grid_its_kernel_reads(
+    *, kind: str, name: str, role: str
+) -> None:
     """Both margins' kernel grids are named the same way the one-margin ones are."""
     with pytest.raises(ModelInitializationError, match=f"{role} in regime 'alive'"):
         _nnbegm(kind=kind, name=name)
 
 
 @pytest.mark.parametrize("name", ["consumption", "illiquid_investment"])
-def test_nnbegm_accepts_a_runtime_supplied_continuous_action_grid(name):
+def test_nnbegm_accepts_a_runtime_supplied_continuous_action_grid(name: str) -> None:
     """Neither margin's action grid is read while the model is built."""
     model = _nnbegm(kind="actions", name=name)
 
-    assert model.user_regimes["alive"].actions[name].pass_points_at_runtime
+    assert model.user_regimes["alive"].actions[name].pass_points_at_runtime  # ty: ignore[missing-attribute]

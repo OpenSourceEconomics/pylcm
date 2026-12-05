@@ -17,7 +17,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.execution.core_program import core_program_graph
+from _lcm.execution.core_program import TiledOutputAxis, core_program_graph
 from _lcm.execution.workspace_planning import workspace_width_candidates
 from lcm import (
     AgeGrid,
@@ -339,7 +339,7 @@ def _solve_action_model(width: int) -> Mapping[int, Mapping[str, FloatND]]:
     return _action_model(width).solve(params=_params(), log_level="debug").values
 
 
-def _cell_axis(*, model: Model):
+def _cell_axis(*, model: Model) -> TiledOutputAxis:
     """Return the `cell` axis `model`'s working value program declares."""
     kernels = model._regimes["working"].solution.period_kernels
     program = core_program_graph(kernel=next(iter(kernels.values())))["main"]

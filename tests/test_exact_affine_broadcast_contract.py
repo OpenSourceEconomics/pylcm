@@ -7,11 +7,14 @@ borrowed from whatever the library happens to hand back.
 """
 
 import jax.numpy as jnp
+import pytest
 
 from _lcm.egm.upper_envelope._exact_affine import ffi
 
 
-def test_broadcast_publishes_a_tuple_when_jax_returns_a_list(monkeypatch):
+def test_broadcast_publishes_a_tuple_when_jax_returns_a_list(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The helper's published container does not depend on jax's."""
     monkeypatch.setattr(ffi.jnp, "broadcast_arrays", lambda *operands: list(operands))
 

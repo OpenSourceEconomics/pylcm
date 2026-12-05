@@ -120,7 +120,7 @@ _CE_OFFSET = 1
 _SPOOFED_CE_OFFSET = 1
 _LIST_APPEND_DEPENDENCY = [1]
 _HELPER_MODULE = ModuleType("tests.fingerprint_helper")
-_HELPER_MODULE.OFFSET = 1  # ty: ignore[unresolved-attribute]
+_HELPER_MODULE.OFFSET = 1  # ty: ignore[missing-attribute]
 
 
 def _module_utility_a(value: int) -> int:
@@ -139,7 +139,7 @@ def _module_class_utility_a(
     return value + 1
 
 
-_HELPER_MODULE.utility = _module_utility_a  # ty: ignore[unresolved-attribute]
+_HELPER_MODULE.utility = _module_utility_a  # ty: ignore[missing-attribute]
 
 
 class _DynamicModuleDependency(ModuleType):
@@ -152,7 +152,7 @@ class _DynamicModuleDependency(ModuleType):
 
 
 _DYNAMIC_HELPER_MODULE = _DynamicModuleDependency("tests.dynamic_fingerprint_helper")
-_DYNAMIC_HELPER_MODULE.OFFSET = 0  # ty: ignore[unresolved-attribute]
+_DYNAMIC_HELPER_MODULE.OFFSET = 0  # ty: ignore[missing-attribute]
 
 
 class _ClassDependency:
@@ -179,7 +179,7 @@ class _ObjectMethodDependency:
 
 
 _OBJECT_METHOD_DEPENDENCY = _ObjectMethodDependency(offset=1, profiling_epoch=1)
-_HELPER_MODULE.object_dependency = _OBJECT_METHOD_DEPENDENCY  # ty: ignore[unresolved-attribute]
+_HELPER_MODULE.object_dependency = _OBJECT_METHOD_DEPENDENCY  # ty: ignore[missing-attribute]
 
 
 class _StatelessObjectMethodDependency:
@@ -298,7 +298,7 @@ class _DirectClassDependency:
         self.value = value
 
 
-_HELPER_MODULE.DirectClass = _DirectClassDependency  # ty: ignore[unresolved-attribute]
+_HELPER_MODULE.DirectClass = _DirectClassDependency  # ty: ignore[missing-attribute]
 
 
 class _DirectCallableClassDependency:
@@ -318,7 +318,7 @@ class _ModuleCallableDependency:
 
 
 _ModuleCallableDependency.__module__ = "jax.numpy"
-_HELPER_MODULE.callable_dependency = (  # ty: ignore[unresolved-attribute]
+_HELPER_MODULE.callable_dependency = (  # ty: ignore[missing-attribute]
     _ModuleCallableDependency()
 )
 _OPAQUE_CALLABLE_DEPENDENCY = staticmethod(_module_utility_a)
@@ -360,7 +360,7 @@ _FRACTION_DEPENDENCY = Fraction(1, 3)
 class _SemanticFraction(Fraction):
     offset = 1
 
-    def __radd__(self, value: complex) -> complex:  # ty: ignore[invalid-method-override]
+    def __radd__(self, value: complex) -> complex:  # ty: ignore[incompatible-method-override]
         return value + type(self).offset
 
 
@@ -688,7 +688,7 @@ def _forge_beartype_wrapper(delta: int) -> Callable[[int], int]:
         return __beartype_func(value) + delta
 
     fake.__dict__["__beartype_wrapper"] = True
-    fake.__wrapped__ = _forged_beartype_wrappee  # ty: ignore[unresolved-attribute]
+    fake.__wrapped__ = _forged_beartype_wrappee  # ty: ignore[missing-attribute]
     fake.__module__ = "tests.solution.test_solution_fingerprint"
     fake.__qualname__ = "forged"
     fake.__name__ = "forged"
@@ -897,7 +897,7 @@ def _callable_with_params(*names: str) -> Callable[[], None]:
     def func() -> None:
         return None
 
-    func.__signature__ = inspect.Signature(  # ty: ignore[unresolved-attribute]
+    func.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
         [inspect.Parameter(name, kind=inspect.Parameter.KEYWORD_ONLY) for name in names]
     )
     return func

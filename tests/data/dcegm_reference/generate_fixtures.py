@@ -32,8 +32,8 @@ import os
 
 os.environ["JAX_ENABLE_X64"] = "1"
 
-import dcegm  # ty: ignore[unresolved-import]
-import dcegm.toy_models as tm  # ty: ignore[unresolved-import]
+import dcegm  # ty: ignore[import-not-found]
+import dcegm.toy_models as tm  # ty: ignore[import-not-found]
 import numpy as np
 import pandas as pd
 

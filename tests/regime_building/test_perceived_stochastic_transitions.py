@@ -11,7 +11,7 @@ state the TRUE law dictates.
 """
 
 from collections.abc import Mapping
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 import jax.numpy as jnp
 import pandas as pd
@@ -39,6 +39,7 @@ from lcm.typing import (
     DiscreteAction,
     FloatND,
     FunctionName,
+    Period,
     ScalarInt,
     StateName,
 )
@@ -90,7 +91,7 @@ def next_good_actual(move: DiscreteAction) -> FloatND:
     return _point_mass(jnp.where(move == Move.stay, 0.0, 1.0))
 
 
-def _next_regime(period):
+def _next_regime(period: Period) -> ScalarInt:
     return jnp.where(period >= 1, RegimeId.last, RegimeId.live)
 
 
@@ -137,7 +138,7 @@ def _simulate(law: StateTransitionEntry) -> pd.DataFrame:
     return res.to_dataframe().reset_index()
 
 
-def test_phased_stochastic_law_is_accepted():
+def test_phased_stochastic_law_is_accepted() -> None:
     """A `StochasticTransition` inside `Phased` is legal for a state transition."""
     _model(
         Phased(
@@ -147,7 +148,7 @@ def test_phased_stochastic_law_is_accepted():
     )
 
 
-def test_q_uses_the_solve_law_and_the_draw_uses_the_simulate_law():
+def test_q_uses_the_solve_law_and_the_draw_uses_the_simulate_law() -> None:
     """The agent acts on beliefs and lives in the truth.
 
     Belief: `stay` leads to good. Truth: `stay` leads to bad. The agent therefore
@@ -170,7 +171,7 @@ def test_q_uses_the_solve_law_and_the_draw_uses_the_simulate_law():
     assert (period_1["good"] == "bad").all(), "the draw must follow the TRUE law"
 
 
-def test_outer_phased_per_target_dict_splits_by_phase():
+def test_outer_phased_per_target_dict_splits_by_phase() -> None:
     """`Phased(solve={t: ...}, simulate={t: ...})` carries the same split, per target.
 
     The outer-dict form is normalized into one entry per target, each holding a
@@ -198,7 +199,7 @@ def test_outer_phased_per_target_dict_splits_by_phase():
     )
 
 
-def test_bare_law_is_unchanged():
+def test_bare_law_is_unchanged() -> None:
     """With one law, beliefs and truth coincide: the agent optimizes against it."""
     df = _simulate(StochasticTransition(func=next_good_actual))
     period_0 = df[df["period"] == 0]
@@ -209,7 +210,7 @@ def test_bare_law_is_unchanged():
     assert (period_1["good"] == "good").all()
 
 
-def test_markov_and_process_states_coexist():
+def test_markov_and_process_states_coexist() -> None:
     """A `Phased` Markov state and a stochastic PROCESS state in one regime.
 
     The two kinds of stochastic next-state weight are built by different machinery and
@@ -282,7 +283,7 @@ def test_markov_and_process_states_coexist():
     )
 
 
-def test_continuation_helper_resolves_from_the_solve_phase():
+def test_continuation_helper_resolves_from_the_solve_phase() -> None:
     """A `Phased` HELPER that a transition depends on must also resolve from solve.
 
     `dags` resolves a transition's arguments against whichever function pool it is
@@ -350,7 +351,7 @@ def test_continuation_helper_resolves_from_the_solve_phase():
     )
 
 
-def test_both_phase_variants_get_their_own_metadata_entry():
+def test_both_phase_variants_get_their_own_metadata_entry() -> None:
     """A `Phased` law contributes one entry PER PHASE, keyed apart.
 
     Each variant is validated on its own, so both must appear under keys of their
@@ -379,7 +380,7 @@ def test_both_phase_variants_get_their_own_metadata_entry():
     assert all(entry.n_outcomes == 2 for entry in entries.values())
 
 
-def test_bare_law_keeps_its_unqualified_key_and_no_phase():
+def test_bare_law_keeps_its_unqualified_key_and_no_phase() -> None:
     """A phase-invariant law is untouched by the phase tagging."""
     live = Regime(
         state_transitions={"good": StochasticTransition(func=next_good_actual)},
@@ -400,7 +401,9 @@ def _bad_probs(move: DiscreteAction) -> FloatND:
 
 
 @pytest.mark.parametrize("bad_phase", ["solve", "simulate"])
-def test_a_malformed_law_is_caught_in_either_phase(bad_phase):
+def test_a_malformed_law_is_caught_in_either_phase(
+    bad_phase: Literal["solve", "simulate"],
+) -> None:
     """Exactly one variant is malformed at a time, and the named phase must fail.
 
     The point of the parametrization: with both variants valid, an implementation that

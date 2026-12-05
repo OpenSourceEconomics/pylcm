@@ -138,7 +138,7 @@ def test_compiled_surfaces_resolve_runtime_thresholds_inside_jit() -> None:
         bind_literal=lambda value: jnp.asarray(value, dtype=jnp.float32),
     )
 
-    def resolve_values(limit):
+    def resolve_values(limit: FloatND) -> tuple[FloatND, BoolND]:
         boundaries = feasibility_axis_boundaries(
             surfaces=surfaces,
             params={"eligible__limit": limit},

@@ -15,6 +15,7 @@ not on which raw points survive.
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from _lcm.egm.interp import interp_on_padded_grid
@@ -24,18 +25,19 @@ from _lcm.egm.upper_envelope.fues import (
     refine_envelope,
 )
 from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from lcm.typing import Float1D, ScalarFloat
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 _ATOL = 1e-8 if X64_ENABLED else 1e-5
 
 
-def _kept(grid, *arrays):
+def _kept(grid: Float1D, *arrays: Float1D) -> tuple[npt.NDArray[np.floating], ...]:
     """Drop the NaN-padded tail, returning the kept prefix of each array."""
     keep = ~np.isnan(np.asarray(grid))
     return (np.asarray(grid)[keep], *(np.asarray(a)[keep] for a in arrays))
 
 
-def _kept_records(*, grid, policy, value):
+def _kept_records(*, grid: Float1D, policy: Float1D, value: Float1D) -> str:
     """Render the published rows so a failed read names what the envelope kept."""
     rows = zip(*_kept(grid, policy, value), strict=True)
     body = "\n".join(
@@ -44,7 +46,9 @@ def _kept_records(*, grid, policy, value):
     return f"kept records (grid, policy, value):\n{body}"
 
 
-def _read_value(*, grid, policy, value, query):
+def _read_value(
+    *, grid: Float1D, policy: Float1D, value: Float1D, query: float
+) -> float:
     """Hermite value read with node slopes `1/c` (the production convention)."""
     slopes = jnp.where(jnp.isnan(policy), jnp.nan, 1.0 / policy)
     return float(
@@ -54,12 +58,12 @@ def _read_value(*, grid, policy, value, query):
     )
 
 
-def _read_policy(*, grid, policy, query):
+def _read_policy(*, grid: Float1D, policy: Float1D, query: float) -> float:
     """Linear (right-continuous at a duplicated kink) policy read."""
     return float(interp_on_padded_grid(x_query=jnp.asarray(query), xp=grid, fp=policy))
 
 
-def test_dominated_duplicate_point_is_not_retained():
+def test_dominated_duplicate_point_is_not_retained() -> None:
     """At a duplicated abscissa, no kept point carries a strictly lower value.
 
     A genuine envelope kink duplicates an abscissa with *equal* value and two
@@ -83,7 +87,7 @@ def test_dominated_duplicate_point_is_not_retained():
             )
 
 
-def test_interior_duplicate_collapses_to_max_value():
+def test_interior_duplicate_collapses_to_max_value() -> None:
     """An interior duplicate abscissa keeps only its maximal-value candidate.
 
     Two candidates sit at `R=1` with values `0` and `1`, the lower one listed
@@ -113,7 +117,7 @@ def test_interior_duplicate_collapses_to_max_value():
     )
 
 
-def test_interpolated_function_is_correct_despite_retained_duplicate():
+def test_interpolated_function_is_correct_despite_retained_duplicate() -> None:
     """The interpolated value/policy is exact even with the duplicate retained.
 
     `interp_on_padded_grid` skips the lower-index duplicate (`side="right"`), so
@@ -137,7 +141,7 @@ def test_interpolated_function_is_correct_despite_retained_duplicate():
     np.testing.assert_allclose(np.asarray(got_policy), 1.0, atol=_ATOL)
 
 
-def _interleaved_segments():
+def _interleaved_segments() -> tuple[Float1D, Float1D, Float1D]:
     """Upper line A(x)=x with two anchors, plus 11 points 0.5 below it.
 
     The eleven below-envelope points interleave A's `(0.1, 0.1)` and `(12, 12)`
@@ -152,7 +156,7 @@ def _interleaved_segments():
     return endog_grid, policy, value
 
 
-def test_interleaved_segments_give_analytic_envelope_at_default_scan():
+def test_interleaved_segments_give_analytic_envelope_at_default_scan() -> None:
     """The refined envelope equals the upper line A(x)=x at the default scan.
 
     The default scan is exhaustive, so it reaches segment A's continuation at
@@ -168,7 +172,7 @@ def test_interleaved_segments_give_analytic_envelope_at_default_scan():
     np.testing.assert_allclose(np.asarray(got), np.asarray(x_query), atol=1e-6)
 
 
-def test_bounded_scan_underscans_when_window_too_small():
+def test_bounded_scan_underscans_when_window_too_small() -> None:
     """An explicit finite scan narrower than the interleave accepts the interlopers.
 
     The exhaustive default is the correctness guarantee; the finite window is an
@@ -191,7 +195,7 @@ def test_bounded_scan_underscans_when_window_too_small():
     np.testing.assert_allclose(max_deviation, 0.5, atol=1e-6)
 
 
-def test_segment_id_label_forces_a_switch_a_flat_policy_notch_misses():
+def test_segment_id_label_forces_a_switch_a_flat_policy_notch_misses() -> None:
     """A `segment_id` label detects a switch the policy-slope test cannot.
 
     Two segments with the *same* policy law (`c = 0.5 R`, so no implied-savings
@@ -230,7 +234,7 @@ def test_segment_id_label_forces_a_switch_a_flat_policy_notch_misses():
     )
 
 
-def test_exact_grid_aligned_branch_crossing_gives_v_shaped_envelope():
+def test_exact_grid_aligned_branch_crossing_gives_v_shaped_envelope() -> None:
     """A branch crossing exactly on a grid node yields the true V-shaped envelope.
 
     Branch A is `V_A(R) = R` (policy 0) and branch B is `V_B(R) = 1 - R`
@@ -258,7 +262,7 @@ def test_exact_grid_aligned_branch_crossing_gives_v_shaped_envelope():
     np.testing.assert_allclose(np.asarray(got), expected, atol=1e-6)
 
 
-def test_underscanning_resolves_when_the_window_covers_all_candidates():
+def test_underscanning_resolves_when_the_window_covers_all_candidates() -> None:
     """Widening the scan past the interleave count recovers the exact envelope.
 
     Locks the boundary of F4: the defect is the bounded window, not the
@@ -278,7 +282,9 @@ def test_underscanning_resolves_when_the_window_covers_all_candidates():
     np.testing.assert_allclose(np.asarray(got), np.asarray(x_query), atol=1e-6)
 
 
-def test_carry_value_row_is_the_unfloored_envelope_while_published_v_is_floored():
+def test_carry_value_row_is_the_unfloored_envelope_while_published_v_is_floored() -> (
+    None
+):
     """The carry value row stays the refined envelope; only `V_row` is floored.
 
     When the closed-form credit-constrained value at an exogenous node exceeds
@@ -316,7 +322,7 @@ def test_carry_value_row_is_the_unfloored_envelope_while_published_v_is_floored(
     assert float(value_row[1]) < float(V_row[0])
 
 
-def test_intersect_lines_parallel_branch_keeps_gradients_finite():
+def test_intersect_lines_parallel_branch_keeps_gradients_finite() -> None:
     """Reverse-mode gradients stay finite through the parallel-lines dead branch.
 
     Parallel candidate lines have no intersection, so the returned abscissa is
@@ -327,7 +333,7 @@ def test_intersect_lines_parallel_branch_keeps_gradients_finite():
 
     zero, one, two, three = (jnp.asarray(v) for v in (0.0, 1.0, 2.0, 3.0))
 
-    def ordinate(y_a):
+    def ordinate(y_a: ScalarFloat) -> ScalarFloat:
         # slope_a == slope_b ⇒ parallel ⇒ the dead branch (abscissa is NaN).
         _x, y = _intersect_lines(
             x_a=zero, y_a=y_a, slope_a=two, x_b=one, y_b=three, slope_b=two
@@ -341,7 +347,7 @@ def test_intersect_lines_parallel_branch_keeps_gradients_finite():
     assert bool(jnp.isfinite(jax.grad(ordinate)(one)))
 
 
-def test_segment_crossing_on_a_node_emits_both_branch_policies():
+def test_segment_crossing_on_a_node_emits_both_branch_policies() -> None:
     """A branch crossing exactly on one branch's sampled node keeps both policies.
 
     Branch A (`c=8`, `V=4.875+.125(R-9)`) is sampled at R=9,10; branch B (`c=2`,
@@ -371,7 +377,7 @@ def test_segment_crossing_on_a_node_emits_both_branch_policies():
     )
 
 
-def test_same_source_duplicates_collapse_across_an_interleaved_source():
+def test_same_source_duplicates_collapse_across_an_interleaved_source() -> None:
     """A same-source duplicate collapses even with another source between the copies.
 
     At R=10 three candidates share value 5: two from source A (`c=8`, savings 2)
@@ -390,7 +396,7 @@ def test_same_source_duplicates_collapse_across_an_interleaved_source():
     assert int(n_kept) == 4
 
 
-def test_exact_node_tie_ordering_is_invariant_to_input_order():
+def test_exact_node_tie_ordering_is_invariant_to_input_order() -> None:
     """Two branches meeting at a node publish the same envelope under any input order.
 
     Branch A (`c=8`) and branch B (`c=4`) cross exactly at R=10 with equal value 5.
@@ -436,7 +442,7 @@ def test_exact_node_tie_ordering_is_invariant_to_input_order():
     ),
     strict=True,
 )
-def test_pointwise_lower_branch_that_owns_an_interval_is_retained():
+def test_pointwise_lower_branch_that_owns_an_interval_is_retained() -> None:
     """FUES bridges a coincident-node crossing — the pinned fast-scan limitation.
 
     Branches A (`c=8`) and B (`c=4`) are both sampled at R=9,10 and cross at
@@ -463,7 +469,7 @@ def test_pointwise_lower_branch_that_owns_an_interval_is_retained():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_exact_resolves_the_coincident_interval_ownership():
+def test_exact_resolves_the_coincident_interval_ownership() -> None:
     """The exact backend reads the correct branch where FUES bridges the crossing.
 
     The escape hatch for the pinned FUES coincident-node limitation
@@ -492,7 +498,7 @@ def test_exact_resolves_the_coincident_interval_ownership():
     )
 
 
-def test_segment_crossing_on_the_later_node_emits_both_branch_policies():
+def test_segment_crossing_on_the_later_node_emits_both_branch_policies() -> None:
     """The mirror of the endpoint crossing: the intersection lands on `grid_i`.
 
     Branch A (`c=8`) is sampled at R=9,9.5 and branch B (`c=2`) at R=10,11; their

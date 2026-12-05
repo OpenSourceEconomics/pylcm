@@ -11,7 +11,7 @@ import numpy as np
 from _lcm.egm.interp import interp_on_padded_grid
 
 
-def test_duplicated_abscissa_jump_reads_each_side_exactly():
+def test_duplicated_abscissa_jump_reads_each_side_exactly() -> None:
     """Queries around a duplicated-abscissa jump read their own side.
 
     The row is `x` below the jump at 5.0 and `x - 100` at and above it; the

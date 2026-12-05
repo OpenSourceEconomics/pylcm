@@ -18,6 +18,7 @@ switching a read fails here until the ledger says why.
 import ast
 import csv
 import pathlib
+from collections.abc import Iterator
 
 import pytest
 
@@ -59,11 +60,13 @@ def _receiver_name(node: ast.expr) -> str | None:
                 return None
 
 
-def _attributes_with_enclosing_function(tree: ast.AST):
+def _attributes_with_enclosing_function(
+    tree: ast.AST,
+) -> Iterator[tuple[ast.Attribute, str]]:
     """Yield each attribute access paired with the function enclosing it."""
     stack: list[str] = []
 
-    def walk(node: ast.AST):
+    def walk(node: ast.AST) -> Iterator[tuple[ast.Attribute, str]]:
         entered = isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         if entered:
             stack.append(node.name)
@@ -130,17 +133,17 @@ def _ledger_keys() -> set[tuple[str, ...]]:
     return {tuple(row[field] for field in _KEY_FIELDS) for row in _ledger_rows()}
 
 
-def test_the_ledger_describes_no_read_that_is_gone():
+def test_the_ledger_describes_no_read_that_is_gone() -> None:
     """A removed or moved read leaves a ledger row with nothing to describe."""
     assert sorted(_ledger_keys() - _scanned_keys()) == []
 
 
-def test_every_read_in_the_source_is_in_the_ledger():
+def test_every_read_in_the_source_is_in_the_ledger() -> None:
     """A new or switched read has to say which view it wants, and why."""
     assert sorted(_scanned_keys() - _ledger_keys()) == []
 
 
-def test_the_ledger_names_each_read_once():
+def test_the_ledger_names_each_read_once() -> None:
     """One row per site, so the class counts are a partition of the reads."""
     keys = [tuple(row[field] for field in _KEY_FIELDS) for row in _ledger_rows()]
 
@@ -148,7 +151,9 @@ def test_the_ledger_names_each_read_once():
 
 
 @pytest.mark.parametrize("row", _ledger_rows(), ids=_row_id)
-def test_each_row_carries_a_classification_the_accessor_agrees_with(row):
+def test_each_row_carries_a_classification_the_accessor_agrees_with(
+    row: dict[str, str],
+) -> None:
     """A row's verdict and the line it describes cannot say different things.
 
     `decomposed` means the line asks what the engine runs, so it must read a
@@ -168,24 +173,24 @@ def test_each_row_carries_a_classification_the_accessor_agrees_with(row):
 
 
 @pytest.mark.parametrize("row", _ledger_rows(), ids=_row_id)
-def test_each_row_reaches_a_verdict(row):
+def test_each_row_reaches_a_verdict(row: dict[str, str]) -> None:
     """Every site is decided, so the class counts partition the reads."""
     assert row["classification"] in _CLASSIFICATIONS
 
 
 @pytest.mark.parametrize("row", _ledger_rows(), ids=_row_id)
-def test_each_row_gives_a_reason(row):
+def test_each_row_gives_a_reason(row: dict[str, str]) -> None:
     """A verdict without a reason is a note to nobody."""
     assert len(row["rationale"]) > 20
 
 
 @pytest.mark.parametrize("row", _ledger_rows(), ids=_row_id)
-def test_each_row_says_whether_a_miss_would_be_silent(row):
+def test_each_row_says_whether_a_miss_would_be_silent(row: dict[str, str]) -> None:
     """Which sites need a positive test is the ledger's most useful column."""
     assert row["fails_silently"] in {"yes", "no"}
 
 
-def test_sources_are_read_as_utf_8_whatever_the_platform_default_is():
+def test_sources_are_read_as_utf_8_whatever_the_platform_default_is() -> None:
     """The scan decodes every source as UTF-8, not as the locale's codec.
 
     House style puts literal `—`, `→` and `μ` in source files, and a platform

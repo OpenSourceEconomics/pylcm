@@ -3,20 +3,22 @@
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from _lcm.power_mean import weighted_power_mean, weighted_power_mean_of_pair
+from lcm.typing import Float1D, FloatND, Int1D
 
 _EXPONENTS = (-4.0, -1.0, -0.25, 0.0, 0.25, 1.0, 4.0)
 
 
-def _bits(value):
+def _bits(value: FloatND | np.floating) -> npt.NDArray[np.unsignedinteger]:
     arr = np.asarray(value)
     uint = np.uint32 if arr.dtype.itemsize == 4 else np.uint64
     return arr.view(uint)
 
 
-def _boundary_payoffs():
+def _boundary_payoffs() -> tuple[np.floating, ...]:
     dtype = jnp.zeros(()).dtype
     info = jnp.finfo(dtype)
     return (
@@ -34,7 +36,7 @@ def test_constant_lottery_keeps_boundary_payoff_bits(exponent: float) -> None:
     dtype = jnp.zeros(()).dtype
     wide = 1100 if dtype.itemsize == 8 else 200
 
-    def aggregate(*, values, shifts):
+    def aggregate(*, values: Float1D, shifts: Int1D) -> FloatND:
         return weighted_power_mean(
             values=values,
             weights=jnp.asarray([2.0, 1.0, 0.5], dtype=dtype),
@@ -59,7 +61,7 @@ def test_constant_pair_keeps_boundary_payoff_bits(exponent: float) -> None:
     """The two-node Koopmans specialization obeys the same invariant."""
     dtype = jnp.zeros(()).dtype
 
-    def aggregate(payoff):
+    def aggregate(payoff: np.floating) -> FloatND:
         return weighted_power_mean_of_pair(
             first=jnp.asarray(payoff, dtype=dtype),
             second=jnp.asarray(payoff, dtype=dtype),

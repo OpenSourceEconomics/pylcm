@@ -2,24 +2,42 @@
 
 import functools
 import importlib
+from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
+from lcm.typing import (
+    BoolND,
+    FloatND,
+    FunctionName,
+    ParameterName,
+    RegimeName,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.simulation import test_nnbegm_candidate_ranking as specimens
 
 _replay = importlib.import_module("_lcm.simulation.simulate")
 
+# One wrapper forwards both replay stages, whose arguments and results differ.
+type _StageValue = object  # noqa: PAN001 - heterogeneous stage arguments and results
 
-def test_reconstruction_and_ranking_compile_with_dynamic_payloads(monkeypatch) -> None:
+
+def test_reconstruction_and_ranking_compile_with_dynamic_payloads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Both numerical stages trace without host reads and rank the complete bank."""
-    observed = []
+    observed: list[FunctionName] = []
 
-    def compile_stage(*, name, metadata_names):
+    def compile_stage(
+        *, name: FunctionName, metadata_names: tuple[ParameterName, ...]
+    ) -> None:
         original = getattr(_replay, name)
 
-        def compiled(**arguments):
+        def compiled(**arguments: _StageValue) -> _StageValue:
             metadata = {key: arguments.pop(key) for key in metadata_names}
             executable = (
                 jax.jit(functools.partial(original, **metadata))
@@ -41,7 +59,15 @@ def test_reconstruction_and_ranking_compile_with_dynamic_payloads(monkeypatch) -
         metadata_names=("regime", "period", "action_names"),
     )
 
-    def q_and_f(*, inner, outer, state, next_regime_to_V_arr, period, age):
+    def q_and_f(
+        *,
+        inner: FloatND,
+        outer: FloatND,
+        state: FloatND,
+        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        period: int,
+        age: ScalarFloat | ScalarInt,
+    ) -> tuple[FloatND, BoolND]:
         del outer, state, next_regime_to_V_arr, period, age
         return inner, jnp.ones_like(inner, dtype=bool)
 

@@ -37,6 +37,8 @@ An aggregator that fails the criterion is one whose optimum an EGM step cannot
 recover from a scalar, and it is rejected rather than silently mis-solved.
 """
 
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -44,6 +46,7 @@ import pytest
 
 from _lcm.egm.ez_kernel import ez_consumption_from_euler
 from lcm.koopmans_aggregation import CESAggregator, LinearAggregator
+from lcm.typing import Float1D, FloatND
 from tests.solution._crra_preferences import crra_preferences
 
 # Exact algebra: closed-form identities and a cross-partial that must vanish, so
@@ -59,9 +62,12 @@ _CRRA = 2.0
 # so it is zero to a few rounding errors rather than bit-zero.
 _SEPARABLE_ATOL = 1e-10
 
+type _Aggregator = Callable[[FloatND, FloatND], FloatND]
+type _Flow = Callable[[FloatND], FloatND]
+
 
 # keyword-only-exempt: library-callback=jax.grad
-def _linear(utility, continuation):
+def _linear(utility: FloatND, continuation: FloatND) -> FloatND:
     return LinearAggregator()(
         utility=jnp.asarray(utility),
         CE=jnp.asarray(continuation),
@@ -70,7 +76,7 @@ def _linear(utility, continuation):
 
 
 # keyword-only-exempt: library-callback=jax.grad
-def _epstein_zin(utility, continuation):
+def _epstein_zin(utility: FloatND, continuation: FloatND) -> FloatND:
     return CESAggregator()(
         utility=jnp.asarray(utility),
         CE=jnp.asarray(continuation),
@@ -80,7 +86,7 @@ def _epstein_zin(utility, continuation):
 
 
 # keyword-only-exempt: library-callback=jax.grad
-def _factoring_interaction(utility, continuation):
+def _factoring_interaction(utility: FloatND, continuation: FloatND) -> FloatND:
     """A coupled aggregator that nonetheless admits an endogenous-grid step.
 
     Its marginal rate of substitution is `(1 + 0.1 CE) / (beta + 0.1 U)`, which
@@ -92,7 +98,7 @@ def _factoring_interaction(utility, continuation):
 
 
 # keyword-only-exempt: library-callback=jax.grad
-def _non_factoring(utility, continuation):
+def _non_factoring(utility: FloatND, continuation: FloatND) -> FloatND:
     """An aggregator whose marginal rate of substitution does not factor.
 
     Its MRS is `(1 + 0.2 U CE) / (beta + 0.1 U^2)`, whose numerator mixes the
@@ -102,20 +108,24 @@ def _non_factoring(utility, continuation):
     return utility + _DISCOUNT_FACTOR * continuation + 0.1 * utility**2 * continuation
 
 
-def _identity_flow(consumption):
+def _identity_flow(consumption: FloatND) -> FloatND:
     """The basic single-good period flow `q(c) = c`."""
     return consumption
 
 
 # keyword-only-exempt: library-callback=jax.grad
-def _log_mrs(aggregator, utility, continuation):
+def _log_mrs(
+    aggregator: _Aggregator, utility: FloatND, continuation: FloatND
+) -> FloatND:
     """Log marginal rate of substitution between flow and continuation."""
     d_utility = jax.grad(aggregator, argnums=0)(utility, continuation)
     d_continuation = jax.grad(aggregator, argnums=1)(utility, continuation)
     return jnp.log(d_utility) - jnp.log(d_continuation)
 
 
-def _flow_curvature_of_mrs(*, aggregator, utility, continuation):
+def _flow_curvature_of_mrs(
+    *, aggregator: _Aggregator, utility: float, continuation: float
+) -> float:
     """`d/dU log MRS`, which is `A'(U) / A(U)` once the MRS factors.
 
     Where factorization holds this is independent of the continuation, so it is
@@ -128,13 +138,23 @@ def _flow_curvature_of_mrs(*, aggregator, utility, continuation):
     )
 
 
-def _separability_defect(*, aggregator, utility, continuation):
+def _separability_defect(
+    *, aggregator: _Aggregator, utility: float, continuation: float
+) -> float:
     """The cross partial that vanishes exactly when the FOC separates."""
     cross = jax.grad(jax.grad(_log_mrs, argnums=1), argnums=2)
     return float(cross(aggregator, jnp.asarray(utility), jnp.asarray(continuation)))
 
 
-def _euler_residual(*, aggregator, consumption, flow, flow_marginal, nu, dnu_ds):
+def _euler_residual(
+    *,
+    aggregator: _Aggregator,
+    consumption: FloatND,
+    flow: _Flow,
+    flow_marginal: _Flow,
+    nu: FloatND,
+    dnu_ds: FloatND,
+) -> FloatND:
     """Log-form interior FOC residual, decreasing in the action.
 
     Taking logs cancels the monotone outer transform, so the residual is the
@@ -147,7 +167,14 @@ def _euler_residual(*, aggregator, consumption, flow, flow_marginal, nu, dnu_ds)
     )
 
 
-def _bisect_euler(*, aggregator, flow, flow_marginal, nu, dnu_ds):
+def _bisect_euler(
+    *,
+    aggregator: _Aggregator,
+    flow: _Flow,
+    flow_marginal: _Flow,
+    nu: float,
+    dnu_ds: float,
+) -> float:
     """Solve the AD-derived FOC for the action, with no closed form assumed."""
     lower, upper = 1e-8, 1e4
     for _ in range(200):
@@ -175,8 +202,8 @@ def _bisect_euler(*, aggregator, flow, flow_marginal, nu, dnu_ds):
 )
 @pytest.mark.parametrize(("utility", "continuation"), [(0.7, 1.3), (2.5, 0.4)])
 def test_built_in_aggregators_admit_an_endogenous_grid_step(
-    *, aggregator, utility, continuation
-):
+    *, aggregator: _Aggregator, utility: float, continuation: float
+) -> None:
     """Both shipped aggregators separate, so a scalar determines the action."""
     assert abs(
         _separability_defect(
@@ -187,8 +214,8 @@ def test_built_in_aggregators_admit_an_endogenous_grid_step(
 
 @pytest.mark.parametrize(("utility", "continuation"), [(0.7, 1.3), (2.5, 0.4)])
 def test_a_non_factoring_aggregator_is_detected_as_outside_the_contract(
-    *, utility, continuation
-):
+    *, utility: float, continuation: float
+) -> None:
     """An aggregator whose MRS does not factor is rejected.
 
     The defect is a finite quantity, not a rounding-scale one, so the criterion
@@ -205,8 +232,8 @@ def test_a_non_factoring_aggregator_is_detected_as_outside_the_contract(
 
 @pytest.mark.parametrize(("utility", "continuation"), [(0.7, 1.3), (2.5, 0.4)])
 def test_coupling_the_two_arguments_does_not_by_itself_disqualify(
-    *, utility, continuation
-):
+    *, utility: float, continuation: float
+) -> None:
     """An aggregator may couple flow and continuation and still separate.
 
     This pins the contract's boundary where it actually is. Reading the
@@ -224,7 +251,9 @@ def test_coupling_the_two_arguments_does_not_by_itself_disqualify(
 
 
 @pytest.mark.parametrize("dnu_ds", [0.35, 1.2])
-def test_the_derived_condition_reproduces_the_time_separable_euler_equation(dnu_ds):
+def test_the_derived_condition_reproduces_the_time_separable_euler_equation(
+    dnu_ds: float,
+) -> None:
     """With `LinearAggregator` the contract yields `c = (beta * dnu/ds)^(-1/crra)`."""
     got = _bisect_euler(
         aggregator=_linear,
@@ -238,7 +267,9 @@ def test_the_derived_condition_reproduces_the_time_separable_euler_equation(dnu_
 
 
 @pytest.mark.parametrize(("nu", "dnu_ds"), [(1.4, 0.6), (0.8, 1.9)])
-def test_the_derived_condition_reproduces_the_epstein_zin_closed_form(*, nu, dnu_ds):
+def test_the_derived_condition_reproduces_the_epstein_zin_closed_form(
+    *, nu: float, dnu_ds: float
+) -> None:
     """With `CESAggregator` the contract yields `ez_consumption_from_euler`.
 
     The kernel's closed form covers a period flow whose risk-adjusted marginal
@@ -265,7 +296,7 @@ def test_the_derived_condition_reproduces_the_epstein_zin_closed_form(*, nu, dnu
 
 
 # keyword-only-exempt: library-callback=jax.grad
-def _convex_flow_side(utility, continuation):
+def _convex_flow_side(utility: FloatND, continuation: FloatND) -> FloatND:
     """A factoring aggregator whose flow-side factor `A` increases.
 
     Additively separable, so it factors and admits an endogenous-grid step. But
@@ -285,8 +316,8 @@ def _convex_flow_side(utility, continuation):
 )
 @pytest.mark.parametrize(("utility", "continuation"), [(0.7, 1.3), (2.5, 0.4)])
 def test_shipped_aggregators_also_admit_numeric_inversion(
-    *, aggregator, utility, continuation
-):
+    *, aggregator: _Aggregator, utility: float, continuation: float
+) -> None:
     """Both shipped aggregators have a non-increasing flow-side factor.
 
     With `g = A(q(c)) q_c(c)`, the derivative is
@@ -305,8 +336,8 @@ def test_shipped_aggregators_also_admit_numeric_inversion(
 
 @pytest.mark.parametrize(("utility", "continuation"), [(0.7, 1.3), (2.5, 0.4)])
 def test_factorization_alone_does_not_license_numeric_inversion(
-    *, utility, continuation
-):
+    *, utility: float, continuation: float
+) -> None:
     """An aggregator can factor and still forbid a bracketed root find.
 
     This is why admissibility and invertibility are two gates rather than one:
@@ -327,7 +358,7 @@ def test_factorization_alone_does_not_license_numeric_inversion(
     )
 
 
-def test_the_flow_side_curvature_predicts_the_direction_of_g():
+def test_the_flow_side_curvature_predicts_the_direction_of_g() -> None:
     """`d/dU log MRS` has the sign of `g`'s slope for a concave flow.
 
     Checked directly rather than inferred: `g` is sampled across a bracket for
@@ -340,7 +371,7 @@ def test_the_flow_side_curvature_predicts_the_direction_of_g():
     """
     actions = jnp.linspace(0.2, 4.0, 40)
 
-    def g_values(aggregator):
+    def g_values(aggregator: _Aggregator) -> Float1D:
         return jnp.asarray(
             [
                 jnp.exp(_log_mrs(aggregator, c**0.75, jnp.asarray(1.0)))

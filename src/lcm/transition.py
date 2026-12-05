@@ -1007,7 +1007,7 @@ class ByPeriod(ByAge):
 
     @classmethod
     # The explicit period vocabulary deliberately differs from ByAge's keywords.
-    def until(  # ty: ignore[invalid-method-override]
+    def until(  # ty: ignore[incompatible-method-override]
         cls,
         *,
         stop_period_exclusive: int,
@@ -1031,7 +1031,7 @@ class ByPeriod(ByAge):
         )
 
     # Period horizons are named; the inherited age-only form retains positional use.
-    def resolve(  # ty: ignore[invalid-method-override]
+    def resolve(  # ty: ignore[incompatible-method-override]
         self, *, ages: TimeAxis | None = None, n_periods: int | None = None
     ) -> ResolvedSchedule:
         """Resolve against a period horizon, with no implied age labels."""

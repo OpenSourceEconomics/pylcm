@@ -401,9 +401,9 @@ def test_simulate_projector_equals_the_solve_folds_projected_coordinate() -> Non
     # router's own binding.
     target_states = {"x": jnp.array([0.0, 1.0])}
     simulated = projector(
-        **{name: target_states[name] for name in projector.arg_provenance.states},  # ty: ignore[unresolved-attribute]
+        **{name: target_states[name] for name in projector.arg_provenance.states},  # ty: ignore[missing-attribute]
         **bind_provenance_params(
-            provenance=projector.arg_provenance,  # ty: ignore[unresolved-attribute]
+            provenance=projector.arg_provenance,  # ty: ignore[missing-attribute]
             flat_params=flat_params,
             source_name="src",
             target_name="target",
@@ -959,7 +959,7 @@ def test_gate_param_named_like_a_target_helper_param_builds_as_a_source_param() 
     )
     source_qnames = sorted(
         qname
-        for namespace, qname in evaluator.arg_provenance.params.values()  # ty: ignore[unresolved-attribute]
+        for namespace, qname in evaluator.arg_provenance.params.values()  # ty: ignore[missing-attribute]
         if namespace == SOURCE_PARAMS
     )
     assert source_qnames == ["target__predicate__target_scale"]

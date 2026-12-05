@@ -63,7 +63,7 @@ F1_POLICY = [10.0, 10.0, 3.0, 3.0, 1.0, 1.0]
 F1_VALUE = [1.0, 1.1, 0.84, 0.84 + 1.0 / 3.0, 0.8, 1.4]
 
 
-def test_a_middle_branch_owning_an_interior_interval_is_published():
+def test_a_middle_branch_owning_an_interior_interval_is_published() -> None:
     """Branch B owns R in [0.686, 0.96] and must survive the envelope."""
     grid, policy, value, _ = _refine(grid=F1_GRID, policy=F1_POLICY, value=F1_VALUE)
     # Exact envelope at R=0.8 is B: value 0.84 + 0.8/3, policy 3.
@@ -75,7 +75,7 @@ def test_a_middle_branch_owning_an_interior_interval_is_published():
     )
 
 
-def test_an_exact_node_aligned_crossing_separates_the_two_policies():
+def test_an_exact_node_aligned_crossing_separates_the_two_policies() -> None:
     """A and B meet exactly at R=10, and B owns the right-hand side."""
     grid, policy, value, _ = _refine(
         grid=[9.0, 10.0, 9.5, 10.5],
@@ -90,7 +90,7 @@ def test_an_exact_node_aligned_crossing_separates_the_two_policies():
     )
 
 
-def test_a_strictly_dominant_branch_is_not_masked_by_a_large_value_level():
+def test_a_strictly_dominant_branch_is_not_masked_by_a_large_value_level() -> None:
     """A few-ULP gap at a large level still decides ownership."""
     level = 1.0e12 if jnp.zeros(()).dtype == jnp.float64 else 1.0e5
     gap = 2.0 * float(jnp.spacing(jnp.asarray(level)))
@@ -104,7 +104,7 @@ def test_a_strictly_dominant_branch_is_not_masked_by_a_large_value_level():
     )
 
 
-def test_a_single_concave_branch_passes_through_unchanged():
+def test_a_single_concave_branch_passes_through_unchanged() -> None:
     """With nothing to refine the envelope reproduces the candidate chain."""
     grid, policy, value, n_kept = _refine(
         grid=[1.0, 2.0, 3.0], policy=[0.5, 1.0, 1.5], value=[0.0, 1.0, 1.5]
@@ -115,7 +115,7 @@ def test_a_single_concave_branch_passes_through_unchanged():
     np.testing.assert_allclose(value, [0.0, 1.0, 1.5])
 
 
-def test_the_refined_row_is_weakly_ascending_and_nan_padded():
+def test_the_refined_row_is_weakly_ascending_and_nan_padded() -> None:
     """The published row keeps the envelope's grid order and pads the tail."""
     out_grid, _, _, n_kept = jax.jit(
         lambda g, p, v: refine_envelope_exact(
@@ -128,7 +128,7 @@ def test_the_refined_row_is_weakly_ascending_and_nan_padded():
     assert np.all(np.isnan(np.asarray(out_grid)[keep:]))
 
 
-def test_dead_candidates_are_excluded_from_the_envelope():
+def test_dead_candidates_are_excluded_from_the_envelope() -> None:
     """NaN-padded candidates neither contribute nor bridge a branch."""
     grid, _policy, value, _ = _refine(
         grid=[1.0, 2.0, float("nan"), 3.0],
@@ -153,7 +153,7 @@ def _oracle_branches() -> tuple[Branch, ...]:
 @pytest.mark.parametrize(
     "query", [0.05, 0.2, 0.35, 0.5, 0.65, 0.7, 0.75, 0.8, 0.9, 0.95, 1.05, 1.15]
 )
-def test_published_value_matches_the_exact_rational_envelope(query: float):
+def test_published_value_matches_the_exact_rational_envelope(query: float) -> None:
     """The refined row agrees with the exact envelope away from the nodes too."""
     grid, _policy, value, _ = _refine(grid=F1_GRID, policy=F1_POLICY, value=F1_VALUE)
     expected, _owners = exact_envelope(branches=_oracle_branches(), q=Fraction(query))
@@ -162,7 +162,7 @@ def test_published_value_matches_the_exact_rational_envelope(query: float):
     )
 
 
-def test_a_crossing_rounding_onto_a_node_still_hands_over():
+def test_a_crossing_rounding_onto_a_node_still_hands_over() -> None:
     """A branch that overtakes just short of a node takes ownership at that node.
 
     The overtaking point is a float, so it can round onto the node bounding the
@@ -203,7 +203,7 @@ def test_a_crossing_rounding_onto_a_node_still_hands_over():
     assert published[keep - 1] == pytest.approx(18.259645462036133, abs=_tolerance())
 
 
-def test_a_chain_folding_past_the_capacity_poisons_the_row():
+def test_a_chain_folding_past_the_capacity_poisons_the_row() -> None:
     """A chain with more branches over one cell than the capacity fails loud.
 
     The fold count is a property of the data, not of the action space, so the
@@ -243,7 +243,7 @@ def _refine_at_capacity(
     )
 
 
-def test_many_local_folds_publish_within_a_per_cell_capacity():
+def test_many_local_folds_publish_within_a_per_cell_capacity() -> None:
     """The capacity bounds the runs over one cell, not the runs in the chain.
 
     A fine savings grid resolves every small fold that the continuation's kinks
@@ -263,7 +263,7 @@ def test_many_local_folds_publish_within_a_per_cell_capacity():
         np.testing.assert_array_equal(got, expected)
 
 
-def test_a_backward_stretch_does_not_crowd_a_later_run_out_of_the_capacity():
+def test_a_backward_stretch_does_not_crowd_a_later_run_out_of_the_capacity() -> None:
     """Points on a resource-falling stretch never displace a later branch.
 
     Each point of a backward stretch is a run of its own that spans no interval
@@ -284,7 +284,7 @@ def test_a_backward_stretch_does_not_crowd_a_later_run_out_of_the_capacity():
         np.testing.assert_array_equal(got, expected)
 
 
-def test_a_chain_within_the_capacity_publishes_an_envelope():
+def test_a_chain_within_the_capacity_publishes_an_envelope() -> None:
     """The same chain refines normally once the capacity covers its branches."""
     grid = [10.0, 14.0, 11.0, 17.0, 12.0, 20.0, 13.0, 23.0, 15.0, 26.0]
     _out_grid, _out_policy, _out_value, n_kept = refine_envelope_exact(
@@ -297,7 +297,7 @@ def test_a_chain_within_the_capacity_publishes_an_envelope():
     assert 0 < int(n_kept) <= 64
 
 
-def test_refinement_is_vmap_compatible():
+def test_refinement_is_vmap_compatible() -> None:
     """A batch of candidate rows refines with static shapes."""
     grids = jnp.array([F1_GRID, F1_GRID])
     policies = jnp.array([F1_POLICY, F1_POLICY])
@@ -313,7 +313,7 @@ def test_refinement_is_vmap_compatible():
     assert n_kept.tolist()[0] == n_kept.tolist()[1]
 
 
-def test_runs_sharing_a_slot_may_touch_at_an_endpoint():
+def test_runs_sharing_a_slot_may_touch_at_an_endpoint() -> None:
     """Two branches that only touch at one abscissa do not overlap.
 
     The third branch, `[3, 10]`, ends exactly where the first, `[10, 12]`,

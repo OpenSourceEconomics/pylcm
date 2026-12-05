@@ -52,20 +52,22 @@ class _ConsumerTemplates(TypedDict):
     upstream_carry: dict[str, jax.ShapeDtypeStruct]
 
 
-def _producer_function(*, x):
+def _producer_function(*, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
     return x + 1.0, {"carry": x * 2.0}
 
 
-def _consumer_function(*, x, upstream_value, upstream_carry):
+def _consumer_function(
+    *, x: FloatND, upstream_value: FloatND, upstream_carry: Mapping[str, FloatND]
+) -> FloatND:
     return x + upstream_value + upstream_carry["carry"]
 
 
-def _build_x(context):
+def _build_x(context: CoreBuildContext) -> dict[str, FloatND]:
     del context
     return {"x": jnp.zeros((3,))}
 
 
-def _graph():
+def _graph() -> dict[str, CoreProgram]:
     producer = CoreProgram(
         name="producer",
         function=_producer_function,
@@ -97,14 +99,14 @@ def _graph():
 
 
 class _Kernel:
-    def __init__(self, *, programs):
+    def __init__(self, *, programs: Mapping[str, CoreProgram]) -> None:
         self._programs = programs
 
-    def core_programs(self):
+    def core_programs(self) -> Mapping[str, CoreProgram]:
         return self._programs
 
 
-def _context():
+def _context() -> CoreBuildContext:
     return CoreBuildContext(
         state_action_space=None,
         next_regime_to_V_arr={},
@@ -126,7 +128,7 @@ class _CountingProducer:
     calls: list[int]
     """One entry per call, so a shared producer's trace count is readable."""
 
-    def __call__(self, *, x):
+    def __call__(self, *, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
         """Publish the producer's two labelled subtrees and record the call."""
         self.calls.append(1)
         return x + 1.0, {"carry": x * 2.0}
@@ -173,12 +175,12 @@ def _one_record(
     }
 
 
-def _middle_function(*, upstream):
+def _middle_function(*, upstream: FloatND) -> FloatND:
     """Publish one row from the row its producer published."""
     return upstream * 2.0
 
 
-def _build_nothing(context):
+def _build_nothing(context: CoreBuildContext) -> dict[str, FloatND]:
     """Return no arguments, ignoring the build context."""
     del context
     return {}
@@ -227,13 +229,15 @@ def _chain_programs() -> dict[str, CoreProgram]:
     }
 
 
-def _blocking_function(*, x, candidate, width):
+def _blocking_function(
+    *, x: FloatND, candidate: FloatND, width: int
+) -> tuple[FloatND, FloatND]:
     """Publish a reduced row and, separately, one row per candidate block."""
     blocks = -(-candidate.shape[0] // width)
     return x + jnp.max(candidate), jnp.zeros((blocks,), dtype=x.dtype)
 
 
-def _build_candidates(context):
+def _build_candidates(context: CoreBuildContext) -> dict[str, FloatND]:
     """Return the state row and the streamed candidate coordinate."""
     del context
     return {"x": jnp.zeros((3,)), "candidate": jnp.arange(5.0)}
@@ -346,7 +350,8 @@ def test_a_consumer_lowers_against_the_templates_and_runs_on_real_arrays() -> No
         **materialized["consumer"].arguments, **templates
     )
     compiled = lowered.compile()
-    value, carry = _producer_function(**materialized["producer"].arguments)
+    # The materialized arguments are typed as any pytree; `_build_x` built an array.
+    value, carry = _producer_function(**materialized["producer"].arguments)  # ty: ignore[invalid-argument-type]
     out = compiled(
         **materialized["consumer"].arguments, upstream_value=value, upstream_carry=carry
     )
@@ -372,7 +377,9 @@ def test_dispatching_a_wrongly_shaped_internal_input_is_refused() -> None:
     ],
     ids=["unknown-producer", "unknown-label"],
 )
-def test_an_internal_input_must_name_a_declared_output(*, bad_ref, match) -> None:
+def test_an_internal_input_must_name_a_declared_output(
+    *, bad_ref: InternalInputRef, match: str
+) -> None:
     """Building a graph refuses a reference to an unknown producer or label."""
     programs = _graph()
     requirements = CoreExecutionRequirements(
@@ -478,7 +485,7 @@ def test_a_template_for_an_unreachable_path_names_the_path() -> None:
         )
 
 
-def _scoped_graph():
+def _scoped_graph() -> dict[str, CoreProgram]:
     """A producer kept only for replay feeding a consumer kept only without it."""
     programs = _graph()
     key = ArtifactKey(type_id="tests.internal_outputs.producer")

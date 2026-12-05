@@ -17,7 +17,7 @@ GRID = jnp.arange(6.0)
 VALUES = GRID**2
 
 
-def test_limit_from_below_stays_below_the_cliff_when_no_node_lies_between():
+def test_limit_from_below_stays_below_the_cliff_when_no_node_lies_between() -> None:
     """With `(0.3, 0.7)` empty, the limit below `0.7` reads the node at `0.0`.
 
     The first node above `0.3` is `1.0`, on the far side of the cliff at `0.7`,
@@ -36,7 +36,7 @@ def test_limit_from_below_stays_below_the_cliff_when_no_node_lies_between():
     np.testing.assert_allclose(below, 0.0, atol=1e-12)
 
 
-def test_limit_from_above_stays_above_the_cliff_when_no_node_lies_between():
+def test_limit_from_above_stays_above_the_cliff_when_no_node_lies_between() -> None:
     """With `(0.3, 0.7)` empty, the limit above `0.3` reads the node at `1.0`."""
     above = float(
         _bounded_limit_above(
@@ -50,7 +50,7 @@ def test_limit_from_above_stays_above_the_cliff_when_no_node_lies_between():
     np.testing.assert_allclose(above, 1.0, atol=1e-12)
 
 
-def test_limit_from_below_extrapolates_from_two_in_interval_nodes():
+def test_limit_from_below_extrapolates_from_two_in_interval_nodes() -> None:
     """With `(0.5, 3.5)` holding three nodes, the limit is the linear extension.
 
     The two nodes nearest the cliff are `2.0` and `3.0` with values `4.0` and
@@ -68,7 +68,7 @@ def test_limit_from_below_extrapolates_from_two_in_interval_nodes():
     np.testing.assert_allclose(below, 11.5, atol=1e-12)
 
 
-def test_limit_from_above_extrapolates_from_two_in_interval_nodes():
+def test_limit_from_above_extrapolates_from_two_in_interval_nodes() -> None:
     """With `(0.5, 3.5)` holding three nodes, the limit above `0.5` is `0.0`.
 
     The two nodes nearest the cliff are `1.0` and `2.0` with values `1.0` and

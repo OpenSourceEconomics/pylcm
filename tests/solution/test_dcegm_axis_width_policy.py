@@ -237,7 +237,7 @@ def _captured_widths(
 
 
 def test_an_unbudgeted_solve_streams_every_axis_at_its_bootstrap_width(
-    *, monkeypatch, tmp_path
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """With nothing declared, each loop runs bounded rather than fused."""
     assert _captured_widths(
@@ -249,7 +249,7 @@ def test_an_unbudgeted_solve_streams_every_axis_at_its_bootstrap_width(
 
 @pytest.mark.parametrize("axis", sorted(_EXTENTS))
 def test_naming_the_extent_plans_the_whole_axis(
-    *, axis: str, monkeypatch, tmp_path
+    *, axis: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """`axis_widths={axis: extent}` dispatches the whole axis, i.e. one tile."""
     widths = _captured_widths(
@@ -263,7 +263,7 @@ def test_naming_the_extent_plans_the_whole_axis(
 
 @pytest.mark.usefixtures("synthetic_peaks")
 def test_a_budget_the_widest_candidate_fits_reaches_every_extent(
-    *, monkeypatch, tmp_path
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A declared device-memory budget large enough plans the full extents."""
     budget = _BYTES_PER_CELL * math.prod(_EXTENTS.values()) * 2

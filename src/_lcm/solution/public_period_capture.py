@@ -16,7 +16,7 @@ import jax
 import jaxlib
 import numpy as np
 from jaxlib import (
-    _hlo,  # ty: ignore[unresolved-import] - installed native API has no stub
+    _hlo,  # ty: ignore[missing-module-member] - installed native API has no stub
 )
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import _installed_native_directory

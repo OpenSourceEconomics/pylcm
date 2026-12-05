@@ -15,23 +15,27 @@ not:
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 
 from _lcm.egm.nbegm_step import nbegm_per_interval_continuation_step_savings
+from lcm.typing import FloatND
 from tests.solution._crra_preferences import crra_preferences
 
 _CRRA = 2.0
 _DISCOUNT = 0.95
 
 
-def _utility_of_action(consumption):
+def _utility_of_action(
+    consumption: npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
-def test_high_liquid_value_uses_the_upper_savings_corner():
+def test_high_liquid_value_uses_the_upper_savings_corner() -> None:
     """At high liquid where saving the grid maximum dominates, the value is finite.
 
     A continuation that rises steeply in savings makes `s = savings_grid[-1]` optimal at
@@ -76,7 +80,7 @@ def test_high_liquid_value_uses_the_upper_savings_corner():
     np.testing.assert_allclose(value[-1], node_value.max(), atol=1e-2, rtol=1e-2)
 
 
-def test_corners_use_true_cash_on_hand_where_the_affine_model_goes_negative():
+def test_corners_use_true_cash_on_hand_where_the_affine_model_goes_negative() -> None:
     """A corner stays finite where the per-interval affine budget goes below zero.
 
     An undeclared kink in the budget (a consumption floor that binds only in part of
@@ -116,7 +120,7 @@ def test_corners_use_true_cash_on_hand_where_the_affine_model_goes_negative():
     np.testing.assert_array_less(no_save - 1e-4, np.asarray(value))
 
 
-def test_corner_is_visible_when_an_interval_holds_one_grid_point():
+def test_corner_is_visible_when_an_interval_holds_one_grid_point() -> None:
     """A corner in a singleton interval is not lost by the link-only envelope.
 
     With a coarse liquid grid and breakpoints that put a single grid point inside an

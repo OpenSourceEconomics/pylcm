@@ -27,9 +27,12 @@ from lcm import (
     ByAge,
     DeterministicTransition,
     Model,
+    Regime,
     StochasticTransition,
     Transition,
 )
+from lcm.consumption_savings_regime import ConsumptionSavingsRegime
+from lcm.solvers import EnvelopeConfig
 from lcm.transition import TransitionLaw
 from lcm.typing import BoolND, DiscreteAction
 from lcm_examples.iskhakov_et_al_2017 import (
@@ -37,7 +40,7 @@ from lcm_examples.iskhakov_et_al_2017 import (
     WORKING_LIFE_LAW,
     dead,
 )
-from tests.envelope_configs import envelope_config
+from tests.envelope_configs import EnvelopeName, envelope_config
 from tests.test_models.deterministic import base, retirement_only
 from tests.test_models.deterministic.dcegm_variants import (
     dcegm_retirement,
@@ -77,13 +80,15 @@ def _lifecycle_edges(
     }
 
 
-def _with_backend(*, regime, envelope):
+def _with_backend(
+    *, regime: ConsumptionSavingsRegime, envelope: EnvelopeName | EnvelopeConfig
+) -> Regime:
     """Rebuild a DC-EGM regime with the chosen upper-envelope backend."""
-    solver = dataclasses.replace(regime.solver, envelope=envelope_config(envelope))
+    solver = dataclasses.replace(regime.solver, envelope=envelope_config(envelope))  # ty: ignore[invalid-argument-type] - the bound DC-EGM solver is a dataclass; the field names the solver base
     return regime.replace(solver=solver)
 
 
-def _retirement_only_model(*, envelope, n_periods):
+def _retirement_only_model(*, envelope: EnvelopeName, n_periods: int) -> Model:
     ages = AgeGrid(start=40, inclusive_stop=40 + (n_periods - 1) * 10, step="10Y")
     return Model(
         regimes={
@@ -109,7 +114,7 @@ def _retirement_only_model(*, envelope, n_periods):
     )
 
 
-def _full_model(*, envelope, n_periods):
+def _full_model(*, envelope: EnvelopeName, n_periods: int) -> Model:
     ages = AgeGrid(start=40, inclusive_stop=40 + (n_periods - 1) * 10, step="10Y")
     return Model(
         edges=_lifecycle_edges(
@@ -129,7 +134,7 @@ def _full_model(*, envelope, n_periods):
 
 
 @pytest.mark.parametrize("n_periods", [3, 5])
-def test_ltm_matches_fues_on_concave_retirement(n_periods):
+def test_ltm_matches_fues_on_concave_retirement(n_periods: int) -> None:
     """The pure-concave retirement solve agrees between LTM and FUES.
 
     No discrete choice means no segment crossing, so the two backends refine
@@ -163,7 +168,7 @@ def _nothing_is_feasible(labor_supply: DiscreteAction) -> BoolND:
     return jnp.zeros_like(labor_supply, dtype=bool)
 
 
-def test_ltm_publishes_neg_inf_for_all_infeasible_combo_like_fues():
+def test_ltm_publishes_neg_inf_for_all_infeasible_combo_like_fues() -> None:
     """An all-infeasible worker regime publishes `-inf` V under LTM too.
 
     A discrete-only constraint false everywhere makes the worker's value `-inf`
@@ -185,7 +190,7 @@ def test_ltm_publishes_neg_inf_for_all_infeasible_combo_like_fues():
         ),
     }
 
-    def build(envelope):
+    def build(envelope: EnvelopeName) -> Model:
         ages = AgeGrid(start=40, inclusive_stop=40 + (n_periods - 1) * 10, step="10Y")
         retirement_law = ByAge.until(
             stop_age_exclusive=70,
@@ -228,7 +233,7 @@ def test_ltm_publishes_neg_inf_for_all_infeasible_combo_like_fues():
 
 
 @pytest.mark.parametrize("n_periods", [4])
-def test_ltm_matches_fues_on_discrete_choice_working_life(n_periods):
+def test_ltm_matches_fues_on_discrete_choice_working_life(n_periods: int) -> None:
     """The work/retire discrete-choice solve agrees between LTM and FUES.
 
     The labour-supply choice creates a non-concave kink in the worker's value

@@ -21,10 +21,19 @@ from _lcm.egm.interp import interp_on_padded_grid
 from _lcm.egm.upper_envelope.fues import refine_envelope as refine_fues
 from _lcm.egm.upper_envelope.ltm import refine_envelope as refine_ltm
 from _lcm.egm.upper_envelope.rfc import refine_envelope as refine_rfc
+from lcm.typing import Float1D, ScalarInt
 from tests.solution._envelope_oracle import exact_envelope
 
 
-def _run_backend(*, backend, endog_grid, policy, value, marginal_utility, n_refined):
+def _run_backend(
+    *,
+    backend: str,
+    endog_grid: Float1D,
+    policy: Float1D,
+    value: Float1D,
+    marginal_utility: Float1D,
+    n_refined: int,
+) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
     """Refine one candidate row with the named backend via its native signature."""
     if backend == "fues":
         return refine_fues(
@@ -46,7 +55,7 @@ def _run_backend(*, backend, endog_grid, policy, value, marginal_utility, n_refi
 
 
 @pytest.mark.parametrize("backend", ["fues", "rfc", "ltm"])
-def test_backend_deletes_a_strictly_dominated_branch(backend):
+def test_backend_deletes_a_strictly_dominated_branch(backend: str) -> None:
     """Every backend recovers the dominant branch when the other is strictly below.
 
     Branch 0 is `V(R) = R` (policy `0.3 R`); branch 1 is `V(R) = R - 1`
@@ -92,7 +101,7 @@ def test_backend_deletes_a_strictly_dominated_branch(backend):
 
 
 @pytest.mark.parametrize("backend", ["fues", "rfc", "ltm"])
-def test_backend_is_identity_on_a_single_concave_branch(backend):
+def test_backend_is_identity_on_a_single_concave_branch(backend: str) -> None:
     """On a single concave branch every backend returns that branch's interpolant.
 
     A concave, increasing single branch has no dominated points and no crossings,

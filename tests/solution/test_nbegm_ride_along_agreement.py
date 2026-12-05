@@ -36,7 +36,7 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_nbegm_matches_brute_in_every_ride_along_slice_every_age():
+def test_nbegm_matches_brute_in_every_ride_along_slice_every_age() -> None:
     """The schedule solve equals brute in both `kind` slices, kink and all."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)
@@ -56,7 +56,7 @@ def test_nbegm_matches_brute_in_every_ride_along_slice_every_age():
             )
 
 
-def test_nbegm_solve_is_invariant_to_distributing_the_ride_state():
+def test_nbegm_solve_is_invariant_to_distributing_the_ride_state() -> None:
     """A model-level distributed ride state yields the same value as a plain one.
 
     Naming the fixed ride-along `kind` in `sharded_states` shards it across the
@@ -90,7 +90,7 @@ def test_nbegm_solve_is_invariant_to_distributing_the_ride_state():
         )
 
 
-def test_nbegm_matches_brute_with_per_kind_utility_curvature():
+def test_nbegm_matches_brute_with_per_kind_utility_curvature() -> None:
     """Per-`kind` CRRA routed through a DAG node yields brute-level accuracy.
 
     Each ride-along slice carries its own utility curvature
@@ -131,7 +131,7 @@ def test_nbegm_matches_brute_with_per_kind_utility_curvature():
             )
 
 
-def test_top_edge_query_matches_convention_oracle_on_a_coarse_liquid_grid():
+def test_top_edge_query_matches_convention_oracle_on_a_coarse_liquid_grid() -> None:
     """The top liquid grid point carries the continuum optimum's value.
 
     The oracle is convention-matched (a dense consumption search against the

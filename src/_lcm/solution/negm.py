@@ -2168,7 +2168,7 @@ def _with_no_adjustment_outer_function(
         args=args_spec,
         return_annotation=outer_annotation,
     )
-    keep_outer_post_decision.__name__ = outer_post_decision  # ty: ignore[unresolved-attribute]
+    keep_outer_post_decision.__name__ = outer_post_decision  # ty: ignore[missing-attribute]
     return MappingProxyType(
         {
             **dict(functions),

@@ -54,7 +54,7 @@ def _two_period_model(*, raw: float | np.int64 | np.ndarray, enable_jit: bool) -
     grid = IrregSpacedGrid(points=jnp.asarray([1.0, 2.0]))
 
     def utility(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     return Model(
         regimes={

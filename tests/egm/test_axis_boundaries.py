@@ -1,5 +1,7 @@
 """Neutral ownership-aware partitions shared by grids and NBEGM."""
 
+from typing import Literal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -8,6 +10,7 @@ import pytest
 from _lcm.axis_boundaries import (
     AxisBoundary,
     BoundaryOwner,
+    PartitionEffect,
     axis_interval_indices,
     boundary_owner_for_feasible_region,
     effect_code,
@@ -188,7 +191,10 @@ def test_coincident_same_owner_boundaries_leave_no_reachable_zero_width_interval
     ],
 )
 def test_feasibility_comparison_selects_the_equality_owner(
-    *, feasible_side, includes_boundary, owner
+    *,
+    feasible_side: Literal["below", "above"],
+    includes_boundary: bool,
+    owner: BoundaryOwner,
 ) -> None:
     """The feasible half-space owns equality exactly when its operator includes it."""
     assert (
@@ -209,7 +215,9 @@ def test_feasibility_comparison_selects_the_equality_owner(
     ],
 )
 def test_schedule_boundary_kinds_normalize_to_partition_effects(
-    *, schedule_kind, partition_effect
+    *,
+    schedule_kind: Literal["continuous_kink", "jump", "hard_constraint"],
+    partition_effect: PartitionEffect,
 ) -> None:
     """A flat budget is distinct from an externally compiled feasibility region."""
     assert partition_effect_for_schedule_kind(schedule_kind) == partition_effect

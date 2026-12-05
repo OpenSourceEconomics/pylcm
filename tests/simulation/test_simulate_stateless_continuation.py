@@ -13,6 +13,7 @@ must therefore flip the chosen action from staying to leaving.
 
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 
 from lcm import (
     AgeGrid,
@@ -23,7 +24,7 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import ScalarInt
+from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarInt
 
 _DISCOUNT = 0.95
 _LEAVE_AT_CONSUMPTION = 0.7
@@ -37,7 +38,7 @@ class RegimeId:
     gone: ScalarInt
 
 
-def _utility(consumption):
+def _utility(consumption: ContinuousAction) -> FloatND:
     # The flat bonus makes staying alive worth something, so a zero bequest is
     # genuinely dominated by staying. Without it the agent consumes the maximum
     # at every bequest — utility is increasing in consumption — and the model
@@ -45,11 +46,13 @@ def _utility(consumption):
     return jnp.log(consumption) + _VALUE_OF_BEING_ALIVE
 
 
-def _next_wealth(*, wealth, consumption):
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _next_regime(*, consumption, age):
+def _next_regime(*, consumption: ContinuousAction, age: float) -> ScalarInt:
     # The action itself decides the regime, so the value of the stateless target
     # enters `Q` action by action. Everyone leaves after the last active age, so
     # no probability mass is ever sent to an inactive regime.
@@ -57,7 +60,7 @@ def _next_regime(*, consumption, age):
     return jnp.where(leaves, RegimeId.gone, RegimeId.alive)
 
 
-def _simulate_with_bequest(bequest: float):
+def _simulate_with_bequest(bequest: float) -> pd.DataFrame:
     """Simulate a two-regime model whose terminal regime carries no state."""
     alive = Regime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=5.0, n_points=4)},
@@ -98,7 +101,7 @@ def _simulate_with_bequest(bequest: float):
     return result.to_dataframe()
 
 
-def test_a_stateless_bequest_moves_the_simulated_action():
+def test_a_stateless_bequest_moves_the_simulated_action() -> None:
     """A large bequest makes the simulated agent choose the leaving action.
 
     With no bequest, leaving is worth nothing and the agent consumes below the
@@ -109,8 +112,9 @@ def test_a_stateless_bequest_moves_the_simulated_action():
     rich = _simulate_with_bequest(1000.0)
 
     first_period = 0
-    poor_consumption = np.atleast_1d(poor.loc[first_period, "consumption"])
-    rich_consumption = np.atleast_1d(rich.loc[first_period, "consumption"])
+    # pandas-stubs type a `.loc` cell read too broadly for `np.atleast_1d`.
+    poor_consumption = np.atleast_1d(poor.loc[first_period, "consumption"])  # ty: ignore[no-matching-overload]
+    rich_consumption = np.atleast_1d(rich.loc[first_period, "consumption"])  # ty: ignore[no-matching-overload]
 
     assert np.all(poor_consumption < _LEAVE_AT_CONSUMPTION)
     assert np.all(rich_consumption >= _LEAVE_AT_CONSUMPTION)

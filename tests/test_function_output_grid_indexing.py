@@ -128,7 +128,7 @@ def _make_clashing_model() -> Model:
     )
 
 
-def test_function_output_indexed_by_state_raises():
+def test_function_output_indexed_by_state_raises() -> None:
     """A regime function output redundantly indexed by a discrete state inside
     another regime function must raise on construction."""
     with pytest.raises(
@@ -148,7 +148,7 @@ def _utility_consumes_scalar(
     return per_type_scale * jnp.log(consumption + 1.0)
 
 
-def test_safe_pattern_does_not_raise():
+def test_safe_pattern_does_not_raise() -> None:
     """The safe pattern (function takes the state, returns a scalar; consumer
     uses it directly) builds fine."""
     alive = UserRegime(
@@ -181,7 +181,7 @@ def _per_type_scale_array_output(some_param: FloatND) -> FloatND:
     return jnp.abs(1.0 / (1.0 - some_param))
 
 
-def test_array_valued_producer_indexed_by_state_does_not_raise():
+def test_array_valued_producer_indexed_by_state_does_not_raise() -> None:
     """When the producing function does NOT take the discrete grid as input,
     its output stays array-shaped and `func_output[grid]` is correct code."""
     alive = UserRegime(
@@ -205,7 +205,7 @@ def test_array_valued_producer_indexed_by_state_does_not_raise():
     )
 
 
-def test_function_output_indexed_by_derived_categorical_raises():
+def test_function_output_indexed_by_derived_categorical_raises() -> None:
     """The check applies to derived categoricals (function outputs treated as
     categoricals via `derived_categoricals`), not only states."""
 
@@ -253,7 +253,7 @@ def test_function_output_indexed_by_derived_categorical_raises():
         )
 
 
-def test_function_output_indexed_by_discrete_action_raises():
+def test_function_output_indexed_by_discrete_action_raises() -> None:
     """The check applies to discrete actions, not only states/derived categoricals."""
 
     @categorical(ordered=False)
@@ -292,7 +292,7 @@ def test_function_output_indexed_by_discrete_action_raises():
         )
 
 
-def test_constraint_indexing_function_output_by_state_raises():
+def test_constraint_indexing_function_output_by_state_raises() -> None:
     """The check applies to regime constraints too, not only `functions`."""
 
     def _constraint_indexing_function_output(
@@ -330,7 +330,7 @@ def _scale_simulate(per_type_scale: FloatND) -> FloatND:
     return per_type_scale * 2.0
 
 
-def test_phased_function_in_functions_does_not_crash_validation():
+def test_phased_function_in_functions_does_not_crash_validation() -> None:
     """A `Phased` entry in `functions` builds fine.
 
     The indexing validator scans every regime function; a phase-variant
@@ -369,7 +369,7 @@ def _scale_solve_unsafe(
     return per_type_scale[pref_type]
 
 
-def test_phased_function_solve_variant_unsafe_indexing_raises():
+def test_phased_function_solve_variant_unsafe_indexing_raises() -> None:
     """The validator scans both variants of a phase-variant entry, not just one.
 
     An unsafe `func_output[grid]` pattern hidden in a `Phased` solve variant is

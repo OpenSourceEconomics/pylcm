@@ -185,7 +185,7 @@ def test_constant_felicity_solves_to_its_literal_sum(
     raw = _constant(form=form, value=value)
 
     def utility(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(
         alive_utility=utility, final_utility=utility, enable_jit=enable_jit
@@ -212,7 +212,7 @@ def test_constant_felicity_simulates_like_its_array_twin(
     raw = _constant(form=form, value=1)
 
     def utility(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     got = _simulated(_two_period_model(alive_utility=utility, final_utility=utility))
     np.testing.assert_array_equal(got["value"], felicity_twin_simulated_values)
@@ -263,7 +263,7 @@ def test_nan_diagnostics_read_a_constant_felicity() -> None:
     """The NaN diagnostics evaluate a regime whose felicity returns `0`."""
 
     def utility(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return 0  # ty: ignore[invalid-return-type]
+        return 0  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(alive_utility=utility)
     params = {
@@ -288,7 +288,7 @@ def test_constant_constraint_admits_every_action(
     raw = _constant(form=form, value=1)
 
     def allowed() -> BoolND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(
         final_utility=_wealth_utility,
@@ -306,7 +306,7 @@ def test_constant_continuous_next_state_lands_on_its_float_node(*, form: str) ->
     raw = _constant(form=form, value=1)
 
     def next_wealth(*, wealth: ContinuousState) -> ContinuousState:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(final_utility=_wealth_utility, next_wealth=next_wealth)
     _assert_values(model=model, alive=np.array([1.0, 1.0]), final=np.array([1.0, 2.0]))
@@ -349,7 +349,7 @@ def test_constant_discrete_next_state_names_a_code(*, form: str) -> None:
     raw = _constant(form=form, value=int(Health.good))
 
     def next_health() -> DiscreteState:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     values = _health_model(health_law=next_health).solve(
         params=_PARAMS, log_level="off"
@@ -413,10 +413,10 @@ def test_constant_per_target_regime_probability(*, form: str) -> None:
     zero = _constant(form=form, value=0)
 
     def to_final() -> FloatND:
-        return one  # ty: ignore[invalid-return-type]
+        return one  # ty: ignore[invalid-explicit-return]
 
     def to_other() -> FloatND:
-        return zero  # ty: ignore[invalid-return-type]
+        return zero  # ty: ignore[invalid-explicit-return]
 
     model = _regime_model(
         law={
@@ -465,7 +465,7 @@ def test_constant_deterministic_regime_code(*, form: str) -> None:
     raw = _constant(form=form, value=int(BranchRegimeId.final))
 
     def next_regime() -> ScalarInt:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     values = _regime_model(law=next_regime).solve(
         params=_BRANCH_PARAMS, log_level="off"
@@ -479,7 +479,7 @@ def test_float_regime_code_is_refused(*, form: str) -> None:
     raw = _constant(form=form, value=int(BranchRegimeId.final))
 
     def next_regime() -> ScalarInt:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _regime_model(law=next_regime)
     with pytest.raises(
@@ -541,7 +541,7 @@ def test_constant_composition_action_utility_adjustment(*, form: str) -> None:
     raw = _constant(form=form, value=0)
 
     def adjustment() -> FloatND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(adjustment=adjustment)
     values = model.solve(params={}, log_level="off")
@@ -594,7 +594,7 @@ def test_constant_borrowing_floor(
     raw = _constant(form=form, value=0)
 
     def zero_floor() -> FloatND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     np.testing.assert_array_equal(
         _floor_values(lower=zero_floor, handwritten=handwritten),
@@ -612,7 +612,7 @@ def test_constant_composition_action_projection_lands_on_its_float_node(
     raw = _constant(form=form, value=2)
 
     def projection() -> FloatND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     def no_adjustment() -> FloatND:
         return jnp.asarray(0.0)
@@ -626,7 +626,7 @@ def test_boolean_composition_action_projection_is_refused() -> None:
     """A projection onto a continuous state returns a number, not a comparison."""
 
     def projection() -> FloatND:
-        return True  # ty: ignore[invalid-return-type]
+        return True  # ty: ignore[invalid-explicit-return]
 
     def no_adjustment() -> FloatND:
         return jnp.asarray(0.0)
@@ -649,7 +649,7 @@ class _Solved(Protocol):
 
 def _egm_solved(*, raw: UserFunctionResult, monkeypatch: pytest.MonkeyPatch) -> FloatND:
     def terminal(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     monkeypatch.setattr(egm_fixture, "terminal_utility", terminal)
     model = egm_fixture._model()
@@ -663,7 +663,7 @@ def _nbegm_solved(
     monkeypatch: pytest.MonkeyPatch,  # noqa: ARG001
 ) -> FloatND:
     def terminal(*, liquid: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     params = tax_toy.build_params()
     params.pop("dead")
@@ -675,7 +675,7 @@ def _dcegm_solved(
     *, raw: UserFunctionResult, monkeypatch: pytest.MonkeyPatch
 ) -> FloatND:
     def terminal(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     done = Regime(
         states={"wealth": dcegm_twin.WEALTH_GRID}, functions={"utility": terminal}
@@ -716,10 +716,10 @@ def test_constant_composition_action_availability(
     raw = _constant(form=form, value=value)
 
     def constant() -> BoolND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     def by_state(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(
         adjustment=_no_adjustment, available=by_state if reads_state else constant
@@ -734,7 +734,7 @@ def test_numeric_composition_action_availability_is_refused(*, form: str) -> Non
     raw = _constant(form=form, value=1)
 
     def availability(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(adjustment=_no_adjustment, available=availability)
     with pytest.raises(
@@ -823,7 +823,7 @@ def test_constant_landing_predicate(*, value: int, form: str) -> None:
     raw = _constant(form=form, value=value)
 
     def predicate() -> BoolND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _gate_model(predicate=predicate)
     np.testing.assert_array_equal(
@@ -842,7 +842,7 @@ def test_constant_gated_fallback_projection(*, form: str) -> None:
     raw = _constant(form=form, value=2)
 
     def projection() -> FloatND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     def never() -> BoolND:
         return jnp.asarray(a=False)
@@ -906,7 +906,7 @@ def test_constant_constraint_under_endogenous_grids(
     raw = _constant(form=form, value=1)
 
     def allowed(*, liquid: ContinuousState) -> BoolND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     np.testing.assert_array_equal(
         _constrained_nbegm_values(allowed), admitted_nbegm_values
@@ -993,7 +993,7 @@ def test_constant_joint_transition_output(*, form: str) -> None:
     raw = _constant(form=form, value=1)
 
     def wealth() -> FloatND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _joint_model(wealth=wealth, probabilities=_uniform_match)
     values = model.solve(params=_JOINT_PARAMS, log_level="off").values
@@ -1062,7 +1062,7 @@ def test_constant_current_iid_law_parameters(*, form: str) -> None:
     raw = _constant(form=form, value=2)
 
     def location() -> FloatND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     def one_hot() -> FloatND:
         if form == "float_array":
@@ -1091,7 +1091,7 @@ def test_boolean_felicity_is_refused(*, form: str) -> None:
     raw = _constant(form=form, value=1)
 
     def utility(*, wealth: ContinuousState) -> FloatND:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(final_utility=utility)
     with pytest.raises(
@@ -1106,7 +1106,7 @@ def test_boolean_continuous_next_state_is_refused(*, form: str) -> None:
     raw = _constant(form=form, value=1)
 
     def next_wealth(*, wealth: ContinuousState) -> ContinuousState:  # noqa: ARG001
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(next_wealth=next_wealth)
     with pytest.raises(
@@ -1121,7 +1121,7 @@ def test_boolean_regime_probability_is_refused(*, form: str) -> None:
     one = _constant(form=form, value=1)
 
     def to_final() -> FloatND:
-        return one  # ty: ignore[invalid-return-type]
+        return one  # ty: ignore[invalid-explicit-return]
 
     def to_other() -> FloatND:
         return jnp.asarray(0.0)
@@ -1145,7 +1145,7 @@ def test_numeric_constraint_is_refused(*, form: str) -> None:
     raw = _constant(form=form, value=1)
 
     def allowed() -> BoolND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _two_period_model(constraints={"allowed": allowed})
     with pytest.raises(
@@ -1160,7 +1160,7 @@ def test_numeric_landing_predicate_is_refused(*, form: str) -> None:
     raw = _constant(form=form, value=1)
 
     def predicate() -> BoolND:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _gate_model(predicate=predicate)
     with pytest.raises(
@@ -1176,7 +1176,7 @@ def test_float_discrete_next_state_is_refused(*, form: str) -> None:
     raw = _constant(form=form, value=int(Health.good))
 
     def next_health() -> DiscreteState:
-        return raw  # ty: ignore[invalid-return-type]
+        return raw  # ty: ignore[invalid-explicit-return]
 
     model = _health_model(health_law=next_health)
     with pytest.raises(
@@ -1189,7 +1189,7 @@ def test_boolean_discrete_next_state_names_codes_zero_and_one() -> None:
     """`next_health = True` names the code 1, `Health.good`."""
 
     def next_health() -> DiscreteState:
-        return True  # ty: ignore[invalid-return-type]
+        return True  # ty: ignore[invalid-explicit-return]
 
     values = _health_model(health_law=next_health).solve(
         params=_PARAMS, log_level="off"
@@ -1201,7 +1201,7 @@ def test_boolean_composition_action_utility_adjustment_is_refused() -> None:
     """A composition action's utility adjustment is a number, not a comparison."""
 
     def adjustment() -> FloatND:
-        return True  # ty: ignore[invalid-return-type]
+        return True  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(adjustment=adjustment)
     with pytest.raises(

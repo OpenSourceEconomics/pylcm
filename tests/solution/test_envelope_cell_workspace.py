@@ -20,12 +20,15 @@ import numpy as np
 import pytest
 
 from _lcm.egm.upper_envelope.segment_envelope import refine_envelope_exact
+from lcm.typing import Float1D, Float2D, ScalarInt
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, assert_agrees_to_ulp
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 
 
-def _folded_row(*, n_links: int, n_per_link: int, seed: int = 0):
+def _folded_row(
+    *, n_links: int, n_per_link: int, seed: int = 0
+) -> tuple[Float1D, Float1D, Float1D]:
     """A value correspondence folded into `n_links` overlapping monotone runs."""
     rng = np.random.default_rng(seed=seed)
     grids, policies, values = [], [], []
@@ -63,7 +66,9 @@ def _capacity_by_row_arrays(
 
 @pytest.mark.parametrize("n_rows", [None, 1, 3])
 @pytest.mark.parametrize("cell_width", [1, 3])
-def test_no_capacity_by_row_array_is_materialized(*, cell_width, n_rows):
+def test_no_capacity_by_row_array_is_materialized(
+    *, cell_width: int, n_rows: int | None
+) -> None:
     """No array pairs the run capacity with a whole-row axis, at any row count.
 
     The workspace has to be bounded by the chunk, so a shape must not grow with
@@ -78,7 +83,9 @@ def test_no_capacity_by_row_array_is_materialized(*, cell_width, n_rows):
     assert max_runs not in {n_candidates, n_cells}, "the axes must stay tellable apart"
 
     # keyword-only-exempt: library-callback=jax.vmap
-    def refine(g, p, v):
+    def refine(
+        g: Float1D, p: Float1D, v: Float1D
+    ) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
         return refine_envelope_exact(
             endog_grid=g,
             policy=p,
@@ -92,7 +99,7 @@ def test_no_capacity_by_row_array_is_materialized(*, cell_width, n_rows):
         jaxpr = jax.make_jaxpr(refine)(grid, policy, value)
     else:
 
-        def stack(row):
+        def stack(row: Float1D) -> Float2D:
             return jnp.stack([row] * n_rows)
 
         jaxpr = jax.make_jaxpr(jax.vmap(refine))(
@@ -106,7 +113,7 @@ def test_no_capacity_by_row_array_is_materialized(*, cell_width, n_rows):
 
 
 @pytest.mark.parametrize("cell_width", [1, 2, 3, 5, 11])
-def test_the_published_row_does_not_depend_on_the_chunk(cell_width):
+def test_the_published_row_does_not_depend_on_the_chunk(cell_width: int) -> None:
     """Every chunk size preserves quantities and the exact `n_kept` decision.
 
     Cells are independent, so the chunk is a partition of the same computation.
@@ -115,7 +122,7 @@ def test_the_published_row_does_not_depend_on_the_chunk(cell_width):
     max_runs = 4
     grid, policy, value = _folded_row(n_links=max_runs, n_per_link=3, seed=1)
 
-    def refine(batch):
+    def refine(batch: int) -> tuple[Float1D, Float1D, Float1D, ScalarInt]:
         return jax.jit(
             lambda g, p, v: refine_envelope_exact(
                 endog_grid=g,

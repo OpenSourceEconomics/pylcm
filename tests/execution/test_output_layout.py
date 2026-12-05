@@ -114,7 +114,7 @@ def test_resolver_drops_collective_member_axis_from_state_leaf_spec() -> None:
         "tuple[jax.NamedSharding, jax.NamedSharding]", resolved.out_shardings
     )
     assert value_sharding == template.sharding
-    assert mask_sharding.mesh == template.sharding.mesh  # ty: ignore[unresolved-attribute]
+    assert mask_sharding.mesh == template.sharding.mesh  # ty: ignore[missing-attribute]
     assert mask_sharding.spec == jax.P("kind", None)
     assert resolved.expected_value_shape == template.shape
     assert resolved.expected_value_dtype == template.dtype
@@ -428,7 +428,7 @@ def test_state_axes_leading_role_places_named_state_prefix_and_replicates_the_re
         output_roles=_state_axes_roles(),
     )
 
-    mesh = template.sharding.mesh  # ty: ignore[unresolved-attribute]
+    mesh = template.sharding.mesh  # ty: ignore[missing-attribute]
     assert resolved.out_shardings == (
         template.sharding,
         jax.NamedSharding(mesh=mesh, spec=jax.P("kind")),
@@ -488,7 +488,7 @@ def test_a_registered_pytree_of_roles_with_none_leaves_resolves_lowers_and_runs(
     assert carry_shardings.breakpoints is None
     assert carry_shardings.policy is None
     assert carry_shardings.taste_shock_scale == jax.NamedSharding(
-        mesh=template.sharding.mesh,  # ty: ignore[unresolved-attribute]
+        mesh=template.sharding.mesh,  # ty: ignore[missing-attribute]
         spec=jax.P(),
     )
     assert tuple(leaf.label for leaf in resolved.expected_leaves) == (

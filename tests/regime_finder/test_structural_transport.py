@@ -5,6 +5,7 @@ from copy import deepcopy
 import hashlib
 
 from _lcm_regime_finder.structural_transport import capture_structure, reseal, canonical
+from _lcm_regime_finder.facts import Record
 from _lcm_regime_finder.structural_check import (
     decode,
     validate,
@@ -13,7 +14,9 @@ from _lcm_regime_finder.structural_check import (
 )
 
 
-def anchored(source):
+def anchored(
+    source: object,  # noqa: PAN001 - structural transport accepts any Python value graph
+) -> tuple[Record, dict[str, str]]:
     anchor = {
         "logical_sha256": hashlib.sha256(
             encoded(logical_observation(source))
@@ -108,7 +111,7 @@ def test_rehashed_orphan_interned_value_is_not_a_complete_inventory() -> None:
 def test_final_same_value_object_replacement_is_a_mutation() -> None:
     source = [[1]]
 
-    def mutate():
+    def mutate() -> None:
         source[0] = [1]
 
     with pytest.raises(ValueError, match="changed"):

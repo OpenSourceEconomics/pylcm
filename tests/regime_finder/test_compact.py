@@ -8,7 +8,7 @@ from _lcm_regime_finder.compact import SegmentIndex
 from . import fixtures
 
 
-def _create_problems():
+def _create_problems() -> list[fixtures.Problem]:
     return list(fixtures.named_cases().values()) + [
         fixtures.generated(seed) for seed in range(12)
     ]
@@ -18,7 +18,7 @@ def test_every_interval_matches_original_materialized_segment() -> None:
     for problem in _create_problems():
         model = core.prepare(problem)
         for lane in model["lanes"].values():
-            index = SegmentIndex(problem, model, lane)
+            index = SegmentIndex(problem, model, lane)  # ty: ignore[invalid-argument-type] - the finder reads a Problem as its untyped dict record
             for i in range(len(lane)):
                 for j, cost in index.from_start(i):
                     original, _ = core.segment(problem, model, lane, i, j)

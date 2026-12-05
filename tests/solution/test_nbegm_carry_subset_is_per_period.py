@@ -51,7 +51,7 @@ def test_each_period_kernel_carries_exactly_its_own_periods_targets(
     reachability = model.reachability.solution
     period_kernels = model._regimes[_REGIME].solution.period_kernels
     carried = {
-        period: set(kernel.stateful_targets)  # ty: ignore[unresolved-attribute]
+        period: set(kernel.stateful_targets)  # ty: ignore[missing-attribute]
         for period, kernel in period_kernels.items()
     }
     expected = {

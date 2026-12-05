@@ -77,4 +77,4 @@ def unflatten_regime_namespace[Leaf](
         Dict keyed by regime name, each value keyed by the name below it.
 
     """
-    return unflatten_from_qnames(d)  # ty: ignore[invalid-return-type]
+    return unflatten_from_qnames(d)  # ty: ignore[invalid-explicit-return]

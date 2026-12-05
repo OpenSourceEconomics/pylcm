@@ -7,14 +7,17 @@ model whose grids move with age lowers no more cores than the same model with
 static grids.
 """
 
+from collections.abc import Sequence
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from _lcm.egm.one_asset_egm_step import egm_one_asset_step
 from _lcm.execution.core_program import core_program_graph
-from lcm import AgeSpecializedGrid, LinSpacedGrid
+from lcm import AgeSpecializedGrid, LinSpacedGrid, Model
 from lcm.solvers import EGM, Solver
+from lcm.typing import Float1D
 from tests.solution._crra_preferences import crra_preferences
 from tests.solution.test_egm_continuation_grid_provenance import (
     _N_PERIODS,
@@ -23,7 +26,7 @@ from tests.solution.test_egm_continuation_grid_provenance import (
 from tests.test_models.deterministic.ds_pension import get_model, get_params
 
 
-def _reader_cache_entries(next_m_grids):
+def _reader_cache_entries(next_m_grids: Sequence[Float1D]) -> int:
     """Trace-cache size after reading one affine `V` on several target grids."""
     liquid_grid = jnp.linspace(0.5, 3.0, 5)
     savings_grid = jnp.linspace(0.0, 2.0, 6)
@@ -31,7 +34,9 @@ def _reader_cache_entries(next_m_grids):
     income = 1.0
 
     @jax.jit
-    def read(*, next_value, next_marginal, next_liquid_grid):
+    def read(
+        *, next_value: Float1D, next_marginal: Float1D, next_liquid_grid: Float1D
+    ) -> Float1D:
         return egm_one_asset_step(
             next_value=next_value,
             next_marginal=next_marginal,
@@ -52,10 +57,10 @@ def _reader_cache_entries(next_m_grids):
             next_marginal=next_marginal,
             next_liquid_grid=next_liquid_grid,
         ).block_until_ready()
-    return read._cache_size()  # ty: ignore[unresolved-attribute]
+    return read._cache_size()  # ty: ignore[missing-attribute]
 
 
-def test_numerically_different_target_grids_share_one_compiled_program():
+def test_numerically_different_target_grids_share_one_compiled_program() -> None:
     """Three same-shaped target grids trace the reader once.
 
     The nodes are data, not part of the program. Were they baked into the
@@ -67,7 +72,7 @@ def test_numerically_different_target_grids_share_one_compiled_program():
     assert _reader_cache_entries(grids) == 1
 
 
-def _lowered_core_identities(model):
+def _lowered_core_identities(model: Model) -> int:
     """Number of distinct kernel core objects the model would compile."""
     return len(
         {
@@ -79,7 +84,7 @@ def _lowered_core_identities(model):
     )
 
 
-def test_an_age_specialized_model_compiles_no_more_cores_than_a_static_one():
+def test_an_age_specialized_model_compiles_no_more_cores_than_a_static_one() -> None:
     """Moving the liquid grid with age does not multiply compiled programs.
 
     Every period's nodes flow through one shared core, so the count is set by
@@ -104,7 +109,7 @@ def test_an_age_specialized_model_compiles_no_more_cores_than_a_static_one():
     assert _lowered_core_identities(moving) == _lowered_core_identities(static)
 
 
-def test_the_static_model_solves_reproducibly():
+def test_the_static_model_solves_reproducibly() -> None:
     """Two solves of one static-grid model publish bit-identical values.
 
     Threading the target's nodes in as runtime arguments must not make the

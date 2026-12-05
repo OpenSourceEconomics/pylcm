@@ -2,8 +2,11 @@
 
 import pytest
 from dataclasses import dataclass
+from collections.abc import Callable
 import functools
 import json
+from types import ModuleType
+from typing import TypedDict, Unpack
 from _lcm_regime_finder.callable_identity import (
     capture_callable,
     capture_session,
@@ -14,34 +17,39 @@ from _lcm_regime_finder.model_snapshot import normalize, source_function
 _REPR_DIRECTION = 1
 
 
+class NormalizeOptions(TypedDict, total=False):
+    depth: int
+    seen: frozenset[int]
+
+
 @dataclass(frozen=True)
 class ReprDependentCategory:
     value: int
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return str(_REPR_DIRECTION * self.value)
 
 
-def independent_helper(history):
+def independent_helper(history: int) -> int:
     return history + 1
 
 
-def custom_where(condition, left, right):
+def custom_where(condition: bool, left: int, right: int) -> int:
     return left
 
 
-def local_callback(history):
+def local_callback(history: int) -> int:
     return independent_helper(history)
 
 
-def factory(cutoff):
-    def callback(history, age):
+def factory(cutoff: int) -> Callable[[int, int], int]:
+    def callback(history: int, age: int) -> int:
         return history if age < cutoff else 0
 
     return callback
 
 
-def _get_numpy():
+def _get_numpy() -> ModuleType:
     try:
         import numpy
     except ImportError:
@@ -71,7 +79,7 @@ def test_callsite_rule_survives_terminal_capture() -> None:
 
     choose = _get_numpy().where
 
-    def callback(history, age):
+    def callback(history: int, age: int) -> int:
         return choose(age < 2, history, 0)
 
     meta = source_function(callback)
@@ -111,7 +119,10 @@ def test_capture_cache_does_not_survive_the_transaction() -> None:
 def test_normalizer_is_part_of_the_capture_cache_key() -> None:
     fn = functools.partial(independent_helper, history=1)
 
-    def labelled(value, **kwargs):
+    def labelled(
+        value: object,  # noqa: PAN001 - normalize captures any Python value
+        **kwargs: Unpack[NormalizeOptions],
+    ) -> dict[str, object]:  # noqa: PAN001 - normalize returns any captured value
         return {"normalizer": "labelled", "value": normalize(value, **kwargs)}
 
     with capture_session():

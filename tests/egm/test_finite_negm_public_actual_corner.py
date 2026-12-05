@@ -7,13 +7,20 @@ not replace banks, change arithmetic, suppress status, or provide a fallback.
 Authored and statically reviewed only; this audit did not execute this file.
 """
 
+from typing import Unpack
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.egm.dcegm_query import DCEGMQuery, FiniteNEGMQueryResult
+from _lcm.egm.dcegm_query import (
+    DCEGMChoiceResult,
+    DCEGMQuery,
+    FiniteNEGMQueryResult,
+)
 from _lcm.egm.query_data import QueryNodeKind
+from _lcm.solution.feasibility import ContinuationReadCounts
 from _lcm.solution.negm import _NEGMPeriodKernel
 from lcm import (
     AgeGrid,
@@ -41,6 +48,7 @@ from tests.egm._finite_negm_actual_corner_witness import (
     actual_corner,
     source_production_facts,
 )
+from tests.egm.test_dynamic_dcegm_passive_consumers import _ChoiceInputs
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 
@@ -130,7 +138,7 @@ def make_model(
         post_decision_state="savings",
     )
 
-    def nested(*, child: bool):
+    def nested(*, child: bool) -> NestedConsumptionSavingsRegime:
         return NestedConsumptionSavingsRegime(
             states={"liquid": liquid, "stock": child_stock if child else parent_stock},
             actions={
@@ -202,7 +210,7 @@ def observe_public_corner(
     runtime_checks: bool,
     enable_jit: bool,
     monkeypatch: pytest.MonkeyPatch,
-):
+) -> list[tuple[np.ndarray, ...]]:
     """Read native source banks through an unchanged reached public solve."""
     source_production_facts()
     model = make_model(stock=stock, enable_jit=enable_jit)
@@ -221,29 +229,29 @@ def observe_public_corner(
         model._regimes["parent"].solution.period_kernels[0], _NEGMPeriodKernel
     )
     original = DCEGMQuery.read_choices
-    observed = []
+    observed: list[tuple[np.ndarray, ...]] = []
 
     def record(
         *,
-        liquid,
-        passive,
-        value,
-        marginal,
-        coverage,
-        nonfinite_floor,
-        invalid_grid,
-        grid,
-        savings,
-        kind,
-        floors,
-        corners,
-        corner_kind,
-        corner_interval,
-        corner_side,
-        coordinates,
-        gradients,
-        euler_gradient,
-    ):
+        liquid: np.ndarray,
+        passive: np.ndarray,
+        value: np.ndarray,
+        marginal: np.ndarray,
+        coverage: np.ndarray,
+        nonfinite_floor: np.ndarray,
+        invalid_grid: np.ndarray,
+        grid: np.ndarray,
+        savings: np.ndarray,
+        kind: np.ndarray,
+        floors: np.ndarray,
+        corners: np.ndarray,
+        corner_kind: np.ndarray,
+        corner_interval: np.ndarray,
+        corner_side: np.ndarray,
+        coordinates: np.ndarray,
+        gradients: np.ndarray,
+        euler_gradient: np.ndarray,
+    ) -> None:
         if float(np.asarray(liquid)) == 1.0 and float(np.asarray(passive)) == stock:
             observed.append(
                 tuple(
@@ -269,7 +277,9 @@ def observe_public_corner(
                 )
             )
 
-    def observed_read(self, **kwargs):
+    def observed_read(
+        self: DCEGMQuery, **kwargs: Unpack[_ChoiceInputs]
+    ) -> DCEGMChoiceResult | tuple[DCEGMChoiceResult, ContinuationReadCounts]:
         result = original(self, **kwargs)
         if self.model.authority is authority:
             pair = result if isinstance(result, FiniteNEGMQueryResult) else result[0]
@@ -323,7 +333,9 @@ def observe_public_corner(
     return observed
 
 
-def assert_actual_corner(*, observed, stock: float) -> None:
+def assert_actual_corner(
+    *, observed: list[tuple[np.ndarray, ...]], stock: float
+) -> None:
     """Check source production before comparing the represented corner pair."""
     expected = actual_corner(stock=stock)
     tolerance = 10.0 ** (-DECIMAL_PRECISION)
@@ -378,7 +390,9 @@ def assert_actual_corner(*, observed, stock: float) -> None:
 
 
 @pytest.mark.parametrize("runtime_checks", [False, True])
-def test_public_finite_negm_recovers_the_actual_corner(*, runtime_checks, monkeypatch):
+def test_public_finite_negm_recovers_the_actual_corner(
+    *, runtime_checks: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     observed = observe_public_corner(
         stock=0.5,
         runtime_checks=runtime_checks,

@@ -13,7 +13,7 @@ from tests.ci.execution_policy import (
 )
 
 
-def test_an_unmarked_test_is_owned_by_the_cpu_pr_lane():
+def test_an_unmarked_test_is_owned_by_the_cpu_pr_lane() -> None:
     """Cheap tests run once on CPU instead of being replayed on every GPU."""
     contract = ExecutionContract()
 
@@ -23,7 +23,7 @@ def test_an_unmarked_test_is_owned_by_the_cpu_pr_lane():
     ).matrix_deselected
 
 
-def test_representative_precision_is_fp64_on_cpu_and_fp32_on_small_gpu():
+def test_representative_precision_is_fp64_on_cpu_and_fp32_on_small_gpu() -> None:
     """Representative coverage follows the profile instead of replaying both."""
     cpu_contract = ExecutionContract()
     gpu_contract = ExecutionContract(
@@ -51,7 +51,7 @@ def test_representative_precision_is_fp64_on_cpu_and_fp32_on_small_gpu():
     ).matrix_deselected
 
 
-def test_full_suite_lifts_tiers_and_precision_ownership_but_not_capabilities():
+def test_full_suite_lifts_tiers_and_precision_ownership_but_not_capabilities() -> None:
     """Full runs every supported node at the child precision on this machine."""
     gpu_contract = ExecutionContract(
         requires=Capability(device="gpu"),
@@ -70,7 +70,7 @@ def test_full_suite_lifts_tiers_and_precision_ownership_but_not_capabilities():
     ).capability_skipped
 
 
-def test_enforced_marker_dimensions_are_parsed_independently():
+def test_enforced_marker_dimensions_are_parsed_independently() -> None:
     """Capability, ownership, isolation, and tier retain separate meanings."""
     contract = contract_from_marker_kwargs(
         {
@@ -100,13 +100,15 @@ def test_enforced_marker_dimensions_are_parsed_independently():
         {"ci": {"paths": ("src/**",)}},
     ],
 )
-def test_unenforced_policy_fields_are_rejected(markers):
+def test_unenforced_policy_fields_are_rejected(
+    markers: dict[str, dict[str, tuple[str, ...] | int | str]],
+) -> None:
     """Public policy metadata contains only guarantees the launcher enforces."""
     with pytest.raises(ValueError, match="unknown"):
         contract_from_marker_kwargs(markers)
 
 
-def test_unknown_marker_arguments_are_rejected():
+def test_unknown_marker_arguments_are_rejected() -> None:
     """A misspelled policy dimension cannot silently change test coverage."""
     with pytest.raises(ValueError, match=r"requires.*unknown"):
         contract_from_marker_kwargs({"requires": {"devcie": "gpu"}})  # codespell:ignore
@@ -122,7 +124,9 @@ def test_unknown_marker_arguments_are_rejected():
         (Policy.FULL, True),
     ],
 )
-def test_production_tests_enter_only_nightly_or_full(*, policy, selected):
+def test_production_tests_enter_only_nightly_or_full(
+    *, policy: Policy, selected: bool
+) -> None:
     """Production-scale witnesses stay out of bounded pull-request policies."""
     contract = ExecutionContract(tier=Policy.NIGHTLY)
 

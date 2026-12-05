@@ -12,6 +12,7 @@ object the user happened to construct, so a bound written out by hand is proved
 exactly as the convenience constructor's is.
 """
 
+from collections.abc import Mapping
 from dataclasses import fields
 from types import MappingProxyType
 
@@ -22,12 +23,13 @@ import lcm
 from _lcm.constraints.dispositions import (
     CompileBoundary,
     ConstraintContext,
+    ConstraintDisposition,
     Evaluate,
     ProvedByConstruction,
     Reject,
 )
 from _lcm.constraints.materialize import transitive_arg_names
-from _lcm.constraints.processed import normalize_constraints
+from _lcm.constraints.processed import ConstraintLike, normalize_constraints
 from _lcm.constraints.routes import (
     BoundaryCompiler,
     ConstraintRoute,
@@ -50,7 +52,7 @@ from lcm.consumption_savings_regime import (
     post_decision_lower_bound,
 )
 from lcm.solvers import NBEGM, NNBEGM, FiniteOuterGrid
-from lcm.typing import BoolND, ContinuousAction, ContinuousState
+from lcm.typing import BoolND, ContinuousAction, ContinuousState, FunctionName
 
 type SiteField = (
     str
@@ -139,7 +141,9 @@ def _bound_nnbegm() -> NNBEGM:
     )
 
 
-def _dispositions(constraints):
+def _dispositions(
+    constraints: Mapping[FunctionName, ConstraintLike],
+) -> dict[FunctionName, ConstraintDisposition]:
     """Plan a constraint pool against the case-piece route, keyed by name."""
     plan = plan_constraints(
         constraints=normalize_constraints(constraints=constraints),
@@ -149,7 +153,9 @@ def _dispositions(constraints):
     return {entry.constraint_name: entry.disposition for entry in plan.entries}
 
 
-def _simulate_dispositions(constraints):
+def _simulate_dispositions(
+    constraints: Mapping[FunctionName, ConstraintLike],
+) -> dict[FunctionName, ConstraintDisposition]:
     """Plan a constraint pool against the simulate-phase route, keyed by name."""
     plan = plan_constraints(
         constraints=normalize_constraints(constraints=constraints),
@@ -171,7 +177,7 @@ def always() -> BoolND:
     return jnp.asarray(0.0) <= 0.0
 
 
-def test_a_bound_the_savings_grid_enforces_is_proved_by_construction():
+def test_a_bound_the_savings_grid_enforces_is_proved_by_construction() -> None:
     """The borrowing limit the grid already imposes needs no evaluation."""
     got = _dispositions(
         {"borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=0.0)}
@@ -180,16 +186,17 @@ def test_a_bound_the_savings_grid_enforces_is_proved_by_construction():
     assert isinstance(got["borrowing_limit"], ProvedByConstruction)
 
 
-def test_the_proof_names_the_savings_grid_as_what_enforces_the_bound():
+def test_the_proof_names_the_savings_grid_as_what_enforces_the_bound() -> None:
     """The discharged constraint carries a reason a diagnostic can quote."""
     got = _dispositions(
         {"borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=0.0)}
     )
 
-    assert "savings grid" in got["borrowing_limit"].proof.reason
+    # The attribute read is the check: a disposition without it fails the test.
+    assert "savings grid" in got["borrowing_limit"].proof.reason  # ty: ignore[missing-union-attribute]
 
 
-def test_a_hand_written_bound_is_proved_exactly_as_the_constructor_is():
+def test_a_hand_written_bound_is_proved_exactly_as_the_constructor_is() -> None:
     """`ref("savings") >= 0.0` means what `post_decision_lower_bound` means.
 
     The proof keys on the comparison, so the two spellings cannot be admitted
@@ -201,7 +208,7 @@ def test_a_hand_written_bound_is_proved_exactly_as_the_constructor_is():
     assert isinstance(got["borrowing_limit"], ProvedByConstruction)
 
 
-def test_a_bound_on_a_name_the_grid_does_not_span_is_not_proved():
+def test_a_bound_on_a_name_the_grid_does_not_span_is_not_proved() -> None:
     """Only a bound on the post-decision state the savings grid spans is proved.
 
     A lower bound on any other name says nothing about that grid, so nothing has
@@ -215,35 +222,36 @@ def test_a_bound_on_a_name_the_grid_does_not_span_is_not_proved():
     assert isinstance(got["borrowing_limit"], Reject)
 
 
-def test_a_liquid_state_half_space_is_compiled_on_the_solve_route():
+def test_a_liquid_state_half_space_is_compiled_on_the_solve_route() -> None:
     """NBEGM retains a declarative liquid boundary as a solver program."""
     got = _dispositions({"asset_test": lcm.ref("liquid") < 4.0})
 
     assert isinstance(got["asset_test"], CompileBoundary)
 
 
-def test_a_compiled_solve_boundary_is_evaluated_during_simulation():
+def test_a_compiled_solve_boundary_is_evaluated_during_simulation() -> None:
     """Simulation calls the original declaration on its complete candidates."""
     got = _simulate_dispositions({"asset_test": lcm.ref("liquid") < 4.0})
 
     assert isinstance(got["asset_test"], Evaluate)
 
 
-def test_a_general_predicate_is_rejected():
+def test_a_general_predicate_is_rejected() -> None:
     """No name is readable where the kernel would call a constraint."""
     got = _dispositions({"rationing": rationing})
 
     assert isinstance(got["rationing"], Reject)
 
 
-def test_the_refusal_names_the_constraint_the_kernel_cannot_evaluate():
+def test_the_refusal_names_the_constraint_the_kernel_cannot_evaluate() -> None:
     """The diagnostic identifies which declaration was refused."""
     got = _dispositions({"rationing": rationing})
 
-    assert "rationing" in got["rationing"].reason
+    # The attribute read is the check: a disposition without it fails the test.
+    assert "rationing" in got["rationing"].reason  # ty: ignore[missing-union-attribute]
 
 
-def test_the_dependency_free_witness_really_reads_nothing():
+def test_the_dependency_free_witness_really_reads_nothing() -> None:
     """`always` needs no name at the site, which is what gives the refusal meaning.
 
     A constraint that needs a name is refused for the ordinary reason — it is not
@@ -268,7 +276,7 @@ def test_the_dependency_free_witness_really_reads_nothing():
     )
 
 
-def test_a_constraint_reading_nothing_is_refused_like_any_other():
+def test_a_constraint_reading_nothing_is_refused_like_any_other() -> None:
     """A predicate with no dependencies is not evaluated here either.
 
     A site that evaluates nothing says so with an empty allow-list, and that is
@@ -287,8 +295,8 @@ def test_a_constraint_reading_nothing_is_refused_like_any_other():
     [(_bound_nbegm(), ("nbegm",)), (_bound_nnbegm(), ("nnbegm", "adjuster"))],
 )
 def test_the_case_piece_solvers_declare_an_empty_allow_list_not_the_default(
-    *, solver, solver_path
-):
+    *, solver: NBEGM | NNBEGM, solver_path: tuple[str, ...]
+) -> None:
     """Neither solver leaves its routes undeclared, and neither is permissive.
 
     An undeclared solver and a permissive one cannot be told apart by any
@@ -304,7 +312,7 @@ def test_the_case_piece_solvers_declare_an_empty_allow_list_not_the_default(
     assert keyed[solver_path].sites[0].available_names == frozenset()
 
 
-def test_nbegm_walks_one_solve_route_for_every_kernel_it_dispatches():
+def test_nbegm_walks_one_solve_route_for_every_kernel_it_dispatches() -> None:
     """The five kernel variants share one route, because they differ in none.
 
     NBEGM compiles case pieces, a piecewise-affine schedule, a discrete
@@ -317,7 +325,7 @@ def test_nbegm_walks_one_solve_route_for_every_kernel_it_dispatches():
     assert len(routes) == 1
 
 
-def test_the_nested_solver_walks_one_route_per_rewritten_pool():
+def test_the_nested_solver_walks_one_route_per_rewritten_pool() -> None:
     """The adjuster and the keeper enter the inner solve through different pools.
 
     The adjuster's pool has the outer post-decision function removed, so the
@@ -370,8 +378,8 @@ def _comparable(value: SiteField) -> SiteField:
     [(_bound_nbegm(), ("nbegm",)), (_bound_nnbegm(), ("nnbegm",))],
 )
 def test_the_simulate_route_is_the_shared_one_and_not_a_local_spelling(
-    *, solver, solver_path
-):
+    *, solver: NBEGM | NNBEGM, solver_path: tuple[str, ...]
+) -> None:
     """Simulation is the phase's pipeline, so both solvers take the shared route.
 
     Restating it here would agree with the shared declaration until one of them
@@ -386,7 +394,7 @@ def test_the_simulate_route_is_the_shared_one_and_not_a_local_spelling(
     ]
 
 
-def test_the_bound_is_evaluated_on_the_simulate_route():
+def test_the_bound_is_evaluated_on_the_simulate_route() -> None:
     """A solve-grid proof does not discharge a simulation-time predicate."""
     got = _simulate_dispositions(
         {"borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=0.0)}
@@ -395,7 +403,7 @@ def test_the_bound_is_evaluated_on_the_simulate_route():
     assert isinstance(got["borrowing_limit"], Evaluate)
 
 
-def test_the_simulate_route_still_evaluates_what_it_can_read():
+def test_the_simulate_route_still_evaluates_what_it_can_read() -> None:
     """The unrestricted simulate site is not a second refusal in disguise.
 
     Without this the test above would pass on a route that discharged the bound

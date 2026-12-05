@@ -12,6 +12,8 @@ which the contract allows, but the node stays live, so a `NaN` standing there
 survives to the value function and the model fails loudly.
 """
 
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -116,7 +118,7 @@ def _entry_at(*, every_draw_is_rare: FloatND, rare_entry: float) -> FloatND:
     )
 
 
-def _make_entry(rare_entry: float):
+def _make_entry(rare_entry: float) -> Callable[..., FloatND]:
     """Build the entry law for however many draws this precision needs."""
     if _n_axes() == 3:
 

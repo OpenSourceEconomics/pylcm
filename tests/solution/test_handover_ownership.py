@@ -16,11 +16,14 @@ is within its own resolution of zero.
 """
 
 from fractions import Fraction
+from typing import TypedDict
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import (
     certified_affine_compare,
@@ -62,12 +65,14 @@ _REFINE_LEVEL_ROW = jax.jit(
 )
 
 
-def _working_dtypes():
+def _working_dtypes() -> tuple[type[np.float32 | np.float64], DTypeLike]:
     """The numpy/jax dtype pair matching the configured working precision."""
     return (np.float64, jnp.float64) if X64_ENABLED else (np.float32, jnp.float32)
 
 
-def _owner_sign(*, jax_dtype, x_query: float, offset: float, incoming_v0: float) -> int:
+def _owner_sign(
+    *, jax_dtype: DTypeLike, x_query: float, offset: float, incoming_v0: float
+) -> int:
     """`+1` where the outgoing link is above at `x_query`, `-1` where below."""
     return int(
         certified_affine_compare(
@@ -84,7 +89,9 @@ def _owner_sign(*, jax_dtype, x_query: float, offset: float, incoming_v0: float)
     )
 
 
-def _published_switch(*, jax_dtype, offset: float, incoming_v0: float) -> float | None:
+def _published_switch(
+    *, jax_dtype: DTypeLike, offset: float, incoming_v0: float
+) -> float | None:
     """The abscissa at which the refined row hands the policy over, if it does."""
     grid = jnp.asarray(
         [_OUTGOING_X0, _OUTGOING_X1, offset, offset + 1.0], dtype=jax_dtype
@@ -190,7 +197,19 @@ def test_handover_is_the_first_state_the_incoming_link_owns(offset: float) -> No
     assert _misplaced_switches(offset=offset, n_intercepts=60) == []
 
 
-def _common_level_cells(n_cases: int):
+class _Cells(TypedDict):
+    """A batch of two-link node cells and the hull verdict on each."""
+
+    left: npt.NDArray[np.floating]
+    right: npt.NDArray[np.floating]
+    grid: npt.NDArray[np.floating]
+    value: npt.NDArray[np.floating]
+    bounds: npt.NDArray[np.floating]
+    owners: npt.NDArray[np.integer]
+    refused: npt.NDArray[np.bool_]
+
+
+def _common_level_cells(n_cases: int) -> _Cells:
     """Two-link node cells whose deciding rises are a few states of their level.
 
     Cell edges are candidate abscissae, so each link starts or ends on one. The
@@ -265,7 +284,7 @@ def _common_level_cells(n_cases: int):
     }
 
 
-def _exact_handover(*, cells, case: int) -> float | None:
+def _exact_handover(*, cells: _Cells, case: int) -> float | None:
     """Smallest representable state at or above the exact crossing, clipped."""
     dtype, _jax_dtype = _working_dtypes()
     grid, value = cells["grid"][case], cells["value"][case]

@@ -17,9 +17,15 @@ import copy
 import numpy as np
 import pytest
 
-from lcm import LinSpacedGrid
+from lcm import LinSpacedGrid, Model
 from lcm.exceptions import RegimeInitializationError
-from lcm.typing import ContinuousAction, ContinuousState, FloatND, UserParamsNode
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    UserFunction,
+    UserParamsNode,
+)
 from tests.test_models import nbegm_medicaid_toy as toy
 from tests.test_models.nbegm_common import (
     crra_utility,
@@ -95,10 +101,10 @@ def interest_bearing_resources(*, liquid: ContinuousState, subsidy: FloatND) -> 
 
 def _build(
     *,
-    utility_func=None,
-    liquid_law=None,
-    budget_func=None,
-):
+    utility_func: UserFunction | None = None,
+    liquid_law: UserFunction | None = None,
+    budget_func: UserFunction | None = None,
+) -> Model:
     """Assemble the Medicaid case-piece toy over a substituted economic node."""
     return make_alive_dead_model(
         n_periods=_N_PERIODS,
@@ -148,7 +154,11 @@ def _params(
     return params
 
 
-def _solve_alive(*, liquid_law=None, law_extra=None) -> np.ndarray:
+def _solve_alive(
+    *,
+    liquid_law: UserFunction | None = None,
+    law_extra: dict[str, float] | None = None,
+) -> np.ndarray:
     """Solve the case-piece toy under `liquid_law` and return the first-age value."""
     solution = _build(liquid_law=liquid_law).solve(
         params=_params(law_extra=law_extra), log_level="debug"
@@ -156,7 +166,7 @@ def _solve_alive(*, liquid_law=None, law_extra=None) -> np.ndarray:
     return np.asarray(solution.values[0]["alive"])
 
 
-def test_a_scaled_utility_enters_the_solved_objective():
+def test_a_scaled_utility_enters_the_solved_objective() -> None:
     """A flat scale on `utility` changes the value function it produces.
 
     The kernel evaluates the declared felicity, so a scale the regime writes is
@@ -173,7 +183,7 @@ def test_a_scaled_utility_enters_the_solved_objective():
     )
 
 
-def test_a_rescaled_income_in_the_liquid_law_enters_the_solved_value():
+def test_a_rescaled_income_in_the_liquid_law_enters_the_solved_value() -> None:
     """An extra parameter in the liquid law is solved, not rejected.
 
     The kernels read the law the regime declares at each level of savings, so a
@@ -196,7 +206,9 @@ def test_a_rescaled_income_in_the_liquid_law_enters_the_solved_value():
         compounded_next_liquid,
     ],
 )
-def test_a_same_signature_liquid_law_enters_the_solved_value(liquid_law):
+def test_a_same_signature_liquid_law_enters_the_solved_value(
+    liquid_law: UserFunction,
+) -> None:
     """A law is solved for what it computes, not for which parameters it names.
 
     Each of these declares exactly the parameters the conventional law names and
@@ -215,7 +227,9 @@ def test_a_same_signature_liquid_law_enters_the_solved_value(liquid_law):
         interest_bearing_resources,
     ],
 )
-def test_a_same_signature_budget_node_is_refused_by_the_case_piece_kernels(budget_func):
+def test_a_same_signature_budget_node_is_refused_by_the_case_piece_kernels(
+    budget_func: UserFunction,
+) -> None:
     """The case-piece kernels solve `liquid + subsidy`, and say so at build.
 
     They form cash-on-hand from the liquid state and the case's own subsidy
@@ -226,7 +240,7 @@ def test_a_same_signature_budget_node_is_refused_by_the_case_piece_kernels(budge
         _build(budget_func=budget_func)
 
 
-def test_the_conventional_case_piece_regime_still_builds():
+def test_the_conventional_case_piece_regime_still_builds() -> None:
     """The plain CRRA / affine-law regime the kernels solve is still accepted."""
     model = _build()
     solution = model.solve(params=_params(), log_level="debug")

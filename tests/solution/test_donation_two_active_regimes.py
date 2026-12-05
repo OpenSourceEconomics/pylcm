@@ -159,9 +159,10 @@ def _counting_arguments(
     build: CoreBuildContext, /, *, regime_name: RegimeName
 ) -> Mapping[ReferenceName, PytreeValue]:
     """Feed the state grid and the regime's own published count to the program."""
+    assert build.state_action_space is not None
     return {
-        "wealth": build.state_action_space.states["wealth"],  # ty: ignore[unresolved-attribute]
-        "count": build.next_regime_to_continuation[regime_name].count,  # ty: ignore[unresolved-attribute]
+        "wealth": build.state_action_space.states["wealth"],
+        "count": build.next_regime_to_continuation[regime_name].count,  # ty: ignore[missing-attribute]
     }
 
 

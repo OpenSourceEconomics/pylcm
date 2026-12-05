@@ -37,11 +37,11 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def _utility_of_action(consumption):
+def _utility_of_action(consumption: FloatND) -> FloatND:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
@@ -74,7 +74,7 @@ def _per_interval_inputs(n_intervals: int) -> _PerIntervalInputs:
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_the_ordinary_envelope_reproduces_the_certified_value_function():
+def test_the_ordinary_envelope_reproduces_the_certified_value_function() -> None:
     """On a well-separated model both arithmetics publish the same values.
 
     One of the two arms is the certified comparison, so the agreement is only
@@ -110,7 +110,7 @@ def _step_jaxpr(
     )
 
 
-def test_an_ordinary_step_stages_out_no_exact_kernel_call():
+def test_an_ordinary_step_stages_out_no_exact_kernel_call() -> None:
     """Asking a step for the ordinary read keeps the exact kernel out of it.
 
     The certified comparison is one call into the native exact-affine kernel.
@@ -121,7 +121,7 @@ def test_an_ordinary_step_stages_out_no_exact_kernel_call():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_a_certified_step_stages_out_the_exact_kernel_call():
+def test_a_certified_step_stages_out_the_exact_kernel_call() -> None:
     """The same step asked for the certified read does emit that call.
 
     Without this half the check above would pass on a program that staged out
@@ -130,7 +130,7 @@ def test_a_certified_step_stages_out_the_exact_kernel_call():
     assert "ffi_call" in _step_jaxpr(arithmetic="certified")
 
 
-def test_blocking_the_ordinary_read_publishes_what_the_unblocked_read_does():
+def test_blocking_the_ordinary_read_publishes_what_the_unblocked_read_does() -> None:
     """How the candidates are partitioned does not move the ordinary answer.
 
     The ordinary read takes a maximum over candidates, which no partition of

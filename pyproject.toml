@@ -148,7 +148,7 @@ asv-run = { args = [ { arg = "bench", default = "." } ], cmd = 'git status --por
 # the PR comparison table lists HEAD's benchmarks only, so it shows no row for it.
 asv-run-and-pr-comment = { depends-on = [
   { task = "asv-run", args = [ "^(?!.*AcaBaselineDebugLog)" ] },
-  "asv-pr-comment"
+  "asv-pr-comment",
 ] }
 asv-run-and-publish-main = { depends-on = [ "asv-run", "asv-publish" ] }
 grid-search-pair = "python -m benchmarks.grid_search_pair"
@@ -173,8 +173,8 @@ cuda-nvcc = "~=13.0"
 [tool.pixi.feature.cuda13.target.linux-aarch64.pypi-dependencies]
 jax = { version = ">=0.12.1", extras = [ "cuda13" ] }
 [tool.pixi.feature.docs.dependencies]
-jupyter-book = ">=2.0"
-mystmd = "*"
+jupyter-book = ">=2.1.7"
+mystmd = ">=1.13.0"
 [tool.pixi.feature.docs.pypi-dependencies]
 quantecon = "*"
 [tool.pixi.feature.docs.tasks]
@@ -208,7 +208,10 @@ pytest = "*"
 [tool.pixi.feature.tests-pro-py313.pypi-dependencies]
 jax = "==0.9.0.1"
 [tool.pixi.feature.tests.dependencies]
-pytest = "*"
+# pytest 9.2 reads `Node.nodeid` from `_id`, so pytest-xdist 3.8 can no longer
+# append the `xdist_group` and `--dist loadgroup` silently stops grouping
+# (pytest-dev/pytest-xdist#1407). Lift the bound once xdist ships the fix.
+pytest = "<9.2"
 pytest-cov = "*"
 psutil = "*"
 pytest-timeout = "*"
@@ -341,7 +344,6 @@ per-file-ignores."src/lcm_examples/mahler_yum_2024/**" = [
   "PD011", # false positive on `AgeGrid.values`
 ]
 per-file-ignores."tests/*" = [
-  "ANN",     # Annotations
   "D",       # Docstrings
   "INP001",  # Implicit namespace package
   "N999",    # Module name mixing uppercase and lowercase
@@ -455,12 +457,12 @@ environment.python = ".pixi/envs/type-checking"
 rules.ambiguous-protocol-member = "error"
 rules.deprecated = "error"
 rules.division-by-zero = "error"
-rules.ignore-comment-unknown-rule = "error"
 rules.ineffective-final = "error"
 rules.invalid-enum-member-annotation = "error"
 rules.invalid-ignore-comment = "error"
 rules.invalid-legacy-positional-parameter = "error"
 rules.redundant-cast = "error"
+rules.unknown-rule-in-ignore-comment = "error"
 rules.unused-awaitable = "error"
 rules.unused-ignore-comment = "error"
 

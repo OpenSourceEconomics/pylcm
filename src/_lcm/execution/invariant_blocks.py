@@ -54,7 +54,7 @@ def block_state_action_space[SpaceT](
             reproduce.
 
     """
-    states = space.states  # ty: ignore[unresolved-attribute]
+    states = space.states  # ty: ignore[missing-attribute]
     grid = states[binding.state_name]
     if getattr(grid, "weak_type", False):
         msg = (

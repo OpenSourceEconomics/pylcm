@@ -29,6 +29,7 @@ from _lcm.solution.preconditions import check_solver_params
 from lcm.exceptions import RegimeInitializationError
 from lcm.model import Model
 from lcm.transition import ByAge, StochasticTransition, Transition
+from lcm.typing import Age, ContinuousState, DiscreteState, FloatND
 from tests.test_models import nbegm_ride_discrete_toy as ride_toy
 
 
@@ -160,7 +161,7 @@ def test_unprobeable_law_warns_under_assume_declared() -> None:
         _check_probes(model)
 
 
-def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes():
+def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes() -> None:
     """A law that is liquid-dependent only at an unswept discrete code is rejected.
 
     The probe fills integer-coded arguments from a small set of synthetic
@@ -170,14 +171,16 @@ def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes():
     actual codes to catch it.
     """
 
-    def next_tracker(*, tracker, liquid, phase):
+    def next_tracker(
+        *, tracker: ContinuousState, liquid: ContinuousState, phase: DiscreteState
+    ) -> ContinuousState:
         # d/d liquid = 0.1 * (phase-1)(phase-3)(phase-5)(phase-7): zero at every
         # synthetic integer fill the probe's constants and ramps produce, nonzero
         # at the valid codes 0 and 2.
         gate = (phase - 1) * (phase - 3) * (phase - 5) * (phase - 7)
         return tracker + 0.1 * liquid * gate
 
-    def compute_regime_transition_probs(age):
+    def compute_regime_transition_probs(age: Age) -> FloatND:
         return jnp.asarray(age) * 0.0
 
     plan = SimpleNamespace(

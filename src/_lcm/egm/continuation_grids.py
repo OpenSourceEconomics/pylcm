@@ -14,7 +14,7 @@ so a model without an age-specialized state pays nothing and traces identically.
 
 from collections.abc import Hashable
 from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from _lcm.typing import RegimeName
 
@@ -54,9 +54,7 @@ def continuation_v_interpolation_info(
     """
     if period_to_regime_v_interp is None:
         return regime_to_v_interpolation_info
-    at_target_period = period_to_regime_v_interp.get(
-        period + 1, cast("RegimeToVInterpolationInfo", MappingProxyType({}))
-    )
+    at_target_period = period_to_regime_v_interp.get(period + 1, MappingProxyType({}))
     return MappingProxyType(
         {
             target: at_target_period.get(target, info)

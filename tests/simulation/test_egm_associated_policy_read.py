@@ -40,7 +40,9 @@ def _branch_objective(*, resources: float, consumption: float) -> float:
     )
 
 
-def test_inverting_the_limited_hermite_value_derivative_returns_a_dominated_action():
+def test_inverting_the_limited_hermite_value_derivative_returns_a_dominated_action() -> (  # noqa: E501 - the test name alone fills the line
+    None
+):
     """Inverting the value read's own derivative yields a dominated action.
 
     At the stored node `R = 1` the branch optimum is `c* = 0.5` with value `0`,
@@ -64,7 +66,7 @@ def test_inverting_the_limited_hermite_value_derivative_returns_a_dominated_acti
     )
 
 
-def test_objective_ranked_linear_policy_read_is_not_dominated():
+def test_objective_ranked_linear_policy_read_is_not_dominated() -> None:
     """Ranking the linear policy read by its attained objective is associated.
 
     The piecewise-linear policy read at `R = 1` returns the branch optimum

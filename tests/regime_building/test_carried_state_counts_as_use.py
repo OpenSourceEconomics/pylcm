@@ -29,7 +29,7 @@ from lcm import (
 )
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime, StateTransitionEntry
-from lcm.transition import ModelEdges
+from lcm.transition import AgeSelector, ModelEdges
 from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarInt
 from tests.conftest import DECIMAL_PRECISION
 
@@ -151,7 +151,7 @@ def _model(
     edges: ModelEdges,
     states: Mapping[str, DiscreteGrid] | None = None,
     state_transitions: Mapping[str, StateTransitionEntry] | None = None,
-    initial_nodes: Mapping[int, str | tuple[str, ...]] | None = None,
+    initial_nodes: Mapping[AgeSelector, str | tuple[str, ...]] | None = None,
 ) -> Model:
     return Model(
         regimes=dict(regimes),

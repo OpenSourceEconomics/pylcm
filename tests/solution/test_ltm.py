@@ -30,6 +30,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.egm.upper_envelope import ltm
+from lcm.typing import Float1D
 from tests.conftest import X64_ENABLED
 from tests.solution._envelope_rows import drop_nan as _drop_nan
 from tests.solution._envelope_rows import envelope_interp as _envelope_interp
@@ -39,7 +40,7 @@ from tests.solution._envelope_rows import envelope_interp as _envelope_interp
 _COMPUTED_ATOL = 1e-8 if X64_ENABLED else 1e-5
 
 
-def _crossing_segments_candidates():
+def _crossing_segments_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Two linear choice-specific value segments crossing at R* = 2.25.
 
     - Segment A: v = 1.0 + 0.4 R, c = 0.30 R — optimal for R < 2.25.
@@ -60,7 +61,7 @@ def _crossing_segments_candidates():
 R_STAR = 2.25
 
 
-def test_concave_input_passes_through_unchanged():
+def test_concave_input_passes_through_unchanged() -> None:
     """A monotone-concave single segment is returned as-is (sorted, no edits)."""
     grid = jnp.linspace(1.0, 10.0, 10)
     policy = 0.3 * grid
@@ -84,7 +85,7 @@ def test_concave_input_passes_through_unchanged():
     )
 
 
-def test_envelope_value_at_each_candidate_node_is_the_segment_maximum():
+def test_envelope_value_at_each_candidate_node_is_the_segment_maximum() -> None:
     """At every output abscissa the value is the max over bracketing segments.
 
     The brute scan evaluates each candidate abscissa against every consecutive
@@ -105,7 +106,7 @@ def test_envelope_value_at_each_candidate_node_is_the_segment_maximum():
     np.testing.assert_allclose(clean_value, expected, atol=_COMPUTED_ATOL)
 
 
-def test_envelope_policy_follows_the_winning_segment_at_a_node():
+def test_envelope_policy_follows_the_winning_segment_at_a_node() -> None:
     """The refined policy at a node is the winning segment's interpolated policy.
 
     At a node well below the crossing segment A dominates, so the published
@@ -130,7 +131,7 @@ def test_envelope_policy_follows_the_winning_segment_at_a_node():
     np.testing.assert_allclose(clean_policy[idx_high], 0.55 * 2.6, atol=_COMPUTED_ATOL)
 
 
-def test_refined_grid_is_weakly_ascending_with_nan_tail():
+def test_refined_grid_is_weakly_ascending_with_nan_tail() -> None:
     """Non-NaN prefix is weakly ascending; NaNs appear only as a suffix."""
     grid, policy, value = _crossing_segments_candidates()
 
@@ -146,7 +147,7 @@ def test_refined_grid_is_weakly_ascending_with_nan_tail():
     assert np.all(np.diff(raw[:first_nan]) >= -1e-12)
 
 
-def test_overlapping_segment_dominates_a_bracketed_lower_node():
+def test_overlapping_segment_dominates_a_bracketed_lower_node() -> None:
     """A later segment looping back over a node lifts that node to the envelope.
 
     The non-concavity an EGM cloud carries is a *backward jump* in the
@@ -170,7 +171,7 @@ def test_overlapping_segment_dominates_a_bracketed_lower_node():
     np.testing.assert_allclose(clean_value[at_two], 5.0, atol=_COMPUTED_ATOL)
 
 
-def test_vmap_over_rows_matches_per_row_calls():
+def test_vmap_over_rows_matches_per_row_calls() -> None:
     """The kernel is vmappable; batched output equals per-row output."""
     grid, policy, value = _crossing_segments_candidates()
     batched = jax.vmap(
@@ -192,7 +193,7 @@ def test_vmap_over_rows_matches_per_row_calls():
         )
 
 
-def test_overflow_is_reported_via_n_kept():
+def test_overflow_is_reported_via_n_kept() -> None:
     """When the envelope needs more slots than `n_refined`, `n_kept` says so."""
     grid, policy, value = _crossing_segments_candidates()
 
