@@ -1768,14 +1768,16 @@ def test_stages_solve_a_shock_drawn_by_the_source_and_carried_as_a_state() -> No
 
 
 def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() -> None:
-    """An agent takes the composition action exactly where 3.6 + eps > 5.
+    """An agent takes the composition action exactly where 5.1 + eps > 5.
 
-    It then lands in `dest` in the same period with `e = eps`, and in `final` in
-    the next period; otherwise it stays in `source`.
+    The landing value is -0.5 + 4 + eps + 0.8 * 2 = 5.1 + eps, so the agent takes
+    the composition action exactly where eps > -0.1. It then lands in `dest` in
+    the same period with `e` equal to its own draw of `eps`, and in `final` in the
+    next period; otherwise it stays in `source`.
     """
     model = _carried_shock_model(staged=True)
     n_agents = 8
-    frame = model.simulate(
+    result = model.simulate(
         params=_CARRIED_PARAMS,
         initial_conditions={
             "period": jnp.zeros(n_agents, dtype=jnp.int32),
@@ -1785,7 +1787,13 @@ def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() ->
         },
         seed=1,
         log_level="off",
-    ).to_dataframe()
+    )
+    frame = result.to_dataframe()
+    drawn = np.asarray(
+        result.raw_results["source"][
+            model.step_of(period=0, regime_name="source")
+        ].shocks["eps"]
+    )
     first = frame[frame["period"] == 0]
     landed = first[first["regime_name"] == "dest"]
     stayed = first[first["regime_name"] == "source"]
@@ -1793,8 +1801,14 @@ def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() ->
     assert len(landed) > 0
     assert len(stayed) > 0
     landing = -_CARRIED_PAYMENT + 4.0 + _CARRIED_DISCOUNT * _CARRIED_FINAL
-    assert (landed["e"] + landing > _CARRIED_ORDINARY).all()
-    assert (stayed["eps"] + landing <= _CARRIED_ORDINARY).all()
+    takes_action = drawn + landing > _CARRIED_ORDINARY
+    assert sorted(landed["agent_id"]) == np.flatnonzero(takes_action).tolist()
+    np.testing.assert_array_almost_equal(
+        landed["e"], drawn[landed["agent_id"]], decimal=DECIMAL_PRECISION
+    )
+    np.testing.assert_array_almost_equal(
+        stayed["eps"], drawn[stayed["agent_id"]], decimal=DECIMAL_PRECISION
+    )
     np.testing.assert_array_almost_equal(
         landed["value"],
         landed["e"] + 4.0 + _CARRIED_DISCOUNT * _CARRIED_FINAL,
