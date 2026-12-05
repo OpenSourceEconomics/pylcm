@@ -5,6 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Documentation of a composition action into a later stage
+
+- The user guide on periods states that a composition action into a later stage carries
+  no commitment across the wait, that the limit of one change of composition holds
+  within the step of departure only, and the three limits of such a composition action
+  with their remedies. The ADRs and comments that said "at most once per period" are
+  corrected.
+
 ### A composition action observes a shock its source draws and carries into a later stage
 
 - A model with stages in which a source draws a shock, its composition action observes
@@ -421,13 +429,13 @@ fragments keep format version 3.
 
 ### A composition action reads the destination's value without the composition action
 
-- An agent decides on its composition at most once per period. A composition action
-  that needs no consent reads its destination's value without the composition action at
-  the landing state. A `Consent` counterparty reads its regime's value without the
-  composition action. A formed couple applies its own rule for staying. The values of
-  the outside option that this rule compares are again values without the composition
-  action. Two regimes may each be the other's destination, and no regime is needed only
-  to be read.
+- An agent decides on its composition at most once per step. A composition action that
+  needs no consent reads its same-stage destination's value without the composition
+  action at the landing state. A `Consent` counterparty reads its regime's value without
+  the composition action. A formed couple applies its own rule for staying. The values
+  of the outside option that this rule compares are again values without the
+  composition action. Two regimes may each be the other's destination, and no regime is
+  needed only to be read.
 - In a solve, a read of the value of the outside option that the build proves to land
   on the destination's grid takes the destination's value without the composition action
   from a table the reader fills once per period. Any other read is evaluated at its exact point. See

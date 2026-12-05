@@ -71,7 +71,8 @@ _Avoid_: exit, participation check, current-period transition
 **Decision on the composition**:
 What the members decide through the composition action: the decision to stay or to
 separate, or the decision to form a couple. A member who separates leaves the regime. An
-agent decides on its composition at most once per period.
+agent decides on its composition at most once per step; the limit holds within the step
+of departure only.
 _Avoid_: move (as a noun), exit, settlement
 
 **Rule**:

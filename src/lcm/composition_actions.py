@@ -24,11 +24,13 @@ type MemberName = str
 class Destination:
     """A destination regime and the current states at which the member who leaves lands.
 
-    The value of the outside option is the value of the destination's problem at the
-    landing states, without the destination's own composition action: an agent decides
-    on its composition at most once per period, and the member who leaves acts in that
-    problem. Under `Consent` the destination is the formed couple, which applies its
-    own rule for staying.
+    For a destination in the same stage, the value of the outside option is the value
+    of the destination's problem at the landing states, without the destination's own
+    composition action: an agent decides on its composition at most once per step, and
+    the member who leaves acts in that problem. Under `Consent` the destination is the
+    formed couple, which applies its own rule for staying. A destination in a later
+    stage contributes its value at its occurrence, including its own composition
+    action, since the limit holds within the step of departure only.
     """
 
     regime: RegimeName
