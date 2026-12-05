@@ -1,0 +1,688 @@
+"""Named-axis tables: what the emitted code computes with.
+
+A `Table` is a dense array with one name per axis and an optional feasibility mask.
+Constraints are masks, never an added -inf: masks combine with AND, and a value is only
+looked at where it is feasible. This keeps GridSearch's value contract through every
+rewrite: an infeasible candidate never contributes, and a NaN is published only when a
+feasible candidate is NaN.
+
+An `ETable` is a table inside an expectation. It keeps the finite part of the values
+separate from three flags (a supported weight met -inf / +inf / NaN). The support of a
+product of weights is the AND of the supports, decided before multiplying, so a weight
+product that underflows to 0 still lets a -inf through. Expectations then become plain
+`einsum`s.
+"""
+
+import functools
+import itertools
+import operator
+import string
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from _lcm.bellman_compiler.ir import MAX_PLUS, Semiring, VarName
+from _lcm.logsum import logsum_and_softmax
+from _lcm.probability import is_represented_zero, regime_mass_is_a_distribution
+from _lcm.regime_building.ndimage import (
+    _compute_indices_and_weights,
+    _compute_pinned_index_and_weight,
+)
+from _lcm.zero_safe import zero_safe_weighted_term
+from lcm.typing import BoolND, FloatND, IntND, ValueND
+
+HIGHEST = jax.lax.Precision.HIGHEST
+
+MAX_REGIME_MASS_DEVIATION = 1e-3
+"""pylcm's tolerance for the mass of a regime mixture."""
+
+type Axes = tuple[VarName, ...]
+"""An array's axis names, in its axis order."""
+
+type Coordinates = Mapping[int, tuple[FloatND | IntND, Axes]]
+"""Per interpolated axis position: its coordinate array and that array's axes."""
+
+type ArgmaxTables = tuple[Axes, dict[VarName, IntND]]
+"""The axes an argmax is indexed by and, per reduced axis, the index table."""
+
+type LotteryBlock = tuple[list[ETable], list[Weight], Weight | None]
+"""A target's read, its node weights and its regime weight."""
+
+
+@dataclass(frozen=True)
+class Table:
+    """A dense array with named axes and an optional feasibility mask."""
+
+    value: ValueND | None
+    """The values; None for a pure mask."""
+
+    axes: Axes
+
+    feas: BoolND | None = None
+    """Where the values are feasible; None for everywhere."""
+
+
+@dataclass(frozen=True)
+class ETable:
+    """A table inside an expectation: finite part and special-value flags."""
+
+    val: FloatND
+    """The finite part, specials replaced by 0."""
+
+    axes: Axes
+    ninf: BoolND
+    pinf: BoolND
+    nan: BoolND
+
+
+@dataclass(frozen=True, kw_only=True)
+class Weight:
+    """Weights over named axes: dense, or a read coordinate along the last axis."""
+
+    w: ValueND | None
+    """Dense weights over `axes`; None for a split read."""
+
+    axes: Axes
+
+    interp: bool = False
+    """A split read along `axes[-1]`: `coord` over `axes[:-1]`."""
+
+    coord: FloatND | IntND | None = None
+
+    pinned: bool = False
+    """A discrete target grid: the coordinate names one node."""
+
+    n: int = 0
+    """Nodes of the read's axis."""
+
+    signed: bool = False
+    """An extended process row: entries may be negative."""
+
+    @property
+    def support(self) -> BoolND:
+        """Return where the weights are nonzero (positive, for probabilities)."""
+        w = self.dense()
+        return (w != 0) if (self.interp or self.signed) else (w > 0)
+
+    def dense(self) -> ValueND:
+        """Return dense weights over the nodes (for the brute-force contraction)."""
+        if self.coord is None:
+            if self.w is None:
+                msg = "a weight needs dense weights or a coordinate"
+                raise ValueError(msg)
+            return self.w
+        k = jnp.arange(self.n)
+        c = self.coord[..., None]
+        if self.pinned:
+            return (k == jnp.round(c)).astype(jnp.result_type(float))
+        lo = jnp.clip(jnp.floor(c), 0, self.n - 2)
+        up = c - lo
+        return jnp.where(k == lo, 1.0 - up, 0.0) + jnp.where(k == lo + 1, up, 0.0)
+
+    def densified(self) -> Weight:
+        """Return the weight with dense weights over every axis."""
+        return Weight(
+            w=self.dense(), axes=self.axes, interp=self.interp, signed=self.signed
+        )
+
+
+def expand(*, x: ValueND, axes: Axes, target: Axes) -> ValueND:
+    """Transpose `x` to the order of `target` and insert size-1 axes for the rest."""
+    present = [a for a in target if a in axes]
+    x = jnp.transpose(x, [axes.index(a) for a in present]) if present else x
+    shape = [x.shape[present.index(a)] if a in axes else 1 for a in target]
+    return jnp.reshape(x, shape)
+
+
+def union(*axes_lists: Iterable[VarName], order: Axes) -> Axes:
+    """Return the union of axis lists, in `order`."""
+    names = set[VarName]().union(*map(set, axes_lists))
+    return tuple(a for a in order if a in names)
+
+
+def _value(t: Table) -> ValueND:
+    if t.value is None:
+        msg = f"the table over {t.axes} is a pure mask"
+        raise ValueError(msg)
+    return t.value
+
+
+def masked(t: Table) -> ValueND:
+    """Return the values, -inf where infeasible."""
+    return _value(t) if t.feas is None else jnp.where(t.feas, _value(t), -jnp.inf)
+
+
+def add(*, tables: Sequence[Table], order: Axes) -> Table:
+    """Return the semiring product (+) of tables; feasibility is the AND of masks."""
+    axes = union(*(t.axes for t in tables), order=order)
+    values = [
+        expand(x=t.value, axes=t.axes, target=axes)
+        for t in tables
+        if t.value is not None
+    ]
+    masks = [
+        expand(x=t.feas, axes=t.axes, target=axes) for t in tables if t.feas is not None
+    ]
+    shape = jnp.broadcast_shapes(*(x.shape for x in values + masks))
+    value = sum(values[1:], values[0]) if values else jnp.zeros(())
+    feas = None
+    for m in masks:
+        feas = m if feas is None else feas & m
+    return Table(
+        jnp.broadcast_to(value, shape),
+        axes,
+        None if feas is None else jnp.broadcast_to(feas, shape),
+    )
+
+
+def reduce(*, t: Table, axes_out: Axes, semiring: Semiring) -> Table:
+    """Reduce every axis of `t` not in `axes_out` with the semiring's sum."""
+    red = tuple(i for i, a in enumerate(t.axes) if a not in axes_out)
+    v = masked(t)
+    if semiring.name == "max":
+        out = jnp.max(v, axis=red)
+    else:  # pylcm's own smoothed max: m + s * logsumexp((v - m) / s), -inf safe
+        out, _ = logsum_and_softmax(values=v, scale=semiring.scale_value(), axes=red)
+    feas = None if t.feas is None else jnp.any(t.feas, axis=red)
+    gone = {t.axes[i] for i in red}
+    return Table(out, tuple(a for a in t.axes if a not in gone), feas)
+
+
+def argmax(*, t: Table, axes_out: Axes) -> ArgmaxTables:
+    """Return `reduce`'s max with its argument: kept axes and the index tables.
+
+    The reduced axes are flattened in the table's axis order and the first maximal
+    entry wins, the entry `jnp.max` returns; an all-infeasible cell gives index 0.
+    """
+    kept = [i for i, a in enumerate(t.axes) if a in axes_out]
+    red = [i for i, a in enumerate(t.axes) if a not in axes_out]
+    v = jnp.transpose(masked(t), kept + red)
+    sizes = v.shape[len(kept) :]
+    flat = jnp.argmax(v.reshape((*v.shape[: len(kept)], -1)), axis=-1)
+    idx = [i.astype(jnp.int32) for i in jnp.unravel_index(flat, sizes)]
+    return (
+        tuple(t.axes[i] for i in kept),
+        {t.axes[r]: ix for r, ix in zip(red, idx, strict=True)},
+    )
+
+
+def combine(*, a: Table, b: Table, semiring: Semiring) -> Table:
+    """Return the semiring sum of two tables over the same axes."""
+    va, vb = masked(a), masked(b)
+    if semiring.name == "max":
+        v = jnp.maximum(va, vb)
+    else:
+        s = semiring.scale_value()
+        v = s * jnp.logaddexp(va / s, vb / s)
+    feas = None if a.feas is None or b.feas is None else a.feas | b.feas
+    return Table(v, a.axes, feas)
+
+
+def stay_switch(
+    *,
+    g: Table,
+    action: VarName,
+    state: VarName,
+    d: Table,
+    order: Axes,
+    grid_a: ValueND,
+    grid_l: ValueND,
+) -> Table:
+    """Return max_a [g(a, l) + [a != l] d] = max(g(l, l), max_{a != l} g(a, l) + d).
+
+    Exactly. The diagonal a = l comes from the grid values, so a loop may slice
+    either axis.
+    """
+    return _stay_switch(
+        g=g, action=action, state=state, d=d, order=order, grid_a=grid_a, grid_l=grid_l
+    )[0]
+
+
+def stay_switch_with_argmax(
+    *,
+    g: Table,
+    action: VarName,
+    state: VarName,
+    d: Table,
+    order: Axes,
+    grid_a: ValueND,
+    grid_l: ValueND,
+) -> tuple[Table, ArgmaxTables]:
+    """Return `stay_switch` and the action attaining it.
+
+    The stay action (a = l) unless switching is strictly better, then the best
+    a != l; on a tie both attain the max and stay is taken.
+    """
+    out, candidates, stay, switch = _stay_switch(
+        g=g, action=action, state=state, d=d, order=order, grid_a=grid_a, grid_l=grid_l
+    )
+    kept = tuple(a for a in candidates.axes if a != action)
+    _, sw_arg = argmax(t=candidates, axes_out=kept)
+    stay_idx = jnp.argmax(grid_a[:, None] == grid_l[None, :], axis=0).astype(
+        jnp.int32
+    )  # over l
+    axes = switch.axes
+    pick = jnp.where(
+        masked(stay) >= masked(switch),
+        expand(x=stay_idx, axes=(state,), target=axes),
+        expand(x=sw_arg[action], axes=kept, target=axes),
+    )
+    return out, (axes, {action: jnp.broadcast_to(pick, _value(out).shape)})
+
+
+def _stay_switch(
+    *,
+    g: Table,
+    action: VarName,
+    state: VarName,
+    d: Table,
+    order: Axes,
+    grid_a: ValueND,
+    grid_l: ValueND,
+) -> tuple[Table, Table, Table, Table]:
+    """Return the split's result, the switch candidates, stay and switch.
+
+    The switch candidates are g masked to a != l, before their max.
+    """
+    for ax, grid in ((action, grid_a), (state, grid_l)):  # g may not read one of them
+        if ax not in g.axes:
+            axes = union(g.axes, (ax,), order=order)
+            shape = tuple(
+                grid.shape[0] if a == ax else _value(g).shape[g.axes.index(a)]
+                for a in axes
+            )
+            g = Table(
+                jnp.broadcast_to(expand(x=_value(g), axes=g.axes, target=axes), shape),
+                axes,
+                None
+                if g.feas is None
+                else jnp.broadcast_to(
+                    expand(x=g.feas, axes=g.axes, target=axes), shape
+                ),
+            )
+    ia = g.axes.index(action)
+    eye = expand(
+        x=grid_a[:, None] == grid_l[None, :], axes=(action, state), target=g.axes
+    )
+    stay_v = jnp.sum(jnp.where(eye, _value(g), 0.0), axis=ia)
+    stay_f = None if g.feas is None else jnp.any(g.feas & eye, axis=ia)
+    kept = tuple(a for a in g.axes if a != action)
+    # switch: max over a != l
+    candidates = Table(g.value, g.axes, ~eye if g.feas is None else (g.feas & ~eye))
+    switch = add(
+        tables=[reduce(t=candidates, axes_out=kept, semiring=MAX_PLUS), d], order=order
+    )
+    axes = switch.axes
+    shape = _value(switch).shape
+    stay = Table(
+        jnp.broadcast_to(expand(x=stay_v, axes=kept, target=axes), shape),
+        axes,
+        None
+        if stay_f is None
+        else jnp.broadcast_to(expand(x=stay_f, axes=kept, target=axes), shape),
+    )
+    out = combine(a=stay, b=switch, semiring=MAX_PLUS)
+    return out, candidates, stay, switch
+
+
+# ------------------------------------------------------------------------ expectations
+
+
+def etable(*, v: FloatND, axes: Iterable[VarName]) -> ETable:
+    """Return an expectation table of values: finite part and special flags."""
+    return ETable(
+        jnp.where(jnp.isfinite(v), v, 0.0),
+        tuple(axes),
+        jnp.isneginf(v),
+        jnp.isposinf(v),
+        jnp.isnan(v),
+    )
+
+
+def _speller(*axes_lists: Iterable[VarName]) -> Callable[[Iterable[VarName]], str]:
+    """Return a function spelling axes as einsum letters, one letter per axis name."""
+    letters: dict[VarName, str] = {}
+    for axes in axes_lists:
+        for a in axes:
+            letters.setdefault(a, string.ascii_letters[len(letters)])
+
+    def spell(axes: Iterable[VarName]) -> str:
+        return "".join(letters[a] for a in axes)
+
+    return spell
+
+
+def contract(*, weights: list[Weight], x: ETable, out_axes: Axes) -> ETable:
+    """Sum prod(weights) * x over the axes not in `out_axes`, tracking support."""
+    if len(weights) == 1 and weights[0].coord is not None:
+        return read_along(wt=weights[0], x=x, out_axes=out_axes)
+    weights = [w.densified() for w in weights]
+    spec = _speller(*(w.axes for w in weights), x.axes)
+    eq = (
+        ",".join([*(spec(w.axes) for w in weights), spec(x.axes)])
+        + "->"
+        + spec(out_axes)
+    )
+    dtype = x.val.dtype
+    sup = [w.support.astype(dtype) for w in weights]
+    val = jnp.einsum(eq, *(w.w for w in weights), x.val, precision=HIGHEST)
+    ninf, pinf, nan = (
+        jnp.einsum(eq, *sup, f.astype(dtype), precision=HIGHEST) > 0
+        for f in (x.ninf, x.pinf, x.nan)
+    )
+    # mass normalization, as GridSearch: sum(w v) / sum(w), NaN where the mass is zero
+    probs = [w for w in weights if not w.interp]
+    if probs:
+        w_axes = union(*(w.axes for w in probs), order=out_axes)
+        m_axes = tuple(a for a in out_axes if a in w_axes)
+        mass = _mass(probs=probs, spec=spec, m_axes=m_axes, out_axes=out_axes)
+        val = val / jnp.where(mass == 0, 1.0, mass)
+        nan = nan | (mass == 0)
+    return ETable(val, out_axes, ninf, pinf, nan)
+
+
+def _mass(
+    *,
+    probs: list[Weight],
+    spec: Callable[[Iterable[VarName]], str],
+    m_axes: Axes,
+    out_axes: Axes,
+) -> FloatND:
+    m_eq = ",".join(spec(w.axes) for w in probs) + "->" + spec(m_axes)
+    return expand(
+        x=jnp.einsum(m_eq, *(w.w for w in probs), precision=HIGHEST),
+        axes=m_axes,
+        target=out_axes,
+    )
+
+
+def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
+    """Return read weights mixed over a draw: prod(weights) summed over the rest.
+
+    The probability weights are normalized over the summed draws (the mass the later
+    contraction would divide by), so the result is a read weight (interp, not
+    renormalized again): sum_d p(d) tent(c(d)) / sum_d p(d).
+    """
+    reads = [w for w in weights if w.coord is not None]
+    if len(reads) == 1 and reads[0].axes[-1] in out_axes:
+        # one read weight: build the mixture node by node of the read axis, so its
+        # dense weights (coordinate x nodes) are never materialized
+        r = reads[0]
+        c = r.coord
+        if c is None:
+            msg = "a read weight needs a coordinate"
+            raise ValueError(msg)
+        k_axis = r.axes[-1]
+        rest = tuple(a for a in out_axes if a != k_axis)
+        others = [w.densified() for w in weights if w is not r]
+        spec = _speller(r.axes, *(w.axes for w in others))
+        eq = (
+            ",".join([spec(r.axes[:-1]), *(spec(w.axes) for w in others)])
+            + "->"
+            + spec(rest)
+        )
+        lo = jnp.clip(jnp.floor(c), 0, r.n - 2)
+        up = c - lo
+
+        def node(k: FloatND) -> FloatND:
+            tent = (
+                (jnp.round(c) == k).astype(c.dtype)
+                if r.pinned
+                else jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0)
+            )
+            return jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
+
+        val = jax.lax.map(node, jnp.arange(r.n, dtype=c.dtype))  # (k, *rest)
+        val = jnp.moveaxis(val, 0, out_axes.index(k_axis))
+        weights = others
+    else:
+        weights = [w.densified() for w in weights]
+        spec = _speller(*(w.axes for w in weights))
+        eq = ",".join(spec(w.axes) for w in weights) + "->" + spec(out_axes)
+        val = jnp.einsum(eq, *(w.w for w in weights), precision=HIGHEST)
+    probs = [w for w in weights if not w.interp]
+    if probs:
+        m_axes = tuple(a for a in out_axes if any(a in w.axes for w in probs))
+        mass = _mass(probs=probs, spec=spec, m_axes=m_axes, out_axes=out_axes)
+        val = val / jnp.where(mass == 0, 1.0, mass)
+    return Weight(w=val, axes=out_axes, interp=True)
+
+
+def read_along(*, wt: Weight, x: ETable, out_axes: Axes) -> ETable:
+    """Return a split read: one axis of an expectation table read at a coordinate."""
+    if wt.coord is None:
+        msg = "a split read needs a coordinate"
+        raise ValueError(msg)
+    k = x.axes.index(wt.axes[-1])
+    out = read_linear(
+        values=_value(finalize(x)),
+        axes=x.axes,
+        coords={k: (wt.coord, wt.axes[:-1])},
+        out_axes=out_axes,
+        pinned=[k] if wt.pinned else [],
+    )
+    return etable(v=out, axes=out_axes)
+
+
+def read_linear(
+    *,
+    values: FloatND,
+    axes: Axes,
+    coords: Coordinates,
+    out_axes: Axes,
+    pinned: Sequence[int],
+) -> FloatND:
+    """Return pylcm's `map_coordinates` with one linear int32 index per corner.
+
+    The arithmetic of `map_coordinates`: its index and weight helpers per axis, the
+    corners in `itertools.product` order, each corner's weight the product over the
+    axes in order, zero-safe corner terms summed in that order, and -inf where a
+    nonzero weight meets -inf. Each corner is one 1-D gather from the flattened values
+    at `sum_axis index * stride`, so no per-point index tuple over every axis (which a
+    vmapped or `take_along_axis` gather materializes) is built. `coords` maps the
+    position of each interpolated axis to (coordinate, its axes); every other axis of
+    `values` must be in `out_axes`.
+    """
+    strides = [int(np.prod(values.shape[i + 1 :])) for i in range(len(axes))]
+    base = jnp.zeros((), jnp.int32)
+    for i, a in enumerate(axes):
+        if i in coords:
+            continue
+        base = base + expand(
+            x=jnp.arange(values.shape[i], dtype=jnp.int32) * strides[i],
+            axes=(a,),
+            target=out_axes,
+        )
+    data = []
+    for i in sorted(coords):
+        c, c_axes = coords[i]
+        helper = (
+            _compute_pinned_index_and_weight
+            if i in pinned
+            else _compute_indices_and_weights
+        )
+        data.append(
+            [
+                (
+                    expand(x=idx, axes=c_axes, target=out_axes) * strides[i],
+                    expand(x=w, axes=c_axes, target=out_axes),
+                )
+                for idx, w in helper(coordinate=c, input_size=values.shape[i])
+            ]
+        )
+    flat = values.reshape(-1)
+    total = touches = None
+    for corner in itertools.product(*data):
+        lin = base
+        for off, _ in corner:
+            lin = lin + off
+        w = corner[0][1]
+        for _, wi in corner[1:]:
+            w = w * wi
+        shape = jnp.broadcast_shapes(jnp.shape(lin), jnp.shape(w))
+        contrib = jnp.take(flat, jnp.broadcast_to(lin, shape), mode="clip")
+        term = zero_safe_weighted_term(
+            weight=w, value=contrib, subnormal_is_accounted_for=True
+        )
+        hit = jnp.isneginf(contrib) & ~is_represented_zero(w)
+        total = term if total is None else total + term
+        touches = hit if touches is None else touches | hit
+    if total is None or touches is None:
+        msg = "a read needs at least one interpolated axis"
+        raise ValueError(msg)
+    out = jnp.where(touches, jnp.asarray(-jnp.inf, total.dtype), total)
+    sizes = {a: values.shape[i] for i, a in enumerate(axes) if i not in coords}
+    for c, c_axes in coords.values():
+        sizes.update({a: c.shape[j] for j, a in enumerate(c_axes)})
+    return jnp.broadcast_to(out, tuple(sizes[a] for a in out_axes))
+
+
+def scale(*, x: ETable, w: Weight, order: Axes) -> ETable:
+    """Return x weighted by `w`; the flags hold only where `w` is positive."""
+    axes = union(x.axes, w.axes, order=order)
+    wv = expand(x=w.dense(), axes=w.axes, target=axes)
+    sup = wv > 0
+
+    def b(a: ValueND) -> ValueND:
+        return expand(x=a, axes=x.axes, target=axes)
+
+    return ETable(b(x.val) * wv, axes, b(x.ninf) & sup, b(x.pinf) & sup, b(x.nan) & sup)
+
+
+def _any(arrays: Iterable[BoolND]) -> BoolND:
+    return jnp.any(jnp.stack(jnp.broadcast_arrays(*arrays)), axis=0)
+
+
+def _total(arrays: Iterable[FloatND]) -> FloatND:
+    """Return the sum of one or more arrays."""
+    return functools.reduce(operator.add, arrays)
+
+
+def esum(*, xs: list[ETable], order: Axes) -> ETable:
+    """Return the sum of expectation tables; the flags are ORed."""
+    axes = union(*(x.axes for x in xs), order=order)
+    return ETable(
+        _total(expand(x=x.val, axes=x.axes, target=axes) for x in xs),
+        axes,
+        _any(expand(x=x.ninf, axes=x.axes, target=axes) for x in xs),
+        _any(expand(x=x.pinf, axes=x.axes, target=axes) for x in xs),
+        _any(expand(x=x.nan, axes=x.axes, target=axes) for x in xs),
+    )
+
+
+def regime_mixture(
+    *,
+    parts: list[ETable],
+    probs: list[Weight],
+    order: Axes,
+    prescaled: list[int],
+) -> Table:
+    """Return sum_r P_r E_r / sum_r P_r; NaN unless the P_r form a distribution.
+
+    As GridSearch. `prescaled[i] = k > 0`: part i is already weighted
+    (target_mixing) and stands for the next k entries of `probs`, which then only
+    enter the mass.
+    """
+    scaled, k = [], 0
+    for x, n in zip(parts, prescaled, strict=True):
+        if n:
+            scaled.append(x)
+            k += n
+        else:
+            scaled.append(scale(x=x, w=probs[k], order=order))
+            k += 1
+    e = finalize(esum(xs=scaled, order=order))
+    axes = union(e.axes, *(p.axes for p in probs), order=order)
+    mass = sum(expand(x=p.dense(), axes=p.axes, target=axes) for p in probs)
+    negative = _any(expand(x=p.dense(), axes=p.axes, target=axes) < 0 for p in probs)
+    bad = negative | ~(jnp.abs(mass - 1.0) <= MAX_REGIME_MASS_DEVIATION)
+    v = expand(x=_value(e), axes=e.axes, target=axes) / jnp.where(bad, 1.0, mass)
+    return Table(jnp.where(bad, jnp.nan, v), axes, None)
+
+
+def mask_nan(*, x: ETable, probs: list[Weight], order: Axes) -> ETable:
+    """Keep x's NaN flag only where some of `probs` is positive."""
+    axes = union(x.axes, *(p.axes for p in probs), order=order)
+    pos = _any(expand(x=p.dense(), axes=p.axes, target=axes) > 0 for p in probs)
+    shape = jnp.broadcast_shapes(
+        pos.shape, expand(x=x.val, axes=x.axes, target=axes).shape
+    )
+
+    def b(a: ValueND) -> ValueND:
+        return jnp.broadcast_to(expand(x=a, axes=x.axes, target=axes), shape)
+
+    return ETable(b(x.val), axes, b(x.ninf), b(x.pinf), b(x.nan) & pos)
+
+
+def finalize(x: ETable) -> Table:
+    """Return the values of an expectation table, specials restored."""
+    v = jnp.where(
+        x.nan | (x.pinf & x.ninf),
+        jnp.nan,
+        jnp.where(x.pinf, jnp.inf, jnp.where(x.ninf, -jnp.inf, x.val)),
+    )
+    return Table(v, x.axes, None)
+
+
+# --------------------------------------------------------------------------- lotteries
+
+
+def lottery(
+    *,
+    blocks: list[LotteryBlock],
+    out_axes: Axes,
+    order: Axes,
+    aggregate: Callable[..., FloatND],
+) -> Table:
+    """Return a nonlinear certainty equivalent of the joint lottery, as GridSearch.
+
+    `blocks`: per target its read, its node weights and its regime weight P_r. Every
+    axis of a block outside `out_axes` is one of its nodes: each block's nodes are
+    flattened onto one trailing axis with weight P_r * prod(node weights), the blocks
+    are laid end to end and `aggregate(values=, weights=)` reduces the whole lottery.
+    A zero-weight node takes a live node's value (pylcm's
+    `_values_without_impossible_nodes`); NaN where the P_r are not a distribution.
+    """
+    arms = []
+    for reads, ws, _ in blocks:
+        axes = union(*(x.axes for x in reads), *(w.axes for w in ws), order=order)
+        target = out_axes + tuple(a for a in axes if a not in out_axes)
+        (x,) = reads
+        v = expand(x=_value(finalize(x)), axes=x.axes, target=target)
+        w = jnp.ones(())
+        for wt in ws:
+            w = w * expand(x=wt.dense(), axes=wt.axes, target=target)
+        arms.append((v, w))
+    # the output's shape: every block broadcast over the output axes
+    out_shape = jnp.broadcast_shapes(
+        *(a.shape[: len(out_axes)] for v, w in arms for a in (v, w))
+    )
+    values, weights = [], []
+    for v, w in arms:
+        node_shape = jnp.broadcast_shapes(
+            v.shape[len(out_axes) :], w.shape[len(out_axes) :]
+        )
+        shape = out_shape + node_shape
+        values.append(jnp.broadcast_to(v, shape).reshape((*out_shape, -1)))
+        weights.append(jnp.broadcast_to(w, shape).reshape((*out_shape, -1)))
+    all_values = jnp.concatenate(values, axis=-1)
+    all_weights = jnp.concatenate(weights, axis=-1)
+    # pylcm's `_values_without_impossible_nodes`, batched over the output cells: a
+    # node that is zero in its bits takes the value of the cell's likeliest node
+    stand_in = jnp.take_along_axis(
+        all_values, jnp.argmax(all_weights, axis=-1)[..., None], axis=-1
+    )
+    all_values = jnp.where(is_represented_zero(all_weights), stand_in, all_values)
+    ce = aggregate(values=all_values, weights=all_weights)
+    probs = [p for _, _, p in blocks if p is not None]
+    mass = _total(expand(x=p.dense(), axes=p.axes, target=out_axes) for p in probs)
+    negative = _any(
+        expand(x=p.dense(), axes=p.axes, target=out_axes) < 0 for p in probs
+    )
+    ok = regime_mass_is_a_distribution(
+        probability_mass=mass, has_negative_probability=negative
+    )
+    return Table(jnp.where(ok, ce, jnp.nan), out_axes, None)

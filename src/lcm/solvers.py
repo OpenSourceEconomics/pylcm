@@ -136,6 +136,7 @@ from _lcm.solution.dcegm import (
     LTMEnvelope,
     RFCEnvelope,
 )
+from _lcm.bellman_compiler.factored_grid_search import FactoredGridSearch
 from _lcm.solution.egm import EGM
 from _lcm.solution.grid_search import ACTION_PRODUCT_AXIS, GridSearch
 from _lcm.solution.nbegm import BRANCH_AXIS, INTERVAL_AXIS, NBEGM
@@ -257,6 +258,7 @@ __all__ = [
     "ExecutableReplayRoute",
     "FUESEnvelope",
     "FiniteOuterGrid",
+    "FactoredGridSearch",
     "GridSearch",
     "HardMaxWithCarryReduction",
     "InternalInputRef",

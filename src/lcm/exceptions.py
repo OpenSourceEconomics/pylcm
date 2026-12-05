@@ -119,6 +119,29 @@ class UnsupportedOperationError(PyLCMError):
     """Raised when a valid model requests an unsupported runtime operation."""
 
 
+class UnsupportedModelError(PyLCMError):
+    """Raised when `FactoredGridSearch` cannot solve a regime of the model.
+
+    The regime is refused rather than solved by another solver, so a model always runs
+    on the solvers it declares. The message names the regime, the construct the
+    factored solver does not support, and what to do instead.
+    """
+
+    def __init__(
+        self, *, regime: RegimeName, reason: str, hint: str | None = None
+    ) -> None:
+        reason = reason.removeprefix(f"{regime}: ")
+        self.regime = regime
+        self.reason = reason
+        hint = hint or (
+            "Declare this regime with `solver=GridSearch()`, or change the model so "
+            "the regime uses only supported building blocks."
+        )
+        super().__init__(
+            f"FactoredGridSearch does not support regime {regime!r}: {reason}. {hint}"
+        )
+
+
 class InvalidParamsError(PyLCMError):
     """Raised when the params structure does not match the params template."""
 
