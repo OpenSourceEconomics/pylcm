@@ -98,9 +98,10 @@ ALL_RULES: tuple[RuleName, ...] = (
     "target_mixing",
 )
 
+# Renamed draws a decision lists before eliding the rest.
 _SHOWN_RENAMES = 4
-"""Renamed draws a decision lists before eliding the rest."""
 
+# Per target: the common tables, and each mixed target's own tables and only-draws.
 type MixingGroups = dict[
     RegimeName,
     tuple[
@@ -108,7 +109,6 @@ type MixingGroups = dict[
         tuple[tuple[RegimeName, tuple[FactorId, ...], tuple[VarName, ...]], ...],
     ],
 ]
-"""Per target: the common tables, and each mixed target's own tables and only-draws."""
 
 
 @dataclass(frozen=True)

@@ -36,20 +36,20 @@ from lcm.typing import BoolND, FloatND, IntND, ValueND
 
 HIGHEST = jax.lax.Precision.HIGHEST
 
+# pylcm's tolerance for the mass of a regime mixture.
 MAX_REGIME_MASS_DEVIATION = 1e-3
-"""pylcm's tolerance for the mass of a regime mixture."""
 
+# An array's axis names, in its axis order.
 type Axes = tuple[VarName, ...]
-"""An array's axis names, in its axis order."""
 
+# Per interpolated axis position: its coordinate array and that array's axes.
 type Coordinates = Mapping[int, tuple[FloatND | IntND, Axes]]
-"""Per interpolated axis position: its coordinate array and that array's axes."""
 
+# The axes an argmax is indexed by and, per reduced axis, the index table.
 type ArgmaxTables = tuple[Axes, dict[VarName, IntND]]
-"""The axes an argmax is indexed by and, per reduced axis, the index table."""
 
+# A target's read, its node weights and its regime weight.
 type LotteryBlock = tuple[list[ETable], list[Weight], Weight | None]
-"""A target's read, its node weights and its regime weight."""
 
 
 @dataclass(frozen=True)

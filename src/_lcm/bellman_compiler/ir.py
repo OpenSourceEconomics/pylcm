@@ -35,11 +35,11 @@ from lcm.typing import (
     ValueND,
 )
 
+# An IR variable: a state, an action, or a draw (`<state>'@<target>`).
 type VarName = str
-"""An IR variable: a state, an action, or a draw (`<state>'@<target>`)."""
 
+# A factor's id within its IR (`u0`, `c1`, `w2`, `v0`, ...).
 type FactorId = str
-"""A factor's id within its IR (`u0`, `c1`, `w2`, `v0`, ...)."""
 
 type VarKind = Literal["state", "action", "draw"]
 
@@ -54,17 +54,17 @@ type FactorKind = Literal[
     "agg_arg",
 ]
 
+# A variable's grid: its node values (codes for a discrete grid).
 type GridValues = HostArray | ValueND
-"""A variable's grid: its node values (codes for a discrete grid)."""
 
+# What a factor was built from (a function, a law, a read), as printed.
 type FactorSource = str
-"""What a factor was built from (a function, a law, a read), as printed."""
 
+# The values of the variables a factor function reads, by name.
 type VarValues = Mapping[VarName, ValueND]
-"""The values of the variables a factor function reads, by name."""
 
+# A period: an int, or a scalar array of any integer width (replay passes int64).
 type Period = ValueND | int
-"""A period: an int, or a scalar array of any integer width (replay passes int64)."""
 
 
 @runtime_checkable
@@ -76,18 +76,18 @@ class FactorFunction(Protocol):
         ...
 
 
+# The variables a regime function reads, through the DAG (optionally per target).
 type ScopeFunction = Callable[..., tuple[VarName, ...]]
-"""The variables a regime function reads, through the DAG (optionally per target)."""
 
+# Compose a regime function with the DAG nodes it reads into a factor function.
 type ComposeFunction = Callable[..., FactorFunction]
-"""Compose a regime function with the DAG nodes it reads into a factor function."""
 
+# A joint read's axis: (V' axis, coordinate function, its scope, pinned, law).
 type JointCoordinate = tuple[int, FactorFunction, tuple[VarName, ...], bool, str]
-"""A joint read's axis: (V' axis, coordinate function, its scope, pinned, law)."""
 
+# A process weight pylcm extends beyond its outer nodes: neighbour row, distance,
+# and whether the extension applies in the solve.
 type EdgeExtension = tuple[FactorFunction, FactorFunction, bool]
-"""A process weight pylcm extends beyond its outer nodes: neighbour row, distance,
-and whether the extension applies in the solve."""
 
 
 @dataclass(frozen=True)

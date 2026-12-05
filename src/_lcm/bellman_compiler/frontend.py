@@ -85,14 +85,14 @@ from lcm.typing import (
     ValueND,
 )
 
+# The draw over the rows of the current shocks' joint support.
 CURRENT_DRAW = "shocks~"
-"""The draw over the rows of the current shocks' joint support."""
 
+# A regime function as pylcm finalized it, called with keyword arguments.
 type Function = Callable[..., ArgumentTree]
-"""A regime function as pylcm finalized it, called with keyword arguments."""
 
+# What a user regime declares for a state, action, law or function.
 type Declaration = StateEntry | StateTransitionEntry | ActionEntry | FunctionEntry
-"""What a user regime declares for a state, action, law or function."""
 
 
 @runtime_checkable
@@ -175,6 +175,7 @@ class ModelContext:
 
 # --------------------------------------------------------------------------- whitelist
 
+# Regime fields the IR understands. Every other field must hold its default.
 _DEFAULT_FIELDS = {
     "joint_transitions": "joint transitions",
     "taste_shocks": "EV1 taste shocks",
@@ -184,8 +185,8 @@ _DEFAULT_FIELDS = {
     "composition_action": "a composition action (exit, entry)",
     "pareto_objective": "a Pareto objective",
 }
-"""Regime fields the IR understands. Every other field must hold its default."""
 
+# Regime fields the IR reads. A field pylcm adds or renames is refused, not ignored.
 _LOWERED_FIELDS = {
     "states",
     "state_transitions",
@@ -198,8 +199,8 @@ _LOWERED_FIELDS = {
     "description",
     "members",
 }
-"""Regime fields the IR reads. A field pylcm adds or renames is refused, not ignored."""
 
+# Grids and processes lowered natively; anything else is refused.
 _NATIVE_GRIDS = (
     DiscreteGrid,
     LinSpacedGrid,
@@ -215,7 +216,6 @@ _NATIVE_GRIDS = (
     LogNormalIIDProcess,
     NormalMixtureIIDProcess,
 )
-"""Grids and processes lowered natively; anything else is refused."""
 
 
 def aggregation(

@@ -32,13 +32,18 @@ from typing import Self, TypeIs, cast
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.core import Tracer
 
 from _lcm.bellman_compiler import codegen
 from _lcm.bellman_compiler.admission import (
+    PLAN_RECORD_FIELDS,
+    PLAN_RECORD_SIZE,
     CompiledGroup,
     PlanOptions,
     compile_group,
     log_progress,
+    plan_record,
+    rebuild_plan,
 )
 from _lcm.bellman_compiler.frontend import (
     ModelContext,
@@ -48,6 +53,7 @@ from _lcm.bellman_compiler.frontend import (
 )
 from _lcm.bellman_compiler.ir import Period, VarName
 from _lcm.bellman_compiler.params import FlatParamsLevel, FlatParamsView
+from _lcm.bellman_compiler.planner import BellmanPlan
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.continuation import ContinuationPayload
 from _lcm.engine import StateActionSpace
@@ -94,6 +100,8 @@ from lcm.solver_api import (
     ArtifactChannel,
     ArtifactDescriptor,
     ArtifactKey,
+    AxisAuthority,
+    AxisRole,
     KernelOutput,
     LeafAuthority,
     LeafDescriptor,
@@ -120,21 +128,30 @@ from lcm.typing import (
 CORE = "main"
 REPLAY = "replay"
 
-# Simulation decides with the solve's own plan (`FactoredReplayRoute`). pylcm wants a
-# replay route to read at least one artifact the solve retains: a 0-d marker, whose
-# authority another process can check, so a saved solution replays too.
+# Simulation decides with the solve's own plan (`FactoredReplayRoute`). Each period
+# retains the plan its group admitted, as integers (`admission.plan_record`): a loaded
+# solution, or one simulated under another memory budget, decides with the plan that
+# produced its values, rebuilt without admission.
 DECISION_KEY = ArtifactKey(
-    type_id="bellman_compiler.factored_decision", schema_version=1
+    type_id="bellman_compiler.factored_decision", schema_version=2
+)
+_RECORD_DTYPE = jnp.int32
+_RECORD_AXES = ("plan_record",)
+_RECORD_AXIS = AxisAuthority(
+    name=_RECORD_AXES[0],
+    length=PLAN_RECORD_SIZE,
+    role=AxisRole.OTHER,
+    coordinates=PLAN_RECORD_FIELDS,
 )
 ROUTE_IDENTITY = ReplayRouteIdentity(
     route_id="bellman_compiler.factored_decision", route_version=1
 )
 
+# The flat parameters as shape and dtype descriptors.
 type FlatParamsShapes = Mapping[RegimeName, ShapeDtypePytree]
-"""The flat parameters as shape and dtype descriptors."""
 
+# Every target's state-grid values, None where a grid cannot be materialized.
 type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
-"""Every target's state-grid values, None where a grid cannot be materialized."""
 
 
 # ------------------------------------------------------------------------- deciding
@@ -353,9 +370,17 @@ def _over_budget(*, regime: RegimeName, error: MemoryError) -> UnsupportedModelE
         regime=regime,
         reason=f"no factored plan fits the memory budget ({first})",
         hint=(
-            "Raise `memory_budget`, or declare this regime with `solver=GridSearch()`."
+            "Raise `ExecutionConfig.device_memory_bytes`, or declare this regime with "
+            "`solver=GridSearch()`."
         ),
     )
+
+
+# The plan budget when `ExecutionConfig` budgets nothing: the first schedule fits.
+_UNBUDGETED = 2**62
+
+# The share of the budget one block of agents' decisions may use.
+_DECISION_SHARE = 4
 
 
 def _shapes(flat_params: FlatParamsView) -> FlatParamsShapes:
@@ -383,13 +408,13 @@ class _LazyGroupProgram:
         build: SolverBuildContext,
         periods: tuple[int, ...],
         targets: tuple[RegimeName, ...],
-        memory_budget: int,
         verbose: bool,
     ) -> None:
         self.build = build
         self.periods = periods
         self.targets = targets
-        self.memory_budget = memory_budget
+        budget = build.device_memory_bytes
+        self.memory_budget = _UNBUDGETED if budget is None else budget
         self.verbose = verbose
         self.fixed: Mapping[QualifiedName, ParamsLeaf] = {}
         # the targets' grids as this group reads them, at build (outside any trace)
@@ -397,11 +422,13 @@ class _LazyGroupProgram:
         self.group: CompiledGroup | None = None
         self.program: codegen.Program | None = None
         self.v_rank: dict[RegimeName, int] = {}
-        self._decisions: codegen.DecisionProgram | None = None
+        self.record: tuple[int, ...] | None = None
+        """The admitted plan as integers (`admission.plan_record`)."""
+        self._decisions: dict[tuple[int, ...], codegen.DecisionProgram] = {}
         self.__name__ = f"factored_{build.regime_name}_{periods[0]}_{periods[-1]}"
 
-    def compile(self, flat_params: FlatParamsShapes) -> None:
-        """Lower, plan and admit the group from the parameters' shapes."""
+    def _context(self, flat_params: FlatParamsShapes) -> ModelContext:
+        """Return the front end's view of the group, from the parameters' shapes."""
         # only shapes and dtypes enter the lowering; the values stay pylcm's inputs
         flat = jax.tree.map(
             lambda x: (
@@ -412,13 +439,24 @@ class _LazyGroupProgram:
             flat_params,
             is_leaf=lambda x: isinstance(x, jax.ShapeDtypeStruct),
         )
-        ctx = solver_model_context(
+        return solver_model_context(
             build=self.build,
             flat=flat,
             fixed=self.fixed,
             target_grids=self.target_grids,
             period=self.periods[0],
         )
+
+    def _read_ranks(self, ctx: ModelContext) -> None:
+        """Record V' as the programs read it: the target's states, one axis each."""
+        self.v_rank = {
+            t: len(spec.shape)
+            for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
+        }
+
+    def compile(self, flat_params: FlatParamsShapes) -> None:
+        """Lower, plan and admit the group from the parameters' shapes."""
+        ctx = self._context(flat_params)
         log = log_progress if self.verbose else None
         regime = self.build.regime_name
         if log:
@@ -440,12 +478,9 @@ class _LazyGroupProgram:
         except MemoryError as e:
             raise _over_budget(regime=regime, error=e) from e
         self.group = group
+        self.record = plan_record(group)
         self.program = codegen.emit(group.plan)
-        # V' as the program reads it: the target's states, one axis each
-        self.v_rank = {
-            t: len(spec.shape)
-            for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
-        }
+        self._read_ranks(ctx)
         if log:
             log(f"  admitted {group.plan.schedule.describe()}, {group.plan.admission}")
 
@@ -462,16 +497,46 @@ class _LazyGroupProgram:
                 functools.partial(self.compile, flat_params=_shapes(flat_params))
             )
 
-    def decisions(self) -> codegen.DecisionProgram:
-        """Return the group's decision program (built once, after admission)."""
-        if self.group is None:
-            msg = f"{self.__name__}: the group is not admitted yet"
-            raise RuntimeError(msg)
-        if self._decisions is None:
-            self._decisions = codegen.decision_program(
-                plan=self.group.plan, memory_budget=self.memory_budget // 4
-            )
-        return self._decisions
+    def _restore(
+        self, *, record: tuple[int, ...], flat_params: FlatParamsShapes
+    ) -> None:
+        """Build the decision program of a recorded plan: no admission, no compile."""
+        ctx = self._context(flat_params)
+        plan = rebuild_plan(
+            ctx=ctx,
+            regime=self.build.regime_name,
+            periods=self.periods,
+            targets=self.targets,
+            opts=PlanOptions(memory_budget=self.memory_budget),
+            record=record,
+        )
+        self._read_ranks(ctx)
+        self._decisions[record] = self._decision_program(plan)
+
+    def _decision_program(self, plan: BellmanPlan) -> codegen.DecisionProgram:
+        return codegen.decision_program(
+            plan=plan, memory_budget=self.memory_budget // _DECISION_SHARE
+        )
+
+    def decisions(
+        self, *, record: tuple[int, ...], flat_params: FlatParamsView
+    ) -> codegen.DecisionProgram:
+        """Return the decision program of the plan the solve recorded.
+
+        The plan the solve admitted when it is the recorded one; otherwise (a loaded
+        solution, solved under another budget or on another device) the recorded plan
+        rebuilt from the candidates, outside any trace, as `ensure_compiled` runs.
+        """
+        if record not in self._decisions:
+            if self.group is not None and record == self.record:
+                self._decisions[record] = self._decision_program(self.group.plan)
+            else:
+                _run_outside_trace(
+                    functools.partial(
+                        self._restore, record=record, flat_params=_shapes(flat_params)
+                    )
+                )
+        return self._decisions[record]
 
     def __call__(
         self,
@@ -554,7 +619,7 @@ class _Kernel:
     lazy: _LazyGroupProgram
 
     def core_programs(self) -> MappingProxyType[str, CoreProgram]:
-        """Return the kernel's programs: values only, and values with the marker."""
+        """Return the kernel's programs: values only, and values and plan record."""
         return self.programs
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
@@ -600,18 +665,18 @@ class _Kernel:
             ages=ages,
         )
         if REPLAY in compiled_cores:
-            # simulation will replay this period: the value and the decision marker
+            # simulation will replay this period: the value and the plan record
             arguments = self.programs[REPLAY].argument_builder(context)
-            value, marker = cast(
-                "tuple[FloatND, FloatND]", compiled_cores[REPLAY](**arguments)
+            value, record = cast(
+                "tuple[FloatND, IntND]", compiled_cores[REPLAY](**arguments)
             )
-            return KernelOutput(value=value, replay={DECISION_KEY: marker})
+            return KernelOutput(value=value, replay={DECISION_KEY: record})
         arguments = self.programs[CORE].argument_builder(context)
         return KernelOutput(value=cast("FloatND", compiled_cores[CORE](**arguments)))
 
 
-class _WithMarker:
-    """The group's program, also returning the decision marker (the replay program)."""
+class _WithRecord:
+    """The group's program, also returning its plan record (the replay program)."""
 
     def __init__(self, lazy: _LazyGroupProgram) -> None:
         self.lazy = lazy
@@ -625,7 +690,7 @@ class _WithMarker:
         next_regime_to_V_arr: Mapping[RegimeName, FloatND],
         flat_params: FlatParamsView,
         **grids: ValueND,
-    ) -> tuple[FloatND, FloatND]:
+    ) -> tuple[FloatND, IntND]:
         value = self.lazy(
             period=period,
             age=age,
@@ -633,29 +698,38 @@ class _WithMarker:
             flat_params=flat_params,
             **grids,
         )
-        return value, jnp.zeros((), dtype=value.dtype)
+        return value, jnp.asarray(self.lazy.record, dtype=_RECORD_DTYPE)
 
 
-def _marker_authority(marker: FloatND) -> ArtifactAuthority:
-    """Return the 0-d decision marker's authority: its layout, checkable alone."""
-    dtype = str(marker.dtype)
+def _record_authority(record: IntND) -> ArtifactAuthority:
+    """Return the plan record's authority: its layout, checkable alone."""
+    dtype = str(record.dtype)
+    shape = (PLAN_RECORD_SIZE,)
     return ArtifactAuthority(
         descriptor=ArtifactDescriptor(
             key=DECISION_KEY,
             channel=ArtifactChannel.REPLAY,
             persistence=PersistencePolicy.MODEL_VERIFIABLE,
             payload_type_id="jax.Array",
+            named_axes=(_RECORD_AXIS.descriptor,),
             leaf_descriptors=(
-                LeafDescriptor(path=(), shape=(), dtype=dtype, axis_names=()),
+                LeafDescriptor(
+                    path=(), shape=shape, dtype=dtype, axis_names=_RECORD_AXES
+                ),
             ),
             required_for=frozenset({ROUTE_IDENTITY}),
             required=True,
         ),
         payload_runtime_type=jax.Array,
-        template=marker,
+        template=record,
+        axes=(_RECORD_AXIS,),
         leaves={
             (): LeafAuthority(
-                path=(), runtime_type=jax.Array, shape=(), dtype=dtype, axis_names=()
+                path=(),
+                runtime_type=jax.Array,
+                shape=shape,
+                dtype=dtype,
+                axis_names=_RECORD_AXES,
             )
         },
         consumer_route=ROUTE_IDENTITY,
@@ -696,7 +770,7 @@ class FactoredReplayRoute:
 
     @property
     def payload_type(self) -> type[jax.Array]:
-        """Return the retained payload's class: the 0-d marker."""
+        """Return the retained payload's class: the plan record."""
         return jax.Array
 
     @property
@@ -715,26 +789,30 @@ class FactoredReplayRoute:
         return ROUTE_IDENTITY.route_id
 
     def requirements(self, *, context: ReplayModelContext) -> ReplayRouteRequirements:
-        """Return the artifacts the route reads: the decision marker."""
+        """Return the artifacts the route reads: the plan record."""
         del context
         return ReplayRouteRequirements(required_artifacts=frozenset({DECISION_KEY}))
 
     def validate(
         self, *, snapshot: ReplayRouteSnapshot, context: SimulationBuildContext
     ) -> None:
-        """Check that the stored decision marker is a scalar."""
-        marker = snapshot.artifacts[DECISION_KEY]
-        if not isinstance(marker, jax.Array) or marker.shape != ():
-            msg = f"decision marker of {context.regime_name} is not a scalar"
+        """Check that the stored plan record has the record's layout."""
+        record = snapshot.artifacts[DECISION_KEY]
+        if not isinstance(record, jax.Array) or record.shape != (PLAN_RECORD_SIZE,):
+            msg = f"plan record of {context.regime_name} has the wrong layout"
             raise ValueError(msg)
 
     def build_reader(
         self, *, snapshot: ReplayRouteSnapshot, context: SimulationBuildContext
     ) -> _DecisionReader:
         """Return the reader deciding with the plan of the context's period."""
-        del snapshot
+        record = snapshot.artifacts[DECISION_KEY]
+        if isinstance(record, Tracer):
+            msg = "the factored replay reader needs the concrete plan record"
+            raise TypeError(msg)
         return _DecisionReader(
             lazy=self.lazies[context.step],
+            record=tuple(int(x) for x in np.asarray(record)),
             nodes=MappingProxyType(
                 {**dict(context.state_nodes), **dict(context.action_nodes)}
             ),
@@ -746,6 +824,9 @@ class _DecisionReader:
     """One period's decisions: the group's plan at the agents' states."""
 
     lazy: _LazyGroupProgram
+    record: tuple[int, ...]
+    """The plan the solve admitted for this period (`admission.plan_record`)."""
+
     nodes: MappingProxyType[StateOrActionName, FloatND | IntND]
 
     def __call__(
@@ -761,17 +842,17 @@ class _DecisionReader:
         if not fallback_actions:
             return ActionOutput(actions={})  # no action to choose
         lazy = self.lazy
-        # a solution loaded without solving here: lower and admit the group as the
-        # solve did, from the parameters' shapes
         flat_params = cast("FlatParamsView", inputs.flat_params)
-        lazy.ensure_compiled(flat_params)
+        # the recorded plan: the one this solve admitted, or for a loaded solution the
+        # one its solve admitted, rebuilt without admission
+        decisions = lazy.decisions(record=self.record, flat_params=flat_params)
         v_next = {
             t: codegen.without_members_axis(v=v, rank=lazy.v_rank[t], target=t)
             for t, v in inputs.next_regime_to_V_arr.items()
             if t in lazy.v_rank
         }
         n = int(jnp.shape(next(iter(fallback_actions.values())))[0])
-        actions, _ = lazy.decisions()(
+        actions, _ = decisions(
             states=states,
             nodes=self.nodes,
             next_regime_to_V_arr=v_next,
@@ -807,7 +888,6 @@ def _value_reads(
 def build_factored_kernels(
     *,
     build: SolverBuildContext,
-    memory_budget: int,
     verbose: bool,
     identity: SolverIdentity,
 ) -> SolutionKernels:
@@ -824,7 +904,7 @@ def build_factored_kernels(
     # simulation decides with this regime's plan: pylcm hands the reader the stored
     # values, the parameters, the taste noise and the realised current shocks
     route = FactoredReplayRoute(plugin=identity, lazies={})
-    marker = jnp.zeros((), dtype=jnp.result_type(float))
+    record = jnp.zeros((PLAN_RECORD_SIZE,), dtype=_RECORD_DTYPE)
     groups: dict[tuple[tuple[RegimeName, ...], Hashable], list[int]] = {}
     for period in build.regimes_to_active_periods[regime]:
         targets = _targets(build=build, period=period)
@@ -837,10 +917,9 @@ def build_factored_kernels(
             build=build,
             periods=tuple(periods),
             targets=targets,
-            memory_budget=memory_budget,
             verbose=verbose,
         )
-        with_marker = _WithMarker(lazy)  # one callable for the group, as `lazy`
+        with_record = _WithRecord(lazy)  # one callable for the group, as `lazy`
         for period in periods:
             # the values-only program, replaced by the replay one when the solve is
             # to be simulated
@@ -861,10 +940,12 @@ def build_factored_kernels(
             replay = dataclasses.replace(
                 program,
                 name=REPLAY,
-                function=with_marker,
+                function=with_record,
                 output_roles=(
                     OutputRole.VALUE,
-                    StateAxesLeading(state_names=(), dtype=marker.dtype, shape=()),
+                    StateAxesLeading(
+                        state_names=(), dtype=record.dtype, shape=record.shape
+                    ),
                 ),
                 scope=ProgramScope.REPLAY,
                 retained_artifact_keys=(DECISION_KEY,),
@@ -881,7 +962,7 @@ def build_factored_kernels(
         period_group_keys=MappingProxyType(keys),
         replay_route=route,
         artifact_authorities=MappingProxyType(
-            {DECISION_KEY: _marker_authority(marker)}
+            {DECISION_KEY: _record_authority(record)}
         ),
     )
 

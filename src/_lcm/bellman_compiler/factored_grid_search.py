@@ -13,17 +13,15 @@ class FactoredGridSearch(GridSearch):
     The solver computes the same values as `GridSearch`, to rounding. It lowers each
     regime to a factor graph of the regime's functions, rewrites it with exact rules
     (narrower scopes, split sums, expectations taken before the maximizations they do
-    not depend on), and compiles the cheapest plan whose memory fits the budget.
-    Simulation decides with the solve's own plan.
+    not depend on), and compiles the cheapest plan whose memory fits the per-device
+    budget of the model's `ExecutionConfig` (`device_memory_bytes`). Simulation decides
+    with the plan the solve recorded, also for a loaded solution.
 
     A regime using a construct the compiler does not support raises
     `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved
     by another solver. A regime no plan fits the memory budget for raises it at its
     first solve.
     """
-
-    memory_budget: int = 4 * 2**30
-    """Device memory, in bytes, one period's program may use."""
 
     verbose: bool = False
     """Whether to print each regime's planning and admission while solving."""
@@ -42,7 +40,6 @@ class FactoredGridSearch(GridSearch):
 
         return build_factored_kernels(
             build=context,
-            memory_budget=self.memory_budget,
             verbose=self.verbose,
             identity=self.identity,
         )

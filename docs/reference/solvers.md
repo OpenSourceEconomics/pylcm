@@ -270,18 +270,22 @@ feature boundary.
 ### `FactoredGridSearch`
 
 ```python
-FactoredGridSearch(memory_budget=4 * 2**30, verbose=False)
+FactoredGridSearch(verbose=False)
 ```
 
 Computes the same values as `GridSearch`, to rounding, with the Bellman step split into
 small dense steps. Each regime is lowered to a factor graph of its functions and
 rewritten with exact rules: narrower scopes, utility split into additive terms, and
 expectations and maximizations reordered where the arithmetic allows. The cheapest plan
-whose memory fits `memory_budget` (bytes of device memory one period's program may use)
-is compiled, checked against XLA's own memory report at the first solve. Simulation
-decides with the solve's own plan, so a simulated action is the solve's argmax on the
-grid, ties included. `verbose=True` logs each regime's planning and admission to the
-`lcm` logger.
+whose memory fits the model's per-device budget
+([`ExecutionConfig.device_memory_bytes`](runtime_and_results.md#execution-configuration),
+after its headroom; unbounded when that is `None`) is compiled, checked against XLA's
+own memory report at the first solve. `verbose=True` logs each regime's planning and admission to the `lcm` logger.
+
+Simulation decides with the plan the solve admitted, so a simulated action is the
+solve's argmax on the grid, ties included. Each period retains that plan as a small
+integer record; a saved solution loaded into a model with another budget, or on another
+device, rebuilds the recorded plan instead of admitting a new one.
 
 A regime using a construct the compiler does not support raises
 `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved by

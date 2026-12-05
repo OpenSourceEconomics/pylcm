@@ -8,7 +8,8 @@ regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are sol
 import contextlib
 import dataclasses
 import functools
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
+from pathlib import Path
 from typing import Concatenate, cast
 
 import jax.numpy as jnp
@@ -17,10 +18,15 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 
+from _lcm.bellman_compiler import pylcm_solver
+from _lcm.bellman_compiler.admission import PLAN_RECORD_FIELDS, PlanOptions
+from _lcm.bellman_compiler.frontend import ModelContext
+from _lcm.bellman_compiler.planner import BellmanPlan
 from _lcm.grids import Grid
 from lcm import ExecutionConfig, Model, Regime
 from lcm.exceptions import UnsupportedModelError
-from lcm.solver_api import ResultRetention
+from lcm.persistence import load_solution, save_solution
+from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
 from lcm.typing import FloatND, RegimeName, UserParams
 from tests.conftest import assert_agrees_to_ulp
@@ -175,6 +181,8 @@ def test_values_agree_with_grid_search(case: str) -> None:
         )
 
 
+# Cases covering every decision path: max, stay/switch, smoothed max, current shocks,
+# lotteries, processes, off-grid reads and simulation-phase transitions.
 SIMULATED = (
     "current_shocks_two",
     "epstein_zin_power_mean",
@@ -188,8 +196,6 @@ SIMULATED = (
     "taste_shocks_toy",
     "tiny",
 )
-"""Cases covering every decision path: max, stay/switch, smoothed max, current shocks,
-lotteries, processes, off-grid reads and simulation-phase transitions."""
 
 
 @pytest.mark.parametrize("case", SIMULATED)
@@ -277,26 +283,98 @@ def test_a_regime_with_several_members_is_refused() -> None:
         collective_household.get_model()
 
 
+# Bytes per device at which the mortality model's plans need loops over wealth.
+_FEW_LOOPS_BUDGET = 100_000
+
+# Bytes per device that pylcm's own admission accepts and no factored plan fits.
+_NO_PLAN_BUDGET = 20_000
+
+
 def test_a_regime_no_plan_fits_the_budget_for_is_refused_at_solve() -> None:
-    """A budget below every plan's memory raises `UnsupportedModelError` at solve."""
-    with _factored_regimes(solver=FactoredGridSearch(memory_budget=1)):
-        model, params = fm.piecewise_grid_model("lin")
+    """A device budget below every plan's memory raises `UnsupportedModelError`."""
+    config = ExecutionConfig(device_memory_bytes=_NO_PLAN_BUDGET)
+    with _factored_regimes(execution_config=config):
+        model, params = CASES["mortality"]()
     with pytest.raises(UnsupportedModelError, match="memory budget"):
         model.solve(params=params, log_level="off")
 
 
+def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model built under another budget simulates a loaded solution with its plan.
+
+    The solve, under a budget that needs loops, records each period's plan; the
+    loading model, unbudgeted, would admit plans without loops. It rebuilds the
+    recorded ones instead, and its agents choose as `GridSearch`'s.
+    """
+    model, params = CASES["mortality"]()
+    initial_conditions = _initial_conditions(model)
+    expected = _simulate(
+        model=model, params=params, initial_conditions=initial_conditions
+    )
+    with _factored_regimes(
+        execution_config=ExecutionConfig(device_memory_bytes=_FEW_LOOPS_BUDGET)
+    ):
+        solving_model, _ = CASES["mortality"]()
+    path = tmp_path / "solution.lcm"
+    save_solution(
+        solution=solving_model.solve(params=params, log_level="off"), path=path
+    )
+    with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
+        loading_model, _ = CASES["mortality"]()
+    rebuilt: list[tuple[int, ...]] = []
+    rebuild = pylcm_solver.rebuild_plan
+
+    def recording_rebuild(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+        record: Sequence[int],
+    ) -> BellmanPlan:
+        rebuilt.append(tuple(record))
+        return rebuild(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=opts,
+            record=record,
+        )
+
+    monkeypatch.setattr(pylcm_solver, "rebuild_plan", recording_rebuild)
+    got = _simulate(
+        model=loading_model,
+        params=params,
+        initial_conditions=initial_conditions,
+        solution=load_solution(path=path),
+    )
+    n_loops = PLAN_RECORD_FIELDS.index("n_loops")
+    assert any(record[n_loops] > 0 for record in rebuilt)
+    pd.testing.assert_frame_equal(
+        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
+    )
+
+
+# Rounding the factored plan's different summation order may accumulate.
 _N_ULP = 64
-"""Rounding the factored plan's different summation order may accumulate."""
 
 
 @contextlib.contextmanager
 def _factored_regimes(
-    solver: FactoredGridSearch | None = None,
+    execution_config: ExecutionConfig | None = None,
 ) -> Generator[None]:
-    """Give every regime declaring plain `GridSearch` the factored solver instead."""
+    """Give every regime declaring plain `GridSearch` the factored solver instead.
+
+    With `execution_config`, every model is built with it.
+    """
     switched = _switching_init(
         init=Model.__init__,
-        solver=solver if solver is not None else FactoredGridSearch(),
+        solver=FactoredGridSearch(),
+        execution_config=execution_config,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Model, "__init__", switched)
@@ -304,7 +382,10 @@ def _factored_regimes(
 
 
 def _switching_init[**P](
-    *, init: Callable[Concatenate[Model, P], None], solver: FactoredGridSearch
+    *,
+    init: Callable[Concatenate[Model, P], None],
+    solver: FactoredGridSearch,
+    execution_config: ExecutionConfig | None,
 ) -> Callable[Concatenate[Model, P], None]:
     """Wrap `Model.__init__` to replace plain `GridSearch` regimes' solver."""
 
@@ -317,6 +398,8 @@ def _switching_init[**P](
             else regime
             for name, regime in regimes.items()
         }
+        if execution_config is not None:
+            kwargs["execution_config"] = execution_config  # ty: ignore[invalid-assignment] - a Model keyword
         init(self, *args, **kwargs)
 
     return switched
@@ -360,11 +443,16 @@ def _initial_conditions(model: Model) -> dict[str, FloatND]:
 
 
 def _simulate(
-    *, model: Model, params: UserParams, initial_conditions: dict[str, FloatND]
+    *,
+    model: Model,
+    params: UserParams,
+    initial_conditions: dict[str, FloatND],
+    solution: SolutionResult | None = None,
 ) -> pd.DataFrame:
     result = model.simulate(
         params=params,
         initial_conditions=initial_conditions,
+        solution=solution,
         log_level="off",
         seed=0,
         taste_shock_seed=1,

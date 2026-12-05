@@ -36,33 +36,32 @@ from _lcm.bellman_compiler import params
 from _lcm.typing import ArgumentTree, ReferenceName
 from lcm.typing import ValueND
 
+# Cases of a two-way `select_n`.
 _BINARY = 2
-"""Cases of a two-way `select_n`."""
 
+# A jaxpr variable or literal.
 type Atom = Var | JaxprLiteral
-"""A jaxpr variable or literal."""
 
+# What a regime function returns: an array, or a Python number for a constant.
 type BodyValue = ValueND | float
-"""What a regime function returns: an array, or a Python number for a constant."""
-"""A jaxpr variable or literal."""
 
+# A parameter-only factor of a term; `("inv", x)` divides by `x`.
 type Coefficient = Atom | tuple[Literal["inv"], Atom]
-"""A parameter-only factor of a term; `("inv", x)` divides by `x`."""
 
+# One side of a comparison: the input it is, or the inputs it depends on.
 type PredicateSide = ReferenceName | tuple[ReferenceName, ...]
-"""One side of a comparison: the input it is, or the inputs it depends on."""
 
+# A comparison: its primitive (`"ne"`, `"le"`, ...) and its two sides.
 type Predicate = tuple[str, PredicateSide, PredicateSide]
-"""A comparison: its primitive (`"ne"`, `"le"`, ...) and its two sides."""
 
+# `where(pred, value, 0)`: the predicate, the value's variable and its inputs.
 type SelectFact = tuple[Predicate, Atom | None, frozenset[ReferenceName]]
-"""`where(pred, value, 0)`: the predicate, the value's variable and its inputs."""
 
+# The sign of monotonicity in each input; None where unknown.
 type Monotonicity = dict[ReferenceName, int | None]
-"""The sign of monotonicity in each input; None where unknown."""
 
+# The (regime, flat key) of a runtime parameter a body reads.
 type ParamKey = tuple[str, str]
-"""The (regime, flat key) of a runtime parameter a body reads."""
 
 WHITELIST = frozenset(
     {

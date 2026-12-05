@@ -34,17 +34,20 @@ from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
 from lcm.typing import ParameterName, RegimeName
 
+# Points per block when codegen evaluates a factor over a large product.
 EVAL_CHUNK = 2**18
-"""Points per block when codegen evaluates a factor over a large product."""
 
+# Most loops a memory-driven schedule nests (`auto_schedules`).
+MAX_LOOPS = 3
+
+# A split read sums a coordinate table and the value it reads.
 _SPLIT_READ_INPUTS = 2
-"""A split read sums a coordinate table and the value it reads."""
 
+# A max over two terms that each carry an axis the other lacks is a product.
 _PRODUCT_TERMS = 2
-"""A max over two terms that each carry an axis the other lacks is a product."""
 
+# A step's id: its factor's id for a build, `t<n>` otherwise, `V` for the final.
 type StepId = str
-"""A step's id: its factor's id for a build, `t<n>` otherwise, `V` for the final."""
 
 type StepKind = Literal[
     "build",
@@ -59,14 +62,14 @@ type StepKind = Literal[
     "final",
 ]
 
+# Actions reduced by one max step.
 type ActionGroup = VarName | tuple[VarName, ...]
-"""Actions reduced by one max step."""
 
+# The max steps' actions, innermost first.
 type ActionOrder = tuple[ActionGroup, ...]
-"""The max steps' actions, innermost first."""
 
+# The draw order and the action order a plan was built with.
 type PlanOrder = tuple[tuple[VarName, ...], ActionOrder]
-"""The draw order and the action order a plan was built with."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1001,7 +1004,7 @@ def auto_schedules(
     plan: BellmanPlan,
     budget: int,
     store: Iterable[StepId] = (),
-    max_loops: int = 3,
+    max_loops: int = MAX_LOOPS,
 ) -> Iterator[Schedule]:
     """Yield memory-driven schedules, from no loops to ever tighter loop nests.
 

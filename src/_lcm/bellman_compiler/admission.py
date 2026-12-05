@@ -16,8 +16,10 @@ Choosing a plan, in three layers:
    memory report; if it does not fit, the next candidate is tried, down to brute force.
 """
 
+import dataclasses
 import logging
 import time
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
@@ -27,6 +29,7 @@ from _lcm.bellman_compiler import codegen, rules
 from _lcm.bellman_compiler.frontend import ModelContext, aggregation, lower
 from _lcm.bellman_compiler.ir import MAX_PLUS, BellmanIR, Factor, Semiring, VarName
 from _lcm.bellman_compiler.planner import (
+    MAX_LOOPS,
     BellmanPlan,
     Schedule,
     StepId,
@@ -35,8 +38,8 @@ from _lcm.bellman_compiler.planner import (
 )
 from lcm.typing import FunctionName, RegimeName
 
+# Where admission reports its progress, line by line.
 type Log = Callable[[str], None]
-"""Where admission reports its progress, line by line."""
 
 _logger = logging.getLogger("lcm")
 
@@ -94,6 +97,11 @@ class CompiledGroup:
     targets: tuple[RegimeName, ...]
     plan: BellmanPlan
     compile_seconds: float
+    candidate: int
+    """The plan's index among the candidates, cheapest first (`_candidates`)."""
+
+    brute_force: bool
+    """Whether the candidates are the brute-force plan's (every rule disabled)."""
 
 
 def compile_group(
@@ -127,7 +135,7 @@ def compile_group(
         dropped=list(dropped),
         log=log,
     )
-    for plan in plans:
+    for index, plan in enumerate(plans):
         codegen.attach_chunk_workspace(
             plan=plan, ctx=ctx, regime=regime, period=periods[0]
         )
@@ -146,6 +154,8 @@ def compile_group(
                 targets=tuple(targets),
                 plan=admitted,
                 compile_seconds=time.perf_counter() - t0,
+                candidate=index,
+                brute_force=not enabled,
             )
     if enabled:
         # last resort: the brute-force plan
@@ -169,6 +179,93 @@ def compile_group(
         admission.dropped
     )
     raise MemoryError(msg)
+
+
+# ------------------------------------------------------------ the recorded plan
+
+PLAN_RECORD_VERSION = 1
+# What each entry of a plan record holds; a loop's state is its index in the IR's.
+PLAN_RECORD_FIELDS = (
+    "version",
+    "brute_force",
+    "candidate",
+    "checksum",
+    "n_loops",
+    *(f"loop{i}_{part}" for i in range(MAX_LOOPS) for part in ("state", "width")),
+)
+
+PLAN_RECORD_SIZE = len(PLAN_RECORD_FIELDS)
+
+
+def plan_record(group: CompiledGroup) -> tuple[int, ...]:
+    """Return the admitted plan as integers, from which `rebuild_plan` restores it.
+
+    The candidates do not depend on the memory budget, only the choice among them and
+    the schedule do: the record names the candidate, a checksum of it, and the loops.
+    """
+    plan = group.plan
+    schedule = plan.schedule
+    if schedule.stream is not None or schedule.store or len(schedule.loops) > MAX_LOOPS:
+        msg = f"only memory-driven schedules are recorded, not {schedule.describe()}"
+        raise ValueError(msg)
+    states = plan.ir.states
+    loops = [x for a, w in schedule.loops for x in (states.index(a), w)]
+    loops += [-1, 0] * (MAX_LOOPS - len(schedule.loops))
+    return (
+        PLAN_RECORD_VERSION,
+        int(group.brute_force),
+        group.candidate,
+        plan_checksum(plan),
+        len(schedule.loops),
+        *loops,
+    )
+
+
+def plan_checksum(plan: BellmanPlan) -> int:
+    """Return a 31-bit checksum of the plan's order, rule decisions and steps."""
+    identity = (
+        plan.order,
+        [(d.rule, d.status) for d in plan.decisions],
+        [s.id for s in plan.steps],
+    )
+    return zlib.crc32(repr(identity).encode()) & 0x7FFFFFFF
+
+
+def rebuild_plan(
+    *,
+    ctx: ModelContext,
+    regime: RegimeName,
+    periods: Sequence[int],
+    targets: Sequence[RegimeName],
+    opts: PlanOptions,
+    record: Sequence[int],
+) -> BellmanPlan:
+    """Return the plan `plan_record` recorded, without admission (no XLA compile).
+
+    Raises `ValueError` when the record does not name one of this model's candidates.
+    """
+    if len(record) != PLAN_RECORD_SIZE or record[0] != PLAN_RECORD_VERSION:
+        msg = f"{regime}: not a plan record of this version: {tuple(record)}"
+        raise ValueError(msg)
+    _, brute_force, index, checksum, n_loops, *loops = (int(x) for x in record)
+    if brute_force:
+        opts = dataclasses.replace(opts, disable_rules=rules.ALL_RULES)
+    plans, _ = _candidates(
+        ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts
+    )
+    if not 0 <= index < len(plans) or plan_checksum(plans[index]) != checksum:
+        msg = (
+            f"{regime}: the recorded plan (candidate {index}) is not one of this "
+            "model's candidate plans; was the solution solved with another model "
+            "or pylcm version?"
+        )
+        raise ValueError(msg)
+    plan = plans[index]
+    states = plan.ir.states
+    schedule = Schedule(
+        loops=tuple((states[loops[2 * i]], loops[2 * i + 1]) for i in range(n_loops))
+    )
+    return plan.with_schedule(schedule)
 
 
 def _candidates(

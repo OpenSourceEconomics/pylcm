@@ -50,30 +50,30 @@ from lcm.typing import (
     ValueND,
 )
 
+# What a step leaves behind: a table, an expectation table or weights.
 type EnvTable = tb.Table | tb.ETable | tb.Weight
-"""What a step leaves behind: a table, an expectation table or weights."""
 
 type Env = dict[StepId, EnvTable]
 
 type Grids = Mapping[VarName, ValueND]
 
+# The loop blocks a step runs in: per looped axis its start and width.
 type Blocks = Mapping[VarName, tuple[ScalarInt | int, int]]
-"""The loop blocks a step runs in: per looped axis its start and width."""
 
+# Each target's next-period value, over its states.
 type ValueInputs = Mapping[RegimeName, FloatND]
-"""Each target's next-period value, over its states."""
 
+# A program's inputs, laid out like GridSearch's CoreProgram arguments.
 type ProgramArguments = dict[ReferenceName, ArgumentTree]
-"""A program's inputs, laid out like GridSearch's CoreProgram arguments."""
 
 type Actions = dict[VarName, ValueND]
 
 
+# An agent's noise row, mapped beside its states.
 _NOISE = "taste_shock_noise~"
-"""An agent's noise row, mapped beside its states."""
 
+# The prefix of an agent's realised current shocks.
 _SHOCK = "current_shock~"
-"""The prefix of an agent's realised current shocks."""
 
 
 def _evaluate(

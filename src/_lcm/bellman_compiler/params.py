@@ -15,16 +15,16 @@ from typing import cast
 from _lcm.typing import ParamsLeaf, QualifiedName
 from lcm.typing import FloatND, RegimeName
 
+# One regime's flat params, or the edges' (one level deeper, by regime).
 type FlatParamsLevel = Mapping[
     QualifiedName, ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
 ]
-"""One regime's flat params, or the edges' (one level deeper, by regime)."""
 
+# Every regime's flat params under its name, and the edges' under `"edges"`.
 type FlatParamsView = Mapping[RegimeName, FlatParamsLevel]
-"""Every regime's flat params under its name, and the edges' under `"edges"`."""
 
+# A regime (or `"edges/<regime>"` for its edges) and a flat parameter key.
 type ParamAddress = tuple[RegimeName, QualifiedName]
-"""A regime (or `"edges/<regime>"` for its edges) and a flat parameter key."""
 
 type ParamValue = ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
 
