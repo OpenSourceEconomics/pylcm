@@ -1768,14 +1768,16 @@ def test_stages_solve_a_shock_drawn_by_the_source_and_carried_as_a_state() -> No
 
 
 def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() -> None:
-    """An agent takes the composition action exactly where 3.6 + eps > 5.
+    """An agent takes the composition action exactly where 5.1 + eps > 5.
 
-    It then lands in `dest` in the same period with `e = eps`, and in `final` in
-    the next period; otherwise it stays in `source`.
+    The landing value is -0.5 + 4 + eps + 0.8 * 2 = 5.1 + eps, so the agent takes
+    the composition action exactly where eps > -0.1. It then lands in `dest` in
+    the same period with `e` equal to its own draw of `eps`, and in `final` in the
+    next period; otherwise it stays in `source`.
     """
     model = _carried_shock_model(staged=True)
     n_agents = 8
-    frame = model.simulate(
+    result = model.simulate(
         params=_CARRIED_PARAMS,
         initial_conditions={
             "period": jnp.zeros(n_agents, dtype=jnp.int32),
@@ -1785,7 +1787,13 @@ def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() ->
         },
         seed=1,
         log_level="off",
-    ).to_dataframe()
+    )
+    frame = result.to_dataframe()
+    drawn = np.asarray(
+        result.raw_results["source"][
+            model.step_of(period=0, regime_name="source")
+        ].shocks["eps"]
+    )
     first = frame[frame["period"] == 0]
     landed = first[first["regime_name"] == "dest"]
     stayed = first[first["regime_name"] == "source"]
@@ -1793,8 +1801,14 @@ def test_stages_simulate_a_shock_drawn_by_the_source_and_carried_as_a_state() ->
     assert len(landed) > 0
     assert len(stayed) > 0
     landing = -_CARRIED_PAYMENT + 4.0 + _CARRIED_DISCOUNT * _CARRIED_FINAL
-    assert (landed["e"] + landing > _CARRIED_ORDINARY).all()
-    assert (stayed["eps"] + landing <= _CARRIED_ORDINARY).all()
+    takes_action = drawn + landing > _CARRIED_ORDINARY
+    assert sorted(landed["agent_id"]) == np.flatnonzero(takes_action).tolist()
+    np.testing.assert_array_almost_equal(
+        landed["e"], drawn[landed["agent_id"]], decimal=DECIMAL_PRECISION
+    )
+    np.testing.assert_array_almost_equal(
+        stayed["eps"], drawn[stayed["agent_id"]], decimal=DECIMAL_PRECISION
+    )
     np.testing.assert_array_almost_equal(
         landed["value"],
         landed["e"] + 4.0 + _CARRIED_DISCOUNT * _CARRIED_FINAL,
@@ -1817,14 +1831,17 @@ def _dest_utility_with_shock(*, eps: FloatND) -> FloatND:
     return 4.0 + eps
 
 
-def _zero_utility_reading_shock(*, eps: FloatND) -> FloatND:
-    return 0.0 * eps
+def _utility_reading_shock(*, eps: FloatND) -> FloatND:
+    return eps
 
 
-def _pass_through_shock_model(*, through: lcm.Regime) -> lcm.Model:
+def _pass_through_shock_model(
+    *, through: lcm.Regime, through_edge: lcm.Transition | None = None
+) -> lcm.Model:
     """The source's composition action enters `through`, whose edge leads to `dest`.
 
     `dest` draws `eps` in the later stage `land`; the composition action observes it.
+    `through_edge` replaces the plain edge of `through` into `dest`.
     """
     return lcm.Model(
         n_periods=2,
@@ -1854,7 +1871,9 @@ def _pass_through_shock_model(*, through: lcm.Regime) -> lcm.Model:
         regime_id_class=PassThroughShockId,
         initial_nodes=lcm.InitialNodes(by_period={0: ("source",)}),
         edges={
-            "through": {"dest": lcm.PeriodRange()},
+            "through": (
+                {"dest": lcm.PeriodRange()} if through_edge is None else through_edge
+            ),
             "dest": {"final": lcm.PeriodRange(exclusive_stop=1)},
         },
         shocks={
@@ -1867,15 +1886,53 @@ def _pass_through_shock_model(*, through: lcm.Regime) -> lcm.Model:
     )
 
 
+def _certain_reading_shock(*, eps: FloatND) -> FloatND:
+    return 1.0 + 0.0 * eps
+
+
+def _through_reading_shock(*, where: str) -> tuple[lcm.Regime, lcm.Transition | None]:
+    """`through` and its edge into `dest`; `where` names its read of `eps`.
+
+    `through` draws nothing under "draws_nothing" and draws `eps` otherwise. It
+    reads `eps` in its utility, behind `Phased`, in its law, behind `ByPeriod`, or
+    nowhere under "draws_nothing" and "draws_and_ignores".
+    """
+    shocks = () if where == "draws_nothing" else ("offer",)
+    if where.endswith("utility"):
+        utility = (
+            _utility_reading_shock
+            if where == "utility"
+            else lcm.Phased(
+                solve=_utility_reading_shock, simulate=_utility_reading_shock
+            )
+        )
+        return lcm.Regime(functions={"utility": utility}, shocks=shocks), None
+    if not where.endswith("law"):
+        return lcm.Regime(functions={}, shocks=shocks), None
+    # Two laws, one per period, keep the bound law a `ByPeriod`.
+    laws = [
+        {"dest": lcm.StochasticTransition(func=_certain_reading_shock)}
+        for _ in range(2)
+    ]
+    return lcm.Regime(functions={}, shocks=shocks), lcm.Transition(
+        targets={"dest": lcm.PeriodRange()},
+        law=lcm.ByPeriod(cases=dict(enumerate(laws)))
+        if where == "by_period_law"
+        else laws[0],
+    )
+
+
 @pytest.mark.parametrize(
-    "through",
-    [lcm.Regime(functions={}), lcm.Regime(functions={}, shocks=("offer",))],
-    ids=["draws_nothing", "draws_and_ignores"],
+    "where", ["draws_nothing", "draws_and_ignores", "law", "by_period_law"]
 )
-def test_stages_refuse_a_shock_observed_through_a_pass_through(
-    *, through: lcm.Regime
-) -> None:
-    """A pass-through does not let a composition action see a later stage's draw."""
+def test_stages_refuse_a_shock_observed_through_a_pass_through(*, where: str) -> None:
+    """A pass-through does not let a composition action see a later stage's draw.
+
+    A read of `eps` in the law of `through` alone, behind `ByPeriod` too, does not
+    either: the engine draws `eps` for the departure only where the problem of
+    `through` reads it.
+    """
+    through, through_edge = _through_reading_shock(where=where)
     with pytest.raises(
         ModelInitializationError,
         match=(
@@ -1884,16 +1941,145 @@ def test_stages_refuse_a_shock_observed_through_a_pass_through(
             r"as a state; a pass-through does not help"
         ),
     ):
-        _pass_through_shock_model(through=through)
+        _pass_through_shock_model(through=through, through_edge=through_edge)
 
 
-def test_stages_accept_a_shock_that_a_destination_of_its_stage_reads() -> None:
-    """A destination in the departure's stage that draws and reads `eps` shows it."""
-    _pass_through_shock_model(
-        through=lcm.Regime(
-            functions={"utility": _zero_utility_reading_shock}, shocks=("offer",)
-        )
+@pytest.mark.parametrize("where", ["utility", "phased_utility"])
+def test_stages_accept_a_shock_that_a_destination_of_its_stage_reads(
+    *, where: str
+) -> None:
+    """A destination in the departure's stage that draws and reads `eps` shows it.
+
+    The read counts behind `Phased` too. `dest` draws `eps` anew, so the departure
+    sees the draw of `through`, whose utility is eps: the value of `source` is
+    E max(5, -0.5 + eps + 4 + 0.8 * 2) at the Gauss-Hermite nodes -1 and +1. Without
+    the observation it would be 5.1.
+    """
+    through, through_edge = _through_reading_shock(where=where)
+    model = _pass_through_shock_model(through=through, through_edge=through_edge)
+    value = model.solve(params=_CARRIED_PARAMS, log_level="off").values[
+        model.step_of(period=0, regime_name="source")
+    ]["source"]
+    landing = (
+        -_CARRIED_PAYMENT
+        + np.array([-1.0, 1.0])
+        + 4.0
+        + _CARRIED_DISCOUNT * _CARRIED_FINAL
     )
+    expected = np.mean(np.maximum(_CARRIED_ORDINARY, landing))
+    assert abs(expected - max(_CARRIED_ORDINARY, np.mean(landing))) > 0.1
+    np.testing.assert_array_almost_equal(
+        np.asarray(value).ravel(), [expected], decimal=DECIMAL_PRECISION
+    )
+
+
+@lcm.categorical(ordered=False)
+class ConsentShockId:
+    single_m: ScalarInt
+    single_f: ScalarInt
+    couple: ScalarInt
+
+
+def _single_m_utility() -> FloatND:
+    return jnp.asarray(5.0)
+
+
+def _single_f_utility_reading_shock(*, eps: FloatND) -> FloatND:
+    return 3.0 + eps
+
+
+def _single_f_utility() -> FloatND:
+    return jnp.asarray(3.0)
+
+
+def _couple_f_utility() -> FloatND:
+    return jnp.asarray(3.0)
+
+
+def _couple_m_utility() -> FloatND:
+    return jnp.asarray(6.0)
+
+
+def _consent_shock_model(*, single_f_reads: bool) -> lcm.Model:
+    """`single_m` forms `couple` by consent with `single_f`, observing `eps`.
+
+    Only the counterparty `single_f` draws `eps`, in the stage of `single_m`, and
+    reads it in its utility when `single_f_reads`.
+    """
+    return lcm.Model(
+        n_periods=2,
+        stages={"meet": ("single_m", "single_f"), "live": ("couple",)},
+        regimes={
+            "single_m": lcm.Regime(
+                functions={"utility": _single_m_utility},
+                composition_action=lcm.CompositionAction(
+                    destinations={
+                        "self": lcm.Destination(
+                            regime="couple", role="m", projection={}
+                        )
+                    },
+                    rule=lcm.Consent(
+                        counterparty=lcm.Counterparty(
+                            regime="single_f", role="f", projection={}
+                        )
+                    ),
+                    observes=("eps",),
+                ),
+            ),
+            "single_f": lcm.Regime(
+                functions={
+                    "utility": _single_f_utility_reading_shock
+                    if single_f_reads
+                    else _single_f_utility
+                },
+                shocks=("offer",),
+            ),
+            "couple": lcm.Regime(
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"f": _couple_f_utility, "m": _couple_m_utility}
+                    )
+                }
+            ),
+        },
+        regime_id_class=ConsentShockId,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("single_m", "single_f")}),
+        edges={},
+        shocks={
+            "offer": ShockGroup(
+                shocks={"eps": Normal(mu=0.0, sigma=1.0)},
+                nodes=Product(eps=GaussHermite(2)),
+            )
+        },
+    )
+
+
+def test_stages_accept_a_shock_that_the_counterparty_draws_and_reads() -> None:
+    """Under `Consent` the counterparty of the departure's stage shows its draw.
+
+    `single_f` consents where 3 >= 3 + eps, at the Gauss-Hermite node -1 but not +1,
+    so `single_m` forms the couple (6) at one node and stays alone (5) at the other.
+    """
+    model = _consent_shock_model(single_f_reads=True)
+    value = model.solve(params={}, log_level="off").values[
+        model.step_of(period=0, regime_name="single_m")
+    ]["single_m"]
+    np.testing.assert_array_almost_equal(
+        np.asarray(value).ravel(), [5.5], decimal=DECIMAL_PRECISION
+    )
+
+
+def test_stages_refuse_a_shock_that_the_counterparty_draws_and_ignores() -> None:
+    """A counterparty that draws `eps` without reading it shows no draw."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"composition action of 'single_m' in stage 'meet' observes \['eps'\], "
+            r"which 'single_m' does not draw and no destination in stage 'meet' "
+            r"draws and reads"
+        ),
+    ):
+        _consent_shock_model(single_f_reads=False)
 
 
 @lcm.categorical(ordered=False)
@@ -3288,16 +3474,22 @@ def _open_in_period_zero(*, period: Period) -> BoolND:
     return period == 0
 
 
+def _never_open(*, period: Period) -> BoolND:
+    return period < 0
+
+
 def _entered_through(
     *,
     zero_utility: bool = False,
     koopmans_aggregator: lcm.CESAggregator | None = None,
+    available: Callable[..., BoolND] = _open_in_period_zero,
+    starting: tuple[RegimeName, ...] = ("deciding",),
 ) -> lcm.Model:
     """A regime without utility that an agent enters only by a composition action.
 
     `deciding` declares a utility and a composition action into `through` of its
     own stage; the ordinary edge of `through` crosses into `named` of the earlier
-    stage, in the next period.
+    stage, in the next period. Agents start period 0 in `starting`.
     """
     grid = lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
     return lcm.Model(
@@ -3319,7 +3511,7 @@ def _entered_through(
                         )
                     },
                     rule=lcm.PCOnActions(),
-                    available=_open_in_period_zero,
+                    available=available,
                 ),
             ),
             "through": lcm.Regime(
@@ -3330,7 +3522,7 @@ def _entered_through(
             ),
         },
         regime_id_class=EnteredId,
-        initial_nodes=lcm.InitialNodes(by_period={0: ("deciding",)}),
+        initial_nodes=lcm.InitialNodes(by_period={0: starting}),
         edges={"through": {"named": lcm.PeriodRange(exclusive_stop=1)}},
         fixed_params={"discount_factor": _ENTERED_DISCOUNT},
     )
@@ -3385,6 +3577,107 @@ def test_a_regime_entered_by_a_composition_action_under_ces_is_refused() -> None
         r"the next period under the Koopmans aggregator `CESAggregator`",
     ):
         _entered_through(koopmans_aggregator=lcm.CESAggregator())
+
+
+def test_a_composition_action_never_open_still_links_its_destination() -> None:
+    """The link counts at every age, also where the composition action is closed.
+
+    Whether a composition action is available at an age is known only when the
+    model is solved, so the model is accepted although the action of `deciding` is
+    never open and agents start period 0 in `through`, which has no utility. Those
+    agents meet no utility that period. Oracle by hand: the discounted value of
+    `named` in the next period.
+    """
+    model = _entered_through(available=_never_open, starting=("deciding", "through"))
+    values = model.solve(params={}, log_level="off").values
+    through = values[model.step_of(period=0, regime_name="through")]["through"]
+    assert_agrees_to_ulp(
+        got=np.asarray(through).ravel(),
+        expected=_ENTERED_DISCOUNT * (jnp.sqrt(jnp.linspace(1.0, 5.0, 5)) + 1.0),
+        n_ulp=4,
+        operand_magnitude=10.0,
+    )
+
+
+@lcm.categorical(ordered=False)
+class LoopId:
+    named: ScalarInt
+    u: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+
+
+def _loop_action(*, regime: RegimeName) -> lcm.CompositionAction:
+    return lcm.CompositionAction(
+        destinations={
+            "self": lcm.Destination(
+                regime=regime, projection={"wealth": _wealth_entered}
+            )
+        },
+        rule=lcm.PCOnActions(),
+    )
+
+
+def _composition_loop(*, entered_from_u: RegimeName | None) -> lcm.Model:
+    """A loop of composition actions between `a` and `b`, which have no utility.
+
+    `u` declares a utility and, unless `entered_from_u` is None, a composition
+    action into that regime; the edges of `a` and `b` cross into `named` of the
+    earlier stage, in the next period.
+    """
+    grid = lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+    loop = {
+        name: lcm.Regime(
+            states={"wealth": grid},
+            state_transitions={"wealth": lcm.fixed_transition("wealth")},
+            composition_action=_loop_action(regime=other),
+        )
+        for name, other in (("a", "b"), ("b", "a"))
+    }
+    return lcm.Model(
+        n_periods=2,
+        stages={"early": ("named",), "late": ("u", "a", "b")},
+        regimes={
+            "named": lcm.Regime(
+                states={"wealth": grid}, functions={"utility": _named_utility}
+            ),
+            "u": lcm.Regime(
+                states={"wealth": grid},
+                functions={"utility": _deciding_utility},
+                composition_action=None
+                if entered_from_u is None
+                else _loop_action(regime=entered_from_u),
+            ),
+            **loop,
+        },
+        regime_id_class=LoopId,
+        initial_nodes=lcm.InitialNodes(by_period={0: ("u",)}),
+        edges={
+            name: {"named": lcm.PeriodRange(exclusive_stop=1)} for name in ("a", "b")
+        },
+        fixed_params={"discount_factor": _ENTERED_DISCOUNT},
+    )
+
+
+@pytest.mark.parametrize("entered_from_u", ["a", "b"])
+def test_a_loop_of_composition_actions_entered_from_utility_builds(
+    entered_from_u: RegimeName,
+) -> None:
+    """A path back to a regime already on it is not followed and does not fail.
+
+    Every path into `a` and `b` starts at `u`, which declares a utility.
+    """
+    model = _composition_loop(entered_from_u=entered_from_u)
+    assert set(model.regime_names_to_ids) == {"named", "u", "a", "b"}
+
+
+def test_a_loop_of_composition_actions_without_utility_is_refused() -> None:
+    """A loop that no regime with utility enters links neither of its regimes."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match=r"A 'utility' function must be provided",
+    ):
+        _composition_loop(entered_from_u=None)
 
 
 # The periods the readers below were called with, filled from inside the program.

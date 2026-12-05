@@ -263,9 +263,11 @@ out. See
 ## Declare a value-dependent decision as a composition action
 
 Use `Regime(composition_action=...)` when an agent decides whether to leave **in the
-current period**, before its final action. The payoff of leaving is the destination's
-value without the composition action at the declared projection. This fragment for a
-regime with one member prices a destination without observing its offer:
+current period**, before its final action. For a destination in the same stage, the
+payoff of leaving is the destination's value without its composition action at the
+declared projection. A destination in a later stage of the period contributes its value
+at that stage, which includes its own composition action. This fragment for a regime
+with one member prices a destination without observing its offer:
 
 ```python
 from lcm import CompositionAction, Destination, PCOnActions
