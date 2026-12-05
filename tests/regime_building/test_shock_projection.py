@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.util
+import re
 from collections.abc import Callable
 from typing import cast
 
@@ -23,9 +24,11 @@ from lcm import (
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
+    MutualConsent,
     PCOnActions,
     PCOnWeight,
     Regime,
+    Transfer,
     categorical,
 )
 from lcm.exceptions import RegimeInitializationError, ShockDeclarationError
@@ -843,6 +846,14 @@ def _to_y(y: ScalarInt) -> ScalarInt:
     return y
 
 
+def _from_s(s: FloatND) -> ScalarInt:
+    return jnp.rint(s).astype(jnp.int32)
+
+
+def _no_transfer() -> FloatND:
+    return jnp.asarray(0.0)
+
+
 def _separating_pair(
     *,
     layout: str,
@@ -851,13 +862,14 @@ def _separating_pair(
     order: str = "fm",
     source_state: bool = False,
     levels: tuple[Callable[..., FloatND], Callable[..., FloatND]] | None = None,
+    transfer: Transfer | None = None,
 ) -> Model:
     """Members f and m of `pair` land by `projections`; only destinations draw g.
 
     `layout` is `two_regimes` (q1, q2), `one_regime` (both into q) or `couple` (both
     into one couple regime). `levels` are the landing regimes' helpers `level`,
     for a law that reads it. With `source_state`, `pair` has a state y that the
-    projections may read.
+    projections may read. With `transfer`, the rule is mutual consent with it.
     """
     f_to, m_to = projections
 
@@ -908,7 +920,11 @@ def _separating_pair(
                     "utility": CollectiveUtility(utilities={"f": _stay, "m": _stay})
                 },
                 composition_action=CompositionAction(
-                    destinations=destinations, rule=PCOnActions(), observes=("g",)
+                    destinations=destinations,
+                    rule=PCOnActions()
+                    if transfer is None
+                    else MutualConsent(transfer=transfer),
+                    observes=("g",),
                 ),
             ),
             **others,
@@ -1009,3 +1025,27 @@ def test_observed_group_law_equality_not_proved_statically_is_refused(
         _separating_pair(
             layout="two_regimes", projections=projections, probs=probs, levels=levels
         )
+
+
+def test_observed_group_law_read_at_two_transfers_names_the_member_and_transfer() -> (
+    None
+):
+    """Landing at x = rint(s), f's law differs between the default and a candidate."""
+    transfer = Transfer(
+        name="s",
+        candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+        default=_no_transfer,
+    )
+    with pytest.raises(RegimeInitializationError) as error:
+        _separating_pair(
+            layout="two_regimes", projections=(_from_s, _from_s), transfer=transfer
+        )
+    message = str(error.value)
+    assert "_lcm_transfer" not in message
+    assert re.search(
+        r"member 'f' into 'q1' with projection \{'x': '_from_s'\} at the default "
+        r"transfer 's' from '_no_transfer'.*member 'f' into 'q1' with projection "
+        r"\{'x': '_from_s'\} at transfer candidate s = 0\.0.*same law at both "
+        r"transfers.*leave the states the law reads unchanged.*draw 'gg' in 'pair'",
+        message,
+    )
