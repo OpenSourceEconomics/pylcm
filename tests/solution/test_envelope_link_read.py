@@ -15,6 +15,7 @@ The oracle is exact rational arithmetic over the stored floats, so it shares no
 rounding behaviour with the implementation.
 """
 
+from collections.abc import Sequence
 from fractions import Fraction
 
 import jax.numpy as jnp
@@ -26,6 +27,9 @@ from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 
+# A stored candidate coordinate: a Python float or a working-format scalar.
+type _Scalar = float | np.floating
+
 
 def _working_dtype() -> np.dtype:
     return np.dtype(jnp.result_type(1.0))
@@ -36,7 +40,14 @@ def _spacing_at(magnitude: float) -> float:
     return float(np.spacing(_working_dtype().type(abs(magnitude))))
 
 
-def _exact_affine(*, left_grid, right_grid, left_value, right_value, query) -> float:
+def _exact_affine(
+    *,
+    left_grid: _Scalar,
+    right_grid: _Scalar,
+    left_value: _Scalar,
+    right_value: _Scalar,
+    query: _Scalar,
+) -> float:
     """The affine value at `query`, computed exactly over the stored floats."""
     relative = (Fraction(float(query)) - Fraction(float(left_grid))) / (
         Fraction(float(right_grid)) - Fraction(float(left_grid))
@@ -47,7 +58,15 @@ def _exact_affine(*, left_grid, right_grid, left_value, right_value, query) -> f
     return float(exact)
 
 
-def _read(*, grid, values, policies, query, block_size=0, segments=None):
+def _read(
+    *,
+    grid: Sequence[_Scalar],
+    values: Sequence[_Scalar],
+    policies: Sequence[_Scalar],
+    query: _Scalar,
+    block_size: int = 0,
+    segments: Sequence[float] | None = None,
+) -> tuple[float, float]:
     """Envelope value and policy at one query over the given candidate cloud."""
     value, policy, _marginal = envelope_at_query(
         endog_grid=jnp.asarray(grid),
@@ -62,7 +81,9 @@ def _read(*, grid, values, policies, query, block_size=0, segments=None):
 
 
 @pytest.mark.parametrize("neighbour", [-1.6777216e7, -1e12, -1e30])
-def test_query_on_a_node_returns_that_node_beside_a_huge_neighbour(neighbour):
+def test_query_on_a_node_returns_that_node_beside_a_huge_neighbour(
+    neighbour: float,
+) -> None:
     """A candidate's value survives a link to a vastly larger-magnitude neighbour."""
     values = [neighbour, -2.475, -1.475]
     expected = float(jnp.asarray(values)[1])
@@ -72,7 +93,7 @@ def test_query_on_a_node_returns_that_node_beside_a_huge_neighbour(neighbour):
     np.testing.assert_array_equal(value, expected)
 
 
-def test_query_on_the_left_endpoint_returns_that_endpoint():
+def test_query_on_the_left_endpoint_returns_that_endpoint() -> None:
     """Reading at the left end of a link returns the left candidate exactly."""
     values = [-1.6777216e7, -2.475, -1.475]
     expected = float(jnp.asarray(values)[0])
@@ -82,7 +103,7 @@ def test_query_on_the_left_endpoint_returns_that_endpoint():
     np.testing.assert_array_equal(value, expected)
 
 
-def _steep_link():
+def _steep_link() -> tuple[list[_Scalar], list[_Scalar], list[_Scalar], _Scalar]:
     """A two-point link with far-apart endpoint channels, and an interior query.
 
     The query is the float just below the right node, so the normalized coordinate
@@ -104,7 +125,9 @@ def _steep_link():
 
 
 @pytest.mark.parametrize("block_size", [0, 1])
-def test_an_interior_query_reads_the_affine_value_not_an_endpoint(block_size):
+def test_an_interior_query_reads_the_affine_value_not_an_endpoint(
+    block_size: int,
+) -> None:
     """A query one ULP inside the right node is interpolated, not snapped to it."""
     grid, values, policies, query = _steep_link()
     value, _policy = _read(
@@ -120,7 +143,7 @@ def test_an_interior_query_reads_the_affine_value_not_an_endpoint(block_size):
     assert abs(value - expected) <= 4.0 * _spacing_at(expected)
 
 
-def test_an_interior_query_reads_the_affine_policy_not_an_endpoint():
+def test_an_interior_query_reads_the_affine_policy_not_an_endpoint() -> None:
     """The policy at an interior query is the interpolated one, not the endpoint's."""
     grid, values, policies, query = _steep_link()
     _value, policy = _read(grid=grid, values=values, policies=policies, query=query)
@@ -134,7 +157,7 @@ def test_an_interior_query_reads_the_affine_policy_not_an_endpoint():
     assert abs(policy - expected) <= 4.0 * _spacing_at(expected)
 
 
-def _generated_links():
+def _generated_links() -> list[tuple[_Scalar, _Scalar, _Scalar, _Scalar]]:
     """Two-node links spanning the magnitude regimes a link read has to survive.
 
     Each case pairs a grid interval with endpoint channel values, drawn so that
@@ -157,7 +180,7 @@ def _generated_links():
     return cases
 
 
-def _queries_across(*, left_grid, right_grid):
+def _queries_across(*, left_grid: _Scalar, right_grid: _Scalar) -> list[_Scalar]:
     """Endpoints, the floats just inside them, and interior points between."""
     dtype = _working_dtype()
     inward_left = np.nextafter(left_grid, dtype.type(np.inf))
@@ -172,8 +195,8 @@ def _queries_across(*, left_grid, right_grid):
 @pytest.mark.parametrize("block_size", [0, 1])
 @pytest.mark.parametrize("link", _generated_links())
 def test_every_read_along_a_link_agrees_with_exact_rational_arithmetic(
-    *, link, block_size
-):
+    *, link: tuple[_Scalar, _Scalar, _Scalar, _Scalar], block_size: int
+) -> None:
     """Both evaluation paths read a link as the affine map its endpoints define.
 
     Endpoint reads are exact; interior reads land within a few ULP of the value
@@ -204,7 +227,7 @@ def test_every_read_along_a_link_agrees_with_exact_rational_arithmetic(
             assert abs(value - expected) <= 4.0 * _spacing_at(expected)
 
 
-def _cancelling_link():
+def _cancelling_link() -> tuple[list[float], list[float], float, float]:
     """A link whose endpoint values dwarf the value it takes at the query.
 
     Both endpoint values are near the top of the format and nearly cancel, so the
@@ -219,7 +242,9 @@ def _cancelling_link():
 
 
 @pytest.mark.parametrize("block_size", [0, 1])
-def test_a_link_read_survives_cancellation_between_its_endpoints(block_size):
+def test_a_link_read_survives_cancellation_between_its_endpoints(
+    block_size: int,
+) -> None:
     """A link whose endpoints nearly cancel is still read at its affine value."""
     grid, values, query, expected = _cancelling_link()
     value, _policy = _read(
@@ -233,7 +258,7 @@ def test_a_link_read_survives_cancellation_between_its_endpoints(block_size):
 
 
 @pytest.mark.parametrize("block_size", [0, 1])
-def test_a_cancelling_link_above_a_rival_owns_the_query(block_size):
+def test_a_cancelling_link_above_a_rival_owns_the_query(block_size: int) -> None:
     """Ownership follows the exact affine values, not their rounded reads.
 
     The rival's value lies between the link's exact value and what a rounded read
@@ -262,7 +287,7 @@ def test_a_cancelling_link_above_a_rival_owns_the_query(block_size):
     assert abs(policy - expected_policy) <= 4.0 * _spacing_at(expected_policy)
 
 
-def test_a_rival_candidate_still_owns_a_query_the_link_falls_below():
+def test_a_rival_candidate_still_owns_a_query_the_link_falls_below() -> None:
     """A point candidate above the link's affine value at the query wins the envelope.
 
     The link's right endpoint sits far above the rival, so snapping to it would hand

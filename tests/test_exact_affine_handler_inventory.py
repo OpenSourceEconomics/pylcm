@@ -29,7 +29,7 @@ def _defined_in(filename: str) -> tuple[str, ...]:
     return tuple(sorted(_HANDLER.findall((_PACKAGE / filename).read_text())))
 
 
-def test_the_extractor_finds_a_symbol_known_to_be_defined():
+def test_the_extractor_finds_a_symbol_known_to_be_defined() -> None:
     """The pattern reads real handler names out of the C++ source."""
     assert "ExactCellHullF64" in _defined_in("certified_affine_ffi_cpu.cc")
 
@@ -37,22 +37,24 @@ def test_the_extractor_finds_a_symbol_known_to_be_defined():
 @pytest.mark.parametrize(
     "source", ["certified_affine_ffi_cpu.cc", "certified_affine_ffi_cuda.cu"]
 )
-def test_each_translation_unit_defines_exactly_the_inventory(source):
+def test_each_translation_unit_defines_exactly_the_inventory(
+    source: str,  # noqa: PAN003 - a C++ file name, not a model name
+) -> None:
     """The compiled sources define the handlers the inventory names, and no others."""
     assert _defined_in(source) == tuple(sorted(EXACT_AFFINE_HANDLER_SYMBOLS))
 
 
-def test_xla_registration_uses_the_inventory():
+def test_xla_registration_uses_the_inventory() -> None:
     """The names registered with XLA are the inventory itself."""
     assert ffi._TARGETS == EXACT_AFFINE_HANDLER_SYMBOLS
 
 
-def test_the_windows_export_list_uses_the_inventory():
+def test_the_windows_export_list_uses_the_inventory() -> None:
     """The `.def` file handed to `link.exe` exports exactly those names."""
     assert hatch_build.EXACT_AFFINE_HANDLER_SYMBOLS == EXACT_AFFINE_HANDLER_SYMBOLS
 
 
-def test_the_module_definition_exports_every_inventory_name():
+def test_the_module_definition_exports_every_inventory_name() -> None:
     """Each name reaches the module-definition file the Windows linker reads."""
     exported = [
         line.strip()

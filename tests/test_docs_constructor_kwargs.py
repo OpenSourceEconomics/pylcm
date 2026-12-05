@@ -129,7 +129,7 @@ def _documented_calls() -> list[tuple[Path, str, str]]:
     ]
 
 
-def test_documented_constructor_keywords_exist_on_their_class():
+def test_documented_constructor_keywords_exist_on_their_class() -> None:
     """No documentation fence passes a keyword its class does not define."""
     classes = _public_constructors()
     orphans = [
@@ -142,14 +142,14 @@ def test_documented_constructor_keywords_exist_on_their_class():
     assert orphans == []
 
 
-def test_the_sweep_reaches_the_documentation():
+def test_the_sweep_reaches_the_documentation() -> None:
     """The sweep is non-empty, so an empty orphan list means agreement."""
     calls = _documented_calls()
 
     assert len(calls) > 50
 
 
-def test_the_sweep_collects_qualified_constructor_calls():
+def test_the_sweep_collects_qualified_constructor_calls() -> None:
     """Qualified public constructors are covered alongside bare imports."""
     names = set(_public_constructors())
 
@@ -177,7 +177,9 @@ lcm.OuterContinuousMargin(bogus=1)
         (lcm.consumption_savings_regime.OuterContinuousMargin, "adjustment_cost"),
     ],
 )
-def test_the_field_probe_resolves_real_fields(*, cls, expected):
+def test_the_field_probe_resolves_real_fields(
+    *, cls: PublicConstructor, expected: str
+) -> None:
     """The probe reads real constructor fields, so a negative result is evidence."""
     accepted = _accepted_keywords(cls)
 

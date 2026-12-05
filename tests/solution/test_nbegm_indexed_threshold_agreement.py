@@ -52,7 +52,7 @@ def _terminal_adjacent_period(
     return max(period for period in solved if "alive" in solved[period])
 
 
-def test_nbegm_indexed_threshold_matches_brute_across_each_cliff():
+def test_nbegm_indexed_threshold_matches_brute_across_each_cliff() -> None:
     """The per-cell threshold places each slice's cliff at the right asset preimage.
 
     At the terminal-adjacent working period the continuation is the smooth

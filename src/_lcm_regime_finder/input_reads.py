@@ -92,7 +92,8 @@ class ReadDiscovery:
             self.identities[name] = InputIdentity(name, resolved, (stat.st_dev, stat.st_ino))
         return self.paths[name]
 
-    context = InputReads.context
+    def context(self, path):
+        return DocumentContext(absolute_name(path), self.bind(path))
 
     def read_text(self, path):
         resolved = self.bind(path)

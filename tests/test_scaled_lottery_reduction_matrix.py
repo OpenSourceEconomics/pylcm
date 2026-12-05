@@ -116,7 +116,9 @@ def _rows() -> tuple[
     ],
     ids=["linear", "identity_quasi"],
 )
-def test_every_admissible_scaled_lottery_reduces_to_its_exact_mean(mean) -> None:
+def test_every_admissible_scaled_lottery_reduces_to_its_exact_mean(
+    mean: LinearExpectation | QuasiArithmeticMean,
+) -> None:
     """The reduction agrees with exact rational arithmetic over the whole class.
 
     Every row is reduced in one batched call, so the comparison also pins that a

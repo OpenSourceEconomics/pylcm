@@ -32,7 +32,7 @@ def next_wealth_falling_in_savings(
     return retirement_income - (1.0 + return_liquid) * savings
 
 
-def test_a_law_falling_in_savings_is_refused_when_the_model_is_solved():
+def test_a_law_falling_in_savings_is_refused_when_the_model_is_solved() -> None:
     """Solving reports the ordering requirement, not a wrong number."""
     model = _model(
         solver=EGM(savings_grid=_SAVINGS_GRID),

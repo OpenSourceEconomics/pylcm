@@ -19,7 +19,7 @@ from _lcm.egm.nbegm_step import (
 from tests.solution._crra_preferences import crra_preferences
 
 
-def test_jump_aware_interp_does_not_bridge_a_neighboring_jump():
+def test_jump_aware_interp_does_not_bridge_a_neighboring_jump() -> None:
     """A query just above the first of two close cliffs takes its limit from the
     middle segment, not from nodes across the second cliff."""
     grid = jnp.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
@@ -43,7 +43,7 @@ def test_jump_aware_interp_does_not_bridge_a_neighboring_jump():
     np.testing.assert_allclose(out, [50.0], atol=1e-6)
 
 
-def test_jump_aware_interp_below_side_does_not_bridge_previous_jump():
+def test_jump_aware_interp_below_side_does_not_bridge_previous_jump() -> None:
     """The below-side limit of the second cliff stays within the middle segment."""
     grid = jnp.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
     values = jnp.array([10.0, 10.0, 10.0, 50.0, 100.0, 100.0, 100.0])
@@ -64,7 +64,7 @@ def test_jump_aware_interp_below_side_does_not_bridge_previous_jump():
     np.testing.assert_allclose(out, [50.0], atol=1e-6)
 
 
-def test_bounded_limit_below_uses_only_nodes_above_the_previous_cliff():
+def test_bounded_limit_below_uses_only_nodes_above_the_previous_cliff() -> None:
     """The below-side limit reads the middle segment, not nodes across the prior
     cliff — the shared helper used by both the jump-aware read and the
     boundary-targeting branch."""
@@ -84,7 +84,7 @@ def test_bounded_limit_below_uses_only_nodes_above_the_previous_cliff():
     np.testing.assert_allclose(out, 50.0, atol=1e-6)
 
 
-def test_bounded_limit_above_uses_only_nodes_below_the_next_cliff():
+def test_bounded_limit_above_uses_only_nodes_below_the_next_cliff() -> None:
     """The above-side limit reads the middle segment, not nodes across the next
     cliff."""
     grid = jnp.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
@@ -103,7 +103,9 @@ def test_bounded_limit_above_uses_only_nodes_below_the_next_cliff():
     np.testing.assert_allclose(out, 50.0, atol=1e-6)
 
 
-def test_boundary_targeting_coh_reads_continuation_without_bridging_lower_cliff():
+def test_boundary_targeting_coh_reads_continuation_without_bridging_lower_cliff() -> (
+    None
+):
     """The mixed step's boundary-targeting candidate reads the continuation just
     below a cliff from the segment between it and the cliff below, not bridged
     across the lower cliff.

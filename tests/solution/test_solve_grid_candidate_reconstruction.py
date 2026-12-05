@@ -19,13 +19,14 @@ import pytest
 from _lcm.solution.nnbegm import (
     _fail_if_the_solve_grid_cannot_reconstruct_a_candidate as _gate,
 )
-from _lcm.utils.logging import get_logger
+from _lcm.utils.logging import LogLevel, get_logger
 from lcm import AgeSpecializedGrid
 from lcm.exceptions import UnrepresentableOuterCandidateError
+from lcm.typing import BoolND
 from tests.test_models import n_nbegm_toy
 
 
-def _masks():
+def _masks() -> tuple[BoolND, BoolND]:
     """Four retained candidates over two states, one of them unreconstructable."""
     live = jnp.ones((2, 2), dtype=bool)
     dropped = jnp.asarray([[False, True], [False, False]])
@@ -53,7 +54,7 @@ def test_debug_stops_the_solve_and_names_the_counts() -> None:
 
 
 @pytest.mark.parametrize("log_level", ["warning", "progress", "off"])
-def test_every_other_level_stops_the_solve_too(log_level) -> None:
+def test_every_other_level_stops_the_solve_too(log_level: LogLevel) -> None:
     """An unreconstructable declared node stops the solve at every log level.
 
     The log level governs diagnostics, and this is not one. The failure is known

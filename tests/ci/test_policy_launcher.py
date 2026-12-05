@@ -1,5 +1,7 @@
 """Contract for the public policy launcher and its concrete pytest children."""
 
+from pathlib import Path
+
 from tests.ci.policy_launcher import (
     child_command,
     default_environment,
@@ -8,24 +10,24 @@ from tests.ci.policy_launcher import (
 )
 
 
-def test_auto_precision_expands_to_separate_processes():
+def test_auto_precision_expands_to_separate_processes() -> None:
     """The launcher never switches JAX precision inside one pytest process."""
     assert precision_legs("auto") == ("64", "32")
 
 
-def test_process_isolation_expands_to_separate_children():
+def test_process_isolation_expands_to_separate_children() -> None:
     """Shared and fresh contracts never execute in the same pytest process."""
     assert isolation_legs() == ("shared", "fresh")
 
 
-def test_default_launcher_uses_cpu_but_reuses_an_explicit_cuda_environment():
+def test_default_launcher_uses_cpu_but_reuses_an_explicit_cuda_environment() -> None:
     """The unqualified public task is unambiguous and GPU tasks stay on GPU."""
     assert default_environment(None) == "tests-cpu"
     assert default_environment("default") == "tests-cpu"
     assert default_environment("tests-cuda12") == "tests-cuda12"
 
 
-def test_full_suite_child_keeps_the_current_machine_boundary(tmp_path):
+def test_full_suite_child_keeps_the_current_machine_boundary(tmp_path: Path) -> None:
     """A full child receives one precision, one profile, and a private report."""
     command = child_command(
         environment="tests-cuda12",

@@ -4,6 +4,8 @@ The cases cover hidden interior maxima, invalid cells, interpolation accuracy,
 kink detection, nested policy publication, and safeguarded refinement.
 """
 
+from typing import TypedDict, Unpack
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -236,7 +238,9 @@ def test_high_rank_state_does_not_segfault_the_eager_outer_search() -> None:
     assert bool(jnp.all(jnp.isfinite(result.value)))
 
 
-def test_worst_cell_dump_is_gated_and_changes_no_result(*, capsys, monkeypatch) -> None:
+def test_worst_cell_dump_is_gated_and_changes_no_result(
+    *, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The `LCM_OUTER_DUMP_WORST_CELL` locator emits only when set, never else.
 
     It is a pure stderr read of data `_mark_intervals` already computes (to let a
@@ -582,7 +586,13 @@ def _narrow_peak_surface(nodes: jnp.ndarray) -> jnp.ndarray:
     return ramp + bump
 
 
-def _f2_config(**overrides) -> AdaptiveOuterMesh:
+class _F2Overrides(TypedDict, total=False):
+    """The `AdaptiveOuterMesh` fields the F2 regressions vary."""
+
+    outer_lipschitz_bound: float
+
+
+def _f2_config(**overrides: Unpack[_F2Overrides]) -> AdaptiveOuterMesh:
     return AdaptiveOuterMesh(
         initial_grid=LinSpacedGrid(start=0.0, stop=1.0, n_points=5),
         value_atol=1e-2,

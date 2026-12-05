@@ -182,8 +182,10 @@ def _placement_mismatches(
     *, reference: SimulationResult, collected: SimulationResult
 ) -> list[str]:
     """Check values, raw bytes and panels exactly; return misplaced leaf paths."""
-    reference_values = reference.solution.values  # ty: ignore[unresolved-attribute]
-    collected_values = collected.solution.values  # ty: ignore[unresolved-attribute]
+    assert reference.solution is not None
+    assert collected.solution is not None
+    reference_values = reference.solution.values
+    collected_values = collected.solution.values
     for period, regimes in reference_values.items():
         for name, value in regimes.items():
             if _bytes(value) != _bytes(collected_values[period][name]):

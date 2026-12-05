@@ -5,7 +5,9 @@ from fractions import Fraction
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope._exact_affine import (
     UNRESOLVED_STATUS,
@@ -14,7 +16,7 @@ from _lcm.egm.upper_envelope._exact_affine import (
     exact_query_winner_batched,
 )
 from _lcm.egm.upper_envelope.query import envelope_at_query
-from lcm.typing import FloatND
+from lcm.typing import BoolND, FloatND, IntND
 from tests.conftest import EXACT_KERNEL_SKIP_REASON, X64_ENABLED
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -26,7 +28,7 @@ def _dtype() -> np.dtype:
     return np.dtype(np.float64 if X64_ENABLED else np.float32)
 
 
-def _jdtype():
+def _jdtype() -> DTypeLike:
     return jnp.float64 if X64_ENABLED else jnp.float32
 
 
@@ -34,11 +36,19 @@ def _uint() -> np.dtype:
     return np.dtype(np.uint64 if X64_ENABLED else np.uint32)
 
 
-def _fraction(value) -> Fraction:
+def _fraction(value: float | np.floating) -> Fraction:
     return Fraction(float(value))
 
 
-def _oracle_winner(*, left, right, v_left, v_right, live, query) -> int | None:
+def _oracle_winner(
+    *,
+    left: npt.NDArray[np.floating],
+    right: npt.NDArray[np.floating],
+    v_left: npt.NDArray[np.floating],
+    v_right: npt.NDArray[np.floating],
+    live: npt.NDArray[np.bool_],
+    query: np.floating,
+) -> int | None:
     """Literal exact total order, independent of the native implementation."""
     held_key = None
     held_index = None
@@ -79,7 +89,7 @@ def test_round27_cancellation_family_publishes_exactly() -> None:
     values = np.arange(tiny_bits + 1, tiny_bits + 65, dtype=uint).view(dtype)
     query = np.nextafter(dtype.type(0.5), dtype.type(0.0), dtype=dtype)
 
-    def publish(v):
+    def publish(v: FloatND) -> tuple[FloatND, FloatND, FloatND]:
         channel = jnp.stack([v, -v])
         return envelope_at_query(
             endog_grid=jnp.asarray([0.0, 1.0], dtype=jdtype),
@@ -113,7 +123,7 @@ def test_round27_exact_slope_family_selects_policy_22() -> None:
     tiny_bits = int(np.asarray(tiny).view(uint))
     left_values = np.arange(tiny_bits + 1, tiny_bits + 65, dtype=uint).view(dtype)
 
-    def owner(v0):
+    def owner(v0: FloatND) -> FloatND:
         return envelope_at_query(
             endog_grid=jnp.asarray([tiny, 1.0, tiny, 1.0], dtype=jdtype),
             policy=jnp.asarray([11.0, 11.0, 22.0, 22.0], dtype=jdtype),
@@ -154,7 +164,9 @@ def test_exact_winner_matches_fraction_mutations() -> None:
     live[:, 0] = True
 
     # keyword-only-exempt: library-callback=jax.vmap
-    def resolve(lg, rg, lv, rv, mask, q):
+    def resolve(
+        lg: FloatND, rg: FloatND, lv: FloatND, rv: FloatND, mask: BoolND, q: FloatND
+    ) -> tuple[IntND, IntND]:
         return exact_query_winner(
             left_grid=lg,
             right_grid=rg,
@@ -302,7 +314,7 @@ def test_dense_and_every_block_partition_are_bit_identical() -> None:
 
 
 @pytest.mark.parametrize("dtype", _DTYPES)
-def test_strict_primary_diagnostic_preserves_shared_primal(dtype) -> None:
+def test_strict_primary_diagnostic_preserves_shared_primal(dtype: DTypeLike) -> None:
     """A deterministic secondary-key winner remains an exact primary tie."""
     left = jnp.asarray([0.0, 0.0, 0.0], dtype=dtype)
     right = jnp.asarray([1.0, 2.0, 1.0], dtype=dtype)
@@ -311,7 +323,7 @@ def test_strict_primary_diagnostic_preserves_shared_primal(dtype) -> None:
     live = jnp.asarray([True, True, True])
     query = jnp.asarray([0.5, 0.75], dtype=dtype)
 
-    def resolve_historical(q):
+    def resolve_historical(q: FloatND) -> tuple[IntND, IntND]:
         return exact_query_winner(
             left_grid=left,
             right_grid=right,
@@ -321,7 +333,7 @@ def test_strict_primary_diagnostic_preserves_shared_primal(dtype) -> None:
             x_query=q,
         )
 
-    def resolve_strict(q):
+    def resolve_strict(q: FloatND) -> tuple[IntND, IntND, BoolND]:
         return exact_query_winner(
             left_grid=left,
             right_grid=right,
@@ -343,7 +355,9 @@ def test_strict_primary_diagnostic_preserves_shared_primal(dtype) -> None:
 
 
 @pytest.mark.parametrize("dtype", _DTYPES)
-def test_strict_primary_diagnostic_handles_batched_strict_and_tied_rows(dtype) -> None:
+def test_strict_primary_diagnostic_handles_batched_strict_and_tied_rows(
+    dtype: DTypeLike,
+) -> None:
     left = jnp.asarray([[0.0, 0.0], [0.0, 0.0]], dtype=dtype)
     right = jnp.asarray([[1.0, 1.0], [1.0, 2.0]], dtype=dtype)
     v_left = jnp.asarray([[0.0, -1.0], [0.0, 0.0]], dtype=dtype)
@@ -366,7 +380,7 @@ def test_lowering_has_one_winner_and_three_selected_reads() -> None:
     """Representation width never appears as per-candidate traced arithmetic."""
     jdtype = _jdtype()
 
-    def evaluate(query):
+    def evaluate(query: FloatND) -> tuple[FloatND, FloatND, FloatND]:
         return envelope_at_query(
             endog_grid=jnp.asarray([0.0, 1.0, 0.0, 1.0], dtype=jdtype),
             policy=jnp.asarray([1.0, 1.0, 2.0, 2.0], dtype=jdtype),
@@ -391,7 +405,16 @@ def test_lowering_has_one_winner_and_three_selected_reads() -> None:
     assert vmapped_text.count("stablehlo.while") == 0
 
 
-def _batched_operands(*, n_batch: int, n_segment: int, n_query: int):
+def _batched_operands(
+    *, n_batch: int, n_segment: int, n_query: int
+) -> tuple[
+    npt.NDArray[np.floating],
+    npt.NDArray[np.floating],
+    npt.NDArray[np.floating],
+    npt.NDArray[np.floating],
+    npt.NDArray[np.bool_],
+    npt.NDArray[np.floating],
+]:
     """Build one independent segment set and query row per batch element."""
     dtype = _dtype()
     rng = np.random.default_rng(20260818 + dtype.itemsize)
@@ -409,7 +432,15 @@ def _batched_operands(*, n_batch: int, n_segment: int, n_query: int):
     return left, right, v_left, v_right, live, query.astype(dtype)
 
 
-def _resolve_batched(*, left, right, v_left, v_right, live, query):
+def _resolve_batched(
+    *,
+    left: npt.NDArray[np.floating],
+    right: npt.NDArray[np.floating],
+    v_left: npt.NDArray[np.floating],
+    v_right: npt.NDArray[np.floating],
+    live: npt.NDArray[np.bool_],
+    query: npt.NDArray[np.floating],
+) -> tuple[IntND, IntND]:
     jdtype = _jdtype()
     return exact_query_winner_batched(
         left_grid=jnp.asarray(left, jdtype),
@@ -553,7 +584,7 @@ def test_batched_winner_accepts_a_multi_axis_batch() -> None:
 @pytest.mark.parametrize("dtype", _DTYPES)
 @pytest.mark.parametrize("stable_index", [(2, 9), (9, 2)])
 def test_batched_winner_breaks_an_exact_tie_by_stable_identity_in_either_slot(
-    *, dtype, stable_index: tuple[int, int]
+    *, dtype: DTypeLike, stable_index: tuple[int, int]
 ) -> None:
     """Two identical zero-width links tie; the smaller identity wins in either slot."""
     zeros = jnp.zeros((1, 2), dtype=dtype)
@@ -584,7 +615,7 @@ def test_batched_winner_breaks_an_exact_tie_by_stable_identity_in_either_slot(
 )
 def test_batched_winner_orders_a_link_over_a_tied_rival_before_identity(
     *,
-    dtype,
+    dtype: DTypeLike,
     query: float,
     left: tuple[float, float],
     right: tuple[float, float],

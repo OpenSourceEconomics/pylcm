@@ -4,13 +4,17 @@ from _lcm.params.regime_template import (
     create_regime_params_template,
 )
 from _lcm.regime_law import bind_regime_law
+from _lcm.typing import DataclassInstance
 from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm import Phased, fixed_transition
 from lcm.grids import DiscreteGrid
+from lcm.typing import DiscreteAction, DiscreteState
 from tests.mock_regime import MockRegime
 
 
-def test_create_params_without_processes(binary_category_class):
+def test_create_params_without_processes(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     regime = MockRegime(
         actions={
             "a": DiscreteGrid(category_class=binary_category_class),
@@ -33,7 +37,7 @@ def test_create_params_without_processes(binary_category_class):
     )
 
 
-def test_create_regime_params_template_has_no_representative_age_argument():
+def test_create_regime_params_template_has_no_representative_age_argument() -> None:
     """Age specialization is resolved upstream, so the template is age-unaware.
 
     `normalize_age_specialization` replaces every `AgeSpecializedFunction` by its
@@ -44,7 +48,9 @@ def test_create_regime_params_template_has_no_representative_age_argument():
     assert "representative_age" not in params
 
 
-def test_create_params_reads_concrete_function_params(binary_category_class):
+def test_create_params_reads_concrete_function_params(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A concrete (normalized) function contributes its params under its name.
 
     After normalization the regime carries the concrete first-active function in
@@ -52,7 +58,8 @@ def test_create_params_reads_concrete_function_params(binary_category_class):
     no marker handling in the template.
     """
 
-    def net_income(*, a, b, tax_rate):  # noqa: ARG001
+    # The rate stays unannotated: the template records it as `no_annotation_found`.
+    def net_income(*, a: DiscreteAction, b: DiscreteState, tax_rate) -> float:  # noqa: ARG001, ANN001
         return tax_rate
 
     regime = MockRegime(
@@ -70,13 +77,16 @@ def test_create_params_reads_concrete_function_params(binary_category_class):
     assert got["net_income"] == {"tax_rate": "no_annotation_found"}
 
 
-def test_create_params_unions_phased_variant_params(binary_category_class):
+def test_create_params_unions_phased_variant_params(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """`Phased` entries contribute the union of both variants' parameters."""
 
-    def solve_income(*, a, b, solve_rate):  # noqa: ARG001
+    # The rate stays unannotated: the template records it as `no_annotation_found`.
+    def solve_income(*, a: DiscreteAction, b: DiscreteState, solve_rate) -> float:  # noqa: ARG001, ANN001
         return solve_rate
 
-    def simulate_income(*, a, b, simulate_rate):  # noqa: ARG001
+    def simulate_income(*, a: DiscreteAction, b: DiscreteState, simulate_rate) -> float:  # noqa: ARG001, ANN001
         return simulate_rate
 
     regime = MockRegime(
@@ -98,8 +108,8 @@ def test_create_params_unions_phased_variant_params(binary_category_class):
 
 
 def test_create_params_walks_a_phased_function_a_transition_reads(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A transition may read a `Phased` function, and both variants are walked.
 
     `functions` and `state_transitions` both accept `Phased`, so a walk that
@@ -107,13 +117,14 @@ def test_create_params_walks_a_phased_function_a_transition_reads(
     variants contribute their parameters.
     """
 
-    def solve_adjustment(*, b, solve_rate):  # noqa: ARG001
+    # The rate stays unannotated: the template records it as `no_annotation_found`.
+    def solve_adjustment(*, b: DiscreteState, solve_rate) -> float:  # noqa: ARG001, ANN001
         return solve_rate
 
-    def simulate_adjustment(*, b, simulate_rate):  # noqa: ARG001
+    def simulate_adjustment(*, b: DiscreteState, simulate_rate) -> float:  # noqa: ARG001, ANN001
         return simulate_rate
 
-    def next_b(adjustment):
+    def next_b(adjustment: DiscreteState) -> DiscreteState:
         return adjustment
 
     regime = MockRegime(
@@ -136,7 +147,7 @@ def test_create_params_walks_a_phased_function_a_transition_reads(
     }
 
 
-def test_create_params_with_custom_W_no_extra_params():
+def test_create_params_with_custom_W_no_extra_params() -> None:
     """A custom H with no extra params beyond utility and CE."""
 
     def custom_W(*, utility: float, CE: float) -> float:
@@ -158,7 +169,7 @@ def test_create_params_with_custom_W_no_extra_params():
     )
 
 
-def test_default_H_with_state_named_discount_factor_is_allowed():
+def test_default_H_with_state_named_discount_factor_is_allowed() -> None:
     """H params matching a state name are excluded from the template.
 
     pylcm wires state/action values through `states_actions_params` and
@@ -185,7 +196,7 @@ def test_default_H_with_state_named_discount_factor_is_allowed():
     )
 
 
-def test_custom_W_shadowing_state_is_allowed():
+def test_custom_W_shadowing_state_is_allowed() -> None:
     """Custom H may declare a state in its signature to subscript it.
 
     This is how a model with a `pref_type` state can have a custom H that
@@ -234,7 +245,9 @@ def test_solve_simulate_pair_template_contains_union_of_params() -> None:
     assert set(got["koopmans_aggregator"]) == {"discount_factor", "beta", "delta"}
 
 
-def test_regular_function_taking_state_as_argument_no_error(binary_category_class):
+def test_regular_function_taking_state_as_argument_no_error(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """Regular functions that use states as arguments should not trigger the error."""
     regime = MockRegime(
         actions={
@@ -259,8 +272,8 @@ def test_regular_function_taking_state_as_argument_no_error(binary_category_clas
 
 
 def test_state_transition_consuming_other_next_state_is_not_a_param(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """`next_<state>` names are exempt from param-template extraction.
 
     A state transition (here, `next_wealth`) that consumes another transition's

@@ -33,7 +33,7 @@ def _solve(
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_nbegm_matches_brute_under_stochastic_multi_target_transition():
+def test_nbegm_matches_brute_under_stochastic_multi_target_transition() -> None:
     """The schedule solve equals brute in both living regimes and kind slices."""
     nbegm = _solve(variant="nbegm")
     brute = _solve(variant="brute", n_consumption=1500)

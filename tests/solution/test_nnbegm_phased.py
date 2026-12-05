@@ -6,7 +6,7 @@ falling back to generic simulation-grid maximization changes candidate support.
 """
 
 from collections.abc import Mapping
-from typing import cast
+from typing import Never, TypedDict, Unpack, cast
 
 import jax.numpy as jnp
 import pytest
@@ -14,7 +14,7 @@ import pytest
 from _lcm.engine import NNBEGMPolicyRead
 from _lcm.regime_building.phases import normalize_regime_phases
 from _lcm.solution.nnbegm import _BoundNNBEGM
-from lcm import LinearAggregator, Phased, Transition
+from lcm import LinearAggregator, Model, Phased, Transition
 from lcm.exceptions import ModelInitializationError
 from lcm.solvers import NBEGM
 from lcm.typing import (
@@ -30,6 +30,24 @@ from tests.test_models.nbegm_common import (
     next_liquid_from_savings,
     savings,
 )
+
+type _PhasedFunction = Phased[UserFunction, UserFunction]
+
+
+class _PhaseOverrides(TypedDict, total=False):
+    """The `n_nbegm_toy.build_model` declarations a phase case varies."""
+
+    utility_function: UserFunction | _PhasedFunction
+    durable_law: UserFunction | _PhasedFunction
+    regime_transition: UserFunction | _PhasedFunction
+    koopmans_aggregator: UserFunction | _PhasedFunction
+    carried_state: bool
+
+
+class _PhaseCase(_PhaseOverrides, total=False):
+    """A phase case, which may also lengthen the horizon."""
+
+    n_periods: int
 
 
 def _utility_clone(consumption: ContinuousAction) -> FloatND:
@@ -58,7 +76,7 @@ def _resources(liquid: ContinuousState) -> FloatND:
     return liquid
 
 
-def _structural_phase_variations(model) -> tuple[str, ...]:
+def _structural_phase_variations(model: Model) -> tuple[str, ...]:
     """Independent oracle over normalized public declarations.
 
     This reads the existing phase slices, and the regime law declared on the
@@ -88,7 +106,8 @@ def _structural_phase_variations(model) -> tuple[str, ...]:
             )
         )
 
-    alive_edges = model.edges.get("alive")
+    # The toy declares its edges unphased, so `edges` is the plain mapping here.
+    alive_edges = model.edges.get("alive")  # ty: ignore[missing-union-attribute]
     law = alive_edges.law if isinstance(alive_edges, Transition) else None
     if isinstance(law, Phased) and law.solve is not law.simulate:
         varied.append("transition")
@@ -97,7 +116,7 @@ def _structural_phase_variations(model) -> tuple[str, ...]:
     return tuple(varied)
 
 
-def _assert_nnbegm_replay(model) -> None:
+def _assert_nnbegm_replay(model: Model) -> None:
     assert _structural_phase_variations(model) == ()
     assert isinstance(
         model._regimes["alive"].simulation.egm_policy_read,
@@ -105,7 +124,7 @@ def _assert_nnbegm_replay(model) -> None:
     )
 
 
-def _build_nnbegm(*, n_periods: int = 2, **kwargs):
+def _build_nnbegm(*, n_periods: int = 2, **kwargs: Unpack[_PhaseOverrides]) -> Model:
     return n_nbegm_toy.build_model(variant="n_nbegm", n_periods=n_periods, **kwargs)
 
 
@@ -152,7 +171,7 @@ def test_nbegm_accepts_an_identical_object_phased_utility() -> None:
     ],
     ids=["bare", "identical-utility"],
 )
-def test_nnbegm_phase_invariant_controls_retain_replay(kwargs) -> None:
+def test_nnbegm_phase_invariant_controls_retain_replay(kwargs: _PhaseCase) -> None:
     """Bare and identity-invariant utility declarations retain exact replay."""
     _assert_nnbegm_replay(_build_nnbegm(**kwargs))
 
@@ -171,7 +190,7 @@ def test_nnbegm_rejects_variation_before_period_kernels(
 ) -> None:
     """The capability boundary runs before any period kernel is constructed."""
 
-    def must_not_build(*_args, **_kwargs):
+    def must_not_build(*_args: Never, **_kwargs: Never) -> Never:
         raise AssertionError("NNBEGM period kernels were reached")
 
     monkeypatch.setattr(_BoundNNBEGM, "build_period_kernels", must_not_build)
@@ -244,7 +263,7 @@ def test_nnbegm_rejects_variation_before_period_kernels(
 )
 def test_nnbegm_rejects_every_genuine_phase_variation(
     *,
-    kwargs,
+    kwargs: _PhaseCase,
     oracle_path: str,
 ) -> None:
     """Distinct objects fail closed instead of selecting over a foreign grid."""

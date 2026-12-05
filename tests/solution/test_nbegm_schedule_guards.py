@@ -108,7 +108,7 @@ def _build(*, alive_functions: Mapping[str, UserFunction]) -> Model:
     )
 
 
-def test_two_liquid_direct_schedules_are_rejected():
+def test_two_liquid_direct_schedules_are_rejected() -> None:
     """Only one liquid-direct schedule enters the single-liquid partition."""
     with pytest.raises(RegimeInitializationError, match="one liquid-direct schedule"):
         _build(
@@ -122,7 +122,7 @@ def test_two_liquid_direct_schedules_are_rejected():
         )
 
 
-def test_a_hard_constraint_declared_with_a_jump_is_rejected():
+def test_a_hard_constraint_declared_with_a_jump_is_rejected() -> None:
     """The mixed jump-and-kink step carries no flat-interval mask."""
     with pytest.raises(RegimeInitializationError, match="hard-constraint"):
         _build(

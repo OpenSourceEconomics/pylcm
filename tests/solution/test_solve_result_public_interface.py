@@ -2,6 +2,7 @@
 
 import lcm.solver_api
 import lcm.solvers
+from lcm import Model
 from lcm.solver_api import SolutionResult, ValueStore
 from tests.regime_building.test_collective_regime_simulate import (
     _DISSOLUTION_PARAMS,
@@ -18,7 +19,7 @@ _N_PERIODS = 2
 _REMOVED_DISSOLUTION_TYPE_ID = "pylcm.collective.dissolution_flag"
 
 
-def _singleton_model():
+def _singleton_model() -> Model:
     """Return a two-regime model with no collective regime."""
     return get_retirement_only_model(solver="dcegm", n_periods=_N_PERIODS)
 

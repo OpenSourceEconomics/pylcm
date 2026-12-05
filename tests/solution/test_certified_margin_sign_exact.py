@@ -11,11 +11,13 @@ from fractions import Fraction
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.typing import DTypeLike
 
 from _lcm.egm.upper_envelope._exact_affine.ffi import (
     UNRESOLVED_STATUS,
     certified_affine_compare,
 )
+from lcm.typing import FloatND
 from tests import conftest
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 
@@ -23,7 +25,7 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 
 
 @pytest.fixture(name="dtype")
-def _fixture_dtype():
+def _fixture_dtype() -> DTypeLike:
     """Return the float type the suite's `--precision` selects."""
     return jnp.float64 if conftest.X64_ENABLED else jnp.float32
 
@@ -75,7 +77,13 @@ _UNDERFLOWING_PAIRS_F64 = [
 ]
 
 
-def _exact_sign(*, link_a, link_b, x_query, dtype) -> int:
+def _exact_sign(
+    *,
+    link_a: tuple[float, float, float, float],
+    link_b: tuple[float, float, float, float],
+    x_query: float,
+    dtype: DTypeLike,
+) -> int:
     """Return the sign of `A(q) - B(q)` from exact rational arithmetic.
 
     Every operand is rounded to `dtype` *before* becoming a `Fraction`, so the
@@ -96,17 +104,21 @@ def _exact_sign(*, link_a, link_b, x_query, dtype) -> int:
     return (difference > 0) - (difference < 0)
 
 
-def _exact(*, term, dtype) -> Fraction:
+def _exact(*, term: float, dtype: DTypeLike) -> Fraction:
     """Return the exact value of `term` after rounding it to `dtype`."""
     return Fraction(float(np.asarray(term, dtype=dtype)))
 
 
-def _as_dtype(*, link, dtype):
+def _as_dtype(
+    *, link: tuple[float, float, float, float], dtype: DTypeLike
+) -> list[FloatND]:
     return [jnp.asarray(term, dtype=dtype) for term in link]
 
 
 @pytest.mark.parametrize("case_index", range(5))
-def test_certified_affine_compare_orders_links_that_underflow(*, case_index, dtype):
+def test_certified_affine_compare_orders_links_that_underflow(
+    *, case_index: int, dtype: DTypeLike
+) -> None:
     """Links whose differences underflow are still ordered by their exact values."""
     pairs = _UNDERFLOWING_PAIRS_F32 if dtype == jnp.float32 else _UNDERFLOWING_PAIRS_F64
     link_a, link_b, x_query = pairs[case_index]
@@ -133,7 +145,9 @@ def test_certified_affine_compare_orders_links_that_underflow(*, case_index, dty
     assert int(got) == expected
 
 
-def test_certified_affine_compare_reports_a_tie_only_for_one_line(dtype):
+def test_certified_affine_compare_reports_a_tie_only_for_one_line(
+    dtype: DTypeLike,
+) -> None:
     """A tie is published only where the two rational lines are exactly equal."""
     shared = _as_dtype(link=(0.0, 2.0, 1.0, 3.0), dtype=dtype)
     got = certified_affine_compare(
@@ -150,7 +164,9 @@ def test_certified_affine_compare_reports_a_tie_only_for_one_line(dtype):
     assert int(got) == 0
 
 
-def test_certified_affine_compare_is_unresolved_on_a_nonfinite_operand(dtype):
+def test_certified_affine_compare_is_unresolved_on_a_nonfinite_operand(
+    dtype: DTypeLike,
+) -> None:
     """A non-finite operand yields the unresolved code, never a sign."""
     link = _as_dtype(link=(0.0, 2.0, 1.0, 3.0), dtype=dtype)
     got = certified_affine_compare(

@@ -1,7 +1,7 @@
 """Associated original NB candidates in their pre-inversion resource coordinates."""
 
 from collections.abc import Iterable
-from typing import NamedTuple, cast
+from typing import NamedTuple
 
 import jax
 
@@ -60,7 +60,7 @@ def _unflatten_nbegm_resources(
     leaves = tuple(children)
     if len(leaves) != len(NBEGMResourcesBank._fields):
         raise TypeError("NB resources reconstruction requires its exact fields.")
-    return cast("NBEGMResourcesBank", tuple.__new__(NBEGMResourcesBank, leaves))
+    return tuple.__new__(NBEGMResourcesBank, leaves)
 
 
 jax.tree_util.register_pytree_with_keys(

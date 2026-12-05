@@ -60,7 +60,7 @@ def _terminal_adjacent_period(
     return max(period for period in solved if "alive" in solved[period])
 
 
-def test_nbegm_jump_matches_brute_across_the_cliff_smooth_continuation():
+def test_nbegm_jump_matches_brute_across_the_cliff_smooth_continuation() -> None:
     """The jumped derived-income solve equals brute across each slice's cliff.
 
     At the terminal-adjacent working period the continuation is the smooth
@@ -84,7 +84,7 @@ def test_nbegm_jump_matches_brute_across_the_cliff_smooth_continuation():
         )
 
 
-def test_nbegm_jump_ride_along_recurring_is_resolution_limited():
+def test_nbegm_jump_ride_along_recurring_is_resolution_limited() -> None:
     """The recurring-jump residual shrinks with the savings grid.
 
     The side-faithful continuation read never averages across next period's

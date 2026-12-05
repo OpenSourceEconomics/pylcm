@@ -51,7 +51,7 @@ def _solve_at_scale(scale: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return np.asarray(liquid_grid), np.asarray(value), np.asarray(policy)
 
 
-def test_dollar_scaled_marginals_match_the_dense_oracle():
+def test_dollar_scaled_marginals_match_the_dense_oracle() -> None:
     """At dollar magnitudes the step still tracks a dense consumption search.
 
     Every node's marginal continuation is around `1e-13` here, far below any
@@ -76,7 +76,7 @@ def test_dollar_scaled_marginals_match_the_dense_oracle():
     np.testing.assert_allclose(value, np.asarray(expected), rtol=5e-3)
 
 
-def test_the_policy_is_invariant_to_the_money_denomination():
+def test_the_policy_is_invariant_to_the_money_denomination() -> None:
     """Re-denominating a CRRA model rescales its policy and nothing else.
 
     The same problem stated in dollars and in ten-thousands of dollars differs

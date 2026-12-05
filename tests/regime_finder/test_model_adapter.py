@@ -1,12 +1,18 @@
 """Original graph fixtures, with no reduced graph/cut supplied to the adapter."""
 
+from collections.abc import Sequence
 from copy import deepcopy
 
 from _lcm_regime_finder import find_regimes, verify_certificate
 from _lcm_regime_finder.model_adapter import adapt_snapshot
+from _lcm_regime_finder.facts import Record
+
+type PythonSource = str
 
 
-def function(source, arguments, bindings=None):
+def function(
+    source: PythonSource, arguments: list[str], bindings: dict[str, int] | None = None
+) -> Record:
     return {
         "kind": "callable",
         "source": source,
@@ -18,7 +24,7 @@ def function(source, arguments, bindings=None):
     }
 
 
-def grid(values, codes=None):
+def grid(values: Sequence[float], codes: list[int] | None = None) -> Record:
     return {
         "kind": "object",
         "type": "lcm.DiscreteGrid",
@@ -30,7 +36,7 @@ def grid(values, codes=None):
     }
 
 
-def snapshot():
+def snapshot() -> Record:
     source = function("def utility(x, history):\n    return x\n", ["x", "history"])
     constraint = function(
         "def allowed(choice, age):\n    return (choice == 0) | (age < CUTOFF)\n",
@@ -79,7 +85,7 @@ def snapshot():
     }
 
 
-def _check_analysis(source):
+def _check_analysis(source: Record) -> tuple[Record, Record]:
     problem = adapt_snapshot(source)
     result = find_regimes(problem)
     assert (result["status"]) == ("OPTIMAL"), result.get("error")
@@ -199,7 +205,7 @@ def test_dispatched_law_fingerprint_survives_fresh_adaptation() -> None:
     assert (adapt_snapshot(source)) == (adapt_snapshot(deepcopy(source)))
 
 
-def _create_alternating():
+def _create_alternating() -> Record:
     source = snapshot()
     original = source["user_regimes"]["original"]
     original["fields"]["actions"] = {}

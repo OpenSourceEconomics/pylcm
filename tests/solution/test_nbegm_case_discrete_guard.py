@@ -70,7 +70,7 @@ def keep_health(health: DiscreteState) -> DiscreteState:
     return health
 
 
-def test_a_case_piece_regime_with_a_discrete_action_is_rejected():
+def test_a_case_piece_regime_with_a_discrete_action_is_rejected() -> None:
     """The case-piece kernels optimize over consumption only, so both is invalid."""
     with pytest.raises(RegimeInitializationError, match="discrete action"):
         make_alive_dead_model(

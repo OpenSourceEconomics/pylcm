@@ -6,6 +6,8 @@ exists, or a state whose only reader is the cost looks unused and is dropped —
 after which finalization has nothing to compose.
 """
 
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import pytest
 
@@ -69,7 +71,9 @@ def terminal_utility(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _build_model(*, broadcast_tier: bool, cost=adjustment_cost) -> Model:
+def _build_model(
+    *, broadcast_tier: bool, cost: Callable[..., FloatND] = adjustment_cost
+) -> Model:
     working = ConsumptionSavingsRegime(
         states={"wealth": _WEALTH},
         actions={"consumption": _CONSUMPTION},
@@ -120,14 +124,14 @@ def _build_model(*, broadcast_tier: bool, cost=adjustment_cost) -> Model:
     )
 
 
-def test_a_state_read_only_by_the_adjustment_cost_is_not_pruned():
+def test_a_state_read_only_by_the_adjustment_cost_is_not_pruned() -> None:
     """`tier` reaches utility through the composed resources, so it is kept."""
     model = _build_model(broadcast_tier=True)
 
     assert model.pruned_variables["working"] == frozenset()
 
 
-def test_the_pruner_still_drops_a_state_nothing_reads():
+def test_the_pruner_still_drops_a_state_nothing_reads() -> None:
     """A broadcast state with no reader at all is still pruned."""
 
     def unread_cost(fee: float = 0.1) -> FloatND:
@@ -139,7 +143,7 @@ def test_the_pruner_still_drops_a_state_nothing_reads():
 
 
 @pytest.mark.parametrize("broadcast", [True, False])
-def test_the_model_builds_either_way(broadcast):
+def test_the_model_builds_either_way(*, broadcast: bool) -> None:
     """Declaring `tier` on the regime and broadcasting it agree."""
     model = _build_model(broadcast_tier=broadcast)
 

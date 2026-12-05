@@ -32,13 +32,14 @@ from lcm import (
 )
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
 from lcm.regime import Regime
-from lcm.solvers import EGM, GridSearch
+from lcm.solvers import EGM, GridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
     FloatND,
     ScalarInt,
+    UserParams,
 )
 
 _CRRA = 2.0
@@ -107,7 +108,7 @@ def feasible(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolN
     return consumption <= wealth
 
 
-def _model(*, solver, n_consumption=14):
+def _model(*, solver: Solver, n_consumption: int = 14) -> Model:
     """A 1-D lifecycle whose terminal regime renames the state it inherits."""
     alive = (
         partial(
@@ -150,7 +151,7 @@ def _model(*, solver, n_consumption=14):
     )
 
 
-def _params():
+def _params() -> UserParams:
     law = {"return_liquid": _RETURN, "retirement_income": _INCOME}
     return {
         "alive": {
@@ -163,7 +164,7 @@ def _params():
     }
 
 
-def test_egm_accepts_a_target_that_names_the_euler_state_differently():
+def test_egm_accepts_a_target_that_names_the_euler_state_differently() -> None:
     """A differently named target state is a valid model, not an ambiguity.
 
     Both regimes have exactly one continuous state, so which state continues
@@ -175,7 +176,9 @@ def test_egm_accepts_a_target_that_names_the_euler_state_differently():
 
 
 @pytest.mark.parametrize("period", [0, 1, 2])
-def test_egm_matches_dense_grid_search_across_a_renamed_terminal_state(period):
+def test_egm_matches_dense_grid_search_across_a_renamed_terminal_state(
+    period: int,
+) -> None:
     """The solved value agrees with brute force in every period.
 
     The last working period reads its continuation from `gone` — a different

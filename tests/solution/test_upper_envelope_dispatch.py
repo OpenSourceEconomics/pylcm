@@ -31,7 +31,9 @@ def _solver(*, envelope: EnvelopeConfig) -> DCEGM:
 
 
 @pytest.mark.parametrize("backend_type", _BACKEND_TYPES)
-def test_every_selectable_backend_is_dispatched(backend_type) -> None:
+def test_every_selectable_backend_is_dispatched(
+    backend_type: type[EnvelopeConfig],
+) -> None:
     """Every public backend configuration builds an upper-envelope callable."""
     backend = get_upper_envelope(
         solver=_solver(envelope=backend_type()),

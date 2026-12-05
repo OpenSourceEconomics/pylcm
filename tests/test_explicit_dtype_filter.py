@@ -11,13 +11,13 @@ import jax.numpy as jnp
 import pytest
 
 
-def test_float64_request_under_no_x64_raises(x64_disabled: None):
+def test_float64_request_under_no_x64_raises(x64_disabled: None) -> None:
     """A `jnp.float64` literal under `jax_enable_x64=False` is promoted to an error."""
     with pytest.raises(UserWarning, match="Explicitly requested dtype float64"):
         jnp.asarray([1.0, 2.0], dtype=jnp.float64)
 
 
-def test_int64_request_under_no_x64_raises(x64_disabled: None):
+def test_int64_request_under_no_x64_raises(x64_disabled: None) -> None:
     """A `jnp.int64` literal under `jax_enable_x64=False` is promoted to an error."""
     with pytest.raises(UserWarning, match="Explicitly requested dtype int64"):
         jnp.asarray([1, 2, 3], dtype=jnp.int64)

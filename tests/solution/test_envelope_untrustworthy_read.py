@@ -76,7 +76,7 @@ def _published(*, block_size: int) -> tuple[float, float, float]:
 
 
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
-def test_the_dominant_branch_supplies_the_policy(block_size: int):
+def test_the_dominant_branch_supplies_the_policy(block_size: int) -> None:
     """The winner's policy is published, not the branch it dominates."""
     _value, policy, _marginal = _published(block_size=block_size)
 
@@ -84,7 +84,7 @@ def test_the_dominant_branch_supplies_the_policy(block_size: int):
 
 
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
-def test_the_dominant_branch_supplies_the_value(block_size: int):
+def test_the_dominant_branch_supplies_the_value(block_size: int) -> None:
     """The value channel reports the winner's own level, finite and unpoisoned."""
     value, _policy, _marginal = _published(block_size=block_size)
 
@@ -92,7 +92,7 @@ def test_the_dominant_branch_supplies_the_value(block_size: int):
 
 
 @pytest.mark.parametrize("block_size", [0, 1, 2, 3])
-def test_the_marginal_channel_survives_the_split_scaling(block_size: int):
+def test_the_marginal_channel_survives_the_split_scaling(block_size: int) -> None:
     """A NaN tail from the split would surface here first."""
     _value, _policy, marginal = _published(block_size=block_size)
 

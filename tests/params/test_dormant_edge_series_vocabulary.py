@@ -6,6 +6,9 @@ exists at both horizons, so a labelled Series for it converts by `x`'s declared
 categories either way, bound free or fixed.
 """
 
+from collections.abc import Mapping
+from typing import Literal
+
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -23,7 +26,14 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.typing import DiscreteState, Float1D, FloatND, ScalarInt
+from lcm.typing import (
+    DiscreteState,
+    Float1D,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    UserParams,
+)
 
 
 @categorical(ordered=False)
@@ -47,7 +57,7 @@ def choose(*, x: DiscreteState, cutoffs: Float1D) -> ScalarInt:
     return jnp.where(cutoffs[x] > 0.5, LifeId.alive, LifeId.dead)
 
 
-def model(*, n_periods, fixed_params):
+def model(*, n_periods: int, fixed_params: UserParams) -> Model:
     """Leave `alive` by `choose` until the last source age, then for `dead`."""
     last_age = n_periods - 1
     last_source_age = last_age - 1
@@ -78,7 +88,9 @@ def model(*, n_periods, fixed_params):
     )
 
 
-def fingerprints(values):
+def fingerprints(
+    values: Mapping[int, Mapping[RegimeName, FloatND]],
+) -> dict[tuple[int, RegimeName], tuple[tuple[int, ...], str, bytes]]:
     """Each solved array's shape, dtype and bytes, by period and regime."""
     return {
         (period, regime): (
@@ -95,8 +107,8 @@ def fingerprints(values):
 @pytest.mark.parametrize("binding", ["free", "fixed"])
 @pytest.mark.parametrize("reverse_rows", [False, True])
 def test_dormant_declared_state_still_supplies_its_series_axis(
-    *, n_periods, binding, reverse_rows
-):
+    *, n_periods: int, binding: Literal["free", "fixed"], reverse_rows: bool
+) -> None:
     """A labelled Series solves to the same bytes as its canonical array."""
     series = pd.Series([0.0, 1.0], index=pd.Index(["low", "high"], name="x"))
     if reverse_rows:
@@ -115,7 +127,9 @@ def test_dormant_declared_state_still_supplies_its_series_axis(
     assert fingerprints(results["series"]) == fingerprints(results["array"])
 
 
-def solve_with_leaf(*, n_periods, binding, leaf):
+def solve_with_leaf(
+    *, n_periods: int, binding: Literal["free", "fixed"], leaf: pd.Series
+) -> Mapping[int, Mapping[RegimeName, FloatND]]:
     """Solve with `leaf` as the `cutoffs` slot, bound free or fixed."""
     edges = {"edges": {"alive": {"cutoffs": leaf}}}
     instance = model(
@@ -129,8 +143,8 @@ def solve_with_leaf(*, n_periods, binding, leaf):
 @pytest.mark.parametrize("n_periods", [2, 3])
 @pytest.mark.parametrize("binding", ["free", "fixed"])
 def test_series_value_mutation_is_observable_exactly_when_the_law_is_active(
-    *, n_periods, binding
-):
+    *, n_periods: int, binding: Literal["free", "fixed"]
+) -> None:
     """Swapping the Series' values changes the solution exactly when the law runs."""
     outputs = []
     for values in ([0.0, 1.0], [1.0, 0.0]):
@@ -145,7 +159,9 @@ def test_series_value_mutation_is_observable_exactly_when_the_law_is_active(
 
 @pytest.mark.parametrize("n_periods", [2, 3])
 @pytest.mark.parametrize("binding", ["free", "fixed"])
-def test_invalid_declared_category_still_raises_at_both_horizons(*, n_periods, binding):
+def test_invalid_declared_category_still_raises_at_both_horizons(
+    *, n_periods: int, binding: Literal["free", "fixed"]
+) -> None:
     """A label `x` does not declare is refused, dormant law or not."""
     series = pd.Series([0.0, 1.0], index=pd.Index(["low", "missing"], name="x"))
     with pytest.raises(ValueError, match=r"Invalid labels for level 'x'.*missing"):

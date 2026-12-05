@@ -2,6 +2,7 @@
 
 import contextlib
 import itertools
+from collections.abc import Generator
 
 import jax
 import jax.numpy as jnp
@@ -23,7 +24,7 @@ _EXPECTED_NETWORK_COMPARISONS = {1: 0, 2: 1, 3: 3, 5: 9, 8: 24, 16: 80}
 
 
 @contextlib.contextmanager
-def _x64(*, enabled: bool):
+def _x64(*, enabled: bool) -> Generator[None]:
     previous = jax.config.jax_enable_x64
     jax.config.update("jax_enable_x64", enabled)
     try:
@@ -47,7 +48,7 @@ def _apply_python_network(values: list[int]) -> list[int]:
 
 
 @pytest.mark.parametrize("k", _K_SWEEP)
-def test_bitonic_network_sweep_is_correct_and_subquadratic(k: int):
+def test_bitonic_network_sweep_is_correct_and_subquadratic(k: int) -> None:
     """The static trace uses the advertised bounded comparison network."""
     network = _bitonic_value_order_network(k)
     assert len(network) == _EXPECTED_NETWORK_COMPARISONS[k]
@@ -59,7 +60,7 @@ def test_bitonic_network_sweep_is_correct_and_subquadratic(k: int):
 
 
 @pytest.mark.parametrize("precision", ["fp32", "fp64"])
-def test_compare_swap_network_matches_jax_total_order(precision: str):
+def test_compare_swap_network_matches_jax_total_order(precision: str) -> None:
     """NaNs, signed zeros, infinities, and duplicates retain JAX sort order."""
     use_x64 = precision == "fp64"
     with _x64(enabled=use_x64):
@@ -79,7 +80,7 @@ def test_compare_swap_network_matches_jax_total_order(precision: str):
         np.testing.assert_array_equal(_bits(got), _bits(expected))
 
 
-def test_compare_swap_preserves_one_nan_and_one_finite_operand():
+def test_compare_swap_preserves_one_nan_and_one_finite_operand() -> None:
     """Unlike min/max, the production comparator remains a permutation."""
     nan = jnp.asarray(jnp.nan, dtype=jnp.float32)
     finite = jnp.asarray(1.0, dtype=jnp.float32)
@@ -93,7 +94,7 @@ def test_compare_swap_preserves_one_nan_and_one_finite_operand():
     assert bool(jnp.isnan(upper))
 
 
-def test_compare_swap_preserves_two_distinct_nan_payloads():
+def test_compare_swap_preserves_two_distinct_nan_payloads() -> None:
     """The invalid NaN class may reorder, but no payload is duplicated or lost."""
     payload_bits = jnp.asarray([0x7FC00001, 0x7FC00002], dtype=jnp.uint32)
     payloads = jax.lax.bitcast_convert_type(payload_bits, jnp.float32)
@@ -105,7 +106,9 @@ def test_compare_swap_preserves_two_distinct_nan_payloads():
 
 
 @pytest.mark.parametrize("k", _K_SWEEP)
-def test_no_stack_reduction_is_permutation_invariant_and_within_roundoff(k: int):
+def test_no_stack_reduction_is_permutation_invariant_and_within_roundoff(
+    k: int,
+) -> None:
     """Target order changes no bits and the old reducer differs only by roundoff."""
     rng = np.random.default_rng(20260823 + k)
     dtype = jnp.float64 if jax.config.jax_enable_x64 else jnp.float32
@@ -181,7 +184,7 @@ def test_no_stack_reduction_is_permutation_invariant_and_within_roundoff(k: int)
         np.testing.assert_array_equal(_bits(permuted), _bits(got))
 
 
-def test_two_target_reduction_preserves_stored_product_bits():
+def test_two_target_reduction_preserves_stored_product_bits() -> None:
     """The no-stack spelling must not contract a product into the final add."""
     probabilities = jnp.asarray(
         [0.42095494270324707, 0.5790450572967529], dtype=jnp.float32
@@ -211,7 +214,7 @@ def test_two_target_reduction_preserves_stored_product_bits():
 @pytest.mark.parametrize("precision", ["fp32", "fp64"])
 def test_two_target_value_order_is_invariant_across_separate_compilations(
     precision: str,
-):
+) -> None:
     """Swapping two valid targets cannot change mixture bits or the argmax."""
     use_x64 = precision == "fp64"
     with _x64(enabled=use_x64):
@@ -271,7 +274,7 @@ def test_two_target_value_order_is_invariant_across_separate_compilations(
         assert bool((got_forward > competitor) == (got_reverse > competitor))
 
 
-def test_invalid_nan_and_negative_probability_fail_visibly():
+def test_invalid_nan_and_negative_probability_fail_visibly() -> None:
     live_nan = _sum_regime_mixture(
         mixture_terms=[
             ("finite", jnp.asarray(0.5), jnp.asarray(2.0)),
@@ -290,7 +293,7 @@ def test_invalid_nan_and_negative_probability_fail_visibly():
     assert bool(jnp.isnan(negative_mass))
 
 
-def test_subnormal_regime_weight_keeps_its_finite_contribution():
+def test_subnormal_regime_weight_keeps_its_finite_contribution() -> None:
     """Separate calls retain the exponent-moving zero-safe multiplication."""
     with _x64(enabled=False):
         weight = jnp.asarray(2.0**-128, dtype=jnp.float32)
@@ -302,7 +305,7 @@ def test_subnormal_regime_weight_keeps_its_finite_contribution():
         assert float(got) == pytest.approx(0.25)
 
 
-def test_optimized_hlo_has_no_materialized_target_axis():
+def test_optimized_hlo_has_no_materialized_target_axis() -> None:
     """Bounded CI proxy: inspect optimized HLO, not a mutable ASV timeout."""
     k = 3
     cell_shape = (64, 2, 32)
@@ -338,7 +341,7 @@ def test_optimized_hlo_has_no_materialized_target_axis():
     assert temp_bytes <= 5 * cell_bytes
 
 
-def test_full_shape_mixture_stays_within_profile_temporary_memory_budget():
+def test_full_shape_mixture_stays_within_profile_temporary_memory_budget() -> None:
     """The application-sized compile stays below the declared temporary budget."""
     k = 3
     cell_shape = (100_000, 2, 500)

@@ -5,6 +5,8 @@ Preimages are clamped to the grid span, intervals are lower-closed/upper-open
 interval's representative point recovers the active affine budget segment.
 """
 
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import numpy as np
 
@@ -15,9 +17,12 @@ from _lcm.egm.nbegm_breakpoints import (
     interval_segment_coefficients,
     linear_asset_selection_preimage,
 )
+from lcm.typing import FloatND, ScalarFloat
 
 
-def test_clamp_sends_a_degenerate_preimage_outside_the_grid_and_keeps_it_finite():
+def test_clamp_sends_a_degenerate_preimage_outside_the_grid_and_keeps_it_finite() -> (
+    None
+):
     """A non-finite breakpoint is clamped to a finite point just outside the grid.
 
     A boundary whose derived variable has (near-)zero slope in the liquid state has no
@@ -40,7 +45,7 @@ def test_clamp_sends_a_degenerate_preimage_outside_the_grid_and_keeps_it_finite(
     assert float(clamped[3]) > 500000.0
 
 
-def test_clamped_degenerate_breakpoint_yields_finite_interval_midpoints():
+def test_clamped_degenerate_breakpoint_yields_finite_interval_midpoints() -> None:
     """A degenerate boundary does not make the live interval's midpoint non-finite.
 
     The interval that holds the most-negative asset point must have a finite midpoint
@@ -57,10 +62,10 @@ def test_clamped_degenerate_breakpoint_yields_finite_interval_midpoints():
     assert bool(jnp.all(jnp.isfinite(midpoints)))
 
 
-def test_affine_coefficients_recover_slope_and_intercept():
+def test_affine_coefficients_recover_slope_and_intercept() -> None:
     """An affine boundary variable's slope and intercept are recovered exactly."""
 
-    def gross_income(assets):
+    def gross_income(assets: ScalarFloat) -> ScalarFloat:
         return 0.04 * assets + 12_000.0
 
     slope, intercept = affine_coefficients(gross_income)
@@ -68,14 +73,16 @@ def test_affine_coefficients_recover_slope_and_intercept():
     np.testing.assert_allclose(intercept, 12_000.0, atol=1e-6)
 
 
-def test_linear_asset_selection_preimage_inverts_an_increasing_boundary_variable():
+def test_linear_asset_selection_preimage_inverts_an_increasing_boundary_variable() -> (
+    None
+):
     """A threshold in an increasing affine variable maps to its asset value.
 
     Ownership above the threshold keeps the unshifted preimage when the slope is
     positive.
     """
 
-    def gross_income(assets):
+    def gross_income(assets: ScalarFloat) -> ScalarFloat:
         return 0.04 * assets + 12_000.0
 
     asset_value = linear_asset_selection_preimage(
@@ -86,14 +93,16 @@ def test_linear_asset_selection_preimage_inverts_an_increasing_boundary_variable
     np.testing.assert_allclose(asset_value, 200_000.0, atol=1e-3)
 
 
-def test_linear_asset_selection_preimage_inverts_a_decreasing_boundary_variable():
+def test_linear_asset_selection_preimage_inverts_a_decreasing_boundary_variable() -> (
+    None
+):
     """A threshold in a decreasing affine variable maps to its asset value.
 
     Ownership below the threshold keeps the unshifted preimage when the slope is
     negative.
     """
 
-    def countable(assets):
+    def countable(assets: ScalarFloat) -> ScalarFloat:
         return -0.5 * assets + 3_000.0
 
     asset_value = linear_asset_selection_preimage(
@@ -102,10 +111,12 @@ def test_linear_asset_selection_preimage_inverts_a_decreasing_boundary_variable(
     np.testing.assert_allclose(asset_value, 4_000.0, atol=1e-6)
 
 
-def test_decreasing_coordinate_maps_above_equality_to_the_left_liquid_interval():
+def test_decreasing_coordinate_maps_above_equality_to_the_left_liquid_interval() -> (
+    None
+):
     """Equality ownership reverses when an affine coordinate decreases in liquid."""
 
-    def debt(liquid):
+    def debt(liquid: ScalarFloat) -> ScalarFloat:
         return 10.0 - liquid
 
     selection = linear_asset_selection_preimage(
@@ -119,17 +130,19 @@ def test_decreasing_coordinate_maps_above_equality_to_the_left_liquid_interval()
     np.testing.assert_array_equal(np.asarray(intervals), np.asarray([0, 1]))
 
 
-def test_linear_asset_selection_preimage_traces_a_runtime_threshold_and_slope():
+def test_linear_asset_selection_preimage_traces_a_runtime_threshold_and_slope() -> None:
     """The preimage is a traced quantity in the runtime threshold and slope."""
 
-    def make_gross_income(rate_of_return):
-        def gross_income(assets):
+    def make_gross_income(
+        rate_of_return: ScalarFloat,
+    ) -> Callable[[ScalarFloat], ScalarFloat]:
+        def gross_income(assets: ScalarFloat) -> ScalarFloat:
             return rate_of_return * assets + 12_000.0
 
         return gross_income
 
     # keyword-only-exempt: library-callback=jax.numpy.vectorize
-    def preimage(rate_of_return, threshold):
+    def preimage(rate_of_return: ScalarFloat, threshold: ScalarFloat) -> ScalarFloat:
         return linear_asset_selection_preimage(
             z_of_liquid=make_gross_income(rate_of_return),
             threshold=threshold,
@@ -143,7 +156,7 @@ def test_linear_asset_selection_preimage_traces_a_runtime_threshold_and_slope():
     )
 
 
-def test_interval_midpoints_pick_a_representative_point_per_interval():
+def test_interval_midpoints_pick_a_representative_point_per_interval() -> None:
     """Each interval gets an interior point between its bounding breakpoints."""
     grid = jnp.asarray([0.0, 30.0])
     breakpoints = jnp.asarray([8.0, 20.0])
@@ -154,10 +167,10 @@ def test_interval_midpoints_pick_a_representative_point_per_interval():
     )
 
 
-def test_interval_segment_coefficients_recover_the_active_affine_segment():
+def test_interval_segment_coefficients_recover_the_active_affine_segment() -> None:
     """Per interval, a piecewise-affine schedule's active slope and intercept hold."""
 
-    def tax(liquid):
+    def tax(liquid: FloatND) -> FloatND:
         return (
             0.1 * jnp.minimum(liquid, 8.0)
             + 0.2 * jnp.clip(liquid - 8.0, 0.0, 12.0)

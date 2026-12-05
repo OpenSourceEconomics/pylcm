@@ -270,7 +270,7 @@ def _resources_param_model(solver: str) -> Model:
     )
 
 
-def test_child_resources_reading_param_matches_brute_force():
+def test_child_resources_reading_param_matches_brute_force() -> None:
     """A child resources term `wealth * (1 + rate_of_return)` matches brute.
 
     The regime is solved per exogenous asset node because the survival
@@ -422,7 +422,7 @@ def _smoothstep_intermediate_model(*, solver: str, rate_is_fixed: bool) -> Model
 @pytest.mark.parametrize("rate_is_fixed", [False, True])
 def test_regime_prob_reading_param_intermediate_matches_brute_force(
     rate_is_fixed: bool,  # noqa: FBT001
-):
+) -> None:
     """A survival probability `share <- countable <- capital_income(w, r)` matches.
 
     The stay probability reads wealth through a param-dependent intermediate
@@ -572,7 +572,7 @@ def _imputed_pension_model(solver: str) -> Model:
     )
 
 
-def test_imputed_pension_wealth_feeding_resources_matches_brute_force():
+def test_imputed_pension_wealth_feeding_resources_matches_brute_force() -> None:
     """Resources reading a solve-imputed `pension_wealth(aime, r)` matches brute.
 
     `pension_wealth` is a solve-phase derived function (imputed from the
@@ -654,7 +654,7 @@ def _decreasing_resources_model() -> Model:
     )
 
 
-def test_asset_row_decreasing_resources_nan_poisons_the_marginal():
+def test_asset_row_decreasing_resources_nan_poisons_the_marginal() -> None:
     """A negative resources slope NaN-poisons the asset-row marginal, not a wrong one.
 
     The survival probability reads wealth, so the regime solves per exogenous asset

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 
+from _lcm_regime_finder.facts import Record
 from _lcm_regime_finder.structural_store import (
     CaptureStore,
     load_capture_structure,
@@ -14,7 +15,10 @@ from _lcm_regime_finder.structural_store import (
 )
 
 
-def _capture(root, source):
+def _capture(
+    root: Path,
+    source: object,  # noqa: PAN001 - the capture store accepts any Python value graph
+) -> tuple[CaptureStore, Record, Path]:
     store = CaptureStore(
         root / "snapshot.json",
         check=lambda: None,

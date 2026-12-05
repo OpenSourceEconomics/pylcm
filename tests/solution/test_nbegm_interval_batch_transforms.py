@@ -75,7 +75,11 @@ def _assert_same(*, got: tuple[FloatND, ...], expected: tuple[FloatND, ...]) -> 
 
 
 def _solve_at(
-    *, inputs: _Inputs, chunk_size: int, monkeypatch, **extra: Unpack[_Options]
+    *,
+    inputs: _Inputs,
+    chunk_size: int,
+    monkeypatch: pytest.MonkeyPatch,
+    **extra: Unpack[_Options],
 ) -> tuple[Float1D, Float1D, Float1D]:
     monkeypatch.setattr(nbegm_step, "_CHUNK_SIZE", chunk_size)
     return nbegm_per_interval_continuation_step_savings(**inputs, **extra)
@@ -89,7 +93,7 @@ _COUNTS = [4, 5, 7, 3]
 @pytest.mark.parametrize("n_intervals", _COUNTS)
 @pytest.mark.parametrize("chunk_size", [1, 4, 6])
 def test_eager_solve_is_invariant_to_the_batch_width(
-    *, n_intervals, chunk_size, monkeypatch
+    *, n_intervals: int, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Outside `jit`, the batch width does not change value, marginal, or policy."""
     inputs = _build_inputs(n_intervals)
@@ -102,7 +106,7 @@ def test_eager_solve_is_invariant_to_the_batch_width(
 @pytest.mark.parametrize("n_intervals", _COUNTS)
 @pytest.mark.parametrize("chunk_size", [1, 4, 6])
 def test_jitted_solve_matches_the_eager_solve(
-    *, n_intervals, chunk_size, monkeypatch
+    *, n_intervals: int, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Compiling the step changes nothing the batch width could interact with."""
     inputs = _build_inputs(n_intervals)
@@ -120,8 +124,8 @@ def test_jitted_solve_matches_the_eager_solve(
         if name != "preferences"
     }
 
-    def solve(**kwargs):
-        return nbegm_per_interval_continuation_step_savings(
+    def solve(**kwargs: FloatND) -> tuple[Float1D, Float1D, Float1D]:
+        return nbegm_per_interval_continuation_step_savings(  # ty: ignore[no-matching-overload] - one value type for all keyword arrays cannot name each slot
             **kwargs,
             preferences=crra_preferences(crra=_CRRA),
         )
@@ -130,7 +134,9 @@ def test_jitted_solve_matches_the_eager_solve(
 
 
 @pytest.mark.parametrize("chunk_size", [1, 4, 6])
-def test_vmapped_solve_matches_the_per_member_solve(*, chunk_size, monkeypatch) -> None:
+def test_vmapped_solve_matches_the_per_member_solve(
+    *, chunk_size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Mapping the step over a batch of problems agrees with solving them singly.
 
     `vmap` adds an axis outside the interval axis the batching partitions, so the
@@ -140,8 +146,8 @@ def test_vmapped_solve_matches_the_per_member_solve(*, chunk_size, monkeypatch) 
     monkeypatch.setattr(nbegm_step, "_CHUNK_SIZE", chunk_size)
     offsets = jnp.asarray([0.0, 0.25])
 
-    def solve(cont_value):
-        return nbegm_per_interval_continuation_step_savings(
+    def solve(cont_value: FloatND) -> tuple[Float1D, Float1D, Float1D]:
+        return nbegm_per_interval_continuation_step_savings(  # ty: ignore[no-matching-overload] - the merged mapping loses the TypedDict slot types
             **{**inputs, "cont_value": cont_value}
         )
 
@@ -155,7 +161,7 @@ def test_vmapped_solve_matches_the_per_member_solve(*, chunk_size, monkeypatch) 
 @pytest.mark.parametrize("n_intervals", _COUNTS)
 @pytest.mark.parametrize("chunk_size", [1, 6])
 def test_an_explicit_cash_on_hand_grid_is_invariant_to_the_batch_width(
-    *, n_intervals, chunk_size, monkeypatch
+    *, n_intervals: int, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Supplying `coh_grid` does not make the answer depend on the batch width."""
     inputs = _build_inputs(n_intervals)
@@ -173,7 +179,7 @@ def test_an_explicit_cash_on_hand_grid_is_invariant_to_the_batch_width(
 @pytest.mark.parametrize("n_intervals", _COUNTS)
 @pytest.mark.parametrize("chunk_size", [1, 6])
 def test_save_to_cliff_candidates_are_invariant_to_the_batch_width(
-    *, n_intervals, chunk_size, monkeypatch
+    *, n_intervals: int, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The extra save-to-cliff candidates keep their own segment block.
 
@@ -200,7 +206,7 @@ def test_save_to_cliff_candidates_are_invariant_to_the_batch_width(
 @pytest.mark.parametrize("chunk_size", [1, 4, 6])
 @pytest.mark.parametrize("envelope_segment_width", [0, 7])
 def test_envelope_blocking_and_batch_width_do_not_interact(
-    *, chunk_size, envelope_segment_width, monkeypatch
+    *, chunk_size: int, envelope_segment_width: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Streaming the envelope over segment blocks is orthogonal to interval batching."""
     inputs = _build_inputs(n_intervals=7)

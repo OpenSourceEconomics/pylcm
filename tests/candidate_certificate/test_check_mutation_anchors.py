@@ -20,7 +20,7 @@ def test_check_mutation_anchors_reports_a_duplicated_anchor(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-):
+) -> None:
     """Duplicating one anchored snippet is reported by the mutation's name."""
     _tree_with_anchored_sources(tmp_path)
     name = "solution_runtime:fixed_owner_inventory_omitted"
@@ -47,6 +47,6 @@ def test_check_mutation_anchors_reports_a_duplicated_anchor(
     ) == (1, True)
 
 
-def test_check_mutation_anchors_passes_on_the_live_tree():
+def test_check_mutation_anchors_passes_on_the_live_tree() -> None:
     """Every registered anchor occurs exactly once in the checkout."""
     assert check_mutation_anchors.main() == 0

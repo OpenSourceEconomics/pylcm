@@ -30,6 +30,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.egm.upper_envelope import fues
+from lcm.typing import Float1D
 from tests.conftest import X64_ENABLED, assert_agrees_to_ulp
 from tests.solution._envelope_rows import drop_nan as _drop_nan
 from tests.solution._envelope_rows import envelope_interp as _envelope_interp
@@ -40,7 +41,7 @@ from tests.solution._envelope_rows import envelope_interp as _envelope_interp
 _COMPUTED_ATOL = 1e-8 if X64_ENABLED else 1e-5
 
 
-def _crossing_segments_candidates():
+def _crossing_segments_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Two linear choice-specific value segments crossing at R* = 2.25.
 
     - Segment A: v = 1.0 + 0.4 R, c = 0.30 R — optimal for R < 2.25.
@@ -61,7 +62,7 @@ R_STAR = 2.25
 V_STAR = 1.0 + 0.4 * R_STAR
 
 
-def test_concave_input_passes_through_unchanged():
+def test_concave_input_passes_through_unchanged() -> None:
     """A monotone-concave single segment is returned as-is (sorted, no edits)."""
     grid = jnp.linspace(1.0, 10.0, 10)
     policy = 0.3 * grid
@@ -77,7 +78,7 @@ def test_concave_input_passes_through_unchanged():
     np.testing.assert_allclose(_drop_nan(got_value), np.asarray(value), atol=1e-12)
 
 
-def test_tied_savings_keep_all_nodes_under_ulp_perturbation():
+def test_tied_savings_keep_all_nodes_under_ulp_perturbation() -> None:
     """Rounding noise in exactly tied implied savings never drops an envelope node.
 
     On a rising concave segment where every candidate saves the same amount
@@ -106,7 +107,9 @@ def test_tied_savings_keep_all_nodes_under_ulp_perturbation():
     assert int(n_kept_perturbed) == 8
 
 
-def _cross_source_masked_decrease_candidates():
+def _cross_source_masked_decrease_candidates() -> tuple[
+    Float1D, Float1D, Float1D, Float1D
+]:
     """A genuine savings decrease the magnitude-scaled float32 floor masks.
 
     Three ascending-grid candidates with large resources so the noise floor
@@ -123,7 +126,7 @@ def _cross_source_masked_decrease_candidates():
     return grid, policy, value, savings
 
 
-def test_savings_floor_masks_a_cross_source_decrease_without_provenance():
+def test_savings_floor_masks_a_cross_source_decrease_without_provenance() -> None:
     """Without source savings, the float32 floor keeps a genuinely dominated node.
 
     The magnitude-scaled noise floor treats the real 0.125 savings decrease as a
@@ -139,7 +142,7 @@ def test_savings_floor_masks_a_cross_source_decrease_without_provenance():
     assert int(n_kept) == 3
 
 
-def test_savings_provenance_drops_a_cross_source_decrease():
+def test_savings_provenance_drops_a_cross_source_decrease() -> None:
     """Source savings resolve a cross-source decrease the floor would mask.
 
     Passing the exogenous source savings makes the monotonicity clause compare
@@ -155,7 +158,7 @@ def test_savings_provenance_drops_a_cross_source_decrease():
     assert int(n_kept) == 2
 
 
-def test_savings_provenance_protects_same_source_ties():
+def test_savings_provenance_protects_same_source_ties() -> None:
     """Candidates sharing one exogenous savings source are never dropped as a decrease.
 
     On a rising concave segment every candidate saves the same amount, so their
@@ -175,7 +178,7 @@ def test_savings_provenance_protects_same_source_ties():
     assert int(n_kept) == 8
 
 
-def test_steep_but_continuous_policy_is_not_treated_as_a_switch():
+def test_steep_but_continuous_policy_is_not_treated_as_a_switch() -> None:
     """`|ΔA/ΔR|` just below the threshold leaves a single segment untouched."""
     grid = jnp.linspace(1.0, 5.0, 9)
     # c = 5 - 0.9 R: implied savings A = R - c = 1.9 R - 5, so |ΔA/ΔR| = 1.9 < 2.
@@ -189,7 +192,7 @@ def test_steep_but_continuous_policy_is_not_treated_as_a_switch():
     assert int(n_kept) == 9
 
 
-def test_crossing_segments_yield_the_analytic_upper_envelope():
+def test_crossing_segments_yield_the_analytic_upper_envelope() -> None:
     """The refined value function equals max(v_A, v_B) under linear interpolation."""
     grid, policy, value = _crossing_segments_candidates()
 
@@ -206,7 +209,7 @@ def test_crossing_segments_yield_the_analytic_upper_envelope():
     )
 
 
-def test_crossing_segments_insert_intersection_twice_with_both_policies():
+def test_crossing_segments_insert_intersection_twice_with_both_policies() -> None:
     """The kink abscissa appears twice, carrying the left and right policies."""
     grid, policy, value = _crossing_segments_candidates()
 
@@ -225,7 +228,7 @@ def test_crossing_segments_insert_intersection_twice_with_both_policies():
     )
 
 
-def test_crossing_segments_drop_dominated_points():
+def test_crossing_segments_drop_dominated_points() -> None:
     """Candidates strictly below the envelope do not survive refinement."""
     grid, policy, value = _crossing_segments_candidates()
 
@@ -238,7 +241,7 @@ def test_crossing_segments_drop_dominated_points():
         assert not np.any(np.isclose(clean_grid, dominated, atol=1e-8))
 
 
-def _node_aligned_crossing_candidates():
+def _node_aligned_crossing_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Two linear value branches crossing exactly on the grid node R = 10.
 
     - Branch A: v = 1 + 0.4 R, c = 4 + 0.5 R — optimal for R < 10.
@@ -255,7 +258,7 @@ def _node_aligned_crossing_candidates():
     return grid, policy, value
 
 
-def test_node_aligned_crossing_publishes_right_policy_on_default_path():
+def test_node_aligned_crossing_publishes_right_policy_on_default_path() -> None:
     """A branch switch exactly on a grid node keeps the right branch's policy.
 
     With `segment_id=None` (the production FUES dispatch) and candidates in
@@ -284,7 +287,7 @@ def test_node_aligned_crossing_publishes_right_policy_on_default_path():
     )
 
 
-def _two_crossing_chain_candidates():
+def _two_crossing_chain_candidates() -> tuple[Float1D, Float1D, Float1D, Float1D]:
     """Three affine value branches A|B|C crossing exactly on nodes 10 and 20.
 
     - Branch A: c = 8, value slope 0.125 — optimal on [9, 10].
@@ -303,7 +306,7 @@ def _two_crossing_chain_candidates():
     return grid, policy, value, savings
 
 
-def test_multi_crossing_chain_preserves_the_middle_branch_policy():
+def test_multi_crossing_chain_preserves_the_middle_branch_policy() -> None:
     """Two node-aligned crossings keep the middle branch: c(15) = 4, V(15) = 6.25.
 
     A three-branch chain crossing on both R = 10 and R = 20 must retain branch B
@@ -329,7 +332,7 @@ def test_multi_crossing_chain_preserves_the_middle_branch_policy():
     assert int(n_kept) == 6
 
 
-def _dominated_coincident_candidates():
+def _dominated_coincident_candidates() -> tuple[Float1D, Float1D, Float1D, Float1D]:
     """A coincident c=9 / c=4 pair (value 5) sits beneath the c=7 branch at R=10.
 
     The c = 7 branch strictly dominates at R = 10 (value 6 > 5), so the exact
@@ -343,7 +346,7 @@ def _dominated_coincident_candidates():
     return grid, policy, value, savings
 
 
-def test_dominated_coincident_pair_is_not_promoted_to_a_kink():
+def test_dominated_coincident_pair_is_not_promoted_to_a_kink() -> None:
     """A dominated coincident pair beneath a superior branch is dropped.
 
     The c = 7 branch owns R = 10 (value 6), so the read there is (6, 7) and the
@@ -368,7 +371,7 @@ def test_dominated_coincident_pair_is_not_promoted_to_a_kink():
     )
 
 
-def test_envelope_is_invariant_to_a_common_value_shift():
+def test_envelope_is_invariant_to_a_common_value_shift() -> None:
     """Adding a large constant to every value leaves the kept set and policy fixed.
 
     The maximizer tie test is invariant to `V -> V + K`: a relative `rtol * |V|`
@@ -403,7 +406,7 @@ def test_envelope_is_invariant_to_a_common_value_shift():
     )
 
 
-def test_same_source_coincident_candidates_are_not_a_jump():
+def test_same_source_coincident_candidates_are_not_a_jump() -> None:
     """Two candidates from one exogenous savings node are a duplicate, not a jump.
 
     At a coincident grid with equal value, candidates sharing an exogenous
@@ -424,7 +427,7 @@ def test_same_source_coincident_candidates_are_not_a_jump():
     assert int(n_kept) == 3
 
 
-def test_refined_grid_is_weakly_ascending_with_nan_tail():
+def test_refined_grid_is_weakly_ascending_with_nan_tail() -> None:
     """Non-NaN prefix is weakly ascending; NaNs appear only as a suffix."""
     grid, policy, value = _crossing_segments_candidates()
 
@@ -440,7 +443,7 @@ def test_refined_grid_is_weakly_ascending_with_nan_tail():
     assert np.all(np.diff(raw[:first_nan]) >= -1e-12)
 
 
-def test_value_decreasing_point_is_dropped():
+def test_value_decreasing_point_is_dropped() -> None:
     """A single interior dominated point (value dip) is removed."""
     grid = jnp.array([1.0, 2.0, 3.0])
     policy = jnp.array([0.5, 1.8, 1.5])
@@ -501,7 +504,7 @@ def test_candidate_scan_uses_a_fixed_unroll_factor() -> None:
     assert unroll_factors == [1]
 
 
-def test_overflow_is_reported_via_n_kept():
+def test_overflow_is_reported_via_n_kept() -> None:
     """When the envelope needs more slots than `n_refined`, `n_kept` says so."""
     grid, policy, value = _crossing_segments_candidates()
 

@@ -10,11 +10,14 @@ Two properties are pinned:
   expectation into `lax.scan` blocks while preserving the solved value function.
 """
 
+from collections.abc import Mapping
+
 import numpy as np
 import pytest
 
 from lcm import ExecutionConfig
 from lcm.solvers import STOCHASTIC_NODE_AXIS
+from lcm.typing import FloatND, RegimeName
 from tests.conftest import X64_ENABLED
 from tests.test_models import nbegm_stochastic_node_toy as toy
 
@@ -36,7 +39,9 @@ _INVARIANCE_RTOL = 1e-9 if X64_ENABLED else 1e-4
 _INVARIANCE_ATOL = 1e-9 if X64_ENABLED else 1e-4
 
 
-def _solve(*, variant: str, stochastic_node_width: int = 0):
+def _solve(
+    *, variant: str, stochastic_node_width: int = 0
+) -> Mapping[int, Mapping[RegimeName, FloatND]]:
     model = toy.build_model(
         variant=variant,
         execution_config=ExecutionConfig(
@@ -48,7 +53,7 @@ def _solve(*, variant: str, stochastic_node_width: int = 0):
     return model.solve(params=toy.build_params(), log_level="debug").values
 
 
-def test_nbegm_stochastic_node_matches_dense_brute_force():
+def test_nbegm_stochastic_node_matches_dense_brute_force() -> None:
     """NBEGM integrating a stochastic income node matches dense brute force.
 
     The child income node is distributed; the NBEGM continuation weights the per-node
@@ -76,8 +81,8 @@ def test_nbegm_stochastic_node_matches_dense_brute_force():
 
 @pytest.mark.parametrize("stochastic_node_width", [1, 2, 3, toy.N_INCOME_NODES])
 def test_nbegm_stochastic_node_width_leaves_value_function_unchanged(
-    stochastic_node_width,
-):
+    stochastic_node_width: int,
+) -> None:
     """Splaying the income-node expectation into blocks does not change the solved V.
 
     `stochastic_node_width` only changes how the per-node continuation reads are

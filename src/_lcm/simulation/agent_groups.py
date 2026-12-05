@@ -286,10 +286,10 @@ def type_local_transfer(
     stored_sharding = stored.sharding
     delivered = (
         stored_sharding
-        if view is None
+        if view is None or route is None
         else block_layout(
             layout=stored_sharding,
-            axis=view.stored_axis_names.index(route.state_name),  # ty: ignore[unresolved-attribute]
+            axis=view.stored_axis_names.index(route.state_name),
             ndim=len(view.stored_shape),
         )
     )

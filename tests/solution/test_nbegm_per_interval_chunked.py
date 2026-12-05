@@ -13,6 +13,7 @@ from typing import TypedDict
 
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from _lcm.egm import nbegm_step
@@ -43,11 +44,13 @@ _N_SAVINGS = 90
 _N_LIQUID = 80
 
 
-def _utility_of_action(consumption):
+def _utility_of_action(
+    consumption: npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
@@ -77,7 +80,7 @@ def _build_inputs(n_intervals: int) -> _StepInputs:
 
 
 def _solve_with_chunk_size(
-    *, inputs: _StepInputs, chunk_size: int, monkeypatch
+    *, inputs: _StepInputs, chunk_size: int, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     monkeypatch.setattr(nbegm_step, "_CHUNK_SIZE", chunk_size)
     value, marginal, policy = nbegm_per_interval_continuation_step_savings(**inputs)
@@ -86,7 +89,9 @@ def _solve_with_chunk_size(
 
 @pytest.mark.parametrize("n_intervals", [4, 5, 7, 8, 11, 12])
 @pytest.mark.parametrize("chunk_size", [1, 3, 4, 5])
-def test_value_is_invariant_to_chunk_size(*, n_intervals, chunk_size, monkeypatch):
+def test_value_is_invariant_to_chunk_size(
+    *, n_intervals: int, chunk_size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The merged value/marginal/policy does not depend on the chunk size.
 
     A chunk size of one is the fully sequential per-interval merge (no padding, no
@@ -110,7 +115,9 @@ def test_value_is_invariant_to_chunk_size(*, n_intervals, chunk_size, monkeypatc
     np.testing.assert_allclose(policy, ref_policy, atol=1e-6, rtol=1e-6, equal_nan=True)
 
 
-def test_solved_value_dominates_the_no_save_corner_where_the_budget_is_covered():
+def test_solved_value_dominates_the_no_save_corner_where_the_budget_is_covered() -> (
+    None
+):
     """The merged value is at least the analytic no-save payoff at every liquid point.
 
     Consuming the point's own cash-on-hand and saving nothing is always feasible over
@@ -136,14 +143,16 @@ def test_solved_value_dominates_the_no_save_corner_where_the_budget_is_covered()
     np.testing.assert_array_less(no_save[covered] - 1e-6, np.asarray(value)[covered])
 
 
-def test_chunk_size_is_a_small_positive_constant():
+def test_chunk_size_is_a_small_positive_constant() -> None:
     """The chunk size is a small, tunable module-level constant of at least two."""
     assert isinstance(_CHUNK_SIZE, int)
     assert 2 <= _CHUNK_SIZE <= 16
 
 
 @pytest.mark.parametrize("envelope_segment_width", [1, 7, 64])
-def test_value_is_invariant_to_envelope_segment_blocking(envelope_segment_width):
+def test_value_is_invariant_to_envelope_segment_blocking(
+    envelope_segment_width: int,
+) -> None:
     """The merged value/marginal/policy does not depend on envelope blocking.
 
     `envelope_segment_width` streams the query envelope over candidate-segment

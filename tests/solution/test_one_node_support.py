@@ -17,7 +17,7 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.typing import ScalarFloat, ScalarInt, UserFunction
 
 _ONE_NODE = UniformIIDProcess(n_points=1, start=0.0, stop=2.0)
 
@@ -97,7 +97,7 @@ def test_entering_a_one_node_support_yields_the_targets_value_there() -> None:
     )
 
 
-def _model_entering_at(enter_law) -> Model:
+def _model_entering_at(enter_law: UserFunction) -> Model:
     """Source entering the one-node target through a state-dependent law."""
     return Model(
         edges={"source": {"target": (20, 21)}},

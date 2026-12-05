@@ -9,6 +9,7 @@ import operator
 from pathlib import Path
 import shutil
 import tempfile
+from typing import Any
 
 from _lcm_regime_finder.source_adapter import (
     adapt_manifest,
@@ -16,17 +17,24 @@ from _lcm_regime_finder.source_adapter import (
     SourceAdapterError,
 )
 from _lcm_regime_finder import find_regimes, verify_certificate
+from _lcm_regime_finder.facts import Record
+from lcm.typing import ActionName, StateName
 
 
 from .source_data import source_fixture_project
 
 PROJECT = source_fixture_project()
 
+# The oracle evaluates source expressions dynamically; a value has no static type.
+type ScalarValue = Any  # noqa: PAN002 - value of a dynamically evaluated expression
+type PredicateNode = str | list[PredicateNode] | Record
+type ProgramNode = Record | list[ProgramNode] | str | int | float | bool | None
 
-def known_scalar(text, env):
+
+def known_scalar(text: str, env: Mapping[str, int]) -> ScalarValue:
     """Small independent test oracle: unknown names remain unknown."""
 
-    def visit(node):
+    def visit(node: ast.expr) -> ScalarValue:
         if isinstance(node, ast.Constant):
             return node.value
         if isinstance(node, ast.Name):
@@ -40,7 +48,7 @@ def known_scalar(text, env):
                 ast.Add: operator.add,
                 ast.Sub: operator.sub,
                 ast.Mult: operator.mul,
-            }[type(node.op)](a, b)
+            }[type(node.op)](a, b)  # ty: ignore[invalid-argument-type] - an unlisted operator raises by design
         if isinstance(node, ast.Compare):
             vals = [visit(node.left)] + [visit(x) for x in node.comparators]
             if any(v is None for v in vals):
@@ -61,7 +69,7 @@ def known_scalar(text, env):
     return visit(ast.parse(text, mode="eval").body)
 
 
-def predicate_value(node, env):
+def predicate_value(node: PredicateNode, env: Mapping[str, int]) -> ScalarValue:
     if isinstance(node, str):
         return known_scalar(node, env)
     if isinstance(node, list):
@@ -78,7 +86,7 @@ def predicate_value(node, env):
     return True if True in vals else (None if None in vals else False)
 
 
-def all_reads(node):
+def all_reads(node: ProgramNode) -> set[str]:
     if isinstance(node, dict):
         return set(node.get("reads", [])) | set().union(
             *(all_reads(v) for v in node.values())
@@ -135,7 +143,7 @@ def test_source_and_filename_renaming_does_not_encode_the_answer() -> None:
     assert (actual["ages"]) == (adda["ages"])
 
     # Strip source anchors only; masks and read sets must remain identical.
-    def strip(x):
+    def strip(x: ProgramNode) -> ProgramNode:
         if isinstance(x, dict):
             return {k: strip(v) for k, v in x.items() if k != "source_anchor"}
         if isinstance(x, list):
@@ -354,7 +362,7 @@ def test_external_parameter_declarations_have_original_signature_witnesses() -> 
 # Exercise the real source bridge, finder and regenerated certificate together.
 
 
-def _check_analysis(problem):
+def _check_analysis(problem: Record) -> Record:
     result = find_regimes(problem)
     assert (result["status"]) == ("OPTIMAL"), result
     check = verify_certificate(problem, result)
@@ -362,7 +370,9 @@ def _check_analysis(problem):
     return result
 
 
-def _get_layout(result):
+def _get_layout(
+    result: Record,
+) -> list[tuple[list[int], list[StateName], list[StateName], list[ActionName], Record]]:
     return [
         (
             s["ages"],
@@ -427,9 +437,9 @@ def test_original_filename_and_labels_are_not_discovery_keys() -> None:
     source = PROJECT / "examples/source_inputs/adda"
 
     class RenameLabels(ast.NodeTransformer):
-        def visit_Constant(self, node):
+        def visit_Constant(self, node: ast.Constant) -> ast.Constant:
             if node.value in ("working", "retired", "terminal"):
-                return ast.copy_location(ast.Constant("renamed_" + node.value), node)
+                return ast.copy_location(ast.Constant("renamed_" + node.value), node)  # ty: ignore[unsupported-operator] - only the str labels above reach this line
             return node
 
     tree = RenameLabels().visit(ast.parse((source / "model.py").read_text()))

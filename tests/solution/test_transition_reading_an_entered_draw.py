@@ -11,6 +11,8 @@ taken on the nodes the process already carries — not by inventing a parameter 
 draw, and not by adding a second axis for it.
 """
 
+from collections.abc import Mapping
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -24,7 +26,13 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import ContinuousState, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FunctionName,
+    ScalarFloat,
+    ScalarInt,
+    UserFunction,
+)
 
 # `mu=1, sigma=0.5, n_std=2` at three points puts symmetric nodes on `(0, 1, 2)`,
 # so the draw has mean one whatever weights the discretization assigns them.
@@ -63,7 +71,9 @@ def _next_wealth_via_helper(scaled: ScalarFloat) -> ScalarFloat:
     return scaled
 
 
-def _build(*, functions, next_wealth) -> Model:
+def _build(
+    *, functions: Mapping[FunctionName, UserFunction], next_wealth: UserFunction
+) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={

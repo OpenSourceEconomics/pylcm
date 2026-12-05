@@ -28,7 +28,7 @@ NEXT_VALUE = jnp.full_like(LIQUID_GRID, -0.5)
 NEXT_MARGINAL = jnp.zeros_like(LIQUID_GRID)
 
 
-def test_flat_continuation_publishes_the_corner_envelope_not_an_all_nan_row():
+def test_flat_continuation_publishes_the_corner_envelope_not_an_all_nan_row() -> None:
     """With no interior candidate left, the value is `u(coh) + beta * V'`.
 
     Below the kink a hard-constraint floor pins cash-on-hand at a constant; above

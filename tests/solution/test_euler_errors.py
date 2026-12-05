@@ -9,13 +9,15 @@ accuracy metric. It is reported as `log10` of the relative consumption error (e.
 construction, so a correct retired solution has tiny interior Euler errors.
 """
 
+from collections.abc import Callable
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from _lcm.egm.one_asset_egm_step import egm_one_asset_step
 from _lcm.egm.preferences import Preferences
-from lcm.typing import Float1D
+from lcm.typing import Float1D, ScalarFloat
 from tests.conftest import X64_ENABLED
 from tests.solution._crra_preferences import crra_preferences
 
@@ -82,12 +84,14 @@ def _consumption_euler_error_log10(
     return jnp.log10(relative_error)
 
 
-def _conventional_law(savings):
+def _conventional_law(savings: ScalarFloat) -> ScalarFloat:
     """The conventional law of motion `(1 + r)*A + income`."""
     return (1.0 + _RETURN) * savings + _INCOME
 
 
-def _law_readings(*, law, savings):
+def _law_readings(
+    *, law: Callable[[ScalarFloat], ScalarFloat], savings: Float1D
+) -> tuple[Float1D, Float1D]:
     """Evaluate a law of motion and its slope at each savings level.
 
     The same pair the solver reads off a regime's declared transition: where a level
@@ -102,7 +106,7 @@ def _law_readings(*, law, savings):
 _INTERIOR = np.s_[2:]
 
 
-def test_constrained_consume_all_solution_has_an_exact_euler_residual():
+def test_constrained_consume_all_solution_has_an_exact_euler_residual() -> None:
     """A hand-built unconstrained interior point has its Euler error reproduce the gap.
 
     With `next_consumption = next_liquid` (consume everything next period) the implied
@@ -129,7 +133,7 @@ def test_constrained_consume_all_solution_has_an_exact_euler_residual():
     assert float(err[0]) < _EXACT_RESIDUAL_LOG10_BOUND  # essentially zero residual
 
 
-def _retired_median_euler_error(*, n_liquid):
+def _retired_median_euler_error(*, n_liquid: int) -> np.floating:
     """Median interior Euler error of a one-step retired solve at a grid resolution."""
     liquid_grid = jnp.linspace(0.1, 20.0, n_liquid)
     savings_grid = jnp.linspace(0.0, 20.0, 4 * n_liquid)
@@ -163,7 +167,7 @@ def _retired_median_euler_error(*, n_liquid):
     return np.median(errors[_INTERIOR])
 
 
-def test_retired_euler_error_converges_under_grid_refinement():
+def test_retired_euler_error_converges_under_grid_refinement() -> None:
     """The interior Euler error shrinks as the liquid grid refines.
 
     The endogenous grid method nulls the Euler residual at the endogenous nodes;
@@ -187,12 +191,12 @@ _FIXED_COST_INCOME = 5.0
 _FIXED_COST_LIQUID_GRID = jnp.linspace(0.5, 20.0, 24)
 
 
-def _fixed_cost_law(savings):
+def _fixed_cost_law(savings: ScalarFloat) -> ScalarFloat:
     """A law carrying a per-period fixed cost: `(1 + r)*A + income - kappa`."""
     return (1.0 + _RETURN) * savings + _FIXED_COST_INCOME - _FIXED_COST
 
 
-def test_euler_error_vanishes_for_a_policy_optimal_under_a_fixed_cost_law():
+def test_euler_error_vanishes_for_a_policy_optimal_under_a_fixed_cost_law() -> None:
     """A policy solving the Euler equation of the declared law has no Euler error.
 
     The metric reads the law's landing point and slope rather than rebuilding a gross

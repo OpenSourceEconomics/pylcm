@@ -7,9 +7,9 @@ need an action, post-decision value, another state, or unsupported Boolean
 structure remain outside the route and are refused when the model is built.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import Literal, cast
+from typing import Literal, TypedDict, Unpack, cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -19,12 +19,16 @@ from numpy.testing import assert_array_almost_equal as aaae
 import _lcm.solution.egm as egm_module
 import _lcm.solution.nbegm as nbegm_module
 import lcm
+from _lcm.egm.carry import EGMCarry
+from _lcm.solution.contract import KernelOutput
+from _lcm.typing import PytreeValue, RegimeName
 from lcm import (
     GridBreakpoint,
     LinSpacedGrid,
     Model,
     PiecewiseLinSpacedGrid,
 )
+from lcm.condition import Condition
 from lcm.consumption_savings_regime import (
     LiquidMargin,
     post_decision_lower_bound,
@@ -59,6 +63,19 @@ from tests.test_models.nbegm_medicaid_toy import (
     subsidy_medicaid,
     subsidy_private,
 )
+
+
+class _EGMKernelKwargs(TypedDict):
+    """The keywords of `_EGMPeriodKernel.__call__` when every carry is an EGM carry."""
+
+    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    state_action_space: nbegm_module.StateActionSpace
+    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    next_regime_to_continuation: Mapping[RegimeName, EGMCarry]
+    flat_params: nbegm_module.FlatParams
+    period: int
+    ages: nbegm_module.TimeAxis
+    logger: nbegm_module.logging.Logger
 
 
 def rationing(*, consumption: ContinuousAction, liquid: ContinuousState) -> BoolND:
@@ -260,8 +277,8 @@ def test_nbegm_matches_grid_search_on_a_breakpoint_aligned_grid() -> None:
 )
 def test_nbegm_enforces_full_empty_and_intersected_feasible_domains(
     *,
-    declaration,
-    expected,
+    declaration: Condition,
+    expected: Callable[[FloatND], BoolND],
 ) -> None:
     """Out-of-domain and conjunctive thresholds mask exactly their declared set."""
     model = _build_smooth_model(
@@ -305,8 +322,8 @@ def test_nbegm_enforces_full_empty_and_intersected_feasible_domains(
 )
 def test_nbegm_composes_feasibility_with_kinks_and_flat_budget_floors(
     *,
-    functions,
-    budget_params,
+    functions: dict[str, UserFunction],
+    budget_params: dict[str, dict[str, float]],
 ) -> None:
     """Supported budget refinements retain the compiled feasible half-space."""
     declaration = cast("UserFunction", lcm.ref("liquid") >= 4.0)
@@ -344,7 +361,7 @@ def test_nbegm_rejects_feasibility_composed_with_a_finite_schedule_jump() -> Non
         )
 
 
-def test_nbegm_refuses_a_constraint_its_kernel_cannot_evaluate():
+def test_nbegm_refuses_a_constraint_its_kernel_cannot_evaluate() -> None:
     """The refusal identifies the opaque declaration NBEGM cannot compile."""
     with pytest.raises(
         ModelInitializationError,
@@ -353,12 +370,16 @@ def test_nbegm_refuses_a_constraint_its_kernel_cannot_evaluate():
         _build_model(variant="nbegm", constraints={"rationing": rationing})
 
 
-def test_nbegm_builder_consumes_each_compiled_boundary_once(monkeypatch):
+def test_nbegm_builder_consumes_each_compiled_boundary_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The builder pairs one planned boundary with its processed predicate."""
     consumed = []
     original = nbegm_module._consume_nbegm_feasibility_constraints
 
-    def recording_consumer(*, context, solver_path):
+    def recording_consumer(
+        *, context: nbegm_module.SolverBuildContext, solver_path: tuple[str, ...]
+    ) -> tuple[nbegm_module._NBEGMFeasibilityConstraint, ...]:
         result = original(context=context, solver_path=solver_path)
         consumed.extend((context, item) for item in result)
         return result
@@ -397,12 +418,16 @@ def test_nbegm_rejects_bridged_carry_with_a_feasibility_boundary() -> None:
         )
 
 
-def test_nbegm_publishes_a_one_sided_feasibility_carry(monkeypatch) -> None:
+def test_nbegm_publishes_a_one_sided_feasibility_carry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The parent reads the exact feasible owner beside an infeasible open side."""
     seen = []
     original = egm_module._EGMPeriodKernel.__call__
 
-    def recording_call(kernel, **kwargs):
+    def recording_call(
+        kernel: egm_module._EGMPeriodKernel, **kwargs: Unpack[_EGMKernelKwargs]
+    ) -> KernelOutput:
         carry = kwargs["next_regime_to_continuation"][kernel.continuation_target]
         if carry.breakpoints is not None:
             seen.append(
@@ -472,8 +497,8 @@ def test_nbegm_publishes_a_one_sided_feasibility_carry(monkeypatch) -> None:
 )
 def test_nbegm_carry_retains_the_declared_topology_at_a_grid_endpoint(
     *,
-    monkeypatch,
-    declaration,
+    monkeypatch: pytest.MonkeyPatch,
+    declaration: Condition,
     boundary: float,
     open_direction: float,
     endpoint_status: Literal["finite", "infeasible"],
@@ -482,7 +507,9 @@ def test_nbegm_carry_retains_the_declared_topology_at_a_grid_endpoint(
     seen = []
     original = egm_module._EGMPeriodKernel.__call__
 
-    def recording_call(kernel, **kwargs):
+    def recording_call(
+        kernel: egm_module._EGMPeriodKernel, **kwargs: Unpack[_EGMKernelKwargs]
+    ) -> KernelOutput:
         carry = kwargs["next_regime_to_continuation"][kernel.continuation_target]
         if carry.breakpoints is not None:
             seen.append(
@@ -549,7 +576,7 @@ def test_nbegm_rejects_feasibility_composed_with_a_binary_case_piece() -> None:
         )
 
 
-def test_nbegm_compiles_a_constraint_parameter_threshold():
+def test_nbegm_compiles_a_constraint_parameter_threshold() -> None:
     """A declared threshold parameter is resolved in the engine's flat namespace."""
     declaration = cast(
         "UserFunction",
@@ -561,7 +588,7 @@ def test_nbegm_compiles_a_constraint_parameter_threshold():
     assert "alive" in model.user_regimes
 
 
-def test_grid_search_accepts_the_same_constraint():
+def test_grid_search_accepts_the_same_constraint() -> None:
     """The refusal is NBEGM's own: `GridSearch` evaluates the predicate and builds."""
     model = _build_model(variant="brute", constraints={"rationing": rationing})
     assert "rationing" in model._regimes["alive"].solution.constraints
@@ -574,7 +601,7 @@ def nested_rationing(
     return jnp.square(consumption) + jnp.square(wealth) <= 400.0
 
 
-def test_nnbegm_refuses_a_constraint_its_kernel_cannot_evaluate():
+def test_nnbegm_refuses_a_constraint_its_kernel_cannot_evaluate() -> None:
     """A nested NB-EGM regime declaring a feasibility predicate fails to build."""
     with pytest.raises(ModelInitializationError, match="nested_rationing"):
         n_nbegm_toy.build_model(
@@ -583,7 +610,7 @@ def test_nnbegm_refuses_a_constraint_its_kernel_cannot_evaluate():
         )
 
 
-def test_grid_search_accepts_the_same_nested_constraint():
+def test_grid_search_accepts_the_same_nested_constraint() -> None:
     """The refusal is the solver's: `GridSearch` builds the same declaration."""
     model = n_nbegm_toy.build_model(
         variant="brute",
@@ -592,7 +619,9 @@ def test_grid_search_accepts_the_same_nested_constraint():
     assert "nested_rationing" in model._regimes["alive"].solution.constraints
 
 
-def test_nnbegm_filters_the_boundary_plan_for_each_inner_route(monkeypatch) -> None:
+def test_nnbegm_filters_the_boundary_plan_for_each_inner_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Adjuster and keeper inner builders receive only their own route ledger."""
     threshold = float(np.asarray(n_nbegm_toy.WEALTH_GRID.to_jax()[4]))
     declaration = cast(
@@ -602,7 +631,9 @@ def test_nnbegm_filters_the_boundary_plan_for_each_inner_route(monkeypatch) -> N
     received_paths = []
     original = nbegm_module._consume_nbegm_feasibility_constraints
 
-    def recording_consumer(*, context, **kwargs):
+    def recording_consumer(
+        *, context: nbegm_module.SolverBuildContext, **kwargs: tuple[str, ...]
+    ) -> tuple[nbegm_module._NBEGMFeasibilityConstraint, ...]:
         assert context.constraint_plan is not None
         received_paths.append(
             {entry.route.solver_path for entry in context.constraint_plan.entries}
@@ -677,7 +708,7 @@ _LIQUID_MARGIN = LiquidMargin(
 )
 
 
-def test_nbegm_accepts_a_lower_bound_its_savings_grid_already_enforces():
+def test_nbegm_accepts_a_lower_bound_its_savings_grid_already_enforces() -> None:
     """Declaring the limit the savings grid implies builds under NBEGM.
 
     The kernel inverts on that grid, so its lowest node *is* the borrowing
@@ -697,7 +728,9 @@ def test_nbegm_accepts_a_lower_bound_its_savings_grid_already_enforces():
 
 
 @pytest.mark.parametrize("declared", [-1.0, 1.0])
-def test_nbegm_refuses_a_lower_bound_that_disagrees_with_its_savings_grid(declared):
+def test_nbegm_refuses_a_lower_bound_that_disagrees_with_its_savings_grid(
+    declared: float,
+) -> None:
     """A declared limit the grid contradicts is refused, naming the grid's node.
 
     The grid's lowest node governs both the solve and the simulate-phase mask,
@@ -725,7 +758,7 @@ _NESTED_LIQUID_MARGIN = LiquidMargin(
 )
 
 
-def test_nnbegm_accepts_a_lower_bound_its_inner_savings_grid_already_enforces():
+def test_nnbegm_accepts_a_lower_bound_its_inner_savings_grid_already_enforces() -> None:
     """The nested solver admits the limit its inner savings grid implies."""
     model = n_nbegm_toy.build_model(
         variant="n_nbegm",
@@ -773,7 +806,7 @@ def test_nnbegm_refuses_a_bound_on_a_different_liquid_margin() -> None:
         )
 
 
-def test_declaring_the_bound_leaves_the_nbegm_solution_unchanged():
+def test_declaring_the_bound_leaves_the_nbegm_solution_unchanged() -> None:
     """A proved declaration is inert: the savings grid already enforces it.
 
     Building is the weaker claim — it says the declaration was admitted, not

@@ -79,7 +79,7 @@ class _ItemStream[K, V](Mapping[K, V]):
     def __len__(self) -> int:
         return len(self._items)
 
-    def items(self) -> list[tuple[K, V]]:  # ty: ignore[invalid-method-override]
+    def items(self) -> list[tuple[K, V]]:  # ty: ignore[incompatible-method-override]
         self.traversals += 1
         if self._max_traversals is not None and self.traversals > self._max_traversals:
             raise RuntimeError("item traversal repeated")

@@ -52,7 +52,7 @@ def _numeric_retirement_model(n_periods: int) -> Model:
     )
 
 
-def test_iegm_numeric_inverse_matches_analytic_value_function():
+def test_iegm_numeric_inverse_matches_analytic_value_function() -> None:
     """Forcing the numerical inverse reproduces the analytic-inverse value function."""
     n_periods = 3
     params = get_retirement_only_params(n_periods=n_periods)

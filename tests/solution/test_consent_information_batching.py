@@ -321,7 +321,7 @@ def _chunk_loop_trips(*, model: Model, monkeypatch: pytest.MonkeyPatch) -> list[
         cores = cast(
             "Mapping[str, Callable[..., PytreeValue]]", kwargs["compiled_cores"]
         )
-        compiled = cores["_chunks"].compiled  # ty: ignore[unresolved-attribute]
+        compiled = cores["_chunks"].compiled  # ty: ignore[missing-attribute]
         texts[(self.root_context.regime_name, self.period)] = compiled.as_text()
         return original(self, **kwargs)  # ty: ignore[invalid-argument-type]
 
@@ -403,7 +403,7 @@ def _narrowed_step(
         cores = cast(
             "Mapping[str, Callable[..., PytreeValue]]", kwargs["compiled_cores"]
         )
-        compiled = cores["_chunks"].compiled  # ty: ignore[unresolved-attribute]
+        compiled = cores["_chunks"].compiled  # ty: ignore[missing-attribute]
         chunks = cast("policy_queries._QueryChunks", self.programs["_chunks"].function)
         steps[(self.root_context.regime_name, self.period)] = (
             self.chunk_size,

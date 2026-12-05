@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.execution.core_program import core_program_graph
+from _lcm.execution.core_program import TiledOutputAxis, core_program_graph
 from _lcm.execution.workspace_planning import workspace_width_candidates
 from lcm import (
     AgeGrid,
@@ -182,7 +182,7 @@ def _solve(width: int | None) -> Mapping[int, Mapping[str, FloatND]]:
     return _model(width).solve(params=_params(), log_level="debug").values
 
 
-def _euler_point_axis():
+def _euler_point_axis() -> TiledOutputAxis:
     """Return the `euler_point` axis the regime's value program declares."""
     kernels = _model()._regimes["working"].solution.period_kernels
     program = core_program_graph(kernel=next(iter(kernels.values())))["main"]

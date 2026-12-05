@@ -11,12 +11,16 @@ savings-node candidate. Where the continuation is smooth, the floor must not
 displace the interior Euler optimum between two nodes.
 """
 
+from typing import NotRequired, TypedDict, Unpack
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from jax.extend.core import Jaxpr
 from numpy.testing import assert_array_almost_equal
 
+from _lcm.axis_boundaries import ResolvedAxisPartition
 from _lcm.egm import nbegm_step
 from _lcm.egm.comparison_arithmetic import ComparisonArithmetic
 from _lcm.egm.nbegm_step import (
@@ -24,7 +28,7 @@ from _lcm.egm.nbegm_step import (
     nbegm_per_interval_continuation_step_savings,
 )
 from _lcm.egm.preferences import Preferences
-from lcm.typing import FloatND
+from lcm.typing import BoolND, Float1D, FloatND, IntND
 from tests.conftest import (
     DECIMAL_PRECISION,
     EXACT_KERNEL_SKIP_REASON,
@@ -38,15 +42,33 @@ _GROSS_RETURN = 1.03
 _INCOME = 1.0
 
 
-def _utility_of_action(consumption):
+class _BankReadKwargs(TypedDict):
+    euler: tuple[Float1D, Float1D, Float1D, Float1D]
+    euler_segment: Float1D
+    node: tuple[FloatND, FloatND, FloatND, FloatND]
+    node_segment: FloatND
+    node_cell: IntND
+    n_bank: int
+    query: Float1D
+    nodes_on_query: bool
+    arithmetic: ComparisonArithmetic
+    feasibility_partition: ResolvedAxisPartition | None
+    feasible_interval_mask: BoolND | None
+    euler_savings: NotRequired[Float1D | None]
+    node_savings: NotRequired[FloatND | None]
+    return_owner: NotRequired[bool]
+    node_bank: NotRequired[tuple[FloatND, ...] | None]
+
+
+def _utility_of_action(consumption: FloatND) -> FloatND:
     return consumption ** (1.0 - _CRRA) / (1.0 - _CRRA)
 
 
-def _inverse_marginal_utility(marginal_continuation):
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
     return marginal_continuation ** (-1.0 / _CRRA)
 
 
-def test_merged_value_dominates_every_feasible_savings_node_action():
+def test_merged_value_dominates_every_feasible_savings_node_action() -> None:
     """Each grid point's value is at least the best direct savings-node action.
 
     The continuation is a piecewise-linear child value read on a coarse child
@@ -225,12 +247,16 @@ def _kinked_continuation(savings_grid: FloatND) -> tuple[FloatND, FloatND]:
 
 
 def _multi_interval_step(
-    *, n_liquid: int, n_savings: int, whole_bank: bool, **kwargs
+    *,
+    n_liquid: int,
+    n_savings: int,
+    whole_bank: bool,
+    **kwargs: ComparisonArithmetic | bool,
 ) -> tuple[FloatND, ...]:
     savings_grid = jnp.linspace(0.0, 9.0, n_savings)
     cont_value, cont_marginal = _kinked_continuation(savings_grid)
     liquid_grid = jnp.linspace(0.1, 10.0, n_liquid)
-    return nbegm_multi_interval_step_savings(
+    return nbegm_multi_interval_step_savings(  # ty: ignore[no-matching-overload] - one value type for the forwarded options cannot name each slot
         cont_value=cont_value,
         cont_marginal=cont_marginal,
         liquid_grid=liquid_grid,
@@ -245,7 +271,7 @@ def _multi_interval_step(
     )
 
 
-def _largest_intermediate(jaxpr) -> int:
+def _largest_intermediate(jaxpr: Jaxpr) -> int:
     largest = 0
     for eqn in jaxpr.eqns:
         for var in eqn.outvars:
@@ -365,9 +391,9 @@ def test_node_bank_beyond_int32_identities_publishes_the_same_envelope(
     n_points, shifted_rows = 40, 30_000_000
     assert 4 * n_points * shifted_rows > jnp.iinfo(jnp.int32).max
 
-    def shifted(**read_kwargs):
+    def shifted(**read_kwargs: Unpack[_BankReadKwargs]) -> tuple[FloatND | IntND, ...]:
         return read(
-            **{
+            **{  # ty: ignore[invalid-argument-type] - the merged mapping loses the per-slot types
                 **read_kwargs,
                 "node_cell": read_kwargs["node_cell"] + shifted_rows * n_points,
                 "n_bank": read_kwargs["n_bank"] + 2 * shifted_rows * n_points,
@@ -382,7 +408,9 @@ def test_node_bank_beyond_int32_identities_publishes_the_same_envelope(
         np.testing.assert_array_equal(np.asarray(got), np.asarray(expected))
 
 
-def _intermediates(*, jaxpr, found: list[tuple[int, str]]) -> list[tuple[int, str]]:
+def _intermediates(
+    *, jaxpr: Jaxpr, found: list[tuple[int, str]]
+) -> list[tuple[int, str]]:
     for eqn in jaxpr.eqns:
         found.extend(
             (int(np.prod(getattr(var.aval, "shape", ()))), eqn.params.get("name", ""))
@@ -440,7 +468,7 @@ def test_savings_node_refinement_searches_no_bracket_per_point_and_node() -> Non
     assert max(searched) < n_liquid * (n_savings - 1)
 
 
-def _loop_body_intermediates(*, jaxpr, found: list[int]) -> list[int]:
+def _loop_body_intermediates(*, jaxpr: Jaxpr, found: list[int]) -> list[int]:
     for eqn in jaxpr.eqns:
         if eqn.primitive.name == "while":
             body = eqn.params["body_jaxpr"]

@@ -61,7 +61,7 @@ _ARTIFACT = ValueArtifactAddress(
 
 def _compiled_selections() -> int:
     """Return how many executables the selection stage has compiled so far."""
-    return _select_value_view._cache_size()  # ty: ignore[unresolved-attribute]
+    return _select_value_view._cache_size()  # ty: ignore[missing-attribute]
 
 
 def _device() -> jax.Device:

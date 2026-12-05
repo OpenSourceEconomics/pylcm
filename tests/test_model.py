@@ -8,6 +8,7 @@ import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.regime_building.finalize import finalize_regimes
+from _lcm.typing import DataclassInstance
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -43,7 +44,7 @@ from lcm.typing import (
 from tests.conftest import DECIMAL_PRECISION, bind_laws
 
 
-def test_regime_invalid_functions_values():
+def test_regime_invalid_functions_values() -> None:
     """Regime rejects non-callable function values."""
     with pytest.raises(RegimeInitializationError, match="functions"):
         UserRegime(
@@ -53,7 +54,7 @@ def test_regime_invalid_functions_values():
         )
 
 
-def test_regime_invalid_functions_keys():
+def test_regime_invalid_functions_keys() -> None:
     """Regime rejects non-string function keys."""
     with pytest.raises(RegimeInitializationError, match="functions"):
         UserRegime(
@@ -63,7 +64,9 @@ def test_regime_invalid_functions_keys():
         )
 
 
-def test_regime_overlapping_states_actions(binary_category_class):
+def test_regime_overlapping_states_actions(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """Regime finalization rejects overlapping state and action names."""
     regime = UserRegime(
         states={
@@ -86,7 +89,9 @@ def test_regime_overlapping_states_actions(binary_category_class):
         )
 
 
-def test_model_requires_terminal_regime(binary_category_class):
+def test_model_requires_terminal_regime(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A model without a terminal regime demands a problem at the last age."""
 
     @categorical(ordered=False)
@@ -111,14 +116,16 @@ def test_model_requires_terminal_regime(binary_category_class):
         )
 
 
-def test_model_keyword_only():
+def test_model_keyword_only() -> None:
     """Model requires keyword arguments only."""
     # Positional arguments should raise TypeError
     with pytest.raises(TypeError, match="takes 1 positional argument"):
         Model({}, AgeGrid(start=0, inclusive_stop=2, step="Y"))  # ty: ignore[missing-argument,too-many-positional-arguments]
 
 
-def test_model_accepts_multiple_terminal_regimes(binary_category_class):
+def test_model_accepts_multiple_terminal_regimes(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """Model can have multiple terminal regimes."""
 
     @categorical(ordered=False)
@@ -162,7 +169,9 @@ def test_model_accepts_multiple_terminal_regimes(binary_category_class):
     assert model._regimes is not None
 
 
-def test_model_regime_id_mapping_created_from_dict_keys(binary_category_class):
+def test_model_regime_id_mapping_created_from_dict_keys(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """Model creates regime id mapping from dict keys in order."""
 
     @categorical(ordered=False)
@@ -196,8 +205,8 @@ def test_model_regime_id_mapping_created_from_dict_keys(binary_category_class):
 
 
 def test_model_rejects_a_regime_id_class_whose_codes_are_not_scalar_ints(
-    binary_category_class,
-):
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """A regime id class whose codes are not `ScalarInt`s is a definition error."""
 
     @dataclass(frozen=True)
@@ -232,7 +241,9 @@ def test_model_rejects_a_regime_id_class_whose_codes_are_not_scalar_ints(
         )
 
 
-def test_model_regime_name_validation(binary_category_class):
+def test_model_regime_name_validation(
+    binary_category_class: type[DataclassInstance],
+) -> None:
     """Model validates regime names don't contain the separator."""
 
     @categorical(ordered=False)
@@ -264,7 +275,7 @@ def test_model_regime_name_validation(binary_category_class):
         )
 
 
-def test_unused_state_raises_error():
+def test_unused_state_raises_error() -> None:
     """Model raises error when a state is defined but never used."""
 
     @categorical(ordered=False)
@@ -327,7 +338,7 @@ def test_unused_state_raises_error():
         )
 
 
-def test_unused_action_raises_error():
+def test_unused_action_raises_error() -> None:
     """Model raises error when an action is defined but never used."""
 
     @categorical(ordered=False)
@@ -390,7 +401,7 @@ def test_unused_action_raises_error():
         )
 
 
-def test_constraint_naming_a_transition_output_is_rejected():
+def test_constraint_naming_a_transition_output_is_rejected() -> None:
     """A constraint is evaluated ahead of the transitions, so it cannot read one.
 
     `next_assets` is computed after the state-action grid has been scored, so a
@@ -479,7 +490,7 @@ def test_constraint_naming_a_transition_output_is_rejected():
         )
 
 
-def test_state_only_used_in_transitions():
+def test_state_only_used_in_transitions() -> None:
     """A state used only in transitions, not in utility or constraints, builds.
 
     Such a state must not trip the state-usage walk.
@@ -562,7 +573,7 @@ def test_state_only_used_in_transitions():
     )
 
 
-def test_state_only_in_transitions_with_terminal_regime():
+def test_state_only_in_transitions_with_terminal_regime() -> None:
     """State used only in transitions causes ValueError at terminal-transition period.
 
     When a state variable appears only in transition functions (not in utility or
@@ -584,17 +595,22 @@ def test_state_only_in_transitions_with_terminal_regime():
         low: ScalarInt
         high: ScalarInt
 
-    def utility(*, consumption, wealth):
+    def utility(*, consumption: ContinuousAction, wealth: ContinuousState) -> FloatND:
         return jnp.log(consumption) + 0.01 * wealth
 
-    def dead_utility():
+    def dead_utility() -> float:
         return 0.0
 
-    def next_wealth(*, wealth, consumption, type_var: DiscreteState):
+    def next_wealth(
+        *,
+        wealth: ContinuousState,
+        consumption: ContinuousAction,
+        type_var: DiscreteState,
+    ) -> ContinuousState:
         """type_var affects wealth transition but does NOT appear in utility."""
         return (1 + 0.05 * type_var) * (wealth - consumption)
 
-    def next_regime(age):
+    def next_regime(age: float) -> ScalarInt:
         return jnp.where(age >= 2, RegimeId.dead, RegimeId.alive)
 
     ages = AgeGrid(start=0, inclusive_stop=3, step="Y")

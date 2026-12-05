@@ -154,7 +154,7 @@ def _kernel(
 
 
 @pytest.mark.parametrize("route", list(_BUDGET_ONLY))
-def test_budget_only_actions_share_one_continuation_class(*, route: str):
+def test_budget_only_actions_share_one_continuation_class(*, route: str) -> None:
     kernel, *_ = _kernel(_BUDGET_ONLY[route])
     statics = kernel.statics
 
@@ -166,7 +166,7 @@ def test_budget_only_actions_share_one_continuation_class(*, route: str):
 
 
 @pytest.mark.parametrize("route", list(_CONTINUATION_FEEDING))
-def test_an_action_reaching_the_continuation_splits_the_classes(*, route: str):
+def test_an_action_reaching_the_continuation_splits_the_classes(*, route: str) -> None:
     kernel, *_ = _kernel(_CONTINUATION_FEEDING[route])
     statics = kernel.statics
 
@@ -185,7 +185,7 @@ def _reads(*names: ReferenceName) -> _SignatureLaw:
     def func(**kwargs: ArgumentTree) -> dict[ReferenceName, ArgumentTree]:
         return kwargs
 
-    func.__signature__ = inspect.Signature(parameters)  # ty: ignore[unresolved-attribute]
+    func.__signature__ = inspect.Signature(parameters)  # ty: ignore[missing-attribute]
     return func
 
 
@@ -246,12 +246,12 @@ def _classify(overrides: _ChannelOverrides) -> tuple[ActionName, ...]:
     )
 
 
-def test_an_action_reaching_no_channel_is_not_a_continuation_action():
+def test_an_action_reaching_no_channel_is_not_a_continuation_action() -> None:
     assert _classify({}) == ()
 
 
 @pytest.mark.parametrize("channel", list(_CHANNEL_CASES))
-def test_each_channel_makes_the_action_a_continuation_action(*, channel: str):
+def test_each_channel_makes_the_action_a_continuation_action(*, channel: str) -> None:
     assert _classify(_CHANNEL_CASES[channel]) == ("work",)
 
 
@@ -266,7 +266,7 @@ _PAYOFF_BEARING_ROUTES = (
 @pytest.mark.parametrize("route", _PAYOFF_BEARING_ROUTES)
 def test_ignoring_the_channels_makes_the_core_disagree_with_the_oracle(
     *, route: str, monkeypatch: pytest.MonkeyPatch
-):
+) -> None:
     """Positive control: the factoring is load-bearing on every feeding route.
 
     The classification is a reachability statement, so it also splits the
@@ -290,7 +290,7 @@ def test_ignoring_the_channels_makes_the_core_disagree_with_the_oracle(
         _assert_kernel_agrees_with_oracle(kernel=kernel, context=context, child=child)
 
 
-def test_the_discount_factor_binds_per_branch_not_per_cell():
+def test_the_discount_factor_binds_per_branch_not_per_cell() -> None:
     """Positive control: a beta evaluated once per cell would be observable.
 
     A discount factor reading the discrete action gives each branch its own
@@ -321,13 +321,13 @@ def test_the_discount_factor_binds_per_branch_not_per_cell():
 @pytest.mark.parametrize("route", [*_BUDGET_ONLY, *_CONTINUATION_FEEDING])
 def test_the_factored_read_matches_the_direct_oracle_on_every_branch_route(
     *, route: str
-):
+) -> None:
     kernel, context, child = _kernel({**_BUDGET_ONLY, **_CONTINUATION_FEEDING}[route])
 
     _assert_kernel_agrees_with_oracle(kernel=kernel, context=context, child=child)
 
 
-def test_the_class_partition_is_derived_from_the_continuation_actions_alone():
+def test_the_class_partition_is_derived_from_the_continuation_actions_alone() -> None:
     """The partition keys each branch by its continuation actions' codes only."""
     kernel, *_ = _kernel(_BUDGET_ONLY["multi_discrete"])
     statics = kernel.statics

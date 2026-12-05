@@ -89,7 +89,7 @@ def test_no_module_private_function_is_dead_beside_a_twin() -> None:
 
 
 @pytest.mark.parametrize("name", sorted(ALLOWED))
-def test_allowlist_entries_still_exist(name: str):
+def test_allowlist_entries_still_exist(name: str) -> None:
     """An allowlist entry that no longer exists is stale and must be removed.
 
     Without this, the allowlist silently grows into a place where a real defect can

@@ -48,7 +48,7 @@ def test_real_buffer_mutation_after_read_is_rejected() -> None:
 
     source = np.arange(20000, dtype="<i4")
 
-    def mutate():
+    def mutate() -> None:
         source[-1] = -1
 
     with pytest.raises(ValueError, match="changed"):

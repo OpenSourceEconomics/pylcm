@@ -7,16 +7,20 @@ value agreement with `NEGM(inner=DCEGM)`, dense-brute consistency, invariance
 to outer batching — before any breakpoint machinery enters.
 """
 
+from collections.abc import Sequence
+from typing import Never
+
 import numpy as np
 import pytest
 
 import _lcm.solution.nnbegm as nnbegm_module
+from _lcm.egm.outer_candidates import OuterCandidateResult
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from lcm import ExecutionConfig, NormalIIDProcess
 from lcm.exceptions import RegimeInitializationError
 from lcm.solver_api import SIMULATION_POLICY
 from lcm.solvers import NBEGM, NNBEGM, FiniteOuterGrid
-from lcm.typing import ContinuousAction, ContinuousState
+from lcm.typing import ContinuousAction, ContinuousState, FloatND
 from tests.test_models import n_nbegm_toy as toy
 
 _PARAMS = {"discount_factor": 0.95}
@@ -288,10 +292,14 @@ def test_outer_dispatch_width_is_value_invariant(*, width: int) -> None:
             )
 
 
-def test_finite_outer_grid_does_not_materialize_a_candidate_bank(monkeypatch) -> None:
+def test_finite_outer_grid_does_not_materialize_a_candidate_bank(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Finite batching folds each completed chunk without retaining every node."""
 
-    def fail_if_bank_is_built(**_kwargs):
+    def fail_if_bank_is_built(
+        **_kwargs: FloatND | Sequence[OuterCandidateResult],
+    ) -> Never:
         raise AssertionError("FiniteOuterGrid retained a full candidate bank")
 
     monkeypatch.setattr(

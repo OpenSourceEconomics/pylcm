@@ -8717,7 +8717,7 @@ def _get_weights_func_for_process(
         return _get_process_row_func(name=name, grid=grid, read="law", clip=clip)
     weights_func = _get_process_row_func(name=name, grid=grid, read="edge", clip=clip)
     if not clip and grid.off_grid == "extrapolate" and grid.n_points > 1:
-        weights_func.edge_rows = EdgeRows(  # ty: ignore[unresolved-attribute]
+        weights_func.edge_rows = EdgeRows(  # ty: ignore[missing-attribute]
             neighbour=_get_process_row_func(
                 name=name, grid=grid, read="neighbour", clip=clip
             ),

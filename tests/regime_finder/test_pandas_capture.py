@@ -5,6 +5,8 @@ import importlib.util
 from pathlib import Path
 import tempfile
 
+from pandas import Series
+
 from _lcm_regime_finder.callable_identity import capture_session
 from _lcm_regime_finder.model_snapshot import normalize
 from _lcm_regime_finder.pytask_api import export_model
@@ -13,7 +15,7 @@ from _lcm_regime_finder.structural_store import final_input_check
 from tests.regime_finder.test_round6_capture import FakeModel
 
 
-def _create_series():
+def _create_series() -> Series:
     import pandas as pd
 
     return pd.Series(

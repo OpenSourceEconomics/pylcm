@@ -31,6 +31,7 @@ import pytest
 from _lcm.egm.asset_row import publish_node_from_bracket
 from _lcm.egm.interp import interp_on_padded_grid
 from _lcm.egm.upper_envelope import fues
+from lcm.typing import Float1D, FloatND, ScalarFloat
 from tests.conftest import X64_ENABLED
 
 _ATOL = 1e-10 if X64_ENABLED else 1e-5
@@ -42,12 +43,12 @@ _BORROWING_LIMIT = 0.0
 _DISCOUNTED_EV_AT_LIMIT = -3.0
 
 
-def _utility_of_action(action_value):
+def _utility_of_action(action_value: FloatND) -> FloatND:
     safe = jnp.maximum(action_value, jnp.finfo(action_value.dtype).tiny)
     return safe ** (1.0 - _GAMMA) / (1.0 - _GAMMA)
 
 
-def _crossing_segments_candidates():
+def _crossing_segments_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Two crossing linear value segments (a discrete-choice kink at R* = 2.25)."""
     r_a = np.array([0.6, 1.2, 1.8, 2.4])
     r_b = np.array([0.8, 1.6, 2.6, 3.4])
@@ -57,7 +58,7 @@ def _crossing_segments_candidates():
     return jnp.asarray(grid), jnp.asarray(policy), jnp.asarray(value)
 
 
-def _smooth_candidates():
+def _smooth_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """A single monotone-concave segment (no kink, passes through unchanged)."""
     grid = jnp.linspace(0.5, 6.0, 10)
     policy = 0.4 * grid
@@ -65,7 +66,7 @@ def _smooth_candidates():
     return grid, policy, value
 
 
-def _multi_crossing_candidates():
+def _multi_crossing_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Three linear segments with two crossings."""
     r_a = np.array([0.4, 0.9, 1.4])
     r_b = np.array([0.7, 1.2, 1.9, 2.4])
@@ -76,7 +77,7 @@ def _multi_crossing_candidates():
     return jnp.asarray(grid), jnp.asarray(policy), jnp.asarray(value)
 
 
-def _all_dead_candidates():
+def _all_dead_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Every candidate infeasible: the value-correspondence is all `-inf`."""
     grid = jnp.linspace(0.5, 4.0, 6)
     policy = 0.3 * grid
@@ -84,7 +85,7 @@ def _all_dead_candidates():
     return grid, policy, value
 
 
-def _single_live_candidate():
+def _single_live_candidate() -> tuple[Float1D, Float1D, Float1D]:
     """Exactly one live candidate; the rest infeasible (`-inf`)."""
     grid = jnp.array([1.5, 2.0, 2.5, 3.0])
     policy = jnp.array([0.6, 0.7, 0.8, 0.9])
@@ -92,7 +93,7 @@ def _single_live_candidate():
     return grid, policy, value
 
 
-def _node_aligned_crossing_candidates():
+def _node_aligned_crossing_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Two linear branches crossing exactly on the grid node R = 10.
 
     Branch A (v = 1 + 0.4 R, c = 4 + 0.5 R) and branch B (v = -3 + 0.8 R,
@@ -106,7 +107,7 @@ def _node_aligned_crossing_candidates():
     return grid, policy, value
 
 
-def _two_crossing_chain_candidates():
+def _two_crossing_chain_candidates() -> tuple[Float1D, Float1D, Float1D]:
     """Three affine branches A|B|C crossing exactly on nodes 10 and 20.
 
     Branch B (c = 4) is optimal across (10, 20); the chain of two node-aligned
@@ -131,7 +132,9 @@ _CANDIDATE_SETS = {
 }
 
 
-def _kink_abscissa(*, grid, policy, value, n_pad):
+def _kink_abscissa(
+    *, grid: Float1D, policy: Float1D, value: Float1D, n_pad: int
+) -> float | None:
     """Return the lower duplicated-kink abscissa of a refined envelope, or None."""
     refined_grid, _, _, _ = fues.refine_envelope(
         endog_grid=grid, policy=policy, value=value, n_refined=n_pad
@@ -142,7 +145,14 @@ def _kink_abscissa(*, grid, policy, value, n_pad):
     return None if duplicates.size == 0 else float(duplicates[0])
 
 
-def _reference(*, grid, policy, value, x_query, n_pad):
+def _reference(
+    *,
+    grid: Float1D,
+    policy: Float1D,
+    value: Float1D,
+    x_query: float | FloatND,
+    n_pad: int,
+) -> tuple[FloatND, FloatND]:
     """Row-then-interpolate: refine to a full row, then publish the scalar."""
     dead = jnp.isneginf(value)
     refined_grid, refined_policy, refined_value, n_kept = fues.refine_envelope(
@@ -181,7 +191,9 @@ def _reference(*, grid, policy, value, x_query, n_pad):
     return jnp.where(overflowed, jnp.nan, value), jnp.where(overflowed, jnp.nan, policy)
 
 
-def _streamed(*, grid, policy, value, x_query, n_pad):
+def _streamed(
+    *, grid: Float1D, policy: Float1D, value: Float1D, x_query: float, n_pad: int
+) -> tuple[ScalarFloat, ScalarFloat]:
     """Refine-to-bracket: fold the single query into the scan, then publish."""
     dead = jnp.isneginf(value)
     bracket = fues.refine_to_bracket(
@@ -201,7 +213,9 @@ def _streamed(*, grid, policy, value, x_query, n_pad):
     )
 
 
-def _assert_equivalent(*, grid, policy, value, x_query, n_pad):
+def _assert_equivalent(
+    *, grid: Float1D, policy: Float1D, value: Float1D, x_query: float, n_pad: int
+) -> None:
     ref_v, ref_p = _reference(
         grid=grid, policy=policy, value=value, x_query=x_query, n_pad=n_pad
     )
@@ -218,7 +232,7 @@ def _assert_equivalent(*, grid, policy, value, x_query, n_pad):
 
 
 @pytest.mark.parametrize("name", list(_CANDIDATE_SETS))
-def test_streamed_matches_row_then_interp_on_interior_query(name):
+def test_streamed_matches_row_then_interp_on_interior_query(name: str) -> None:
     """The streamed publish equals row-then-interp at an interior query point."""
     grid, policy, value = _CANDIDATE_SETS[name]
     # The interior query is the midpoint of the candidate grid's span, which is a
@@ -229,7 +243,7 @@ def test_streamed_matches_row_then_interp_on_interior_query(name):
 
 
 @pytest.mark.parametrize("name", list(_CANDIDATE_SETS))
-def test_streamed_matches_row_then_interp_below_first_point(name):
+def test_streamed_matches_row_then_interp_below_first_point(name: str) -> None:
     """A query below the lowest envelope point edge-clamps identically."""
     grid, policy, value = _CANDIDATE_SETS[name]
     x_query = float(np.min(np.asarray(grid))) - 1.0
@@ -237,7 +251,7 @@ def test_streamed_matches_row_then_interp_below_first_point(name):
 
 
 @pytest.mark.parametrize("name", list(_CANDIDATE_SETS))
-def test_streamed_matches_row_then_interp_above_last_point(name):
+def test_streamed_matches_row_then_interp_above_last_point(name: str) -> None:
     """A query above the highest envelope point edge-clamps identically."""
     grid, policy, value = _CANDIDATE_SETS[name]
     x_query = float(np.max(np.asarray(grid))) + 1.0
@@ -248,7 +262,7 @@ def test_streamed_matches_row_then_interp_above_last_point(name):
     "name",
     ["kinked", "multi_crossing", "node_aligned_crossing", "two_crossing_chain"],
 )
-def test_streamed_matches_row_then_interp_exactly_on_kink(name):
+def test_streamed_matches_row_then_interp_exactly_on_kink(name: str) -> None:
     """A query exactly on a duplicated kink abscissa resolves the right-copy.
 
     The `side="right"` tie-break puts the bracket's lower node on the right
@@ -261,7 +275,7 @@ def test_streamed_matches_row_then_interp_exactly_on_kink(name):
     _assert_equivalent(grid=grid, policy=policy, value=value, x_query=x_query, n_pad=16)
 
 
-def test_streamed_matches_row_then_interp_on_overflow():
+def test_streamed_matches_row_then_interp_on_overflow() -> None:
     """When the envelope overflows `n_pad`, both paths NaN-poison identically."""
     grid, policy, value = _crossing_segments_candidates()
     x_query = float(np.median(np.asarray(grid)))
@@ -278,7 +292,7 @@ def test_streamed_matches_row_then_interp_on_overflow():
     assert np.isnan(float(got_p))
 
 
-def test_streamed_is_vmappable_over_nodes():
+def test_streamed_is_vmappable_over_nodes() -> None:
     """The streamed publish batches over query nodes like the per-node solve."""
     grid, policy, value = _crossing_segments_candidates()
     dead = jnp.isneginf(value)
@@ -287,7 +301,7 @@ def test_streamed_is_vmappable_over_nodes():
     v = jnp.where(dead, jnp.nan, value)
     queries = jnp.linspace(0.7, 3.3, 9)
 
-    def one(x_query):
+    def one(x_query: ScalarFloat) -> tuple[ScalarFloat, ScalarFloat]:
         bracket = fues.refine_to_bracket(
             endog_grid=g, policy=p, value=v, x_query=x_query, n_refined=16
         )

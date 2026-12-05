@@ -166,7 +166,7 @@ def _enumerate(
     return best
 
 
-def _simulate(*, points: tuple[float, ...], dtype: DTypeLike):
+def _simulate(*, points: tuple[float, ...], dtype: DTypeLike) -> pd.DataFrame:
     model = toy.build_model(
         variant="n_nbegm",
         n_periods=2,
@@ -299,37 +299,48 @@ def test_public_replay_is_foreign_grid_invariant_and_matches_scalar_oracle(
 
         winner_indices: list[int] = []
         replayed_investments: list[float] = []
+        # pandas-stubs types an `itertuples` field as any scalar, so the float
+        # reads below are unchecked.
         for row in replay.itertuples():
             oracle_value, target, consumption, buy_private, winner = _enumerate(
-                wealth=float(row.wealth),
-                illiquid=float(row.illiquid),
+                wealth=float(row.wealth),  # ty: ignore[invalid-argument-type]
+                illiquid=float(row.illiquid),  # ty: ignore[invalid-argument-type]
                 scalar=scalar,
             )
             winner_indices.append(winner)
-            replayed_investments.append(float(row.illiquid_investment))
+            replayed_investments.append(float(row.illiquid_investment))  # ty: ignore[invalid-argument-type]
             np.testing.assert_allclose(
-                float(row.illiquid + row.illiquid_investment),
+                float(row.illiquid + row.illiquid_investment),  # ty: ignore[unsupported-operator]
                 target,
                 rtol=equality_tolerance,
                 atol=equality_tolerance,
             )
             assert int(getattr(toy.BuyPrivate, str(row.buy_private))) == buy_private
             np.testing.assert_allclose(
-                float(row.consumption), consumption, rtol=0.0, atol=0.20
+                float(row.consumption),  # ty: ignore[invalid-argument-type]
+                consumption,
+                rtol=0.0,
+                atol=0.20,
             )
             direct = _score(
-                wealth=float(row.wealth),
-                illiquid=float(row.illiquid),
+                wealth=float(row.wealth),  # ty: ignore[invalid-argument-type]
+                illiquid=float(row.illiquid),  # ty: ignore[invalid-argument-type]
                 target=target,
-                consumption=float(row.consumption),
+                consumption=float(row.consumption),  # ty: ignore[invalid-argument-type]
                 buy_private=buy_private,
                 scalar=scalar,
             )
             np.testing.assert_allclose(
-                float(row.value), direct, rtol=score_tolerance, atol=score_tolerance
+                float(row.value),  # ty: ignore[invalid-argument-type]
+                direct,
+                rtol=score_tolerance,
+                atol=score_tolerance,
             )
             np.testing.assert_allclose(
-                float(row.value), oracle_value, rtol=0.0, atol=0.004
+                float(row.value),  # ty: ignore[invalid-argument-type]
+                oracle_value,
+                rtol=0.0,
+                atol=0.004,
             )
 
         # The changed simulation action grid is deliberately foreign to the

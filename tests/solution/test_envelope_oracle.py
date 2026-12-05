@@ -14,7 +14,7 @@ from _lcm.egm.upper_envelope.fues import refine_envelope
 from tests.solution._envelope_oracle import exact_envelope
 
 
-def test_oracle_recovers_v_shape_on_exact_node_crossing():
+def test_oracle_recovers_v_shape_on_exact_node_crossing() -> None:
     """Two branches crossing on a shared node give the true V-shaped envelope.
 
     Branch 0 is `V(R) = R` (policy 0); branch 1 is `V(R) = 1 - R` (policy 10).
@@ -43,7 +43,7 @@ def test_oracle_recovers_v_shape_on_exact_node_crossing():
     np.testing.assert_allclose(env_policy, [10.0, 10.0, 0.0, 0.0, 0.0], atol=1e-12)
 
 
-def test_oracle_is_the_interpolant_for_a_single_branch():
+def test_oracle_is_the_interpolant_for_a_single_branch() -> None:
     """With one branch the envelope is exactly that branch's interpolant."""
     endog_grid = np.array([0.0, 1.0, 2.0, 3.0])
     value = np.array([0.0, 1.0, 1.5, 1.7])  # concave, increasing
@@ -64,7 +64,7 @@ def test_oracle_is_the_interpolant_for_a_single_branch():
     np.testing.assert_array_equal(winner, [0, 0, 0])
 
 
-def test_oracle_query_outside_all_branches_is_nan():
+def test_oracle_query_outside_all_branches_is_nan() -> None:
     """A query beyond every branch's support yields NaN and winner -1."""
     env_value, env_policy, winner = exact_envelope(
         endog_grid=np.array([1.0, 2.0]),
@@ -78,7 +78,7 @@ def test_oracle_query_outside_all_branches_is_nan():
     np.testing.assert_array_equal(winner, [-1, -1])
 
 
-def test_oracle_agrees_with_fues_on_a_between_node_crossing():
+def test_oracle_agrees_with_fues_on_a_between_node_crossing() -> None:
     """On a crossing the FUES scan resolves, oracle and FUES envelopes agree.
 
     Two labelled branches cross strictly between grid nodes (not on one), the case

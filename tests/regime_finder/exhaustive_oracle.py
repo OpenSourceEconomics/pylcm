@@ -9,7 +9,7 @@ builder, dynamic program, residual-expression machinery, or certificate verifier
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
@@ -21,6 +21,15 @@ from typing import Any, NotRequired, TypedDict
 
 type StateName = str
 type ActionName = str
+type AtomKey = tuple[int, tuple[int, ...]]
+type AtomRow = tuple[dict[str, int], dict[str, int], dict[str, int], bool]
+type StateKey = tuple[AtomKey, tuple[tuple[StateName, int], ...]]
+type ActionKey = tuple[tuple[ActionName, int], ...]
+type LaneChoice = tuple[tuple[int, ...], list[OracleSegment]]
+# The oracle interprets test-owned JSON records and the scalar expressions in them
+# with an exact evaluator; an evaluated value has no static type.
+type JSONRecord = Mapping[str, Any]  # noqa: PAN002 - heterogeneous JSON fixture records
+type ScalarValue = Any  # noqa: PAN002 - value of a dynamically evaluated expression
 
 
 class OracleSegment(TypedDict):
@@ -55,11 +64,19 @@ class OracleResult(TypedDict):
     atom_dependencies: NotRequired[list[OracleDependency]]
 
 
+class OracleEconomicValues(TypedDict):
+    values: dict[StateKey, Fraction]
+    q_values: dict[StateKey, dict[ActionKey, Fraction]]
+    state_axes: dict[AtomKey, tuple[StateName, ...]]
+
+
 class OutsideOracleFamily(ValueError):
     pass
 
 
-def scalar(expression, environment):
+def scalar(
+    expression: ScalarValue, environment: Mapping[str, ScalarValue]
+) -> ScalarValue:
     """Small exact evaluator, used only on these test-owned scalar primitives."""
     if isinstance(expression, dict):
         if set(expression) == {"and"}:
@@ -72,7 +89,7 @@ def scalar(expression, environment):
     if not isinstance(expression, str):
         return expression
 
-    def visit(node):
+    def visit(node: ast.expr) -> ScalarValue:
         if isinstance(node, ast.Constant):
             return (
                 Fraction(str(node.value))
@@ -95,9 +112,9 @@ def scalar(expression, environment):
                 ast.Mod: operator.mod,
                 ast.FloorDiv: operator.floordiv,
             }
-            return operations[type(node.op)](left, right)
+            return operations[type(node.op)](left, right)  # ty: ignore[invalid-argument-type] - an unlisted operator raises by design
         if isinstance(node, ast.UnaryOp):
-            return {
+            return {  # ty: ignore[invalid-argument-type] - an unlisted operator raises by design
                 ast.Not: operator.not_,
                 ast.USub: operator.neg,
                 ast.UAdd: operator.pos,
@@ -137,11 +154,13 @@ def scalar(expression, environment):
     return visit(ast.parse(expression, mode="eval").body)
 
 
-def values(axis):
+def values(axis: JSONRecord) -> tuple[int, ...]:
     return tuple(axis["values"]) if "values" in axis else tuple(range(axis["size"]))
 
 
-def assignments(names, domains):
+def assignments(
+    names: Sequence[str], domains: Mapping[str, JSONRecord]
+) -> Iterator[dict[str, int]]:
     for row in product(*(values(domains[name]) for name in names)):
         yield dict(zip(names, row))
 
@@ -160,7 +179,7 @@ class Atom:
 
 
 class FiniteOracle:
-    def __init__(self, problem):
+    def __init__(self, problem: JSONRecord) -> None:
         self.problem = problem
         self.ages = tuple(problem["ages"])
         self.status_names = tuple(sorted(problem.get("status_axes", {})))
@@ -221,7 +240,13 @@ class FiniteOracle:
         self.live = {key: set() for key in self.atoms}
         self._derive_liveness()
 
-    def _target(self, atom, edge, env, is_read):
+    def _target(
+        self,
+        atom: Atom,
+        edge: JSONRecord,
+        env: Mapping[str, ScalarValue],
+        is_read: bool,
+    ) -> Atom | None:
         offset = edge.get("offset", 0 if is_read else 1)
         position = self.ages.index(atom.age) + offset
         if position < 0 or position >= len(self.ages):
@@ -242,7 +267,9 @@ class FiniteOracle:
             raise OutsideOracleFamily("Explicit target does not own the target atom")
         return target
 
-    def _signature(self, atom, row, live):
+    def _signature(
+        self, atom: Atom, row: AtomRow, live: Mapping[AtomKey, set[StateName]]
+    ) -> tuple[ScalarValue, ...]:
         _, _, env, feasible = row
         if not feasible:
             return (False,)
@@ -298,7 +325,7 @@ class FiniteOracle:
             for name, table in laws.items()
         )
 
-    def _derive_liveness(self):
+    def _derive_liveness(self) -> None:
         # This is an independent semantic dependency fixed point over truth tables.
         # It does not simplify or inspect production expression dependency trees.
         while True:
@@ -328,7 +355,7 @@ class FiniteOracle:
                 return
             self.live = next_live
 
-    def role(self, atom):
+    def role(self, atom: Atom) -> str:
         return json.dumps(
             {
                 "role": atom.program.get("role", {}),
@@ -338,7 +365,9 @@ class FiniteOracle:
             sort_keys=True,
         )
 
-    def segment(self, lane, start, stop, clarity=True):
+    def segment(
+        self, lane: tuple[int, ...], start: int, stop: int, clarity: bool = True
+    ) -> OracleSegment | None:
         """Compute one interval from independent finite primitive tables."""
         atoms = [self.atoms[(age, lane)] for age in self.ages[start:stop]]
         if len({self.role(atom) for atom in atoms}) != 1:
@@ -403,12 +432,12 @@ class FiniteOracle:
             "external_incidences": len(external),
         }
 
-    def exhaustive(self, clarity=True):
+    def exhaustive(self, clarity: bool = True) -> OracleResult:
         """Enumerate every cut mask, without a shortest-path or DP recurrence."""
-        lane_options = []
+        lane_options: list[list[LaneChoice]] = []
         examined = 0
         for lane in self.lanes:
-            choices = []
+            choices: list[LaneChoice] = []
             for mask in range(1 << (len(self.ages) - 1)):
                 cuts = tuple(
                     i + 1 for i in range(len(self.ages) - 1) if mask & (1 << i)
@@ -420,7 +449,7 @@ class FiniteOracle:
                 ]
                 examined += 1
                 if all(segment is not None for segment in segments):
-                    choices.append((cuts, segments))
+                    choices.append((cuts, segments))  # ty: ignore[invalid-argument-type] - all() above excludes None
             lane_options.append(choices)
         best: OracleResult | None = None
         for combination in product(*lane_options):
@@ -463,7 +492,9 @@ class FiniteOracle:
         ]
         return best
 
-    def economic_values(self, interfaces=None):
+    def economic_values(
+        self, interfaces: Mapping[AtomKey, Iterable[StateName]] | None = None
+    ) -> OracleEconomicValues:
         """Evaluate the economic decisions, independently of partition costs.
 
         `interfaces` maps atom keys to state-axis names in a proposed quotient.
@@ -567,7 +598,9 @@ class FiniteOracle:
                     q_stored[state_key] = candidates
         return {"values": stored, "q_values": q_stored, "state_axes": chosen}
 
-    def check_economic_pullback(self, interfaces):
+    def check_economic_pullback(
+        self, interfaces: Mapping[AtomKey, Iterable[StateName]]
+    ) -> dict[str, int]:
         original = self.economic_values()
         quotient = self.economic_values(interfaces)
         comparisons = 0

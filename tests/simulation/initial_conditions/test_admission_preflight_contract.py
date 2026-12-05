@@ -69,7 +69,7 @@ class _Requests:
             (
                 self.active,
                 tuple(array.shape),
-                array._npy_value is not None,  # ty: ignore[unresolved-attribute]
+                array._npy_value is not None,  # ty: ignore[missing-attribute]
             )
         )
         self.sites.append(

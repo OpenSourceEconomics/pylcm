@@ -37,7 +37,14 @@ from lcm import (
 )
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.regime import Regime as UserRegime
-from lcm.typing import BoolND, ContinuousAction, ContinuousState, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+    UserFunction,
+)
 
 
 @categorical(ordered=False)
@@ -95,7 +102,7 @@ N_WEALTH = 200
 N_CONSUMPTION = 500
 
 
-def _make_model(*, H_func=beta_delta_H):
+def _make_model(*, H_func: UserFunction | Phased = beta_delta_H) -> Model:
     working = UserRegime(
         actions={
             "consumption": LinSpacedGrid(
@@ -142,7 +149,7 @@ def _make_model(*, H_func=beta_delta_H):
     )
 
 
-def _denominators(*, beta, delta):
+def _denominators(*, beta: float, delta: float) -> tuple[float, float]:
     """Return (D_0, D_1) for the given discounting type."""
     bd = beta * delta
     d1 = 1.0 + bd
@@ -150,7 +157,7 @@ def _denominators(*, beta, delta):
     return d0, d1
 
 
-def _denominators_naive(*, beta, delta):
+def _denominators_naive(*, beta: float, delta: float) -> tuple[float, float]:
     """Return (D_0, D_1) for naive beta-delta agents."""
     bd = beta * delta
     d1 = 1.0 + bd  # same as sophisticated at t=1
@@ -166,7 +173,7 @@ def _denominators_naive(*, beta, delta):
         ("naive", 0.7, 0.95),
     ],
 )
-def test_beta_delta_consumption(*, label, beta, delta):
+def test_beta_delta_consumption(*, label: str, beta: float, delta: float) -> None:
     initial_wealth = jnp.array([20.0])
     initial_age = jnp.array([0.0])
     w0 = 20.0

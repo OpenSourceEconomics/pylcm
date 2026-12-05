@@ -48,7 +48,7 @@ _NEEDS_KERNEL = pytest.mark.requires_exact_affine_kernel(
 )
 
 
-def _make_scaled_utility(age: float):
+def _make_scaled_utility(age: float) -> Callable[..., FloatND]:
     """The working-life utility, with the disutility of work drifting by age."""
     extra_work_disutility = 0.05 * (age - MIN_AGE)
 
@@ -98,7 +98,7 @@ def _twin(
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_the_last_working_age_uses_that_ages_own_utility():
+def test_the_last_working_age_uses_that_ages_own_utility() -> None:
     """The last working age's value equals a plain solve pinned to that age's utility.
 
     The last working period's value depends on exactly two things: its own utility
@@ -137,7 +137,7 @@ def test_the_last_working_age_uses_that_ages_own_utility():
 
 
 @pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
-def test_age_specialized_utility_actually_moves_the_dcegm_solution():
+def test_age_specialized_utility_actually_moves_the_dcegm_solution() -> None:
     """The drifting utility changes the DC-EGM value function.
 
     Without this, the agreement test above would still pass if *both* solvers
@@ -190,7 +190,9 @@ def _compiled_cores(*, model: Model, regime_name: RegimeName) -> list[int]:
         ),
     ],
 )
-def test_periods_with_distinct_signatures_do_not_share_a_compiled_core(solver_kind):
+def test_periods_with_distinct_signatures_do_not_share_a_compiled_core(
+    solver_kind: Literal["brute_force", "dcegm"],
+) -> None:
     """Ages whose declared signatures differ never share one compiled program.
 
     Sharing is what makes an age-specialized model affordable, so it is keyed on the
@@ -216,7 +218,9 @@ def test_periods_with_distinct_signatures_do_not_share_a_compiled_core(solver_ki
         ),
     ],
 )
-def test_an_age_invariant_regime_still_shares_programs_across_periods(solver_kind):
+def test_an_age_invariant_regime_still_shares_programs_across_periods(
+    solver_kind: Literal["brute_force", "dcegm"],
+) -> None:
     """Without age specialization, periods keep sharing compiled programs.
 
     The companion to the test above: keying on the signature must not degrade into

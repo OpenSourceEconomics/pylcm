@@ -1,6 +1,7 @@
 """Dated regime declarations: exact age selectors, schedules and declared support."""
 
 import inspect
+from collections.abc import Callable, Mapping
 from fractions import Fraction
 from types import MappingProxyType
 
@@ -22,7 +23,7 @@ from lcm import (
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime
 from lcm.transition import AgeCaseLaw, _period_by_age
-from lcm.typing import AgeSelector, UserAge
+from lcm.typing import AgeSelector, RegimeName, UserAge
 
 
 def _probs() -> jnp.ndarray:
@@ -54,7 +55,9 @@ def test_age_range_exclusive_stop_excludes_the_boundary_age() -> None:
         (AgeRange(start=60.5, exclusive_stop=63), (61, 62)),
     ],
 )
-def test_by_age_selects_exact_grid_coordinates(*, selector, expected) -> None:
+def test_by_age_selects_exact_grid_coordinates(
+    *, selector: AgeSelector, expected: tuple[int, ...]
+) -> None:
     """Each selector covers exactly the existing grid points it names."""
     schedule = ByAge(cases={selector: "b"}).resolve(ANNUAL)
     assert schedule.covered_ages == expected
@@ -171,7 +174,9 @@ def test_resolved_schedule_rejects_an_uncovered_age() -> None:
         ),
     ],
 )
-def test_invalid_selectors_are_rejected_at_resolution(*, cases, match: str) -> None:
+def test_invalid_selectors_are_rejected_at_resolution(
+    *, cases: Mapping[AgeSelector, str], match: str
+) -> None:
     """Off-grid, nonfinite, reversed, empty and overlapping selections
     raise instead of being rounded, dropped or truncated."""
     with pytest.raises(RegimeInitializationError, match=match):
@@ -183,7 +188,7 @@ def test_invalid_selectors_are_rejected_at_resolution(*, cases, match: str) -> N
     [({65: "a"}, (65,)), ({AgeRange(start=62): "a"}, (62, 63, 64, 65))],
 )
 def test_a_law_at_the_final_age_resolves_as_available(
-    *, cases, expected_ages: tuple[int, ...]
+    *, cases: Mapping[AgeSelector, str], expected_ages: tuple[int, ...]
 ) -> None:
     """A selection reaching the final age marks a law available there."""
     assert ByAge(cases=cases).resolve(ANNUAL).covered_ages == expected_ages
@@ -221,7 +226,7 @@ _TERMINAL_INSIDE = "marks a terminal regime only as the top-level"
     ],
 )
 def test_none_and_nested_schedules_are_rejected_inside_a_schedule(
-    *, build, match: str
+    *, build: Callable[[], ByAge], match: str
 ) -> None:
     """A schedule cannot mark a regime terminal at some ages, nor nest schedules."""
     with pytest.raises(RegimeInitializationError, match=match):
@@ -294,7 +299,11 @@ def test_until_rejects_an_off_grid_stop_age() -> None:
 
 @pytest.mark.parametrize("wrapper", [DeterministicTransition, StochasticTransition])
 @pytest.mark.parametrize("targets", [("a", "b"), (), ("a", "a")])
-def test_transition_kernels_reject_topology_metadata(*, wrapper, targets) -> None:
+def test_transition_kernels_reject_topology_metadata(
+    *,
+    wrapper: Callable[..., DeterministicTransition | StochasticTransition],
+    targets: tuple[RegimeName, ...],
+) -> None:
     """The model graph is the sole public owner of regime support."""
     with pytest.raises(TypeError, match="targets"):
         wrapper(
@@ -314,7 +323,7 @@ def test_choose_exposes_the_wrapped_signature() -> None:
     def select(work: int) -> int:
         return work
 
-    assert DeterministicTransition(func=select).__wrapped__ is select  # ty: ignore[unresolved-attribute]
+    assert DeterministicTransition(func=select).__wrapped__ is select  # ty: ignore[missing-attribute]
 
 
 def test_by_age_constructor_takes_only_cases_and_default() -> None:
@@ -324,7 +333,11 @@ def test_by_age_constructor_takes_only_cases_and_default() -> None:
 
 @pytest.mark.parametrize("wrapper", [DeterministicTransition, StochasticTransition])
 @pytest.mark.parametrize("restriction", [AgeRange(exclusive_stop=64), True])
-def test_transition_rejects_embedded_age_restrictions(*, wrapper, restriction) -> None:
+def test_transition_rejects_embedded_age_restrictions(
+    *,
+    wrapper: Callable[..., DeterministicTransition | StochasticTransition],
+    restriction: AgeRange | bool,
+) -> None:
     """Source-age support belongs to Model.edges, including invalid metadata."""
     with pytest.raises(TypeError, match="targets"):
         wrapper(
@@ -341,7 +354,7 @@ def test_transition_rejects_embedded_age_restrictions(*, wrapper, restriction) -
     ],
 )
 def test_transition_decorator_preserves_function_contract(
-    *, name: str, wrapper
+    *, name: str, wrapper: type[DeterministicTransition | StochasticTransition]
 ) -> None:
     """A public decorator preserves its targetless DAG signature."""
     decorator = getattr(lcm, name, None)

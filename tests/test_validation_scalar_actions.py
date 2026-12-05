@@ -84,7 +84,7 @@ def _next_regime(period: int) -> FloatND:
     return jnp.where(period >= 2, RegimeId.dead, RegimeId.alive)
 
 
-def test_validation_vmaps_over_action_combos():
+def test_validation_vmaps_over_action_combos() -> None:
     """simulate succeeds when a MappingLeaf param requires scalar actions."""
     n_periods = 4
 

@@ -13,7 +13,7 @@ import jax.numpy as jnp
 from _lcm.egm.step_core import _publish_V_and_carry_rows
 
 
-def test_envelope_overflow_nan_poisons_all_published_rows():
+def test_envelope_overflow_nan_poisons_all_published_rows() -> None:
     """`n_kept > n_pad` returns NaN for the V, carry-value, and marginal rows."""
     n_pad = 4
     refined_grid = jnp.asarray([1.0, 2.0, 3.0, 4.0])
@@ -38,7 +38,7 @@ def test_envelope_overflow_nan_poisons_all_published_rows():
     assert bool(jnp.all(jnp.isnan(marginal_row)))
 
 
-def test_no_overflow_keeps_published_rows_finite():
+def test_no_overflow_keeps_published_rows_finite() -> None:
     """`n_kept <= n_pad` leaves the published rows finite (the marginal row too).
 
     Guards against over-poisoning: the overflow gate must fire only on overflow,

@@ -64,13 +64,15 @@ def _alive_values(model: Model) -> np.ndarray:
     )
 
 
-def test_grid_search_sends_every_state_to_minus_infinity_on_an_unsatisfiable_pool():
+def test_grid_search_sends_every_state_to_minus_infinity_on_an_unsatisfiable_pool() -> (
+    None
+):
     """`GridSearch` leaves no admissible action when the predicate is never true."""
     values = _alive_values(_build(variant="brute", constraints={"u": unsatisfiable}))
     assert np.all(np.isneginf(values))
 
 
-def test_grid_search_publishes_finite_values_under_a_satisfiable_pool():
+def test_grid_search_publishes_finite_values_under_a_satisfiable_pool() -> None:
     """The same model under the borrowing constraint is finite everywhere.
 
     The control for the row above: `-inf` there has to come from the predicate
@@ -83,19 +85,21 @@ def test_grid_search_publishes_finite_values_under_a_satisfiable_pool():
     assert np.all(np.isfinite(values))
 
 
-def test_nbegm_refuses_the_unsatisfiable_pool_rather_than_publishing_finite_values():
+def test_nbegm_refuses_the_unsatisfiable_pool_rather_than_publishing_finite_values() -> (  # noqa: E501
+    None
+):
     """NBEGM refuses what it cannot enforce instead of solving past it."""
     with pytest.raises(ModelInitializationError, match="'u'"):
         _build(variant="nbegm", constraints={"u": unsatisfiable})
 
 
-def test_grid_search_evaluates_a_general_nonlinear_predicate():
+def test_grid_search_evaluates_a_general_nonlinear_predicate() -> None:
     """`GridSearch` admits an arbitrary callable and carries it into the solve."""
     model = _build(variant="brute", constraints={"nonlinear": nonlinear})
     assert "nonlinear" in model._regimes["alive"].solution.constraints
 
 
-def test_nbegm_refuses_a_general_nonlinear_predicate():
+def test_nbegm_refuses_a_general_nonlinear_predicate() -> None:
     """No EGM-family kernel can locate an arbitrary predicate's boundary."""
     with pytest.raises(ModelInitializationError, match="nonlinear"):
         _build(variant="nbegm", constraints={"nonlinear": nonlinear})
@@ -108,7 +112,7 @@ def outer_financeable(
     return jnp.square(consumption) + jnp.square(wealth) <= 400.0
 
 
-def test_grid_search_evaluates_the_nested_declaration():
+def test_grid_search_evaluates_the_nested_declaration() -> None:
     """The nested model's declaration reaches the grid-search solve phase."""
     model = n_nbegm_toy.build_model(
         variant="brute", constraints={"outer_financeable": outer_financeable}
@@ -116,7 +120,7 @@ def test_grid_search_evaluates_the_nested_declaration():
     assert "outer_financeable" in model._regimes["alive"].solution.constraints
 
 
-def test_nnbegm_refuses_the_nested_declaration_it_cannot_enforce():
+def test_nnbegm_refuses_the_nested_declaration_it_cannot_enforce() -> None:
     """The nested kernels refuse a predicate neither margin evaluates."""
     with pytest.raises(ModelInitializationError, match="outer_financeable"):
         n_nbegm_toy.build_model(

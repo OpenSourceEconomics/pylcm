@@ -21,6 +21,7 @@ from lcm import (
     TauchenAR1Process,
     TauchenNormalMixtureAR1Process,
 )
+from lcm.typing import FloatND
 from tests.conftest import DECIMAL_PRECISION
 
 SIGMA_EPS_SQ = 0.0161
@@ -39,7 +40,7 @@ FGP_SIGMA2 = 0.3430
     [(0.95, 5), (0.95, 25), (0.98, 5), (0.98, 25)],
     ids=str,
 )
-def test_tauchen_grid_span_matches_fgp(*, rho, n_points):
+def test_tauchen_grid_span_matches_fgp(*, rho: float, n_points: int) -> None:
     """Tauchen grid span matches FGP Eq. 5: +/- n_std * sigma_eps / sqrt(1 - rho^2)."""
     n_std = 3.0
     grid = TauchenAR1Process(
@@ -63,7 +64,7 @@ def test_tauchen_grid_span_matches_fgp(*, rho, n_points):
     [(0.95, 5), (0.95, 25), (0.98, 5), (0.98, 25)],
     ids=str,
 )
-def test_rouwenhorst_grid_span_matches_fgp(*, rho, n_points):
+def test_rouwenhorst_grid_span_matches_fgp(*, rho: float, n_points: int) -> None:
     """Rouwenhorst grid span matches FGP Eq. 13."""
     grid = RouwenhorstAR1Process(n_points=n_points, rho=rho, sigma=SIGMA_EPS, mu=0.0)
     points = grid.get_gridpoints()
@@ -88,7 +89,7 @@ def test_rouwenhorst_grid_span_matches_fgp(*, rho, n_points):
     ],
     ids=str,
 )
-def test_transition_rows_sum_to_one(*, method, rho, n_points):
+def test_transition_rows_sum_to_one(*, method: str, rho: float, n_points: int) -> None:
     """Each row of the transition matrix sums to 1."""
     grid = _make_grid(method=method, rho=rho, n_points=n_points)
     P = grid.get_transition_probs()
@@ -109,7 +110,9 @@ def test_transition_rows_sum_to_one(*, method, rho, n_points):
     ],
     ids=str,
 )
-def test_transition_probs_nonnegative(*, method, rho, n_points):
+def test_transition_probs_nonnegative(
+    *, method: str, rho: float, n_points: int
+) -> None:
     """All entries of the transition matrix are non-negative."""
     grid = _make_grid(method=method, rho=rho, n_points=n_points)
     P = grid.get_transition_probs()
@@ -121,7 +124,7 @@ def test_transition_probs_nonnegative(*, method, rho, n_points):
     [(0.95, 5), (0.95, 25), (0.98, 5), (0.98, 25)],
     ids=str,
 )
-def test_rouwenhorst_conditional_mean(*, rho, n_points):
+def test_rouwenhorst_conditional_mean(*, rho: float, n_points: int) -> None:
     """Rouwenhorst conditional mean from state i equals rho * y_i (FGP Eq. 9)."""
     grid = RouwenhorstAR1Process(n_points=n_points, rho=rho, sigma=SIGMA_EPS, mu=0.0)
     points = grid.get_gridpoints()
@@ -138,7 +141,7 @@ def test_rouwenhorst_conditional_mean(*, rho, n_points):
     [(0.95, 5), (0.95, 25), (0.98, 5), (0.98, 25)],
     ids=str,
 )
-def test_rouwenhorst_conditional_variance(*, rho, n_points):
+def test_rouwenhorst_conditional_variance(*, rho: float, n_points: int) -> None:
     """Rouwenhorst conditional variance from state i equals sigma_eps^2 (FGP Eq. 11)."""
     grid = RouwenhorstAR1Process(n_points=n_points, rho=rho, sigma=SIGMA_EPS, mu=0.0)
     points = grid.get_gridpoints()
@@ -151,7 +154,7 @@ def test_rouwenhorst_conditional_variance(*, rho, n_points):
     aaae(conditional_vars, jnp.full(n_points, SIGMA_EPS_SQ), decimal=DECIMAL_PRECISION)
 
 
-def _stationary_distribution(P):
+def _stationary_distribution(P: FloatND) -> FloatND:
     """Compute stationary distribution via eigendecomposition."""
     eigvals, eigvecs = jnp.linalg.eig(P.T)
     idx = jnp.argmin(jnp.abs(eigvals - 1.0))
@@ -159,7 +162,7 @@ def _stationary_distribution(P):
     return pi / pi.sum()
 
 
-def _markov_chain_moments(*, points, P):
+def _markov_chain_moments(*, points: FloatND, P: FloatND) -> tuple[float, float, float]:
     """Compute mean, variance, and lag-1 autocorrelation."""
     pi = _stationary_distribution(P)
     mean = jnp.dot(pi, points)
@@ -183,7 +186,7 @@ def _markov_chain_moments(*, points, P):
     ],
     ids=str,
 )
-def test_stationary_moments(*, method, rho, n_points):
+def test_stationary_moments(*, method: str, rho: float, n_points: int) -> None:
     """Markov chain stationary mean, variance, and autocorrelation match theory."""
     grid = _make_grid(method=method, rho=rho, n_points=n_points)
     points = grid.get_gridpoints()
@@ -211,7 +214,7 @@ def test_stationary_moments(*, method, rho, n_points):
     [(0.95, 5), (0.95, 25), (0.98, 5), (0.98, 25)],
     ids=str,
 )
-def test_rouwenhorst_more_accurate_than_tauchen(*, rho, n_points):
+def test_rouwenhorst_more_accurate_than_tauchen(*, rho: float, n_points: int) -> None:
     """Rouwenhorst variance and autocorrelation errors are <= Tauchen's."""
     expected_var = SIGMA_EPS_SQ / (1 - rho**2)
 
@@ -230,7 +233,9 @@ def test_rouwenhorst_more_accurate_than_tauchen(*, rho, n_points):
     assert abs(r_autocorr - rho) <= abs(t_autocorr - rho) + 1e-12
 
 
-def _make_fgp_mixture_grid(*, n_points=5, rho=0.95, n_std=3.0):
+def _make_fgp_mixture_grid(
+    *, n_points: int = 5, rho: float = 0.95, n_std: float = 3.0
+) -> TauchenNormalMixtureAR1Process:
     """Create a TauchenNormalMixture grid with FGP parameters."""
     return TauchenNormalMixtureAR1Process(
         n_points=n_points,
@@ -245,7 +250,7 @@ def _make_fgp_mixture_grid(*, n_points=5, rho=0.95, n_std=3.0):
     )
 
 
-def test_mixture_grid_span_matches_tauchen_equivalent():
+def test_mixture_grid_span_matches_tauchen_equivalent() -> None:
     """Mixture grid span equals standard Tauchen span for equivalent overall sigma."""
     rho = 0.95
     n_std = 3.0
@@ -266,21 +271,21 @@ def test_mixture_grid_span_matches_tauchen_equivalent():
     aaae(float(points[-1] - points[0]), expected_span, decimal=DECIMAL_PRECISION)
 
 
-def test_mixture_transition_rows_sum_to_one():
+def test_mixture_transition_rows_sum_to_one() -> None:
     """Each row of the TauchenNormalMixture transition matrix sums to 1."""
     grid = _make_fgp_mixture_grid(n_points=5)
     P = grid.get_transition_probs()
     aaae(P.sum(axis=1), jnp.ones(5), decimal=DECIMAL_PRECISION)
 
 
-def test_mixture_transition_probs_nonnegative():
+def test_mixture_transition_probs_nonnegative() -> None:
     """All entries of the mixture transition matrix are non-negative."""
     grid = _make_fgp_mixture_grid(n_points=5)
     P = grid.get_transition_probs()
     assert jnp.all(P >= 0)
 
 
-def test_mixture_cdf_spot_check():
+def test_mixture_cdf_spot_check() -> None:
     """Spot-check mixture CDF against manual scipy-style computation."""
     x = jnp.array([0.0, 0.1, -0.1])
     got = _mixture_cdf(
@@ -298,7 +303,7 @@ def test_mixture_cdf_spot_check():
     aaae(got, expected, decimal=DECIMAL_PRECISION)
 
 
-def test_mixture_stationary_moments():
+def test_mixture_stationary_moments() -> None:
     """Stationary moments of the mixture Markov chain approximate theory."""
     rho = 0.95
     grid = _make_fgp_mixture_grid(n_points=25, rho=rho, n_std=3.0)
@@ -322,7 +327,7 @@ def test_mixture_stationary_moments():
     aaae(got_autocorr, rho, decimal=1)
 
 
-def test_mixture_without_params_returns_nan():
+def test_mixture_without_params_returns_nan() -> None:
     """TauchenNormalMixture without params returns NaN arrays of correct shape."""
     grid = TauchenNormalMixtureAR1Process(n_points=5)
     assert not grid.is_fully_specified
@@ -332,14 +337,16 @@ def test_mixture_without_params_returns_nan():
     assert jnp.all(jnp.isnan(grid.get_transition_probs()))
 
 
-def test_mixture_fully_specified_with_all_params():
+def test_mixture_fully_specified_with_all_params() -> None:
     """TauchenNormalMixture with all params is fully specified."""
     grid = _make_fgp_mixture_grid(n_points=5)
     assert grid.is_fully_specified
     assert grid.get_gridpoints().shape == (5,)
 
 
-def _make_grid(*, method, rho, n_points):
+def _make_grid(
+    *, method: str, rho: float, n_points: int
+) -> TauchenAR1Process | RouwenhorstAR1Process:
     """Create a Tauchen or Rouwenhorst grid with FGP parameters."""
     if method == "tauchen":
         return TauchenAR1Process(

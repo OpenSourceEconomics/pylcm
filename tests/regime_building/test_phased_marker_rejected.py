@@ -20,7 +20,7 @@ _TENURE_CEILING_EARLY = 1.0
 _TENURE_CEILING_LATE = 2.0
 
 
-def test_age_specialized_grid_as_a_phased_states_solve_variant_is_rejected():
+def test_age_specialized_grid_as_a_phased_states_solve_variant_is_rejected() -> None:
     """A marker on the solve side of a `Phased` state is refused at construction.
 
     Nothing about a carried state's solve imputation can resolve a grid marker,

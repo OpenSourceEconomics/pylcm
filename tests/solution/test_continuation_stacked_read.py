@@ -22,6 +22,7 @@ from _lcm.egm.continuation import (
 from _lcm.egm.interp import interp_on_padded_grid, prepare_padded_grid
 from _lcm.solution.feasibility import BoundedResult
 from lcm.solvers import GridSearch
+from lcm.typing import FloatND, IntND, ScalarFloat
 from tests.conftest import X64_ENABLED
 from tests.test_models import negm_kinked_toy as negm_toy
 
@@ -31,7 +32,7 @@ _READ_RTOL = 1e-12 if X64_ENABLED else 2e-5
 _READ_ATOL = 1e-12 if X64_ENABLED else 2e-5
 
 
-def _prepare(carry: EGMCarry):
+def _prepare(carry: EGMCarry) -> tuple[FloatND, IntND]:
     """Prepare the whole carry's search keys and valid lengths, as the kernel does."""
     n_rows = carry.endog_grid.shape[-1]
     flat_search, flat_valid = jax.vmap(prepare_padded_grid)(
@@ -68,7 +69,7 @@ def _host_read(
     return value_read, marginal_read
 
 
-def test_stacked_read_blends_the_nodewise_candidate_maximum():
+def test_stacked_read_blends_the_nodewise_candidate_maximum() -> None:
     """The read equals `sum_k w_k max_j V_j(q; d_k)`, not `max_j sum_k w_k V_j`.
 
     Two durable nodes, two candidates whose winner *switches* across the nodes:
@@ -115,7 +116,7 @@ def test_stacked_read_blends_the_nodewise_candidate_maximum():
     np.testing.assert_allclose(float(smoothed_marginal), 0.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_masks_a_candidate_below_its_lifted_support():
+def test_stacked_read_masks_a_candidate_below_its_lifted_support() -> None:
     """A candidate is `-inf` below its own support even if its clamp would win.
 
     One durable node, two candidates. Candidate B carries the larger values but
@@ -157,7 +158,7 @@ def test_stacked_read_masks_a_candidate_below_its_lifted_support():
     np.testing.assert_allclose(float(smoothed_marginal), 1.5, atol=_READ_ATOL)
 
 
-def test_stacked_read_pins_an_earlier_clamp_winners_marginal_to_zero():
+def test_stacked_read_pins_an_earlier_clamp_winners_marginal_to_zero() -> None:
     """Strictly above a winner's own support the published marginal is zero.
 
     One durable node, two candidates. Candidate A's support ends at coh 1
@@ -203,7 +204,9 @@ def test_stacked_read_pins_an_earlier_clamp_winners_marginal_to_zero():
     np.testing.assert_allclose(float(smoothed_marginal), 0.0, atol=_READ_ATOL)
 
 
-def test_paired_read_publishes_the_left_derivative_at_a_left_owned_terminal_tie():
+def test_paired_read_publishes_the_left_derivative_at_a_left_owned_terminal_tie() -> (
+    None
+):
     """The paired (Epstein-Zin) marginal follows tie ownership to the left side.
 
     One durable node, two candidates tying at value 12 exactly at query 2.
@@ -250,7 +253,7 @@ def test_paired_read_publishes_the_left_derivative_at_a_left_owned_terminal_tie(
     np.testing.assert_allclose(float(smoothed_marginal), 1.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_propagates_a_poisoned_candidate_row():
+def test_stacked_read_propagates_a_poisoned_candidate_row() -> None:
     """An all-NaN (poisoned) candidate row poisons the stacked read's value.
 
     A poisoned carry row marks an upstream overflow; the production read must
@@ -286,7 +289,7 @@ def test_stacked_read_propagates_a_poisoned_candidate_row():
     assert bool(jnp.isnan(smoothed_value))
 
 
-def test_stacked_read_with_a_singleton_candidate_is_differentiable():
+def test_stacked_read_with_a_singleton_candidate_is_differentiable() -> None:
     """A singleton candidate keeps the read differentiable in the query.
 
     Asset-row mode publishes the Euler marginal by differentiating the
@@ -309,7 +312,7 @@ def test_stacked_read_with_a_singleton_candidate_is_differentiable():
     )
     prepared_search_grid, prepared_valid_length = _prepare(carry)
 
-    def read_value(query):
+    def read_value(query: ScalarFloat) -> ScalarFloat:
         result = _aggregate_child_choices(
             carry=carry,
             prepared_search_grid=prepared_search_grid,
@@ -332,7 +335,7 @@ def test_stacked_read_with_a_singleton_candidate_is_differentiable():
     np.testing.assert_allclose(float(derivative), 0.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_tie_publishes_the_lowest_index_marginal():
+def test_stacked_read_tie_publishes_the_lowest_index_marginal() -> None:
     """At an exact candidate crossing the production read takes the lowest index.
 
     Keeper `K(q) = 1 - q` (marginal `-1`) and adjuster `A(q) = q` (marginal `+1`)
@@ -371,7 +374,7 @@ def test_stacked_read_tie_publishes_the_lowest_index_marginal():
     np.testing.assert_allclose(float(smoothed_marginal), -2.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_tie_publishes_the_lowest_index_economic_marginal():
+def test_stacked_read_tie_publishes_the_lowest_index_economic_marginal() -> None:
     """At a tie the read publishes the lowest-index candidate's own marginal row.
 
     Candidate A carries a raw node marginal of `100` at the tie query while its
@@ -410,7 +413,7 @@ def test_stacked_read_tie_publishes_the_lowest_index_economic_marginal():
     np.testing.assert_allclose(float(smoothed_marginal), 200.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_tie_with_equal_right_slopes_takes_the_lowest_index():
+def test_stacked_read_tie_with_equal_right_slopes_takes_the_lowest_index() -> None:
     """Equal values at a tie resolve to the lowest index, not by curvature.
 
     Both candidates tie at the query `q = 1`; B's read is strictly larger for
@@ -449,7 +452,7 @@ def test_stacked_read_tie_with_equal_right_slopes_takes_the_lowest_index():
     np.testing.assert_allclose(float(smoothed_marginal), 200.0, atol=_READ_ATOL)
 
 
-def test_blend_of_a_dead_and_a_live_passive_node_keeps_the_infeasible_pair():
+def test_blend_of_a_dead_and_a_live_passive_node_keeps_the_infeasible_pair() -> None:
     """A `-inf` blended value carries an exactly-zero marginal.
 
     At the lower passive node every candidate's lifted support starts above the
@@ -488,7 +491,7 @@ def test_blend_of_a_dead_and_a_live_passive_node_keeps_the_infeasible_pair():
     assert float(smoothed_marginal) == 0.0
 
 
-def test_stacked_read_matches_host_max_of_reads_on_curved_rows():
+def test_stacked_read_matches_host_max_of_reads_on_curved_rows() -> None:
     """On curved rows the read equals the host nodewise-max-then-blend exactly.
 
     Two durable nodes, two candidates with genuinely interpolated (concave)
@@ -561,7 +564,7 @@ def test_stacked_read_matches_host_max_of_reads_on_curved_rows():
     )
 
 
-def test_a_poisoned_candidate_at_a_nonzero_index_keeps_the_collapse_nan():
+def test_a_poisoned_candidate_at_a_nonzero_index_keeps_the_collapse_nan() -> None:
     """A NaN candidate value survives the stacked collapse as NaN.
 
     A poisoned carry row (loud upper-envelope overflow) reads as a NaN
@@ -584,7 +587,7 @@ def test_a_poisoned_candidate_at_a_nonzero_index_keeps_the_collapse_nan():
     assert bool(jnp.isnan(left_side[0]))
 
 
-def test_negm_solver_declares_its_stacked_candidate_count():
+def test_negm_solver_declares_its_stacked_candidate_count() -> None:
     """A NEGM solver's published carry stacks one row per outer node plus keeper.
 
     The parent's continuation read sizes its candidate axis off this
@@ -596,7 +599,7 @@ def test_negm_solver_declares_its_stacked_candidate_count():
     )
 
 
-def test_non_stacking_solvers_declare_zero_stacked_candidates():
+def test_non_stacking_solvers_declare_zero_stacked_candidates() -> None:
     """A solver that publishes an already-collapsed carry declares no candidates.
 
     An outer margin folded inside the solver (or no outer margin at all)
@@ -607,7 +610,9 @@ def test_non_stacking_solvers_declare_zero_stacked_candidates():
     assert GridSearch().egm_continuation_layout.n_stacked_candidates == 0
 
 
-def test_a_carry_without_the_declared_candidate_axis_fails_with_a_contract_error():
+def test_a_carry_without_the_declared_candidate_axis_fails_with_a_contract_error() -> (
+    None
+):
     """A stacking declaration that disagrees with the carry shape names itself.
 
     When the declared candidate count is positive but the carry block carries
@@ -638,7 +643,7 @@ def test_a_carry_without_the_declared_candidate_axis_fails_with_a_contract_error
         )
 
 
-def test_stacked_read_terminal_tie_is_owned_by_the_lowest_index():
+def test_stacked_read_terminal_tie_is_owned_by_the_lowest_index() -> None:
     """At a shared terminal abscissa the production read takes the lowest index.
 
     Both candidates end at the query `q = 2` with value 2. The exact tie goes to
@@ -676,7 +681,7 @@ def test_stacked_read_terminal_tie_is_owned_by_the_lowest_index():
     np.testing.assert_allclose(float(smoothed_marginal), 4.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_terminal_duplicate_left_owner_publishes_left_record():
+def test_stacked_read_terminal_duplicate_left_owner_publishes_left_record() -> None:
     """The production read publishes a left-germ winner's left marginal record.
 
     The left owner ends in a duplicated terminal abscissa (marginal records 1
@@ -718,7 +723,7 @@ def test_stacked_read_terminal_duplicate_left_owner_publishes_left_record():
     np.testing.assert_allclose(float(smoothed_marginal), 2.0, atol=_READ_ATOL)
 
 
-def test_stacked_read_earlier_clamp_winner_publishes_zero_marginal():
+def test_stacked_read_earlier_clamp_winner_publishes_zero_marginal() -> None:
     """The production read zeroes a winner's marginal past its own support.
 
     The winning candidate's support ends at coh 1 (its value clamps at 2); the
@@ -760,7 +765,7 @@ def test_stacked_read_earlier_clamp_winner_publishes_zero_marginal():
     np.testing.assert_allclose(float(smoothed_marginal), 0.0, atol=_READ_ATOL)
 
 
-def test_passive_blend_chooses_the_side_after_blending_tied_winners():
+def test_passive_blend_chooses_the_side_after_blending_tied_winners() -> None:
     """A passive blend of heterogeneous-support nodes picks one side after it.
 
     Two passive nodes are read at the same query `q = 2`, each with an exact

@@ -449,9 +449,9 @@ def test_legacy_age_model_state_restores_an_explicit_clock(
     if declaration:
         starts = lcm.InitialNodes(by_age={0: "work"})
         object.__delattr__(starts, "by_period")
-        state["initial_nodes"] = starts  # ty: ignore[invalid-key]
+        state["initial_nodes"] = starts  # ty: ignore[invalid-typed-dict-key]
     else:
-        state["initial_nodes"] = model.graph.initial_nodes  # ty: ignore[invalid-key]
+        state["initial_nodes"] = model.graph.initial_nodes  # ty: ignore[invalid-typed-dict-key]
     del state["_time"]
     state.pop("_post_decision_shocks", None)
     restored = lcm.Model.__new__(lcm.Model)
@@ -3702,7 +3702,7 @@ def _affordable_reading_period(
 class _AggregatorReadingPeriod(lcm.LinearAggregator):
     """An additive aggregator of one's own that also reads `period`."""
 
-    def __call__(  # ty: ignore[invalid-method-override]
+    def __call__(  # ty: ignore[incompatible-method-override]
         self, *, utility: FloatND, CE: FloatND, discount_factor: FloatND, period: Period
     ) -> FloatND:
         _read(period)

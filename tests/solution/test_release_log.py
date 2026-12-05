@@ -101,9 +101,9 @@ def test_a_gated_continuation_is_released_by_the_source_that_reads_it() -> None:
     """Every released Wbar names the source's own dispatch as the closer."""
     _, records, _ = _solve_with_release_log()
     released = [
-        (r.artifact_key, r.closing_dispatch)  # ty: ignore[unresolved-attribute]
+        (r.artifact_key, r.closing_dispatch)  # ty: ignore[missing-attribute]
         for r in records
-        if r.artifact_key.kind  # ty: ignore[unresolved-attribute]
+        if r.artifact_key.kind  # ty: ignore[missing-attribute]
         is ValueArtifactKind.GATED_CONTINUATION
     ]
 
@@ -119,7 +119,7 @@ def test_no_regime_value_is_ever_released() -> None:
     _, records, solution = _solve_with_release_log()
 
     assert not any(
-        r.artifact_key.kind  # ty: ignore[unresolved-attribute]
+        r.artifact_key.kind  # ty: ignore[missing-attribute]
         is ValueArtifactKind.REGIME_VALUE
         for r in records
     )
@@ -266,7 +266,7 @@ def test_a_compiled_model_handing_its_grid_through_still_releases_a_leaf() -> No
         logger.removeHandler(handler)
 
     assert any(
-        record.artifact_key.kind  # ty: ignore[unresolved-attribute]
+        record.artifact_key.kind  # ty: ignore[missing-attribute]
         is ValueArtifactKind.CONTINUATION_LEAF
         for record in handler.records
     )

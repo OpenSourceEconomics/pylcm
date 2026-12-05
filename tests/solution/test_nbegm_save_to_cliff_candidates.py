@@ -11,8 +11,10 @@ near-cliff nodes capture.
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 import _lcm.solution.nbegm as solvers_mod
+from lcm.typing import FloatND
 from tests.test_models import nbegm_jump_ride_along_toy as toy
 
 
@@ -29,7 +31,9 @@ def _solve_alive_p0(n_savings: int) -> np.ndarray:
     return np.asarray(solution[0]["alive"])
 
 
-def test_cliff_candidates_recover_the_save_to_cliff_payoff(monkeypatch):
+def test_cliff_candidates_recover_the_save_to_cliff_payoff(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A 12-node solve recovers the cliff payoff its nodes alone forfeit.
 
     With savings-node candidates only, the coarse solve sits far below the
@@ -43,7 +47,7 @@ def test_cliff_candidates_recover_the_save_to_cliff_payoff(monkeypatch):
 
     original = solvers_mod._cliff_savings_targets
 
-    def all_dead_targets(**kwargs):
+    def all_dead_targets(**kwargs) -> FloatND:  # noqa: ANN003, RUF100 - forwards every _cliff_savings_targets keyword verbatim; no keyword type mirrors them
         return jnp.full_like(original(**kwargs), jnp.nan)
 
     monkeypatch.setattr(solvers_mod, "_cliff_savings_targets", all_dead_targets)
