@@ -2600,3 +2600,29 @@ def test_replayed_function_visits_give_the_full_walk_digest(
     walked = collective_household.get_model(n_periods=3)._model_structure_fingerprint
 
     assert replayed == walked
+
+
+def _lands_at_zero() -> int:
+    return 0
+
+
+def _lands_at_one() -> int:
+    return 1
+
+
+def test_dependency_closure_binds_the_functions_it_captures() -> None:
+    """A dags DAG is a closure of a dependency over the model's functions; the
+    dependency's name and version alone would make DAGs of different functions
+    one fingerprint."""
+    zero, one = (
+        concatenate_functions(functions={"x": function}, targets="x")
+        for function in (_lands_at_zero, _lands_at_one)
+    )
+    assert fingerprints._semantic_fingerprint(zero) != (
+        fingerprints._semantic_fingerprint(one)
+    )
+    assert fingerprints._semantic_fingerprint(zero) == (
+        fingerprints._semantic_fingerprint(
+            concatenate_functions(functions={"x": _lands_at_zero}, targets="x")
+        )
+    )
