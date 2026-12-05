@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.util
+import re
 from collections.abc import Callable
 from typing import cast
 
@@ -11,6 +12,7 @@ import pytest
 
 from _lcm.grids import Grid
 from _lcm.shock_registry import ShockBinding, create_shock_registry
+from _lcm.typing import DataclassInstance
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -22,12 +24,15 @@ from lcm import (
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
+    MutualConsent,
     PCOnActions,
     PCOnWeight,
+    Phased,
     Regime,
+    Transfer,
     categorical,
 )
-from lcm.exceptions import ShockDeclarationError
+from lcm.exceptions import RegimeInitializationError, ShockDeclarationError
 from lcm.shocks import (
     Discrete,
     Law,
@@ -757,3 +762,374 @@ def test_observed_law_of_a_group_only_the_destination_draws_is_the_landing_law(
     movers = frame[frame["regime_name"] == "couple"]
     assert len(movers) > 0
     np.testing.assert_array_equal(movers[shock], movers[f"source__{shock}"])
+
+
+# A pair of members f and m separates under PCOnActions when the observed shock g is
+# high. Only the destinations draw g, with Pr(high) = 2/3 at x = 0 and 1/3 at x = 1.
+# Staying pays 0.5 and landing pays g, so with one law of Pr(high) = 2/3 at both
+# landings each member's value is 2/3 + 1/3 * 0.5 = 5/6.
+@categorical(ordered=False)
+class _SeparateIds:
+    pair: ScalarInt
+    q1: ScalarInt
+    q2: ScalarInt
+
+
+@categorical(ordered=False)
+class _SharedIds:
+    pair: ScalarInt
+    q: ScalarInt
+
+
+@categorical(ordered=False)
+class _CoupleIds:
+    pair: ScalarInt
+    couple: ScalarInt
+
+
+_X = DiscreteGrid(values=jnp.asarray([0, 1]))
+
+
+def _g_by_landing(x: ScalarInt) -> FloatND:
+    high = jnp.where(x == 0, 2.0 / 3.0, 1.0 / 3.0)
+    return jnp.stack((1.0 - high, high))
+
+
+def _g_flat_reading_x(x: ScalarInt) -> FloatND:
+    return jnp.stack((1.0 / 3.0 + 0.0 * x, 2.0 / 3.0 + 0.0 * x))
+
+
+def _g_flat() -> FloatND:
+    return jnp.asarray([1.0 / 3.0, 2.0 / 3.0])
+
+
+def _g_by_level(level: FloatND) -> FloatND:
+    return jnp.stack((1.0 - level, level))
+
+
+def _level(x: ScalarInt) -> FloatND:
+    return jnp.where(x == 0, 2.0 / 3.0, 1.0 / 3.0)
+
+
+def _same_level(x: ScalarInt) -> FloatND:
+    return jnp.where(x < 1, 2.0 / 3.0, 1.0 / 3.0)
+
+
+def _stay() -> FloatND:
+    return jnp.asarray(0.5)
+
+
+def _land(*, g: ScalarInt, x: ScalarInt) -> FloatND:
+    return 1.0 * g + 0.0 * x
+
+
+def _land_f(*, g: ScalarInt, x: ScalarInt) -> FloatND:
+    return 1.0 * g + 0.0 * x
+
+
+def _land_m(*, g: ScalarInt, x: ScalarInt) -> FloatND:
+    return 1.0 * g + 0.0 * x
+
+
+def _to_zero() -> ScalarInt:
+    return jnp.int32(0)
+
+
+def _also_to_zero() -> ScalarInt:
+    return jnp.int32(0)
+
+
+def _to_one() -> ScalarInt:
+    return jnp.int32(1)
+
+
+def _to_y(y: ScalarInt) -> ScalarInt:
+    return y
+
+
+def _from_s(s: FloatND) -> ScalarInt:
+    return jnp.rint(s).astype(jnp.int32)
+
+
+def _no_transfer() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _separating_pair(
+    *,
+    layout: str,
+    projections: tuple[Callable[..., ScalarInt], Callable[..., ScalarInt]],
+    probs: Callable[..., FloatND] = _g_by_landing,
+    order: str = "fm",
+    source_state: bool = False,
+    levels: tuple[Callable[..., FloatND], Callable[..., FloatND]] | None = None,
+    transfer: Transfer | None = None,
+    phased_f: bool = False,
+) -> Model:
+    """Members f and m of `pair` land by `projections`; only destinations draw g.
+
+    `layout` is `two_regimes` (q1, q2), `one_regime` (both into q) or `couple` (both
+    into one couple regime). `levels` are the landing regimes' helpers `level`,
+    for a law that reads it. With `source_state`, `pair` has a state y that the
+    projections may read. With `transfer`, the rule is mutual consent with it.
+    With `phased_f`, f's projection is `Phased`, the same in both phases.
+    """
+    f_to, m_to = projections
+
+    def landing(index: int) -> Regime:
+        helper = {} if levels is None else {"level": levels[index]}
+        return Regime(
+            states={"x": _X}, functions={"utility": _land, **helper}, shocks=("gg",)
+        )
+
+    others: dict[str, Regime]
+    if layout == "couple":
+        destinations = {
+            "f": Destination(regime="couple", role="f", projection={"x": f_to}),
+            "m": Destination(regime="couple", role="m", projection={"x": m_to}),
+        }
+        others = {
+            "couple": Regime(
+                states={"x": _X},
+                functions={
+                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                },
+                shocks=("gg",),
+            )
+        }
+        ids: type[DataclassInstance] = _CoupleIds
+    elif layout == "one_regime":
+        destinations = {
+            "f": Destination(regime="q", projection={"x": f_to}),
+            "m": Destination(regime="q", projection={"x": m_to}),
+        }
+        others = {"q": landing(0)}
+        ids = _SharedIds
+    else:
+        destinations = {
+            "f": Destination(regime="q1", projection={"x": f_to}),
+            "m": Destination(regime="q2", projection={"x": m_to}),
+        }
+        others = {"q1": landing(0), "q2": landing(1)}
+        ids = _SeparateIds
+    if phased_f:
+        destinations["f"] = Destination(
+            regime=destinations["f"].regime,
+            role=destinations["f"].role,
+            projection=Phased(solve={"x": f_to}, simulate={"x": f_to}),
+        )
+    if order == "mf":
+        destinations = {"m": destinations["m"], "f": destinations["f"]}
+    return Model(
+        n_periods=1,
+        regimes={
+            "pair": Regime(
+                states={"y": _X} if source_state else {},
+                functions={
+                    "utility": CollectiveUtility(utilities={"f": _stay, "m": _stay})
+                },
+                composition_action=CompositionAction(
+                    destinations=destinations,
+                    rule=PCOnActions()
+                    if transfer is None
+                    else MutualConsent(transfer=transfer),
+                    observes=("g",),
+                ),
+            ),
+            **others,
+        },
+        regime_id_class=ids,
+        initial_nodes=InitialNodes(by_period={0: ("pair",)}),
+        edges={},
+        shocks={
+            "gg": ShockGroup(shocks={"g": Discrete(categories=_Outcome, probs=probs)})
+        },
+    )
+
+
+@pytest.mark.parametrize("order", ["fm", "mf"])
+@pytest.mark.parametrize("layout", ["two_regimes", "one_regime"])
+def test_observed_group_with_different_laws_at_two_landings_is_refused(
+    *, layout: str, order: str
+) -> None:
+    """One draw cannot have Pr(high) 2/3 at f's landing and 1/3 at m's."""
+    target = "q1" if layout == "two_regimes" else "q"
+    other = "q2" if layout == "two_regimes" else "q"
+    with pytest.raises(
+        RegimeInitializationError,
+        match=(
+            rf"Regime 'pair' observes group 'gg'.*member 'f' into '{target}' with "
+            rf"projection \{{'x': '_to_zero'\}}.*member 'm' into '{other}' with "
+            r"projection \{'x': '_to_one'\}.*reads state 'x'.*same law at landing.*"
+            r"draw 'gg' in 'pair'"
+        )
+        if order == "fm"
+        else r"member 'm' into .*'_to_one'.*member 'f' into .*'_to_zero'",
+    ):
+        _separating_pair(layout=layout, projections=(_to_zero, _to_one), order=order)
+
+
+@pytest.mark.parametrize(
+    ("layout", "projections", "probs"),
+    [
+        ("couple", (_to_zero, _to_zero), _g_by_landing),
+        ("two_regimes", (_to_zero, _to_zero), _g_by_landing),
+        ("two_regimes", (_to_zero, _to_one), _g_flat),
+        ("one_regime", (_to_zero, _to_one), _g_flat),
+    ],
+    ids=["couple", "same-projection", "law-without-x", "law-without-x-one-regime"],
+)
+def test_observed_group_with_one_law_at_both_landings_has_one_draw(
+    *,
+    layout: str,
+    projections: tuple[Callable[[], ScalarInt], Callable[[], ScalarInt]],
+    probs: Callable[..., FloatND],
+) -> None:
+    """Both members see Pr(high) = 2/3, so each value is 2/3 + 1/3 * 0.5 = 5/6."""
+    model = _separating_pair(layout=layout, projections=projections, probs=probs)
+    values = np.asarray(model.solve(params={}, log_level="off").values[0]["pair"])
+    np.testing.assert_allclose(values, 5 / 6, rtol=1e-6)
+
+
+def test_same_projection_of_a_source_state_gives_one_law_at_both_landings() -> None:
+    """Both members land at x = y, so the law is Pr(high) = 2/3 at y = 0 (value 5/6)
+    and 1/3 at y = 1 (value 1/3 + 2/3 * 0.5 = 2/3), the same for both members."""
+    model = _separating_pair(
+        layout="two_regimes", projections=(_to_y, _to_y), source_state=True
+    )
+    values = np.asarray(model.solve(params={}, log_level="off").values[0]["pair"])
+    np.testing.assert_allclose(values, [[5 / 6, 5 / 6], [2 / 3, 2 / 3]], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("projections", "probs", "levels", "reason"),
+    [
+        (
+            (_to_zero, _also_to_zero),
+            _g_by_landing,
+            None,
+            "set by different functions",
+        ),
+        ((_to_zero, _to_one), _g_flat_reading_x, None, "set by different functions"),
+        (
+            (_to_zero, _to_zero),
+            _g_by_level,
+            (_level, _same_level),
+            "different functions or parameters",
+        ),
+    ],
+    ids=["equal-values", "law-ignores-x", "law-helper"],
+)
+def test_observed_group_law_equality_not_proved_statically_is_refused(
+    *,
+    projections: tuple[Callable[[], ScalarInt], Callable[[], ScalarInt]],
+    probs: Callable[..., FloatND],
+    levels: tuple[Callable[..., FloatND], Callable[..., FloatND]] | None,
+    reason: str,
+) -> None:
+    """Equal laws that the static proof cannot show equal are refused conservatively."""
+    with pytest.raises(
+        RegimeInitializationError, match=rf"Regime 'pair' observes group 'gg'.*{reason}"
+    ):
+        _separating_pair(
+            layout="two_regimes", projections=projections, probs=probs, levels=levels
+        )
+
+
+def test_observed_group_law_read_at_two_transfers_names_the_member_and_transfer() -> (
+    None
+):
+    """Landing at x = rint(s), f's law differs between the default and a candidate."""
+    transfer = Transfer(
+        name="s",
+        candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+        default=_no_transfer,
+    )
+    with pytest.raises(RegimeInitializationError) as error:
+        _separating_pair(
+            layout="two_regimes", projections=(_from_s, _from_s), transfer=transfer
+        )
+    message = str(error.value)
+    assert "_lcm_transfer" not in message
+    assert re.search(
+        r"member 'f' into 'q1' with projection \{'x': '_from_s'\} at the default "
+        r"transfer 's' from '_no_transfer'.*member 'f' into 'q1' with projection "
+        r"\{'x': '_from_s'\} at transfer candidate s = 0\.0.*same law at both "
+        r"transfers.*leave the states the law reads unchanged.*draw 'gg' in 'pair'",
+        message,
+    )
+
+
+def test_refusal_names_the_functions_of_a_phased_projection() -> None:
+    """The declaration is resolved for the phase of the reads before it is named."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"member 'f' into 'q1' with projection \{'x': '_to_zero'\} and "
+        r"of member 'm' into 'q2' with projection \{'x': '_to_one'\}",
+    ):
+        _separating_pair(
+            layout="two_regimes", projections=(_to_zero, _to_one), phased_f=True
+        )
+
+
+@categorical(ordered=False)
+class _ConsentIds:
+    single_f: ScalarInt
+    single_m: ScalarInt
+    couple: ScalarInt
+
+
+def _consent_formation() -> Model:
+    """single_f forms a couple at x = 0 by consent; the counterparty single_m lands at
+    x = 1. The couple and single_m both draw g by a law that reads x."""
+    return Model(
+        n_periods=1,
+        regimes={
+            "single_f": Regime(
+                functions={"utility": _stay},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="couple", role="f", projection={"x": _to_zero}
+                        )
+                    },
+                    rule=Consent(
+                        counterparty=Counterparty(
+                            regime="single_m", role="m", projection={"x": _to_one}
+                        )
+                    ),
+                    observes=("g",),
+                ),
+            ),
+            "single_m": Regime(
+                states={"x": _X}, functions={"utility": _land}, shocks=("gg",)
+            ),
+            "couple": Regime(
+                states={"x": _X},
+                functions={
+                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                },
+                shocks=("gg",),
+            ),
+        },
+        regime_id_class=_ConsentIds,
+        initial_nodes=InitialNodes(by_period={0: ("single_f",)}),
+        edges={},
+        shocks={
+            "gg": ShockGroup(
+                shocks={"g": Discrete(categories=_Outcome, probs=_g_by_landing)}
+            )
+        },
+    )
+
+
+def test_refusal_names_the_counterparty_under_consent() -> None:
+    """The landing of the counterparty is named as the counterparty, with the
+    projection of the consent rule's counterparty."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"member 'self' into 'couple' with projection \{'x': '_to_zero'\} and "
+        r"of the counterparty into 'single_m' with projection \{'x': '_to_one'\}.*"
+        r"Give the member and the counterparty the same law at landing",
+    ):
+        _consent_formation()
