@@ -10,7 +10,7 @@ from _lcm.model_graph import GraphEdges
 from _lcm.params.temporal import temporal_parameter_names
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.schedules import RegimeTransitionLaw
-from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.regime_law import RegimeLaws
 from _lcm.shock_registry import _iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
 from _lcm.utils.functools import is_user_function
@@ -309,7 +309,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
                     for destination in destinations
                     if stage_of[destination] == stage
                     for shock in _drawn(regime=regimes[destination], shocks=shocks)
-                    & _reads(regime=regimes[destination], law=laws[destination])
+                    & _reads(regime=regimes[destination])
                 }
             )
             if unseen:
@@ -404,23 +404,30 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     @functools.cache
     def reached_from_utility(
         *, name: RegimeName, age: UserAge, seen: frozenset[RegimeName] = frozenset()
-    ) -> bool:
+    ) -> bool | None:
         """Return whether every path into `name` within the period meets a utility.
 
         A path follows edges and composition actions; one that returns to a regime
-        already on it is not followed.
+        already on it is not followed. Return None if no path is followed.
         """
         sources = {
             source
             for source, targets in in_period.get(age, {}).items()
             if name in targets
         } | entered_by.get(name, set())
-        sources -= seen | {name}
-        return bool(sources) and all(
-            has_utility[source]
-            or reached_from_utility(name=source, age=age, seen=seen | {name})
-            for source in sources
-        )
+        sources.discard(name)
+        if not sources:
+            return False
+        followed = [
+            branch
+            for source in sources - seen
+            if (
+                branch := has_utility[source]
+                or reached_from_utility(name=source, age=age, seen=seen | {name})
+            )
+            is not None
+        ]
+        return all(followed) if followed else None
 
     def may_omit_utility(name: RegimeName) -> bool:
         """Return whether `name` is linked to a utility at each age it is in."""
@@ -432,7 +439,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         }
         return bool(ages) and all(
             reaches_utility(name=name, age=age)
-            or reached_from_utility(name=name, age=age)
+            or reached_from_utility(name=name, age=age) is True
             for age in ages
         )
 
@@ -461,12 +468,15 @@ def _drawn(*, regime: Regime, shocks: Mapping[ShockGroupName, ShockGroup]) -> se
     }
 
 
-def _reads(*, regime: Regime, law: RegimeLaw) -> set[str]:
-    """Return the names the regime's declared functions and its law read or observe."""
-    declared = (regime, law.transition, law.gated_edges)
+def _reads(*, regime: Regime) -> set[str]:
+    """Return what the regime's declarations read and its composition action observes.
+
+    The regime's law is left out: the engine draws a shock for a departure only where
+    the destination's problem reads it, and a read in the law alone does not.
+    """
     return {
         name
-        for func in _iter_declared_callables(declared)
+        for func in _iter_declared_callables(regime)
         for name in inspect.signature(func).parameters
     } | set(
         () if regime.composition_action is None else regime.composition_action.observes
