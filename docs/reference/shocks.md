@@ -285,3 +285,76 @@ CDF bins on a physical equally spaced grid are not a standard-normal base rule
 transformed through mixture quantiles. Persistent processes and transition-local state
 laws keep their existing consumers. An empty registry and empty regime references leave
 feature-free durable fingerprints unchanged.
+
+(phase-specific-shock-laws)=
+
+## Different laws in the solution and in simulation
+
+An agent can solve under a perceived law while simulated draws follow the actual law.
+Give the law parameter a named function that reads a regime function declared with
+`Phased(solve=..., simulate=...)`:
+
+```python
+import jax.numpy as jnp
+
+from lcm import Phased, Regime
+from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
+
+
+def p_good_perceived():
+    return jnp.asarray(0.3)
+
+
+def p_good_actual():
+    return jnp.asarray(0.8)
+
+
+def luck_probs(*, p_good):
+    return jnp.stack([1.0 - p_good, p_good], axis=-1)
+
+
+def eps_location(*, eps_mean):
+    return eps_mean
+
+
+def eps_mean_perceived():
+    return jnp.asarray(0.0)
+
+
+def eps_mean_actual():
+    return jnp.asarray(0.5)
+
+
+shocks = {
+    "fortune": ShockGroup(shocks={"luck": Discrete(categories=Luck, probs=luck_probs)}),
+    "noise": ShockGroup(
+        shocks={"eps": Normal(mu=eps_location, sigma=1.0)},
+        nodes=Product(eps=GaussHermite(5)),
+    ),
+}
+alive = Regime(
+    actions={"work": work_grid},
+    functions={
+        "utility": utility,
+        "p_good": Phased(solve=p_good_perceived, simulate=p_good_actual),
+        "eps_mean": Phased(solve=eps_mean_perceived, simulate=eps_mean_actual),
+    },
+    shocks=("fortune", "noise"),
+)
+```
+
+The registry binds each group's law once per phase:
+
+- the solution's expectation over the shock uses the `solve` law;
+- simulated draws use the `simulate` law;
+- a composition action's `observes=` sees the simulated draw, so it follows the
+  `simulate` law too.
+
+Two forms are refused:
+
+- `Phased` directly on a group (`Model(shocks={"g": Phased(...)})`) or on a law
+  coefficient (`Discrete(probs=Phased(...))`, `Normal(mu=Phased(...))`). Each raises a
+  `ModelInitializationError` at construction. Put `Phased` on a regime function instead.
+- Different runtime law parameters. A `None` parameter takes its value from
+  `params[group]`, which solve and simulate share. Simulating a stored solution with
+  other values raises `InvalidSimulationInputError`.
