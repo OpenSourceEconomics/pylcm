@@ -1,0 +1,711 @@
+"""`FactoredGridSearch` agrees with `GridSearch` and refuses what it cannot solve.
+
+Every model is built twice: once as declared, with `GridSearch`, and once with every
+regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are solved by
+`model.solve()`, and every period's values must agree.
+"""
+
+import contextlib
+import dataclasses
+import functools
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Concatenate, Literal, cast
+
+import jax.numpy as jnp
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+import pytest
+
+from _lcm.bellman_compiler import admission, pylcm_solver, rules
+from _lcm.bellman_compiler.admission import (
+    PLAN_RECORD_FIELDS,
+    CompiledGroup,
+    PlanOptions,
+)
+from _lcm.bellman_compiler.frontend import ModelContext
+from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.planner import BellmanPlan, Schedule, StepId
+from _lcm.grids import Grid
+from lcm import ExecutionConfig, Model, Regime
+from lcm.exceptions import (
+    InvalidRegimeTransitionProbabilitiesError,
+    UnsupportedModelError,
+)
+from lcm.persistence import load_solution, save_solution
+from lcm.solver_api import ResultRetention, SolutionResult
+from lcm.solvers import FactoredGridSearch, GridSearch
+from lcm.typing import FloatND, RegimeName, UserParams
+from tests.conftest import assert_agrees_to_ulp
+from tests.test_models import factored_grid_search_models as fm
+
+type ModelAndParams = tuple[Model, UserParams]
+
+
+def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
+    from lcm import PowerMean  # noqa: PLC0415
+    from lcm_examples import (  # noqa: PLC0415
+        epstein_zin,
+        iskhakov_et_al_2017,
+        mortality,
+        precautionary_savings_health,
+        stochastic_volatility,
+        tiny,
+    )
+
+    return {
+        "tiny": lambda: (tiny.get_model(), tiny.get_params()),
+        "mortality": lambda: (
+            mortality.get_model(n_periods=4),
+            mortality.get_params(n_periods=4),
+        ),
+        "iskhakov_et_al_2017": lambda: (
+            iskhakov_et_al_2017.get_model.__wrapped__(n_periods=6),
+            iskhakov_et_al_2017.get_params(n_periods=6),
+        ),
+        "precautionary_savings_health": lambda: (
+            precautionary_savings_health.get_model(),
+            precautionary_savings_health.get_params(),
+        ),
+        "stochastic_volatility": lambda: (
+            stochastic_volatility.get_model.__wrapped__(),
+            stochastic_volatility.get_params(),
+        ),
+        "epstein_zin_power_mean": lambda: (
+            epstein_zin.get_model(certainty_equivalent=PowerMean()),
+            epstein_zin.get_params(risk_aversion=2.0),
+        ),
+        "epstein_zin_expected_utility": lambda: (
+            epstein_zin.get_model(certainty_equivalent=None),
+            epstein_zin.get_params(risk_aversion=None),
+        ),
+    }
+
+
+def _test_models() -> dict[str, Callable[[], ModelAndParams]]:
+    from tests.test_models import (  # noqa: PLC0415
+        independent_types,
+        many_actions,
+        stochastic,
+        taste_shocks_toy,
+    )
+
+    cases: dict[str, Callable[[], ModelAndParams]] = {
+        "stochastic": lambda: (
+            stochastic.get_model.__wrapped__(n_periods=4),
+            stochastic.get_params(n_periods=4),
+        ),
+        "independent_types": lambda: (
+            independent_types.get_model(),
+            independent_types.get_params(),
+        ),
+        "many_actions": lambda: (many_actions.get_model(), many_actions.get_params()),
+        "taste_shocks_toy": lambda: (
+            taste_shocks_toy.get_model(),
+            taste_shocks_toy.get_params(scale=0.5),
+        ),
+    }
+    return cases
+
+
+def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
+    cases: dict[str, Callable[[], ModelAndParams]] = {
+        "phased_law": fm.phased_model,
+        "grid_points_from_params": fm.runtime_points_model,
+        "switching_cost": fm.switching_cost_model,
+        "two_targets": fm.two_target_model,
+    }
+    for kind in ("lin", "log"):
+        cases[f"piecewise_{kind}_grid"] = lambda kind=kind: fm.piecewise_grid_model(
+            kind
+        )
+    for kind in ("iid", "ar1"):
+        cases[f"normal_mixture_{kind}"] = lambda kind=kind: fm.mixture_process_model(
+            kind
+        )
+    for edges in ("periods", "period_range", "age_range", "by_period"):
+        cases[f"time_varying_wage_{edges}"] = lambda edges=edges: fm.temporal_model(
+            edges
+        )
+    for law in ("resources", "savings"):
+        cases[f"decorated_functions_{law}"] = lambda law=law: fm.function_model(law)
+    for mode in ("clip_lookup", "clip_state"):
+        cases[f"off_grid_{mode}"] = lambda mode=mode: fm.off_grid_model(mode)
+    for kind in ("age", "period"):
+        cases[f"{kind}_specialized"] = lambda kind=kind: fm.specialized_model(kind)
+    for variant in (
+        "lognormal",
+        "uniform",
+        "mixture",
+        "qmc",
+        "two",
+        "user",
+        "discrete",
+    ):
+        cases[f"current_shocks_{variant}"] = lambda variant=variant: fm.shock_model(
+            variant
+        )
+    for kind in ("cara", "entropic"):
+        cases[f"certainty_equivalent_{kind}"] = lambda kind=kind: (
+            fm.certainty_equivalent_model(kind)
+        )
+    return cases
+
+
+CASES: dict[str, Callable[[], ModelAndParams]] = {
+    **_building_block_models(),
+    **_test_models(),
+    **_lcm_examples(),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_values_agree_with_grid_search(case: str) -> None:
+    """Every period's values agree with `GridSearch`'s to a few units in the last place.
+
+    Both solvers evaluate the same Bellman equation on the same grids; the factored
+    plan sums and maximizes in a different order, so values agree to rounding at the
+    scale of the value function, and the infeasible (-inf) cells are the same.
+    """
+    model, params = CASES[case]()
+    with _factored_regimes():
+        factored_model, _ = CASES[case]()
+    _assert_switched(factored_model)
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
+# Cases covering every decision path: max, stay/switch, smoothed max, current shocks,
+# lotteries, processes, off-grid reads and simulation-phase transitions.
+SIMULATED = (
+    "current_shocks_two",
+    "epstein_zin_power_mean",
+    "iskhakov_et_al_2017",
+    "many_actions",
+    "mortality",
+    "normal_mixture_ar1",
+    "off_grid_clip_state",
+    "phased_law",
+    "stochastic",
+    "switching_cost",
+    "taste_shocks_toy",
+    "tiny",
+)
+
+
+@pytest.mark.parametrize("case", SIMULATED)
+def test_simulation_agrees_with_grid_search(case: str) -> None:
+    """Agents simulated from the same draws make the same choices under both solvers.
+
+    The factored solver decides with its own plan: every max keeps its argmax, read
+    back from the outermost max inwards. Ties break as `GridSearch` breaks them, so
+    states and actions agree exactly and values to rounding.
+    """
+    model, params = CASES[case]()
+    with _factored_regimes():
+        factored_model, _ = CASES[case]()
+    _assert_switched(factored_model)
+    initial_conditions = _initial_conditions(model)
+    expected = _simulate(
+        model=model, params=params, initial_conditions=initial_conditions
+    )
+    got = _simulate(
+        model=factored_model, params=params, initial_conditions=initial_conditions
+    )
+    pd.testing.assert_frame_equal(
+        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
+    )
+    value, expected_value = got["value"].to_numpy(), expected["value"].to_numpy()
+    np.testing.assert_array_equal(np.isfinite(value), np.isfinite(expected_value))
+    finite = np.isfinite(expected_value)
+    assert_agrees_to_ulp(
+        got=value[finite],
+        expected=expected_value[finite],
+        n_ulp=_N_ULP,
+        operand_magnitude=float(np.max(np.abs(expected_value[finite]))),
+        err_msg="value",
+    )
+
+
+# Cases whose regimes have states to loop over, covering every step kind a loop can
+# enclose: max, stay/switch, smoothed max, current shocks, lotteries, shared tables.
+LOOPED = (
+    "current_shocks_two",
+    "epstein_zin_power_mean",
+    "iskhakov_et_al_2017",
+    "mortality",
+    "normal_mixture_ar1",
+    "stochastic",
+    "switching_cost",
+    "taste_shocks_toy",
+    "two_targets",
+)
+
+
+# Which of admission's loop nests a looped test forces.
+type LoopDepth = Literal["widest", "deepest"]
+
+
+@pytest.mark.parametrize("depth", ["widest", "deepest"])
+@pytest.mark.parametrize("case", LOOPED)
+def test_looped_schedules_agree_with_grid_search(
+    *, case: str, depth: LoopDepth, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plans run in loops over the states solve and simulate as `GridSearch` does.
+
+    A budget too small for the whole tables makes admission loop over state axes;
+    these models fit any device, so loops are forced instead: the widest single loop
+    admission would try first, or its deepest nest (up to three loops, the narrowest
+    widths). Simulation replays the looped plan the solve recorded.
+    """
+    model, params = CASES[case]()
+    initial_conditions = _initial_conditions(model)
+    expected_values = _values(model=model, params=params)
+    expected = _simulate(
+        model=model, params=params, initial_conditions=initial_conditions
+    )
+    monkeypatch.setattr(admission, "auto_schedules", _looped(depth=depth))
+    admitted = _record_admitted(monkeypatch)
+    with _factored_regimes():
+        factored_model, _ = CASES[case]()
+    _assert_agree(
+        got=_values(model=factored_model, params=params), expected=expected_values
+    )
+    assert any(group.plan.schedule.loops for group in admitted), "no plan was looped"
+    got = _simulate(
+        model=factored_model, params=params, initial_conditions=initial_conditions
+    )
+    pd.testing.assert_frame_equal(
+        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
+    )
+
+
+# Every candidate plan of these regimes is solved; with the rules named, disabled.
+CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
+    "current_shocks_two": ("current_shocks_two", ()),
+    "iskhakov_et_al_2017": ("iskhakov_et_al_2017", ()),
+    "iskhakov_et_al_2017_declared_scopes": ("iskhakov_et_al_2017", ("scopes",)),
+    "many_actions": ("many_actions", ()),
+    "mortality_brute_force": ("mortality", rules.ALL_RULES),
+    "stochastic": ("stochastic", ()),
+    "switching_cost": ("switching_cost", ()),
+    "taste_shocks_toy": ("taste_shocks_toy", ()),
+    "two_targets": ("two_targets", ()),
+}
+
+# The candidate case in which each rule must apply to at least one admitted plan.
+RULE_WITNESSES: dict[rules.RuleName, str] = {
+    "scopes": "many_actions",
+    "declared_scopes": "iskhakov_et_al_2017_declared_scopes",
+    "additive_split": "many_actions",
+    "split_reads": "two_targets",
+    "early_expectation": "many_actions",
+    "elimination_order": "many_actions",
+    "stay_switch_split": "switching_cost",
+    "shared_draws": "two_targets",
+    "target_mixing": "two_targets",
+}
+
+
+def test_every_rule_has_a_witness() -> None:
+    """Each rule applies, checked against `GridSearch`, in some candidate case."""
+    assert set(RULE_WITNESSES) == set(rules.ALL_RULES)
+    assert set(RULE_WITNESSES.values()) <= set(CANDIDATES)
+
+
+@pytest.mark.parametrize("candidate_case", sorted(CANDIDATES))
+def test_every_candidate_plan_agrees_with_grid_search(
+    *, candidate_case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every plan the planner offers computes `GridSearch`'s values, not one only.
+
+    Admission takes the cheapest candidate that fits; the others (other action orders,
+    targets mixed or kept separate, reads split or not) are exact too, and a budget
+    may pick any of them. Each is forced to the front in turn and solved; the rules
+    this case witnesses must apply to one of them.
+    """
+    case, disabled = CANDIDATES[candidate_case]
+    model, params = CASES[case]()
+    expected = _values(model=model, params=params)
+    monkeypatch.setattr(
+        pylcm_solver,
+        "PlanOptions",
+        functools.partial(PlanOptions, disable_rules=disabled),
+    )
+    admitted = _record_admitted(monkeypatch)
+    sizes: list[int] = []
+    applied: set[str] = set()
+    rotation = 0
+    while rotation == 0 or rotation < max(sizes):
+        monkeypatch.setattr(
+            admission, "_candidates", _rotated(rotation=rotation, sizes=sizes)
+        )
+        admitted.clear()
+        with _factored_regimes():
+            factored_model, _ = CASES[case]()
+        _assert_agree(
+            got=_values(model=factored_model, params=params), expected=expected
+        )
+        assert admitted, "no plan was admitted"
+        for group in admitted:
+            assert group.candidate == 0, "the forced candidate was not admitted"
+            assert group.brute_force == (not set(rules.ALL_RULES) - set(disabled))
+            applied |= {d.rule for d in group.plan.decisions if d.status == "applied"}
+        rotation += 1
+    witnessed = {r for r, c in RULE_WITNESSES.items() if c == candidate_case}
+    assert witnessed <= applied, f"never applied: {sorted(witnessed - applied)}"
+
+
+def _process_grid_from_params_models() -> dict[str, Callable[[], Model]]:
+    from lcm_examples import precautionary_savings  # noqa: PLC0415
+    from tests.test_models import processes  # noqa: PLC0415
+
+    cases: dict[str, Callable[[], Model]] = {
+        "precautionary_savings": lambda: precautionary_savings.get_model.__wrapped__(
+            n_periods=4, shock_type="rouwenhorst"
+        ),
+    }
+    for dist in ("uniform", "normal", "lognormal", "tauchen", "rouwenhorst"):
+        cases[f"processes_{dist}"] = lambda dist=dist: processes.get_model.__wrapped__(
+            n_periods=4, distribution_type=dist
+        )
+        cases[f"processes_two_regimes_{dist}"] = lambda dist=dist: (
+            processes.get_multi_regime_model(
+                n_periods=6, distribution_type=dist, execution_config=ExecutionConfig()
+            )
+        )
+    return cases
+
+
+PROCESS_GRID_FROM_PARAMS = _process_grid_from_params_models()
+
+
+@pytest.mark.parametrize("case", sorted(PROCESS_GRID_FROM_PARAMS))
+def test_a_process_grid_from_the_parameters_read_by_the_regime_is_refused(
+    case: str,
+) -> None:
+    """A target state's grid built from runtime parameters cannot be read at build.
+
+    The factored plan bakes each target grid into its read coordinates when the model
+    is built; a process whose parameters arrive with `params` has no grid then.
+    """
+    with (
+        _factored_regimes(),
+        pytest.raises(UnsupportedModelError, match=r"reads \w+\.income, whose grid"),
+    ):
+        PROCESS_GRID_FROM_PARAMS[case]()
+
+
+def test_a_regime_with_several_members_is_refused() -> None:
+    """A collective regime is refused when it is declared: the solver has one member.
+
+    `FactoredGridSearch` does not declare `supports_several_members`, so pylcm's own
+    regime validation refuses the regime and suggests `GridSearch`.
+    """
+    from lcm_examples import collective_household  # noqa: PLC0415
+
+    with (
+        _factored_regimes(),
+        pytest.raises(NotImplementedError, match=r"FactoredGridSearch solver solves a"),
+    ):
+        collective_household.get_model()
+
+
+# Bytes per device at which the mortality model's plans need loops over wealth.
+def test_runtime_checks_validate_the_regime_transition_probabilities() -> None:
+    """pylcm's runtime checks run under the factored solver as under `GridSearch`."""
+    from lcm_examples import mortality  # noqa: PLC0415
+
+    with _factored_regimes():
+        model = mortality.get_model(n_periods=4)
+    params = mortality.get_params(n_periods=4, survival_probs=jnp.full(4, 1.5))
+    with pytest.raises(InvalidRegimeTransitionProbabilitiesError, match="outside"):
+        model.solve(params=params, log_level="off", runtime_checks=True)
+
+
+def test_lottery_contraction_is_refused() -> None:
+    """GridSearch's `lottery_contraction` would have no effect on the factored plan."""
+    with pytest.raises(ValueError, match="does not take `lottery_contraction`"):
+        FactoredGridSearch(lottery_contraction=True)
+
+
+_FEW_LOOPS_BUDGET = 100_000
+
+# Bytes per device that pylcm's own admission accepts and no factored plan fits.
+_NO_PLAN_BUDGET = 20_000
+
+
+def test_a_regime_no_plan_fits_the_budget_for_is_refused_at_solve() -> None:
+    """A device budget below every plan's memory raises `UnsupportedModelError`."""
+    config = ExecutionConfig(device_memory_bytes=_NO_PLAN_BUDGET)
+    with _factored_regimes(execution_config=config):
+        model, params = CASES["mortality"]()
+    with pytest.raises(UnsupportedModelError, match="memory budget"):
+        model.solve(params=params, log_level="off")
+
+
+def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model built under another budget simulates a loaded solution with its plan.
+
+    The solve, under a budget that needs loops, records each period's plan; the
+    loading model, unbudgeted, would admit plans without loops. It rebuilds the
+    recorded ones instead, and its agents choose as `GridSearch`'s.
+    """
+    model, params = CASES["mortality"]()
+    initial_conditions = _initial_conditions(model)
+    expected = _simulate(
+        model=model, params=params, initial_conditions=initial_conditions
+    )
+    with _factored_regimes(
+        execution_config=ExecutionConfig(device_memory_bytes=_FEW_LOOPS_BUDGET)
+    ):
+        solving_model, _ = CASES["mortality"]()
+    path = tmp_path / "solution.lcm"
+    save_solution(
+        solution=solving_model.solve(params=params, log_level="off"), path=path
+    )
+    with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
+        loading_model, _ = CASES["mortality"]()
+    rebuilt: list[tuple[int, ...]] = []
+    rebuild = pylcm_solver.rebuild_plan
+
+    def recording_rebuild(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+        record: Sequence[int],
+    ) -> BellmanPlan:
+        rebuilt.append(tuple(record))
+        return rebuild(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=opts,
+            record=record,
+        )
+
+    monkeypatch.setattr(pylcm_solver, "rebuild_plan", recording_rebuild)
+    got = _simulate(
+        model=loading_model,
+        params=params,
+        initial_conditions=initial_conditions,
+        solution=load_solution(path=path),
+    )
+    n_loops = PLAN_RECORD_FIELDS.index("n_loops")
+    assert any(record[n_loops] > 0 for record in rebuilt)
+    pd.testing.assert_frame_equal(
+        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
+    )
+
+
+# Rounding the factored plan's different summation order may accumulate.
+_N_ULP = 64
+
+
+@contextlib.contextmanager
+def _factored_regimes(
+    execution_config: ExecutionConfig | None = None,
+) -> Generator[None]:
+    """Give every regime declaring plain `GridSearch` the factored solver instead.
+
+    With `execution_config`, every model is built with it.
+    """
+    switched = _switching_init(
+        init=Model.__init__,
+        solver=FactoredGridSearch(),
+        execution_config=execution_config,
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Model, "__init__", switched)
+        yield
+
+
+def _switching_init[**P](
+    *,
+    init: Callable[Concatenate[Model, P], None],
+    solver: FactoredGridSearch,
+    execution_config: ExecutionConfig | None,
+) -> Callable[Concatenate[Model, P], None]:
+    """Wrap `Model.__init__` to replace plain `GridSearch` regimes' solver."""
+
+    @functools.wraps(init)
+    def switched(self: Model, *args: P.args, **kwargs: P.kwargs) -> None:
+        regimes = cast("Mapping[RegimeName, Regime]", kwargs["regimes"])
+        kwargs["regimes"] = {  # ty: ignore[invalid-assignment] - same key, same type
+            name: dataclasses.replace(regime, solver=solver)
+            if type(regime.solver) is GridSearch
+            else regime
+            for name, regime in regimes.items()
+        }
+        if execution_config is not None:
+            kwargs["execution_config"] = execution_config  # ty: ignore[invalid-assignment] - a Model keyword
+        init(self, *args, **kwargs)
+
+    return switched
+
+
+# The compiler's own functions, before any test replaces them.
+_CANDIDATES = admission._candidates
+_AUTO_SCHEDULES = admission.auto_schedules
+_COMPILE_GROUP = pylcm_solver.compile_group
+
+
+def _assert_agree(
+    *,
+    got: Mapping[tuple[int, RegimeName], npt.NDArray[np.floating]],
+    expected: Mapping[tuple[int, RegimeName], npt.NDArray[np.floating]],
+) -> None:
+    """Assert the same infeasible cells and the finite values equal to rounding."""
+    assert got.keys() == expected.keys()
+    for key, value in expected.items():
+        np.testing.assert_array_equal(
+            np.isfinite(got[key]), np.isfinite(value), err_msg=str(key)
+        )
+        finite = np.isfinite(value)
+        if not finite.any():
+            continue
+        assert_agrees_to_ulp(
+            got=got[key][finite],
+            expected=value[finite],
+            n_ulp=_N_ULP,
+            operand_magnitude=float(np.max(np.abs(value[finite]))),
+            err_msg=str(key),
+        )
+
+
+def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:
+    """Collect every group admission compiles from now on."""
+    admitted: list[CompiledGroup] = []
+
+    def recording(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+        log: Callable[[str], None] | None = None,
+    ) -> CompiledGroup:
+        group = _COMPILE_GROUP(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=opts,
+            log=log,
+        )
+        admitted.append(group)
+        return group
+
+    monkeypatch.setattr(pylcm_solver, "compile_group", recording)
+    return admitted
+
+
+def _looped(*, depth: LoopDepth) -> Callable[..., list[Schedule]]:
+    """Return admission's schedules with only the widest or the deepest loop nest.
+
+    A plan with no state to loop over keeps its schedules.
+    """
+
+    def schedules(
+        *, plan: BellmanPlan, budget: int, store: Iterable[StepId] = ()
+    ) -> list[Schedule]:
+        every = list(_AUTO_SCHEDULES(plan=plan, budget=budget, store=store))
+        looped = [s for s in every if s.loops]
+        if not looped:
+            return every
+        return looped[:1] if depth == "widest" else looped[-1:]
+
+    return schedules
+
+
+def _rotated(
+    *, rotation: int, sizes: list[int]
+) -> Callable[..., tuple[list[BellmanPlan], BellmanIR]]:
+    """Return the candidate plans rotated, so candidate `rotation` comes first.
+
+    Admission tries the candidates in order and records the index it admitted, and
+    the replay rebuilds from the same rotated list. `sizes` collects every list's
+    length.
+    """
+
+    def candidates(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+    ) -> tuple[list[BellmanPlan], BellmanIR]:
+        plans, ir = _CANDIDATES(
+            ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts
+        )
+        sizes.append(len(plans))
+        first = rotation % len(plans)
+        return [*plans[first:], *plans[:first]], ir
+
+    return candidates
+
+
+def _assert_switched(model: Model) -> None:
+    solvers = {type(regime.solver) for regime in model.user_regimes.values()}
+    assert FactoredGridSearch in solvers, "the model was not rebuilt with the solver"
+
+
+def _values(
+    *, model: Model, params: UserParams
+) -> dict[tuple[int, RegimeName], npt.NDArray[np.floating]]:
+    solution = model.solve(
+        params=params, log_level="off", retention=ResultRetention.VALUES
+    )
+    return {
+        (period, regime): np.asarray(jnp.asarray(value))
+        for period, by_regime in solution.values.items()
+        for regime, value in by_regime.items()
+    }
+
+
+def _initial_conditions(model: Model) -> dict[str, FloatND]:
+    """Six agents in the first start regime, spread over every state's grid."""
+    nodes = model.initial_nodes
+    start = nodes.by_period if nodes.by_period is not None else nodes.by_age
+    assert start is not None, "the model declares no start regime"
+    assert model.ages is not None, "the model has no age grid"
+    regime_name = next(iter(start.values()))[0]
+    n_agents = 6
+    out = {}
+    for name, grid in model.user_regimes[regime_name].states.items():
+        assert isinstance(grid, Grid), f"state {name!r} has no grid to spread over"
+        points = np.asarray(grid.to_jax())
+        spread = np.linspace(0, len(points) - 1, n_agents).round().astype(int)
+        out[name] = jnp.asarray(points[spread])
+    out["age"] = jnp.full(n_agents, float(model.ages.values[0]))
+    out["regime_id"] = jnp.full(n_agents, int(model.regime_names_to_ids[regime_name]))
+    return out
+
+
+def _simulate(
+    *,
+    model: Model,
+    params: UserParams,
+    initial_conditions: dict[str, FloatND],
+    solution: SolutionResult | None = None,
+) -> pd.DataFrame:
+    result = model.simulate(
+        params=params,
+        initial_conditions=initial_conditions,
+        solution=solution,
+        log_level="off",
+        seed=0,
+        taste_shock_seed=1,
+    )
+    return result.to_dataframe().reset_index(drop=True)

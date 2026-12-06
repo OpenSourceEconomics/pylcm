@@ -659,6 +659,13 @@ It must be pure and JAX-transformable. Every declared action is returned by name
 scalar or an array broadcastable to one entry per agent; it must not invoke Python I/O
 or inspect an engine-private object.
 
+A route that sets the class attribute `reads_replay_inputs = True` is also called with
+`inputs`, a `ReplayInputs`: the period and its age, the stored next-period values the
+regime reads, the flat parameters the simulation runs under, and, where the model has
+them, each agent's taste-shock noise and realised current-period shocks, drawn exactly
+as grid recomputation draws them. Such a reader can recompute its decision at each
+agent's state from the stored solution instead of retaining a policy of its own.
+
 ## Persistence
 
 `save_solution(solution=..., path=...)` stores public metadata, omissions, values, and

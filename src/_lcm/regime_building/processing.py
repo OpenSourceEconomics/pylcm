@@ -1012,6 +1012,7 @@ def prepare_regime_builder(
         all_grids=all_grids,
         axis_widths=resolved_execution.axis_widths,
         axis_widths_by_regime=resolved_execution.axis_widths_by_regime,
+        device_memory_bytes=resolved_execution.device_memory_bytes,
         egm_continuation_targets=egm_continuation_targets,
         continuation_demands=continuation_demands,
         enable_jit=enable_jit,
@@ -1291,6 +1292,9 @@ class _CanonicalRegimeBuilder:
     axis_widths_by_regime: MappingProxyType[RegimeName, MappingProxyType[str, int]]
     """Widths overriding the model-resolved ones, by regime name then axis name."""
 
+    device_memory_bytes: int | None
+    """Effective per-device workspace budget, or `None` when nothing is budgeted."""
+
     continuation_demands: tuple[tuple[RegimeName, RegimeName, ArtifactKey], ...]
     """The original single demand enumeration shared by producer and final audit."""
 
@@ -1509,6 +1513,7 @@ class _CanonicalRegimeBuilder:
                 if ids != self.placement.devices_for(regime_name=regime_name)
             ),
             axis_widths=self._widths_for(regime_name=regime_name),
+            device_memory_bytes=self.device_memory_bytes,
             sharded_state_names=self.sharded_state_names_by_regime[regime_name],
             ages=self.ages,
             enable_jit=self.enable_jit,
@@ -4393,6 +4398,7 @@ def _prepare_solution_phase(
     submesh_device_ids: tuple[int, ...],
     regimes_on_other_devices: frozenset[RegimeName],
     axis_widths: MappingProxyType[str, int],
+    device_memory_bytes: int | None,
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
@@ -4481,6 +4487,7 @@ def _prepare_solution_phase(
         submesh_device_ids=submesh_device_ids,
         regimes_on_other_devices=regimes_on_other_devices,
         axis_widths=axis_widths,
+        device_memory_bytes=device_memory_bytes,
         sharded_state_names=sharded_state_names,
         ages=ages,
         enable_jit=enable_jit,
@@ -4533,6 +4540,7 @@ def _prepare_numerical_solution_phase(
     submesh_device_ids: tuple[int, ...],
     regimes_on_other_devices: frozenset[RegimeName],
     axis_widths: MappingProxyType[str, int],
+    device_memory_bytes: int | None,
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
@@ -4890,6 +4898,7 @@ def _prepare_numerical_solution_phase(
         sharded_state_names=sharded_state_names,
         action_partitions=action_partitions,
         axis_widths=axis_widths,
+        device_memory_bytes=device_memory_bytes,
         period_to_state_nodes=period_to_state_nodes,
         functions=core.functions,
         koopmans_aggregator=core.koopmans_aggregator,
@@ -6242,6 +6251,12 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         state_action_space=state_action_space,
         Q_and_F_functions=Q_and_F_functions,
         enable_jit=enable_jit,
+        # a current shock is realised per agent: scored per agent like a state
+        current_shock_names=CurrentIIDDrawPlan(
+            bindings=current_iid_bindings
+        ).physical_names
+        if current_iid_bindings
+        else (),
     )
 
     next_state_build = _build_next_state_vmapped(
@@ -10157,6 +10172,7 @@ def _build_pointwise_Q_and_F_per_period(
     state_action_space: StateActionSpace,
     Q_and_F_functions: MappingProxyType[int, QAndFFunction],
     enable_jit: bool,
+    current_shock_names: tuple[str, ...] = (),
 ) -> MappingProxyType[int, QAndFFunction[PytreeValue]]:
     """Build per-agent pointwise Q-and-feasibility closures for each period.
 
@@ -10176,6 +10192,7 @@ def _build_pointwise_Q_and_F_per_period(
     agent_mapped_names = (
         *state_action_space.state_names,
         *state_action_space.action_names,
+        *current_shock_names,
     )
 
     built: dict[int, QAndFFunction[PytreeValue]] = {}

@@ -1,0 +1,76 @@
+"""`FactoredGridSearch`: grid search, compiled into a plan of small dense steps."""
+
+from dataclasses import dataclass
+
+from _lcm.solution.contract import SolutionKernels, SolverBuildContext
+from _lcm.solution.grid_search import GridSearch
+from lcm._solver_api.capabilities import SolverExecutionCapabilities
+
+
+@dataclass(frozen=True, kw_only=True)
+class FactoredGridSearch(GridSearch):
+    """Grid search whose Bellman step is factored into small dense steps.
+
+    The solver computes the same values as `GridSearch`, to rounding. It lowers each
+    regime to a factor graph of the regime's functions, rewrites it with exact rules
+    (narrower scopes, split sums, expectations taken before the maximizations they do
+    not depend on), and compiles the cheapest plan whose memory fits the per-device
+    budget of the model's `ExecutionConfig` (`device_memory_bytes`). Simulation decides
+    with the plan the solve recorded, also for a loaded solution.
+
+    A regime using a construct the compiler does not support raises
+    `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved
+    by another solver. A regime no plan fits the memory budget for raises it at its
+    first solve.
+    """
+
+    verbose: bool = False
+    """Whether to print each regime's planning and admission while solving."""
+
+    def __post_init__(self) -> None:
+        if self.lottery_contraction:
+            # the plan takes expectations where the rules allow, and the replay
+            # decides with the plan: GridSearch's contraction has no effect here
+            msg = (
+                "FactoredGridSearch does not take `lottery_contraction`: its plan "
+                "already sums each draw where the arithmetic allows."
+            )
+            raise ValueError(msg)
+
+    @property
+    def capabilities(self) -> SolverExecutionCapabilities:
+        """Describe this configured solver without building numerical kernels."""
+        return SolverExecutionCapabilities(
+            required_declaration="Regime or a specialized regime",
+            problem_shape="General discrete-continuous action product",
+            prerequisites=(
+                "Constructs the IR lowers (`UnsupportedModelError` names any other); "
+                "EV1 taste shocks; one member"
+            ),
+            main_tradeoff=(
+                "Narrow tables and early expectations from exact rewrites; the "
+                "first solve plans and compiles every period group"
+            ),
+            reduced_axes=("action_product",),
+            supports_ev1_taste_shocks=True,
+            supports_nonlinear_certainty_equivalent=True,
+            supports_several_members=False,
+        )
+
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
+        """Build the regime's factored period kernels.
+
+        Raises:
+            UnsupportedModelError: If the regime uses a construct the compiler does not
+                support.
+        """
+        # the compiler's modules import pylcm's solver contract: load them on use
+        from _lcm.bellman_compiler.pylcm_solver import (  # noqa: PLC0415
+            build_factored_kernels,
+        )
+
+        return build_factored_kernels(
+            build=context,
+            verbose=self.verbose,
+            identity=self.identity,
+        )

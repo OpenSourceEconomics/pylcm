@@ -92,7 +92,7 @@ from _lcm.simulation.random import (
     _generate_windowed_simulation_keys,
 )
 from _lcm.simulation.random_address import RandomAddress, draw_window_keys
-from _lcm.simulation.replay_inputs import replay_payload_reads
+from _lcm.simulation.replay_inputs import PreparedReplayReader, replay_payload_reads
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.taste_stream import (
     draw_taste_shock_keys,
@@ -128,6 +128,7 @@ from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
 from lcm.solver_api import SIMULATION_POLICY
+from lcm.typing import FloatND
 
 type _FiniteRankOutput = tuple[
     Mapping[str, jax.ShapeDtypeStruct], jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
@@ -137,6 +138,16 @@ type _FiniteRankOutput = tuple[
 # ids and the routed member roles.
 type _GateRouteOutput = tuple[
     Mapping[str, ShapeDtypePytree], jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
+]
+
+# Output descriptors of an external replay route's operation: the actions, the
+# value, the feasibility, the physical current shocks and the invalid-law flags.
+type _ExternalReplayProfile = tuple[
+    ShapeDtypePytree,
+    jax.ShapeDtypeStruct,
+    ShapeDtypePytree,
+    ShapeDtypePytree,
+    ShapeDtypePytree,
 ]
 
 
@@ -164,6 +175,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
     max_compilation_workers: int | None = None,
     group_sizes: tuple[int, ...] | None = None,
     current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    readers: Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None = None,
 ) -> SimulationChunkProfile:
     """Prepare actual compiled stages for one proposed outer population extent.
 
@@ -285,6 +297,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     ordinary_key=key,
                     taste_key=taste_key,
                     policy=(policies or {}).get(step, {}).get(name),
+                    replay_reader=(readers or {}).get(step, {}).get(name),
                     wave=wave,
                     current_iid_override_schema=current_iid_override_schema,
                 )
@@ -397,6 +410,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 policy=(policies or {}).get(step, {}).get(name),
                 current_iid_override_schema=current_iid_override_schema,
                 prepared_decision=prepared_composition_actions.get(name),
+                replay_reader=(readers or {}).get(step, {}).get(name),
             )
             mask = inventory.operation(
                 function=_regime_mask,
@@ -452,6 +466,33 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     memory=decoder.memory,
                     arguments=decoder.arguments,
                 )
+                fallback = inventory.operation(
+                    function=_empty_fallback,
+                    arguments={"mask": mask},
+                    agent_arg_names=("mask",),
+                    agent_outputs=True,
+                )
+            elif regime.simulation.external_replay_route is not None:
+                # the external reader and the engine's scoring of its actions,
+                # one profiled producer (`external_replay_operation`)
+                actions, value, _, physical, _ = cast(
+                    "_ExternalReplayProfile",
+                    _record_core(
+                        inventory=inventory,
+                        profile=cores["external_replay"],
+                        family="external_replay",
+                    ),
+                )
+                if not base_spaces[name].states:
+                    value = cast(
+                        "jax.ShapeDtypeStruct",
+                        inventory.operation(
+                            function=_broadcast_external_value,
+                            arguments={"value": value},
+                            static_arguments={"n_agents": n_agents},
+                            agent_outputs=True,
+                        ),
+                    )
                 fallback = inventory.operation(
                     function=_empty_fallback,
                     arguments={"mask": mask},
@@ -1209,6 +1250,11 @@ def _profile_outer_storage(  # noqa: C901, PLR0912
         output_bank,
         padded_inputs,
     )
+
+
+def _broadcast_external_value(*, value: FloatND, n_agents: int) -> FloatND:
+    """A stateless regime's external value, one row per agent (as dispatched)."""
+    return jnp.broadcast_to(value, (n_agents, *jnp.shape(value)))
 
 
 def _record_core(

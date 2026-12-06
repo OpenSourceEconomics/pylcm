@@ -209,6 +209,7 @@ surfaces remain outside that top-level namespace:
 | [`lcm.solver_api.ExecutableReplayRoute`](custom_solvers.md)                                                | External replay implementation                    |
 | [`lcm.solver_api.DeclaredReplay`](custom_solvers.md)                                                       | Replay declared without a route                   |
 | [`lcm.solver_api.ReplayReader`](custom_solvers.md)                                                         | JAX-transformable replay reader                   |
+| [`lcm.solver_api.ReplayInputs`](custom_solvers.md)                                                         | Decision inputs handed to a replay reader         |
 | [`lcm.solver_api.ReplayRouteSnapshot`](custom_solvers.md)                                                  | Validated immutable replay snapshot               |
 | [`lcm.solver_api.ReplayModelContext`](custom_solvers.md)                                                   | Period-specific route model view                  |
 | [`lcm.solver_api.ReplayRouteRequirements`](custom_solvers.md)                                              | Exact replay artifact dependencies                |
@@ -237,6 +238,7 @@ surfaces remain outside that top-level namespace:
 | Public name                                                                                | Canonical documentation         |
 | ------------------------------------------------------------------------------------------ | ------------------------------- |
 | [`lcm.solvers.GridSearch`](solvers.md#api-grid-search)                                     | General grid search             |
+| [`lcm.solvers.FactoredGridSearch`](solvers.md#api-factored-grid-search)                    | Grid search in factored steps   |
 | [`lcm.solvers.EGM`](solvers.md#api-egm)                                                    | Plain endogenous-grid method    |
 | [`lcm.solvers.DCEGM`](solvers.md#api-dcegm)                                                | General-resources EGM           |
 | [`lcm.solvers.NEGM`](solvers.md#api-negm)                                                  | Nested DCEGM                    |
