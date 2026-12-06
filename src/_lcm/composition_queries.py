@@ -3,8 +3,8 @@
 import hashlib
 import inspect
 import math
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, fields, replace
+from collections.abc import Callable, Hashable, Mapping
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from itertools import product
 from types import MappingProxyType
 from typing import cast
@@ -587,6 +587,11 @@ class _QueryGraphBuilder:
     depth, and the counterparty of a formation by consent. A consent destination and
     the reads of the source's own problem are not outside reads.
     """
+    declared: dict[int, tuple[Callable[..., PytreeValue], Hashable]] = field(
+        default_factory=dict
+    )
+    """Each bound callable, by its id, with what identifies it: the owner, the
+    model's own function and the parameters it reads (see `_projection_identity`)."""
 
     def bound(
         self,
@@ -623,7 +628,9 @@ class _QueryGraphBuilder:
             for name in inspect.signature(combined).parameters
             if (owner, name) in self.aliases
         }
-        return rename_arguments(combined, mapper=mapper) if mapper else combined
+        result = rename_arguments(combined, mapper=mapper) if mapper else combined
+        self.declared[id(result)] = (result, (owner, function, tuple(sorted(mapper))))
+        return result
 
     def make(
         self,
@@ -1420,8 +1427,12 @@ def bind_composition_query_graph(
     root_key = builder.make(
         kind=kind, owner=root, projection=projection, guards=(), ancestry=()
     )
-    _bind_observation_sources(nodes=builder.nodes, period=period)
-    _validate_query_projection_bindings(nodes=builder.nodes, period=period)
+    _bind_observation_sources(
+        nodes=builder.nodes, period=period, declared=builder.declared
+    )
+    _validate_query_projection_bindings(
+        nodes=builder.nodes, period=period, declared=builder.declared
+    )
     _bind_sample(nodes=builder.nodes, root=root_key)
     if collapse_unavailable_nodes:
         _bind_available_nodes(nodes=builder.nodes, root=root_key)
@@ -1737,7 +1748,12 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
     )
 
 
-def _bind_observation_sources(*, nodes: dict[str, QueryNode], period: int) -> None:
+def _bind_observation_sources(
+    *,
+    nodes: dict[str, QueryNode],
+    period: int,
+    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
+) -> None:
     """Locate declared target-only observations at their producing query context."""
     for key, node in tuple(nodes.items()):
         plan = node.context.current_iid_plans.get(period)
@@ -1747,27 +1763,52 @@ def _bind_observation_sources(*, nodes: dict[str, QueryNode], period: int) -> No
         sources = {}
         aliases = {}
         counts = {}
-        for producer in node.inputs.values():
+        operands = {}
+        for operand, producer in node.inputs.items():
+            operands.setdefault(producer, operand)
             target = nodes[producer]
             target_plan = target.context.current_iid_plans.get(period)
             if target_plan is None:
                 continue
             for group, binding, support in target_plan.bindings:
                 if requested & binding.group.shocks.keys():
-                    if group in sources and (
-                        counts[group] != support.weights.size
-                        or not _same_observation_context(
-                            source=nodes[sources[group]],
-                            target=target,
-                            group=group,
-                            shocks=frozenset(requested & binding.group.shocks.keys()),
-                            period=period,
+                    if group in sources:
+                        reason = (
+                            "the group has a different number of nodes at the two "
+                            "landings"
+                            if counts[group] != support.weights.size
+                            else _observation_context_difference(
+                                source=nodes[sources[group]],
+                                target=target,
+                                group=group,
+                                shocks=frozenset(
+                                    requested & binding.group.shocks.keys()
+                                ),
+                                period=period,
+                                declared=declared,
+                            )
                         )
-                    ):
-                        raise RegimeInitializationError(
-                            f"Policy query {key!r} observes group {group!r} in "
-                            "different producing law contexts."
-                        )
+                        if reason is not None:
+                            raise RegimeInitializationError(
+                                _unequal_observed_law_message(
+                                    regime=node.read.target,
+                                    declaration=composition_action_for_phase(
+                                        declaration=node.context.user_regimes_at(
+                                            period=node.read.period
+                                        )[node.read.target].composition_action,
+                                        phase=node.read.phase,
+                                    ),
+                                    group=group,
+                                    landings=(
+                                        (
+                                            operands[sources[group]],
+                                            nodes[sources[group]],
+                                        ),
+                                        (operand, target),
+                                    ),
+                                    reason=reason,
+                                )
+                            )
                     sources.setdefault(group, producer)
                     aliases.setdefault(group, [])
                     if producer not in aliases[group]:
@@ -1789,37 +1830,124 @@ def _bind_observation_sources(*, nodes: dict[str, QueryNode], period: int) -> No
         )
 
 
-def _same_observation_context(
+def _unequal_observed_law_message(
+    *,
+    regime: RegimeName,
+    declaration: CompositionAction | None,
+    group: ShockGroupName,
+    landings: tuple[tuple[str, QueryNode], tuple[str, QueryNode]],
+    reason: str,
+) -> str:
+    """Name the two landings whose observed draw would need two laws.
+
+    A landing read at a transfer candidate has the operand
+    `_lcm_transfer_<index>_<member>` (see `_transfer_reads`); it is named by its
+    member and the candidate. Under `Consent`, the landing of the counterparty has
+    the operand `counterparty_raw` and is named as the counterparty. The declaration
+    is resolved for the phase of the reads, so each projection is a mapping.
+    """
+    transfer = (
+        declaration.rule.transfer
+        if declaration is not None and isinstance(declaration.rule, MutualConsent)
+        else None
+    )
+    candidate_transfer = None
+    counterparty = False
+    described = []
+    for operand, landing in landings:
+        member = operand.removeprefix("composition_action_")
+        at = ""
+        if transfer is not None and operand.startswith("_lcm_transfer_"):
+            index, _, member = operand.removeprefix("_lcm_transfer_").partition("_")
+            candidate_transfer = transfer.name
+            at = (
+                f" at transfer candidate {transfer.name} = "
+                f"{_transfer_points(transfer)[int(index)]}"
+            )
+        if (
+            declaration is not None
+            and isinstance(declaration.rule, Consent)
+            and operand == "counterparty_raw"
+        ):
+            who = "the counterparty"
+            counterparty = True
+            declared = declaration.rule.counterparty.projection
+        else:
+            who = f"member {member!r}"
+            destination = (
+                None if declaration is None else declaration.destinations.get(member)
+            )
+            declared = None if destination is None else destination.projection
+        projection = declared if isinstance(declared, Mapping) else {}
+        if (
+            transfer is not None
+            and not at
+            and any(_reads(function=f, name=transfer.name) for f in projection.values())
+        ):
+            default = getattr(
+                transfer.default, "__name__", type(transfer.default).__name__
+            )
+            at = f" at the default transfer {transfer.name!r} from {default!r}"
+        names = {
+            state: getattr(function, "__name__", type(function).__name__)
+            for state, function in projection.items()
+        }
+        described.append(
+            f"{who} into {landing.read.target!r} with projection {names!r}{at}"
+        )
+    advice = (
+        "Give these landings the same law at both transfers, let transfer "
+        f"{candidate_transfer!r} leave the states the law reads unchanged, or"
+        if candidate_transfer is not None
+        else "Give the member and the counterparty the same law at landing, or"
+        if counterparty
+        else "Give these members the same law at landing, or"
+    )
+    return (
+        f"Regime {regime!r} observes group {group!r} at its composition action, and "
+        f"the landings of {described[0]} and of {described[1]} both draw it. "
+        "One draw serves both landings, so its law must be the same at both landing "
+        f"states, but {reason}. {advice} draw {group!r} in {regime!r} and carry it "
+        "to the destinations as a state."
+    )
+
+
+def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed proof obligation
     *,
     source: QueryNode,
     target: QueryNode,
     group: ShockGroupName,
     shocks: frozenset[ShockName],
     period: int,
-) -> bool:
-    """Prove equal producing operands, including captured helpers and parameters."""
+    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
+) -> str | None:
+    """Why equal producing operands are not proved, or None when they are.
+
+    The proof is static: the same law functions, helpers and parameter paths, the
+    same grid of every state the law reads, and the same landing projection of that
+    state. Both projections read the same source point, so the same function gives
+    the same landing value. Different functions are refused even where they return
+    the same values. A projection is compared by the model's own functions it is
+    built from (`_projection_identity`), not by the DAG pylcm binds them into.
+
+    Both reads belong to one builder, which reads every node in its one phase and
+    period, so the phases and periods of the two reads never differ.
+    """
     from _lcm.shock_projection import _law_record  # noqa: PLC0415
 
     if source is target:
-        return True
+        return None
     source_plan = source.context.current_iid_plans.get(period)
     target_plan = target.context.current_iid_plans.get(period)
-    if (
-        source_plan is None
-        or target_plan is None
-        or (
-            (source.read.phase, source.read.period)
-            != (target.read.phase, target.read.period)
-        )
-    ):
-        return False
+    if source_plan is None or target_plan is None:
+        return "one landing has no law plan in this period"
     bindings = [
         {name: binding for name, binding, _ in plan.bindings}
         for plan in (source_plan, target_plan)
     ]
     if any(group not in bound for bound in bindings):
-        return False
-    for shock in shocks:
+        return "one landing does not draw the group"
+    for shock in sorted(shocks):
         records = [
             _law_record(
                 shock=shock, group=group, binding=bound[group], parameter_paths={}
@@ -1827,22 +1955,98 @@ def _same_observation_context(
             for bound in bindings
         ]
         if records[0] != records[1]:
-            return False
-        if any(
-            state not in source.read.projection
-            or state not in target.read.projection
-            or _fingerprint((bindings[0][group].state_domains.get(state),))
-            != _fingerprint((bindings[1][group].state_domains.get(state),))
-            or _fingerprint((source.read.projection[state],))
-            != _fingerprint((target.read.projection[state],))
-            for state in records[0][1]
-        ):
-            return False
-    return True
+            return (
+                f"the law of {shock!r} reads different functions or parameters at "
+                "the two landings"
+            )
+        for state in sorted(records[0][1]):
+            if state not in source.read.projection or (
+                state not in target.read.projection
+            ):
+                return (
+                    f"the law of {shock!r} reads state {state!r}, which a "
+                    "destination's projection does not set"
+                )
+            if _fingerprint(
+                (bindings[0][group].state_domains.get(state),)
+            ) != _fingerprint((bindings[1][group].state_domains.get(state),)):
+                return (
+                    f"the law of {shock!r} reads state {state!r}, whose grid "
+                    "differs at the two landings"
+                )
+            if _fingerprint(
+                (
+                    _projection_identity(
+                        function=source.read.projection[state], declared=declared
+                    ),
+                )
+            ) != _fingerprint(
+                (
+                    _projection_identity(
+                        function=target.read.projection[state], declared=declared
+                    ),
+                )
+            ):
+                return (
+                    f"the law of {shock!r} reads state {state!r}, which the two "
+                    "projections set by different functions, so the landing "
+                    "values are not proved equal"
+                )
+    return None
+
+
+def _projection_identity(
+    *,
+    function: Callable[..., PytreeValue],
+    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
+) -> Hashable:
+    """Identify a projection by the model's own functions it is built from.
+
+    A callable bound by `_QueryGraphBuilder.bound` is identified by its owner, the
+    model's own function and the parameters it reads. A pylcm adapter such as a
+    `ComposedProjection`, which `with_signature` wraps (its public `__wrapped__`),
+    is identified by its type and fields, each callable among them in turn. Any
+    other callable identifies itself. The fingerprint stops at a dependency's
+    closure, so the DAG that binds a model function cannot stand for it.
+    """
+    entry = declared.get(id(function))
+    if entry is not None and entry[0] is function:
+        return entry[1]
+    adapter = getattr(function, "__wrapped__", None)
+    if (
+        not is_dataclass(adapter)
+        or isinstance(adapter, type)
+        or not type(adapter).__module__.startswith("_lcm.")
+    ):
+        return function
+
+    def identify(
+        value: Mapping[str, Callable[..., PytreeValue]]
+        | Callable[..., PytreeValue]
+        | Hashable,
+    ) -> Hashable:
+        if isinstance(value, Mapping):
+            return tuple((name, identify(value[name])) for name in sorted(value))
+        if callable(value):
+            return _projection_identity(
+                function=cast("Callable[..., PytreeValue]", value), declared=declared
+            )
+        return value
+
+    return (
+        f"{type(adapter).__module__}.{type(adapter).__qualname__}",
+        tuple(
+            (item.name, identify(getattr(adapter, item.name)))
+            for item in fields(adapter)
+        ),
+    )
 
 
 def _validate_query_projection_bindings(
-    *, nodes: Mapping[str, QueryNode], period: int
+    *,
+    nodes: Mapping[str, QueryNode],
+    period: int,
+    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> None:
     """Prove one law for every shock a caller sees and its query reads."""
     from _lcm.shock_projection import validate_observed_laws  # noqa: PLC0415
@@ -1890,8 +2094,16 @@ def _validate_query_projection_bindings(
             )
             if not shared or origin is node:
                 continue
-            if not _same_observation_context(
-                source=origin, target=node, group=group, shocks=shared, period=period
+            if (
+                _observation_context_difference(
+                    source=origin,
+                    target=node,
+                    group=group,
+                    shocks=shared,
+                    period=period,
+                    declared=declared,
+                )
+                is not None
             ):
                 raise RegimeInitializationError(
                     f"Shared discrete observation {sorted(shared)!r} for "

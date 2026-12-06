@@ -6,12 +6,14 @@ from types import MappingProxyType
 
 import cloudpickle
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from dags import with_signature
 
 from _lcm.solution.fingerprint import _project_user_regime_declaration
 from lcm import (
     CollectiveUtility,
+    DiscreteGrid,
     InitialNodes,
     JointNormalIIDProcess,
     LinSpacedGrid,
@@ -26,12 +28,14 @@ from lcm import (
 )
 from lcm.exceptions import (
     InvalidParamsError,
+    ModelInitializationError,
     RegimeInitializationError,
     ShockDeclarationError,
     UnsupportedOperationError,
 )
-from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import ContinuousState, FloatND, ScalarInt
+from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
+from lcm.typing import ContinuousState, DiscreteAction, FloatND, IntND, ScalarInt
+from tests.conftest import DECIMAL_PRECISION
 
 
 @categorical(ordered=False)
@@ -454,4 +458,149 @@ def test_regime_law_draw_is_not_an_ordinary_parameter() -> None:
                 )
             },
             shocks={"earnings": _group()},
+        )
+
+
+@categorical(ordered=False)
+class Luck:
+    bad: ScalarInt
+    good: ScalarInt
+
+
+@categorical(ordered=False)
+class Work:
+    no: ScalarInt
+    yes: ScalarInt
+
+
+_P_GOOD = {"solve": 0.3, "simulate": 0.8}
+_EPS_MEAN = {"solve": 0.5, "simulate": 3.0}
+_N_AGENTS = 10_000
+
+
+def _luck_utility(*, work: DiscreteAction, luck: IntND, eps: FloatND) -> FloatND:
+    return jnp.where(luck == Luck.good, 2.0, -1.0) * work + eps
+
+
+def _p_good_solve() -> FloatND:
+    return jnp.asarray(_P_GOOD["solve"])
+
+
+def _p_good_simulate() -> FloatND:
+    return jnp.asarray(_P_GOOD["simulate"])
+
+
+def _eps_mean_solve() -> FloatND:
+    return jnp.asarray(_EPS_MEAN["solve"])
+
+
+def _eps_mean_simulate() -> FloatND:
+    return jnp.asarray(_EPS_MEAN["simulate"])
+
+
+def _luck_probs(*, p_good: FloatND) -> FloatND:
+    return jnp.stack([1.0 - p_good, p_good], axis=-1)
+
+
+def _eps_location(*, eps_mean: FloatND) -> FloatND:
+    return eps_mean
+
+
+def test_phase_specific_law_parameters_split_solution_and_draws() -> None:
+    """A law parameter read from a `Phased` function solves and draws per phase.
+
+    The solution integrates the solve law; simulated draws follow the simulate law.
+    """
+    model = Model(
+        n_periods=1,
+        regime_id_class=Status,
+        regimes={
+            "alive": Regime(
+                actions={"work": DiscreteGrid(Work)},
+                functions={
+                    "utility": _luck_utility,
+                    "p_good": Phased(solve=_p_good_solve, simulate=_p_good_simulate),
+                    "eps_mean": Phased(
+                        solve=_eps_mean_solve, simulate=_eps_mean_simulate
+                    ),
+                },
+                shocks=("fortune", "noise"),
+            )
+        },
+        shocks={
+            "fortune": ShockGroup(
+                shocks={"luck": Discrete(categories=Luck, probs=_luck_probs)}
+            ),
+            "noise": ShockGroup(
+                shocks={"eps": Normal(mu=_eps_location, sigma=1.0)},
+                nodes=Product(eps=GaussHermite(5)),
+            ),
+        },
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={},
+    )
+    solution = model.solve(params={}, log_level="off")
+
+    # Hand value under the solve law: E[max(0, payoff of work)] + E[eps].
+    p_good = _P_GOOD["solve"]
+    nodes, weights = np.polynomial.hermite_e.hermegauss(5)
+    expected_value = np.dot([1.0 - p_good, p_good], np.maximum(0.0, [-1.0, 2.0]))
+    expected_value += np.dot(weights, _EPS_MEAN["solve"] + nodes) / weights.sum()
+    np.testing.assert_array_almost_equal(
+        solution.values[0]["alive"], [expected_value], decimal=DECIMAL_PRECISION
+    )
+
+    result = model.simulate(
+        params={},
+        solution=solution,
+        initial_conditions={
+            "period": jnp.zeros((_N_AGENTS,), dtype=jnp.int32),
+            "regime_id": jnp.full(
+                (_N_AGENTS,), model.regime_names_to_ids["alive"], dtype=jnp.int32
+            ),
+        },
+        seed=0,
+        log_level="off",
+    )
+    frame = result.to_dataframe(use_categorical_codes=True)
+    # Five standard errors of the simulate law bound each sample moment.
+    p_sim = _P_GOOD["simulate"]
+    share_good = float(np.mean(frame["luck"] == Luck.good))
+    assert abs(share_good - p_sim) < 5.0 * np.sqrt(p_sim * (1.0 - p_sim) / _N_AGENTS)
+    mean_eps = float(frame["eps"].mean())
+    assert abs(mean_eps - _EPS_MEAN["simulate"]) < 5.0 / np.sqrt(_N_AGENTS)
+
+
+def _fixed_luck_group(*, p_good: float) -> ShockGroup:
+    return ShockGroup(
+        shocks={"luck": Discrete(categories=Luck, probs=(1.0 - p_good, p_good))}
+    )
+
+
+def test_phased_shock_group_is_refused() -> None:
+    """A group declaration has one law; `Phased` around a group is refused."""
+    with pytest.raises(ModelInitializationError, match=r"parameter shocks=.*Phased"):
+        _model(
+            shocks={  # ty: ignore[invalid-argument-type]
+                "fortune": Phased(
+                    solve=_fixed_luck_group(p_good=0.3),
+                    simulate=_fixed_luck_group(p_good=0.8),
+                )
+            }
+        )
+
+
+def test_phased_law_coefficient_is_refused() -> None:
+    """A law coefficient has one value; `Phased` around it is refused."""
+    with pytest.raises(ShockDeclarationError, match=r"parameter probs=.*Phased"):
+        Discrete(
+            categories=Luck,
+            probs=Phased(  # ty: ignore[invalid-argument-type]
+                solve=(0.7, 0.3), simulate=(0.2, 0.8)
+            ),
+        )
+    with pytest.raises(ShockDeclarationError, match=r"parameter mu=.*Phased"):
+        Normal(
+            mu=Phased(solve=0.0, simulate=3.0),  # ty: ignore[invalid-argument-type]
+            sigma=1.0,
         )

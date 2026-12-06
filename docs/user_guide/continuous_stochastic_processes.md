@@ -71,6 +71,10 @@ variants uses the same runtime parameter name and value. Process/non-process pai
 distinct simulation laws with node draws are rejected at construction. Ordinary node
 simulation is a bare process declaration.
 
+A `ShockGroup` law takes a different route: its law parameter reads a regime function
+declared with `Phased`. See
+[Different laws in the solution and in simulation](../reference/shocks.md#phase-specific-shock-laws).
+
 ## IID Processes
 
 Processes whose draws are independent across periods.
