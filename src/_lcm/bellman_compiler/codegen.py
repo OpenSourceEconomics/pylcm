@@ -25,7 +25,7 @@ from jax.core import Tracer
 from _lcm.bellman_compiler import params
 from _lcm.bellman_compiler import tables as tb
 from _lcm.bellman_compiler.frontend import ModelContext
-from _lcm.bellman_compiler.ir import FactorFunction, Period, VarName
+from _lcm.bellman_compiler.ir import MEMBER, FactorFunction, Period, VarName
 from _lcm.bellman_compiler.params import FlatParamsView
 from _lcm.bellman_compiler.planner import (
     EVAL_CHUNK,
@@ -238,6 +238,26 @@ class Program:
         )
         return _value(_table(env["V"]))
 
+    def table(
+        self,
+        *,
+        period: Period,
+        next_regime_to_V_arr: ValueInputs,
+        flat_params: FlatParamsView,
+        grids: Grids,
+    ) -> tb.Table:
+        """Return the plan's output table: values (-inf where infeasible) and mask.
+
+        Over `BellmanIR.output_axes`: the value's axes, then the kept ones.
+        """
+        env = self._run_all(
+            period=period,
+            next_regime_to_V_arr=next_regime_to_V_arr,
+            flat_params=flat_params,
+            grids=self._grids(grids),
+        )
+        return _table(env["V"])
+
     def decide_at(
         self,
         *,
@@ -370,6 +390,21 @@ class Program:
         if isinstance(detail, OuterSum):
             return self._outer_sum(step=s, detail=detail, env=env)
         tables = [_table(x) for x in ins]
+        if s.kind == "max" and ir.collective:
+            # the members' common choice: the Pareto-weighted objective decides,
+            # every member keeps its own value at the choice
+            if self.schedule.stream and self.schedule.stream[0] == s.id:
+                msg = "a streamed max over a regime with several members"
+                raise NotImplementedError(msg)
+            t, argmax = tb.collective_max(
+                t=tb.add(tables=tables, order=order),
+                axes_out=s.axes,
+                member=MEMBER,
+                weights=ir.pareto,
+            )
+            if self.decide:
+                self.argmaxes[s.id] = argmax
+            return t
         if s.kind == "max":
             semiring = ir.semiring_of(s.reduces[0])
             if self.schedule.stream and self.schedule.stream[0] == s.id:
@@ -392,12 +427,18 @@ class Program:
             )
             if self.decide and self.drawn:
                 return t  # the conditional values over the discrete actions
-            shape = tuple(grids[a].shape[0] for a in ir.states)
+            # the value's axes, and any axes the plan keeps (`BellmanIR.keep`)
+            shape = tuple(grids[a].shape[0] for a in s.axes)
             return tb.Table(
                 jnp.broadcast_to(
-                    tb.expand(x=tb.masked(t), axes=t.axes, target=ir.states), shape
+                    tb.expand(x=tb.masked(t), axes=t.axes, target=s.axes), shape
                 ),
-                ir.states,
+                s.axes,
+                None
+                if t.feas is None
+                else jnp.broadcast_to(
+                    tb.expand(x=t.feas, axes=t.axes, target=s.axes), shape
+                ),
             )
         raise NotImplementedError(s.kind)
 
@@ -886,7 +927,9 @@ class DecisionProgram:
                 taste_shock_noise=state_values.get(_NOISE),
                 grids=grids,
             )
-        return {a: x.reshape(()) for a, x in actions.items()}, value.reshape(())
+        # the value: a scalar, or one per member
+        shape = (len(ir.members),) if ir.collective else ()
+        return {a: x.reshape(()) for a, x in actions.items()}, value.reshape(shape)
 
     def __call__(
         self,
@@ -920,7 +963,7 @@ class DecisionProgram:
             shape = () if n_agents is None else (n_agents,)
             return (
                 {a: jnp.broadcast_to(v, shape) for a, v in out.items()},
-                jnp.broadcast_to(value, shape),
+                jnp.broadcast_to(value, shape + value.shape),
             )
         xs = {s: jnp.asarray(states[s]) for s in ir.states}
         if taste_shock_noise is not None:
@@ -997,30 +1040,33 @@ def arguments(
 
 
 def without_members_axis(*, v: FloatND, rank: int, target: RegimeName) -> FloatND:
-    """Return V' of one target without its trailing members axis.
+    """Return V' of one target as the program reads it.
 
     pylcm stores every regime's value with a trailing axis of its members. The IR
-    reads a target's states only; a target with one member gives its value, one with
-    several cannot be read as one value.
+    reads a target of one member over its states only, and a target of several
+    members with the member axis (`rank` counts it).
     """
+    if np.ndim(v) == rank:
+        return v
     if np.ndim(v) == rank + 1 and np.shape(v)[-1] == 1:
         return v[..., 0]
-    msg = (
-        f"V'[{target}] has shape {np.shape(v)}, the program reads {rank} state axes "
-        "(a target with several members is not supported)"
-    )
+    msg = f"V'[{target}] has shape {np.shape(v)}, the program reads {rank} axes"
     raise ValueError(msg)
 
 
 def v_specs(
     *, ctx: ModelContext, targets: Iterable[RegimeName]
 ) -> dict[RegimeName, jax.ShapeDtypeStruct]:
-    """Return each target's next-period value shape, over its states."""
+    """Return each target's next-period value shape: its states, then its members.
+
+    A target of one member is read without its member axis.
+    """
     out = {}
     for t in targets:
         target = ctx.targets[t]
+        members = (len(target.members),) if len(target.members) > 1 else ()
         out[t] = jax.ShapeDtypeStruct(
-            tuple(np.shape(target.grids[s])[0] for s in target.state_names),
+            (*(np.shape(target.grids[s])[0] for s in target.state_names), *members),
             jnp.result_type(float),
         )
     return out

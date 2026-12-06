@@ -754,7 +754,14 @@ class _PlanBuilder:
         ss_done: list[str] = []
         ss_refused: list[str] = []
         for group in a_order:
-            acts = (group,) if isinstance(group, str) else group
+            # a kept action (`BellmanIR.keep`) stays an axis of the output
+            acts = tuple(
+                a
+                for a in ((group,) if isinstance(group, str) else group)
+                if a not in ir.keep
+            )
+            if not acts:
+                continue
             used_t = [t for t in terms if set(acts) & set(self.axes_of(t))]
             used_m = [m for m in masks if set(acts) & set(self.axes_of(m))]
             sel = None
@@ -801,18 +808,18 @@ class _PlanBuilder:
                 ir=ir, enabled=self.enabled, done=ss_done, refused=ss_refused
             )
         )
-        if ir.outer:
+        if ir.outer and not set(ir.outer) <= set(ir.keep):
             # current shocks are realised before the choice: sum them outside the
-            # actions
+            # actions (unless the output keeps their rows)
             ow = [self.build(f) for f in ir.factors if f.kind == "outer_weight"]
             sid = self.add(
                 Step(
                     id=self.new_id(),
                     kind="outer_sum",
                     inputs=tuple(terms + masks + ow),
-                    axes=ir.states,
+                    axes=ir.value_axes,
                     reduces=ir.outer,
-                    work=ir.size(ir.states + ir.outer),
+                    work=ir.size(ir.value_axes + ir.outer),
                     note="sum over the current shocks' rows, outside the actions",
                     detail=OuterSum(weight=ow[0], parts=tuple(terms + masks)),
                 )
@@ -823,8 +830,8 @@ class _PlanBuilder:
                 id="V",
                 kind="final",
                 inputs=tuple(terms + masks),
-                axes=ir.states,
-                work=ir.size(ir.states),
+                axes=ir.output_axes,
+                work=ir.size(ir.output_axes),
             )
         )
         return a_order

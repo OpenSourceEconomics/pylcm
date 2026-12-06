@@ -35,13 +35,17 @@ from lcm.typing import (
     ValueND,
 )
 
-# An IR variable: a state, an action, or a draw (`<state>'@<target>`).
+# An IR variable: a state, an action, a draw (`<state>'@<target>`) or the members.
 type VarName = str
 
 # A factor's id within its IR (`u0`, `c1`, `w2`, `v0`, ...).
 type FactorId = str
 
-type VarKind = Literal["state", "action", "draw"]
+type VarKind = Literal["state", "action", "draw", "member"]
+
+# The members axis of a regime with several members: every value-carrying table has
+# it, trailing like pylcm's value arrays, and no step reduces it.
+MEMBER: VarName = "member~"
 
 type FactorKind = Literal[
     "term",
@@ -354,6 +358,35 @@ class BellmanIR:
 
     notes: list[str] = field(default_factory=list)
     """What the lowering and the rules decided, for printing."""
+
+    members: tuple[str, ...] = ("self",)
+    """The regime's members; with several, the tables carry the `MEMBER` axis."""
+
+    pareto: tuple[float, ...] = (1.0,)
+    """Each member's Pareto weight, normalized as pylcm normalizes it."""
+
+    keep: tuple[VarName, ...] = ()
+    """Actions and draws the plan does not reduce: they stay axes of its output.
+
+    A composition action's rule reads the stay problem before its choice (the
+    members' values at every action, each current-shock row), so its sub-problems keep
+    those axes and the rule reduces them.
+    """
+
+    @property
+    def collective(self) -> bool:
+        """Return whether the regime has several members (the `MEMBER` axis)."""
+        return len(self.members) > 1
+
+    @property
+    def value_axes(self) -> tuple[VarName, ...]:
+        """Return the axes of the regime's value: its states, then its members."""
+        return (*self.states, MEMBER) if self.collective else self.states
+
+    @property
+    def output_axes(self) -> tuple[VarName, ...]:
+        """Return the axes of the plan's output: the value's, then the kept axes."""
+        return (*self.value_axes, *self.keep)
 
     def semiring_of(self, action: VarName) -> Semiring:
         """Return the semiring that reduces `action`."""

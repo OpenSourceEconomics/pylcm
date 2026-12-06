@@ -45,7 +45,9 @@ class FactoredGridSearch(GridSearch):
             problem_shape="General discrete-continuous action product",
             prerequisites=(
                 "Constructs the IR lowers (`UnsupportedModelError` names any other); "
-                "EV1 taste shocks; one member"
+                "EV1 taste shocks with one member; several members with constant "
+                "Pareto weights; composition actions under PCOnActions, PCOnWeight "
+                "without a state, or Consent"
             ),
             main_tradeoff=(
                 "Narrow tables and early expectations from exact rewrites; the "
@@ -54,7 +56,7 @@ class FactoredGridSearch(GridSearch):
             reduced_axes=("action_product",),
             supports_ev1_taste_shocks=True,
             supports_nonlinear_certainty_equivalent=True,
-            supports_several_members=False,
+            supports_several_members=True,
         )
 
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:

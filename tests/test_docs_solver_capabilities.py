@@ -37,7 +37,7 @@ _SOLVERS = {
 }
 _EXPECTED = {
     "GridSearch": (("action_product",), ("cell",), (), True, True, True),
-    "FactoredGridSearch": (("action_product",), (), (), True, True, False),
+    "FactoredGridSearch": (("action_product",), (), (), True, True, True),
     "EGM": ((), (), (), False, False, False),
     "DCEGM": (
         ("stochastic_node",),

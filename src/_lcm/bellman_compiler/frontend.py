@@ -26,6 +26,7 @@ from _lcm.bellman_compiler import params
 from _lcm.bellman_compiler.facts import Facts, analyze
 from _lcm.bellman_compiler.ir import (
     MAX_PLUS,
+    MEMBER,
     Aggregator,
     AggregatorArgument,
     BellmanIR,
@@ -50,6 +51,7 @@ from _lcm.current_iid import AdmittedGroupParams, CurrentIIDPlan
 from _lcm.grids import Grid
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.params.mapping_leaf import MappingLeaf
+from _lcm.regime_building.collective import build_pareto_weights, member_name
 from _lcm.regime_building.V import _clip_grid_value
 from _lcm.solution.contract import one_member_utility_name
 from _lcm.solution.grid_search import GridSearch
@@ -122,6 +124,9 @@ class TargetContext:
     grid_objects: Mapping[VarName, Grid]
     """The state grids in the next period, as pylcm interpolates on them."""
 
+    members: tuple[str, ...] = ("self",)
+    """The target's members: its value has a trailing axis over them."""
+
 
 @dataclass(frozen=True, kw_only=True)
 class ModelContext:
@@ -183,7 +188,6 @@ _DEFAULT_FIELDS = {
     "certainty_equivalent": "a certainty equivalent",
     "shocks": "current-period shocks (ShockGroup)",
     "composition_action": "a composition action (exit, entry)",
-    "pareto_objective": "a Pareto objective",
 }
 
 # Regime fields the IR reads. A field pylcm adds or renames is refused, not ignored.
@@ -198,6 +202,7 @@ _LOWERED_FIELDS = {
     "solver",
     "description",
     "members",
+    "pareto_objective",
 }
 
 # Grids and processes lowered natively; anything else is refused.
@@ -292,6 +297,11 @@ def unsupported(user: Regime) -> str | None:  # noqa: C901, PLR0911, PLR0912 - o
             continue  # lowered: log-sum-exp over the discrete actions
         if name == "shocks":
             continue  # current-period shocks: a fed draw summed outside the actions
+        if name == "composition_action":
+            # solved by the composition kernel, which refuses what it does not
+            # lower (`composition.unsupported_composition`); this regime's IR is
+            # its ordinary problem, without the composition action
+            continue
         if value is not None and not (hasattr(value, "__len__") and len(value) == 0):
             shown = (
                 f"{what} ({type(value).__name__})"
@@ -516,6 +526,23 @@ def _is_discrete(grid: HostArray) -> bool:
 
 
 # ---------------------------------------------------------------- factor functions
+
+
+@dataclass(frozen=True)
+class _MemberUtilities:
+    """Every member's utility at a point, read at the point's member index."""
+
+    utilities: tuple[FactorFunction, ...]
+    """Each member's composed utility, in member order."""
+
+    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
+        stacked = jnp.stack(
+            [
+                jnp.asarray(u(values=values, period=period), dtype=float)
+                for u in self.utilities
+            ]
+        )
+        return stacked[values[MEMBER]]
 
 
 class _Composed:
@@ -951,7 +978,7 @@ class _Lowering:
             discrete = [a for a in ctx.action_names if _is_discrete(ctx.grids[a])]
             ir.action_semiring = dict.fromkeys(discrete, lse)
             ir.eliminate_first = tuple(a for a in ctx.action_names if a not in discrete)
-        self._add(ir=ir, fid="u0", kind="term", name=util)
+        self._utility(ir=ir, name=util)
         constraints = [n for n in self.funcs if n.startswith("constraint:")]
         for i, name in enumerate(constraints):
             self._add(
@@ -1000,6 +1027,74 @@ class _Lowering:
                 )
         return ir
 
+    def _utility(self, *, ir: BellmanIR, name: FunctionName) -> None:
+        """Add the utility term: the one member's, or every member's over their axis."""
+        members = tuple(self.ctx.user.members)
+        if len(members) == 1:
+            self._add(ir=ir, fid="u0", kind="term", name=name)
+            return
+        self._members(ir=ir, members=members)
+        self._member_utilities(ir=ir)
+
+    def _members(self, *, ir: BellmanIR, members: tuple[str, ...]) -> None:
+        """Give a regime with several members its member axis and Pareto weights."""
+        ctx = self.ctx
+        regime = ctx.regime
+        if ctx.user.taste_shocks is not None:
+            msg = f"{regime}: taste shocks in a regime with several members"
+            raise NotRepresentable(msg)
+        weights = build_pareto_weights(
+            objective=ctx.user.pareto_objective,
+            members=members,
+            state_names=frozenset(ctx.state_names),
+        )
+        if weights.arg_names:
+            msg = (
+                f"{regime}: Pareto weights that read {list(weights.arg_names)} (only "
+                "constant weights are lowered)"
+            )
+            raise NotRepresentable(msg)
+        declared = weights.declared()
+        if not all(float(declared[m]) >= 0 for m in members) or not (
+            sum(float(declared[m]) for m in members) > 0
+        ):
+            msg = f"{regime}: Pareto weights {dict(declared)} are not a weighting"
+            raise NotRepresentable(msg)
+        computed = weights.compute()
+        ir.members = members
+        ir.pareto = tuple(float(computed[m]) for m in members)
+        self.vars[MEMBER] = Var(
+            MEMBER,
+            "member",
+            np.arange(len(members)),
+            discrete=True,
+            law="members " + ", ".join(members),
+        )
+
+    def _member_utilities(self, *, ir: BellmanIR) -> None:
+        """Add the members' utilities as one term over the member axis."""
+        names = tuple(member_name(base="utility", member=m) for m in ir.members)
+        scope: set[VarName] = {MEMBER}
+        declared: set[VarName] = {MEMBER}
+        for name in names:
+            scope |= set(self.scope(name=name))
+            declared |= set(self.declared(name=name))
+        ir.factors.append(
+            Factor(
+                id="u0",
+                kind="term",
+                source=" | ".join(names),
+                scope=(*self.full, MEMBER),
+                fn=_MemberUtilities(
+                    utilities=tuple(self.compose(target=n) for n in names)
+                ),
+                facts=tuple(f for n in names for f in self.bodies[n].describe()),
+                bodies=names,
+            )
+        )
+        ir.exact_scopes["u0"] = ir.order(scope)
+        ir.declared_scopes["u0"] = ir.order(declared)
+
     def _add(
         self,
         *,
@@ -1041,6 +1136,12 @@ class _Lowering:
         if agg is None:
             return
         regime = self.ctx.regime
+        if len(self.ctx.user.members) > 1:
+            msg = (
+                f"{regime}: a nonlinear aggregator or certainty equivalent in a "
+                "regime with several members"
+            )
+            raise NotRepresentable(msg)
         if self.ctx.current_plan is not None or self.ctx.user.taste_shocks is not None:
             msg = (
                 f"{regime}: a nonlinear aggregator or certainty equivalent with "
@@ -1370,6 +1471,16 @@ class _Lowering:
     ) -> None:
         """Add a target's continuation read."""
         tctx = self.ctx.targets[target]
+        if ir.collective:
+            # each member reads its own slot of the target's value: the targets of a
+            # regime with several members have its members (pylcm checks it)
+            if tctx.members != ir.members:
+                msg = (
+                    f"{ir.regime}: target {target} has the members {tctx.members}, "
+                    f"not {ir.members}"
+                )
+                raise NotRepresentable(msg)
+            read_axes = (*read_axes, MEMBER)
         plain = tuple(
             a
             for a in read_axes

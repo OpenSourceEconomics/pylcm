@@ -2214,7 +2214,8 @@ def install_composition_policy_queries(
             ]
         ] = []
         traced_at: dict[int, int] = {}
-        for period in kernels:
+        attached = False
+        for period, period_kernel in tuple(kernels.items()):
             if (
                 value_periods_by_regime is not None
                 and period not in value_periods_by_regime.get(owner, ())
@@ -2224,6 +2225,13 @@ def install_composition_policy_queries(
                 context.user_regimes_at(period=period)[owner].composition_action
                 is not None
             ):
+                attach = getattr(period_kernel, "with_composition_contexts", None)
+                if attach is not None:
+                    # the solver solves the composition action in its own kernel,
+                    # from every regime's context
+                    kernels[period] = attach(contexts=contexts, period=period)
+                    attached = True
+                    continue
                 kernel = lower_composition_queries(
                     contexts=contexts,
                     canonical_regimes=canonical_regimes,
@@ -2247,6 +2255,11 @@ def install_composition_policy_queries(
                     groups.append((structure, period, functions))
                 kernels[period] = kernel.sharing(functions=functions)
                 traced_at[period] = first
+        if attached and not traced_at:
+            updated[owner] = replace(
+                canonical_regimes[owner],
+                solution=replace(solution, period_kernels=MappingProxyType(kernels)),
+            )
         if traced_at:
             solver_keys = solution.solver_period_group_keys
             updated[owner] = replace(

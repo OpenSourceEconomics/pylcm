@@ -53,6 +53,7 @@ import numpy as np
 from _lcm.bellman_compiler import params
 from _lcm.bellman_compiler.facts import Atom, Facts, Term, piece_function
 from _lcm.bellman_compiler.ir import (
+    MEMBER,
     BellmanIR,
     Factor,
     FactorFunction,
@@ -175,6 +176,7 @@ def apply_scopes(
                 set(ir.states)
                 | set(ir.actions)
                 | _declared_draws(ir=ir, names=ir.declared_scopes[f.id], out=f.out_var)
+                | ({MEMBER} & set(ir.declared_scopes[f.id]))
             )
     what = (
         "declared scopes: each factor spans the variables its functions declare"
@@ -199,20 +201,9 @@ def apply_additive_split(*, ir: BellmanIR, enabled: bool) -> list[Decision]:
     hooks = _hooks(ir)
     utility = hooks.utility
     facts = ir.bodies[utility]
-    if facts.opaque:
-        return [
-            Decision(
-                "additive_split", "refused", "utility is opaque: no additive facts"
-            )
-        ]
-    if facts.terms is None or len(facts.terms) <= 1:
-        return [
-            Decision(
-                "additive_split",
-                "refused",
-                "utility's body is not a sum of terms with parameter coefficients",
-            )
-        ]
+    refusal = _additive_split_refusal(ir=ir, facts=facts)
+    if refusal:
+        return [Decision("additive_split", "refused", refusal)]
     pieces = _expand(ir=ir, name=utility, sign=1)
     # merge pieces over the same scope
     groups: dict[frozenset[VarName], list[_Piece]] = {}
@@ -271,6 +262,17 @@ def apply_additive_split(*, ir: BellmanIR, enabled: bool) -> list[Decision]:
             f"utility = {expr}  ->  {len(new_factors)} terms",
         )
     ]
+
+
+def _additive_split_refusal(*, ir: BellmanIR, facts: Facts) -> str:
+    """Return why the utility cannot be split into terms, or an empty string."""
+    if ir.collective:
+        return "the members' utilities stay one term over the member axis"
+    if facts.opaque:
+        return "utility is opaque: no additive facts"
+    if facts.terms is None or len(facts.terms) <= 1:
+        return "utility's body is not a sum of terms with parameter coefficients"
+    return ""
 
 
 def split_reads_legal(

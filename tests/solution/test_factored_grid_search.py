@@ -18,7 +18,7 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 
-from _lcm.bellman_compiler import admission, pylcm_solver, rules
+from _lcm.bellman_compiler import admission, composition, pylcm_solver, rules
 from _lcm.bellman_compiler.admission import (
     PLAN_RECORD_FIELDS,
     CompiledGroup,
@@ -28,12 +28,20 @@ from _lcm.bellman_compiler.frontend import ModelContext
 from _lcm.bellman_compiler.ir import BellmanIR
 from _lcm.bellman_compiler.planner import BellmanPlan, Schedule, StepId
 from _lcm.grids import Grid
-from lcm import ExecutionConfig, Model, Regime
+from _lcm.time import ModelTime
+from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
+from lcm.composition_actions import (
+    CompositionAction,
+    MutualConsent,
+    PCOnWeight,
+    Transfer,
+)
 from lcm.exceptions import (
     InvalidRegimeTransitionProbabilitiesError,
     UnsupportedModelError,
 )
 from lcm.persistence import load_solution, save_solution
+from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
 from lcm.typing import FloatND, RegimeName, UserParams
@@ -46,6 +54,7 @@ type ModelAndParams = tuple[Model, UserParams]
 def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
     from lcm import PowerMean  # noqa: PLC0415
     from lcm_examples import (  # noqa: PLC0415
+        collective_household,
         epstein_zin,
         iskhakov_et_al_2017,
         mortality,
@@ -55,6 +64,12 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
     )
 
     return {
+        "collective_household": lambda: (
+            collective_household.get_model(
+                n_periods=4, wealth_n_points=8, consumption_n_points=6
+            ),
+            collective_household.get_params(divorce_cost=0.5),
+        ),
         "tiny": lambda: (tiny.get_model(), tiny.get_params()),
         "mortality": lambda: (
             mortality.get_model(n_periods=4),
@@ -115,7 +130,14 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         "grid_points_from_params": fm.runtime_points_model,
         "switching_cost": fm.switching_cost_model,
         "two_targets": fm.two_target_model,
+        "couple_equal_weights": fm.couple_model,
+        "couple_pareto_weights": lambda: fm.couple_model(
+            weights={"her": 0.6, "him": 0.4}
+        ),
+        "couple_her_decides": lambda: fm.couple_model(weights={"her": 1.0, "him": 0.0}),
     }
+    for rule in ("actions_stay", "actions_leave", "weight_stay", "weight_leave"):
+        cases[f"divorce_{rule}"] = lambda rule=rule: fm.divorce_model(rule)
     for kind in ("lin", "log"):
         cases[f"piecewise_{kind}_grid"] = lambda kind=kind: fm.piecewise_grid_model(
             kind
@@ -179,8 +201,14 @@ def test_values_agree_with_grid_search(case: str) -> None:
 
 
 # Cases covering every decision path: max, stay/switch, smoothed max, current shocks,
-# lotteries, processes, off-grid reads and simulation-phase transitions.
+# lotteries, processes, off-grid reads, simulation-phase transitions, the members'
+# common choice and the composition rules (divorce, formation by consent).
 SIMULATED = (
+    "collective_household",
+    "couple_her_decides",
+    "couple_pareto_weights",
+    "divorce_actions_leave",
+    "divorce_weight_stay",
     "current_shocks_two",
     "epstein_zin_power_mean",
     "iskhakov_et_al_2017",
@@ -215,24 +243,14 @@ def test_simulation_agrees_with_grid_search(case: str) -> None:
     got = _simulate(
         model=factored_model, params=params, initial_conditions=initial_conditions
     )
-    pd.testing.assert_frame_equal(
-        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
-    )
-    value, expected_value = got["value"].to_numpy(), expected["value"].to_numpy()
-    np.testing.assert_array_equal(np.isfinite(value), np.isfinite(expected_value))
-    finite = np.isfinite(expected_value)
-    assert_agrees_to_ulp(
-        got=value[finite],
-        expected=expected_value[finite],
-        n_ulp=_N_ULP,
-        operand_magnitude=float(np.max(np.abs(expected_value[finite]))),
-        err_msg="value",
-    )
+    _assert_simulations_agree(got=got, expected=expected)
 
 
 # Cases whose regimes have states to loop over, covering every step kind a loop can
 # enclose: max, stay/switch, smoothed max, current shocks, lotteries, shared tables.
 LOOPED = (
+    "couple_pareto_weights",
+    "divorce_actions_stay",
     "current_shocks_two",
     "epstein_zin_power_mean",
     "iskhakov_et_al_2017",
@@ -278,13 +296,12 @@ def test_looped_schedules_agree_with_grid_search(
     got = _simulate(
         model=factored_model, params=params, initial_conditions=initial_conditions
     )
-    pd.testing.assert_frame_equal(
-        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
-    )
+    _assert_simulations_agree(got=got, expected=expected, values=False)
 
 
 # Every candidate plan of these regimes is solved; with the rules named, disabled.
 CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
+    "couple_pareto_weights": ("couple_pareto_weights", ()),
     "current_shocks_two": ("current_shocks_two", ()),
     "iskhakov_et_al_2017": ("iskhakov_et_al_2017", ()),
     "iskhakov_et_al_2017_declared_scopes": ("iskhakov_et_al_2017", ("scopes",)),
@@ -399,19 +416,67 @@ def test_a_process_grid_from_the_parameters_read_by_the_regime_is_refused(
         PROCESS_GRID_FROM_PARAMS[case]()
 
 
-def test_a_regime_with_several_members_is_refused() -> None:
-    """A collective regime is refused when it is declared: the solver has one member.
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (
+            {
+                "rule": MutualConsent(
+                    transfer=Transfer(
+                        name="share",
+                        candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
+                        default=fm.half,
+                    )
+                )
+            },
+            "MutualConsent",
+        ),
+        ({"rule": PCOnWeight(state="weight")}, "Pareto-weight state"),
+        ({"nodes": MonteCarlo(n=4, seed=0)}, "`nodes`"),
+    ],
+)
+def test_a_composition_action_beyond_the_lowered_rules_is_refused(
+    *, change: Mapping[str, MutualConsent | PCOnWeight | MonteCarlo], match: str
+) -> None:
+    """Mutual consent, a Pareto-weight state and sampled outside options are refused."""
+    model, _ = fm.divorce_model("actions_stay")
+    regimes = dict(model.user_regimes)
+    couple = regimes["couple"]
+    declaration = cast("CompositionAction", couple.composition_action)
+    regimes["couple"] = dataclasses.replace(
+        couple,
+        composition_action=dataclasses.replace(declaration, **change),
+    )
+    reason = composition.unsupported_composition(
+        regime="couple", user_regimes=regimes, ages=ModelTime(n_steps=4)
+    )
+    assert reason is not None
+    assert match in reason
 
-    `FactoredGridSearch` does not declare `supports_several_members`, so pylcm's own
-    regime validation refuses the regime and suggests `GridSearch`.
-    """
-    from lcm_examples import collective_household  # noqa: PLC0415
 
-    with (
-        _factored_regimes(),
-        pytest.raises(NotImplementedError, match=r"FactoredGridSearch solver solves a"),
-    ):
-        collective_household.get_model()
+def test_a_composition_action_into_another_stage_is_refused() -> None:
+    """A destination of a later stage is read as its solved value, not lowered."""
+    model, _ = fm.divorce_model("actions_stay")
+    staged = ModelTime(
+        n_steps=8,
+        stages=(
+            ("household", ("couple", "retired", "dead")),
+            ("single", ("single_her", "single_him")),
+        ),
+    )
+    reason = composition.unsupported_composition(
+        regime="couple", user_regimes=model.user_regimes, ages=staged
+    )
+    assert reason is not None
+    assert "another stage" in reason
+
+
+def test_pareto_weights_that_read_a_state_are_refused() -> None:
+    """Only constant Pareto weights are lowered: a weight over wealth is refused."""
+    with _factored_regimes():
+        model, params = fm.couple_model(weights={"her": fm.wealth_weight, "him": 0.5})
+    with pytest.raises(UnsupportedModelError, match="Pareto weights that read"):
+        model.solve(params=params, log_level="off")
 
 
 # Bytes per device at which the mortality model's plans need loops over wealth.
@@ -502,9 +567,7 @@ def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
     )
     n_loops = PLAN_RECORD_FIELDS.index("n_loops")
     assert any(record[n_loops] > 0 for record in rebuilt)
-    pd.testing.assert_frame_equal(
-        got.drop(columns="value"), expected.drop(columns="value"), check_exact=True
-    )
+    _assert_simulations_agree(got=got, expected=expected, values=False)
 
 
 # Rounding the factored plan's different summation order may accumulate.
@@ -579,6 +642,35 @@ def _assert_agree(
             n_ulp=_N_ULP,
             operand_magnitude=float(np.max(np.abs(value[finite]))),
             err_msg=str(key),
+        )
+
+
+def _assert_simulations_agree(
+    *, got: pd.DataFrame, expected: pd.DataFrame, values: bool = True
+) -> None:
+    """Assert the same states and choices, and with `values` the same values.
+
+    A regime of one member simulates its value as `value`; one of several members
+    simulates one `value_<member>` column per member.
+    """
+    columns = [c for c in expected.columns if c == "value" or c.startswith("value_")]
+    pd.testing.assert_frame_equal(
+        got.drop(columns=columns), expected.drop(columns=columns), check_exact=True
+    )
+    if not values:
+        return
+    for column in columns:
+        value, expected_value = got[column].to_numpy(), expected[column].to_numpy()
+        np.testing.assert_array_equal(np.isfinite(value), np.isfinite(expected_value))
+        finite = np.isfinite(expected_value)
+        if not finite.any():
+            continue  # a member column no simulated agent fills
+        assert_agrees_to_ulp(
+            got=value[finite],
+            expected=expected_value[finite],
+            n_ulp=_N_ULP,
+            operand_magnitude=float(np.max(np.abs(expected_value[finite]))),
+            err_msg=column,
         )
 
 
@@ -690,6 +782,10 @@ def _initial_conditions(model: Model) -> dict[str, FloatND]:
         out[name] = jnp.asarray(points[spread])
     out["age"] = jnp.full(n_agents, float(model.ages.values[0]))
     out["regime_id"] = jnp.full(n_agents, int(model.regime_names_to_ids[regime_name]))
+    regime = model.user_regimes[regime_name]
+    if regime.composition_action is not None and len(regime.members) > 1:
+        # a member's route out of the couple depends on which member it is
+        out["own_member"] = jnp.arange(n_agents) % len(regime.members)
     return out
 
 

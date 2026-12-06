@@ -27,11 +27,12 @@ import numpy as np
 from _lcm.bellman_compiler.ir import MAX_PLUS, Semiring, VarName
 from _lcm.logsum import logsum_and_softmax
 from _lcm.probability import is_represented_zero, regime_mass_is_a_distribution
+from _lcm.regime_building.argmax import NO_ID, max_lexicographic_and_smallest_id
 from _lcm.regime_building.ndimage import (
     _compute_indices_and_weights,
     _compute_pinned_index_and_weight,
 )
-from _lcm.zero_safe import zero_safe_weighted_term
+from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
 from lcm.typing import BoolND, FloatND, IntND, ValueND
 
 HIGHEST = jax.lax.Precision.HIGHEST
@@ -206,6 +207,73 @@ def argmax(*, t: Table, axes_out: Axes) -> ArgmaxTables:
     return (
         tuple(t.axes[i] for i in kept),
         {t.axes[r]: ix for r, ix in zip(red, idx, strict=True)},
+    )
+
+
+def collective_max(
+    *, t: Table, axes_out: Axes, member: VarName, weights: Sequence[float]
+) -> tuple[Table, ArgmaxTables]:
+    """Return the members' values at their common choice, and that choice.
+
+    `t` carries the member axis `member`. The choice maximizes the Pareto-weighted
+    objective over the reduced axes, flattened in the table's axis order; ties go to
+    the members' values in member order, then to the first entry, as GridSearch's
+    collective readout (`collective_argmax_and_readout`). Every member's value is
+    its own at that choice. A NaN objective at a feasible entry makes every member's
+    value NaN; a cell with no feasible entry is infeasible (-inf).
+    """
+    red = [i for i, a in enumerate(t.axes) if a not in axes_out]
+    kept = [i for i, a in enumerate(t.axes) if a in axes_out and a != member]
+    m = t.axes.index(member)
+    v = masked(t)
+    f = (
+        jnp.ones(v.shape, dtype=bool)
+        if t.feas is None
+        else jnp.broadcast_to(t.feas, v.shape)
+    )
+    order = [*kept, *red, m]
+    v, f = jnp.transpose(v, order), jnp.transpose(f, order)
+    lead = v.shape[: len(kept)]
+    sizes = v.shape[len(kept) : -1]
+    q = v.reshape((*lead, -1, v.shape[-1]))
+    feasible = f.reshape(q.shape)[..., 0]
+    objective = sum_in_value_order(
+        values=jnp.stack(
+            [
+                zero_safe_weighted_term(
+                    weight=jnp.asarray(w, dtype=q.dtype),
+                    value=q[..., k],
+                    subnormal_is_accounted_for=False,
+                )
+                for k, w in enumerate(weights)
+            ]
+        ),
+        axis=0,
+    )
+    (_, *best), flat, undefined = max_lexicographic_and_smallest_id(
+        values=(objective, *(q[..., k] for k in range(len(weights)))),
+        ids=jnp.broadcast_to(
+            jnp.arange(objective.shape[-1], dtype=jnp.int32), objective.shape
+        ),
+        where=feasible,
+    )
+    none = flat == NO_ID
+    values = jnp.stack(best, axis=-1)
+    values = jnp.where(
+        undefined[..., None], jnp.nan, jnp.where(none[..., None], -jnp.inf, values)
+    )
+    feas = jnp.broadcast_to(~none[..., None], values.shape)
+    names = (*(t.axes[i] for i in kept), member)
+    out_axes = tuple(a for a in t.axes if a in names)
+    perm = [names.index(a) for a in out_axes]
+    choice = jnp.where(undefined | none, 0, flat)
+    idx = [i.astype(jnp.int32) for i in jnp.unravel_index(choice, sizes)]
+    return (
+        Table(jnp.transpose(values, perm), out_axes, jnp.transpose(feas, perm)),
+        (
+            tuple(t.axes[i] for i in kept),
+            {t.axes[r]: ix for r, ix in zip(red, idx, strict=True)},
+        ),
     )
 
 

@@ -34,7 +34,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax.core import Tracer
 
-from _lcm.bellman_compiler import codegen
+from _lcm.bellman_compiler import codegen, params
 from _lcm.bellman_compiler.admission import (
     PLAN_RECORD_FIELDS,
     PLAN_RECORD_SIZE,
@@ -45,7 +45,18 @@ from _lcm.bellman_compiler.admission import (
     plan_record,
     rebuild_plan,
 )
+from _lcm.bellman_compiler.composition import (
+    Built,
+    reached_regimes,
+    root_weights,
+    unsupported_composition,
+)
+from _lcm.bellman_compiler.composition import build as build_composition
+from _lcm.bellman_compiler.composition import (
+    expectation as composition_expectation,
+)
 from _lcm.bellman_compiler.frontend import (
+    CURRENT_DRAW,
     ModelContext,
     NotRepresentable,
     TargetContext,
@@ -157,12 +168,17 @@ type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
 # ------------------------------------------------------------------------- deciding
 
 
-def unsupported_reason(  # noqa: C901 - one refusal per unsupported construct
+def unsupported_reason(  # noqa: C901, PLR0911 - one refusal per unsupported construct
     build: SolverBuildContext,
 ) -> str | None:
     """Return why FactoredGridSearch cannot solve this regime in pylcm, or None."""
     user = build.user_regimes[build.regime_name]
     reason = unsupported(user)
+    if reason:
+        return reason
+    reason = unsupported_composition(
+        regime=build.regime_name, user_regimes=build.user_regimes, ages=build.ages
+    )
     if reason:
         return reason
     if any(build.current_iid_plans.values()) and _post_decision_lotteries(build):
@@ -322,6 +338,7 @@ def solver_model_context(
                 k: v for k, v in target_grids.get(target, {}).items() if v is not None
             },
             grid_objects={**info.discrete_states, **info.continuous_states},
+            members=tuple(build.user_regimes[target].members),
         )
     return ModelContext(
         regime=name,
@@ -411,6 +428,8 @@ class _LazyGroupProgram:
         budget = build.device_memory_bytes
         self.memory_budget = _UNBUDGETED if budget is None else budget
         self.verbose = verbose
+        self.collective = len(build.user_regimes[build.regime_name].members) > 1
+        """Whether the regime has several members: its value keeps their axis."""
         self.fixed: Mapping[QualifiedName, ParamsLeaf] = {}
         # the targets' grids as this group reads them, at build (outside any trace)
         self.target_grids = target_grid_values(build=build, period=periods[0])
@@ -420,7 +439,37 @@ class _LazyGroupProgram:
         self.record: tuple[int, ...] | None = None
         """The admitted plan as integers (`admission.plan_record`)."""
         self._decisions: dict[tuple[int, ...], codegen.DecisionProgram] = {}
+        self.contexts: Mapping[RegimeName, SolverBuildContext] | None = None
+        """Every regime's build context, for a regime with a composition action."""
+        self.composition: Built | None = None
         self.__name__ = f"factored_{build.regime_name}_{periods[0]}_{periods[-1]}"
+
+    @property
+    def composes(self) -> bool:
+        """Whether the regime declares a composition action (solved by its rule)."""
+        return (
+            self.build.user_regimes[self.build.regime_name].composition_action
+            is not None
+        )
+
+    def read_targets(
+        self, contexts: Mapping[RegimeName, SolverBuildContext]
+    ) -> tuple[RegimeName, ...]:
+        """Attach every regime's context; return the targets the group reads.
+
+        A composition action's rule solves its destinations' problems, which read
+        their own targets' next-period values.
+        """
+        self.contexts = contexts
+        reads = dict.fromkeys(self.targets)
+        for regime in reached_regimes(
+            regime=self.build.regime_name, user_regimes=self.build.user_regimes
+        ):
+            for period in self.periods:
+                reads.update(
+                    dict.fromkeys(_targets(build=contexts[regime], period=period))
+                )
+        return tuple(reads)
 
     def _context(self, flat_params: FlatParamsShapes) -> ModelContext:
         """Return the front end's view of the group, from the parameters' shapes."""
@@ -459,6 +508,31 @@ class _LazyGroupProgram:
                 f"FactoredGridSearch: {regime} periods "
                 f"{self.periods[0]}..{self.periods[-1]}"
             )
+        if self.composes:
+            if self.contexts is None:
+                msg = (
+                    f"{regime}: a composition action, but pylcm handed the kernel no "
+                    "other regime's context"
+                )
+                raise RuntimeError(msg)
+            try:
+                self.composition = build_composition(
+                    root_ctx=ctx,
+                    contexts=self.contexts,
+                    periods=self.periods,
+                    targets=self.targets,
+                    budget=self.memory_budget,
+                )
+            except NotRepresentable as e:
+                raise UnsupportedModelError(regime=regime, reason=str(e)) from e
+            except MemoryError as e:
+                raise _over_budget(regime=regime, error=e) from e
+            # the stay problem's plan: pylcm simulates the composition action with
+            # its own queries, which read only the values
+            self.record = self.composition.root.record
+            self.program = self.composition.root.program
+            self._read_ranks(ctx)
+            return
         try:
             group = compile_group(
                 ctx=ctx,
@@ -508,6 +582,20 @@ class _LazyGroupProgram:
         self._read_ranks(ctx)
         self._decisions[record] = self._decision_program(plan)
 
+    def _composed(
+        self,
+        *,
+        period: Period,
+        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        flat_params: FlatParamsView,
+    ) -> FloatND:
+        return _composed_value(
+            built=cast("Built", self.composition),
+            period=period,
+            next_regime_to_V_arr=next_regime_to_V_arr,
+            flat_params=flat_params,
+        )
+
     def _decision_program(self, plan: BellmanPlan) -> codegen.DecisionProgram:
         return codegen.decision_program(plan=plan)
 
@@ -544,6 +632,13 @@ class _LazyGroupProgram:
         if self.program is None:
             msg = f"{self.__name__}: no admitted program"
             raise RuntimeError(msg)
+        if self.composition is not None:
+            value = self._composed(
+                period=period,
+                next_regime_to_V_arr=next_regime_to_V_arr,
+                flat_params=flat_params,
+            )
+            return value if self.collective else value[..., None]
         v_next = {
             t: codegen.without_members_axis(v=v, rank=self.v_rank[t], target=t)
             for t, v in next_regime_to_V_arr.items()
@@ -555,8 +650,35 @@ class _LazyGroupProgram:
             flat_params=flat_params,
             **grids,
         )
-        # a regime's value carries a trailing axis of its members (one, here)
-        return value[..., None]
+        # a regime's value carries a trailing axis of its members: the program's
+        # own with several, added for one
+        return value if self.collective else value[..., None]
+
+
+def _composed_value(
+    *,
+    built: Built,
+    period: Period,
+    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    flat_params: FlatParamsView,
+) -> FloatND:
+    """Return the root's value under its composition action's rule."""
+    values, defined = built.answer(
+        period=period, v_next=next_regime_to_V_arr, flat_params=flat_params
+    )
+    ir = built.root.ir
+    if CURRENT_DRAW in ir.keep:
+        with params.runtime(flat_params):
+            weights = root_weights(root=built.root, period=period)
+        value = composition_expectation(
+            values=values,
+            defined=defined,
+            weights=weights,
+            n_states=len(ir.states),
+        )
+    else:
+        value = jnp.where(defined[..., None], values, -jnp.inf)
+    return value if ir.collective else value[..., 0]
 
 
 def _run_outside_trace(fn: Callable[[], None]) -> None:
@@ -631,6 +753,32 @@ class _Kernel:
             "Mapping[QualifiedName, ParamsLeaf]", {**own, **edges.get(name, {})}
         )
         return self
+
+    def with_composition_contexts(
+        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+    ) -> Self:
+        """Solve the regime's composition action here, from every regime's context.
+
+        pylcm calls this, instead of installing its own composition queries, for a
+        regime that declares a composition action. The kernel then reads the
+        next-period values of its destinations' targets as well.
+        """
+        reads = self.lazy.read_targets(contexts)
+        regime = self.lazy.build.regime_name
+        programs = {
+            name: dataclasses.replace(
+                program,
+                argument_builder=_Arguments(targets=reads),
+                requirements=dataclasses.replace(
+                    program.requirements,
+                    value_reads=_value_reads(
+                        regime=regime, period=period, targets=reads
+                    ),
+                ),
+            )
+            for name, program in self.programs.items()
+        }
+        return dataclasses.replace(self, programs=MappingProxyType(programs))
 
     def __call__(
         self,

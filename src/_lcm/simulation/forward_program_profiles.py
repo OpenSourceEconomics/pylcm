@@ -166,7 +166,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         raise ExecutionPlanningError(
             "Forward profiles require compiled decision routes."
         )
-    if external and replay_reader is None:
+    # a unit that acts through its composition action's queries decides there
+    # (`prepared_decision`): a destination reached within the period may have no
+    # solve of its own in it, hence no reader
+    if external and replay_reader is None and prepared_decision is None:
         raise ExecutionPlanningError(
             "Profiling an external replay route requires its prepared reader."
         )

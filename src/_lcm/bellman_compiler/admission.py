@@ -78,6 +78,9 @@ class PlanOptions:
     max_compiles: int = 6
     """XLA compiles admission spends on a regime before it gives up a plan."""
 
+    keep: tuple[VarName, ...] = ()
+    """Actions and draws the plan leaves unreduced (`BellmanIR.keep`)."""
+
     @property
     def enabled(self) -> set[rules.RuleName]:
         """Return the rules not disabled."""
@@ -291,6 +294,7 @@ def _candidates(
             semiring=opts.semiring,
             split_reads=split,
         )
+        ir.keep = tuple(opts.keep)
         reads = [f for f in ir.factors if f.interp or f.coords]
         decisions = rules.apply_shared_draws(
             ir=ir, enabled="shared_draws" in enabled, flat=ctx.flat

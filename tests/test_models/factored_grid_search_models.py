@@ -63,6 +63,27 @@ class Occupation:
     home: ScalarInt
 
 
+@categorical(ordered=False)
+class CoupleRegimeId:
+    couple: ScalarInt
+    retired: ScalarInt
+
+
+@categorical(ordered=False)
+class DivorceRegimeId:
+    couple: ScalarInt
+    retired: ScalarInt
+    single_her: ScalarInt
+    single_him: ScalarInt
+    dead: ScalarInt
+
+
+@categorical(ordered=True)
+class Work:
+    no: ScalarInt
+    yes: ScalarInt
+
+
 @categorical(ordered=True)
 class Windfall:
     none: ScalarInt
@@ -315,6 +336,152 @@ def two_target_model() -> ModelAndParams:
     return model, psh.get_params(retirement_age=retirement_age)
 
 
+def couple_model(
+    *, weights: Mapping[str, float | Callable[..., FloatND]] | None = None
+) -> ModelAndParams:
+    """Two members, her and him, who choose consumption and work together.
+
+    Each member has an own utility; they maximize the Pareto-weighted sum of their
+    action values and each member's value is the own one at that common choice. The
+    income process puts the member values through an expectation, and the retired
+    regime, with the same members, is the terminal continuation.
+    """
+    objective = None if weights is None else lcm.ParetoObjective(weights=weights)
+    couple = Regime(
+        states={
+            "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+            "income": lcm.RouwenhorstAR1Process(n_points=3, rho=0.8, sigma=0.2, mu=0.0),
+        },
+        state_transitions={"wealth": _next_wealth_couple},
+        actions={
+            "consumption": CONSUMPTION,
+            "work": DiscreteGrid(category_class=Work),
+        },
+        functions={
+            "utility": lcm.CollectiveUtility(
+                utilities={"her": _utility_her, "him": _utility_him},
+                objective=objective,
+            )
+        },
+        constraints={"affordable": _affordable},
+    )
+    retired = Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+        functions={
+            "utility": lcm.CollectiveUtility(
+                utilities={"her": _bequest_her, "him": _bequest_him}
+            )
+        },
+    )
+    model = Model(
+        regimes={"couple": couple, "retired": retired},
+        ages=AGES,
+        regime_id_class=CoupleRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+    return model, {
+        "discount_factor": 0.95,
+        "couple": {"next_wealth": {"interest_rate": 0.03}},
+    }
+
+
+def divorce_model(rule: str) -> ModelAndParams:
+    """A couple that may divorce into two singles, under one composition rule.
+
+    `rule` is `"actions_stay"` or `"actions_leave"` (`PCOnActions` with that `tie`), or
+    `"weight_stay"` or `"weight_leave"` (`PCOnWeight` without a state). Each partner
+    lands single at 0.4 of the couple's wealth, minus a divorce cost: the poorest
+    couple's outside options have no affordable consumption, so there a partner's
+    outside option is undefined.
+    """
+    declared = {
+        "actions_stay": lcm.PCOnActions(tie="stay"),
+        "actions_leave": lcm.PCOnActions(tie="leave"),
+        "weight_stay": lcm.PCOnWeight(tie="stay"),
+        "weight_leave": lcm.PCOnWeight(tie="leave"),
+    }[rule]
+    couple = Regime(
+        states={
+            "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+            "income": lcm.RouwenhorstAR1Process(n_points=3, rho=0.8, sigma=0.2, mu=0.0),
+        },
+        state_transitions={"wealth": _next_wealth_couple},
+        actions={
+            "consumption": CONSUMPTION,
+            "work": DiscreteGrid(category_class=Work),
+        },
+        constraints={"affordable": _affordable},
+        functions={
+            "utility": lcm.CollectiveUtility(
+                utilities={"her": _married_her, "him": _married_him},
+                objective=lcm.ParetoObjective(weights={"her": 0.6, "him": 0.4}),
+            )
+        },
+        composition_action=lcm.CompositionAction(
+            destinations={
+                member: lcm.Destination(
+                    regime=f"single_{member}",
+                    projection={"wealth": _share_of_wealth},
+                    utility_adjustment=_divorce_cost,
+                )
+                for member in ("her", "him")
+            },
+            rule=declared,
+        ),
+    )
+    singles = {
+        f"single_{member}": Regime(
+            states={"wealth": LinSpacedGrid(start=0.4, stop=10.0, n_points=8)},
+            state_transitions={"wealth": _next_wealth},
+            actions={"consumption": CONSUMPTION},
+            functions={"utility": utility},
+            constraints={"affordable": _affordable},
+        )
+        for member, utility in (("her", _single_her), ("him", _single_him))
+    }
+    model = Model(
+        regimes={
+            "couple": couple,
+            "retired": Regime(
+                states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"her": _bequest_her, "him": _bequest_him}
+                    )
+                },
+            ),
+            **singles,
+            "dead": _dead(),
+        },
+        ages=AGES,
+        regime_id_class=DivorceRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={
+            "couple": {"couple": (0, 1), "retired": (2,)},
+            "single_her": {"single_her": (0, 1), "dead": (2,)},
+            "single_him": {"single_him": (0, 1), "dead": (2,)},
+        },
+    )
+    married = {"premium": -0.4}
+    return model, {
+        "discount_factor": 0.95,
+        "couple": {
+            "next_wealth": {"interest_rate": 0.03},
+            "utility_her": married,
+            "utility_him": married,
+            "composition_action": {
+                "destinations": {
+                    member: {"utility_adjustment": {"divorce_cost": 0.1}}
+                    for member in ("her", "him")
+                }
+            },
+        },
+        "single_her": {"next_wealth": {"interest_rate": 0.03}},
+        "single_him": {"next_wealth": {"interest_rate": 0.03}},
+    }
+
+
 def shock_model(variant: str) -> ModelAndParams:
     """Current-period shocks: one shock law and node rule per variant.
 
@@ -542,6 +709,72 @@ def _switching_penalty(
     switching_cost: float,
 ) -> FloatND:
     return jnp.where(occupation != last_occupation, switching_cost, 0.0)
+
+
+def _utility_her(*, consumption: ContinuousAction, work: DiscreteAction) -> FloatND:
+    return jnp.log(consumption / 2) - 0.4 * work
+
+
+def _utility_him(*, consumption: ContinuousAction, work: DiscreteAction) -> FloatND:
+    return jnp.sqrt(consumption / 2) - 0.1 * work
+
+
+def _married_her(
+    *, consumption: ContinuousAction, work: DiscreteAction, premium: float
+) -> FloatND:
+    return jnp.log(consumption / 2) - 0.4 * work + premium
+
+
+def _married_him(
+    *, consumption: ContinuousAction, work: DiscreteAction, premium: float
+) -> FloatND:
+    return jnp.sqrt(consumption / 2) - 0.1 * work + premium
+
+
+def _single_her(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _single_him(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.sqrt(consumption)
+
+
+def _share_of_wealth(*, wealth: ContinuousState) -> ContinuousState:
+    return 0.4 * wealth
+
+
+def half() -> FloatND:
+    """A divorce transfer's default: half to each partner."""
+    return jnp.asarray(0.5)
+
+
+def _divorce_cost(*, divorce_cost: float) -> FloatND:
+    return jnp.asarray(-divorce_cost)
+
+
+def wealth_weight(*, wealth: ContinuousState) -> FloatND:
+    """A Pareto weight that grows with the couple's wealth."""
+    return wealth / 10
+
+
+def _bequest_her(*, wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def _bequest_him(*, wealth: ContinuousState) -> FloatND:
+    return 0.5 * jnp.log(wealth)
+
+
+def _next_wealth_couple(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    income: ContinuousState,
+    interest_rate: float,
+) -> ContinuousState:
+    earnings = jnp.exp(income) * (0.5 + work)
+    return (1 + interest_rate) * (wealth - consumption) + earnings
 
 
 def _dead_utility() -> FloatND:
