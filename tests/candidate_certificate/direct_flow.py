@@ -713,7 +713,7 @@ _SOURCE_SEALS = {
     SIMULATION_TRANSITIONS_SOURCE: "cc34862a8c9e09db3941ff5bbce196fc598bcef8888b154edad1a8c16d7565bb",
     SIMULATION_COMPILE_SOURCE: "738e162d5118d6fa2f97ad3da0c1794875e553483cb597920d252fff10a7c1d5",
     MODEL_SOURCE: "4af3c0c7b86392cdbae1d6dd58e97dfbc32e5909cbe5a824fe6dd64f9754ac07",
-    SOLVER_API_SOURCE: "cb3c48ed2a2e4a2f2bba96212c16db60e44722cb1e476bbe7d26574e37f8f456",
+    SOLVER_API_SOURCE: "37456c04815a7a22a60408580420f7f16c843b0d60ce0d38c9e9de82255386ce",
     BACKWARD_INDUCTION_SOURCE: "e591ab9d953af87b604f465bc762654f55c5c6fc0d2d2e48387da2891776e266",
     PERIOD_REPLAY_SOURCE: "cd04c85f0f5cad0ababe4e9b9e3c0b6be48d873592e60262f896bfa47733dc4c",
     INITIAL_CONDITIONS_SOURCE: "d467abda02d106c3c384e68ffc755c21c3869fc75a427cdc267e51eb6727aac9",
@@ -2907,7 +2907,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/lcm/_solver_api/replay.py": (
-        "fde153efa9e9f8c1bda7ad3abe404b0313fd7e67d8c0731a51c404f8615d22ff",
+        "b870bff862b99e73ab52b58aa03513be7cf07dfa891e7bec31d1918b4396dfa2",
         {},
     ),
     "src/_lcm/egm/ez_kernel.py": (

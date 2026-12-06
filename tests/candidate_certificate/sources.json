@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "3d84247776ca6b8c0e2e7e543498590933fb8d8ed336bf59244011fd8afa07d9",
+  "source_inventory_sha256": "15952e5507e0f9b6af406f33b675061f34cb885d9e09971a867ca2e19b593c7b",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -698,7 +698,7 @@
     },
     {
       "path": "src/lcm/_solver_api/replay.py",
-      "sha256": "cb3c48ed2a2e4a2f2bba96212c16db60e44722cb1e476bbe7d26574e37f8f456"
+      "sha256": "37456c04815a7a22a60408580420f7f16c843b0d60ce0d38c9e9de82255386ce"
     },
     {
       "path": "src/lcm/_solver_api/stores.py",

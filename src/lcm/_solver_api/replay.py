@@ -41,11 +41,12 @@ from lcm.typing import (
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
 
 if TYPE_CHECKING:
-    from _lcm.typing import FlatParams
+    from lcm.typing import FlatParams
 else:
-    # The engine's typing module imports the solver API, so the engine's flat
-    # parameters are named for the type checker only; the engine builds them, and
-    # the claw checks nothing here rather than import the engine at load time.
+    # `lcm.typing` resolves this alias from the engine lazily, and the engine's
+    # typing module imports the solver API, so the flat parameters are named for
+    # the type checker only; the engine builds them, and the claw checks nothing
+    # here rather than import the engine at load time.
     type FlatParams = object
 
 

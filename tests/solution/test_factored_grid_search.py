@@ -114,6 +114,7 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         "phased_law": fm.phased_model,
         "grid_points_from_params": fm.runtime_points_model,
         "switching_cost": fm.switching_cost_model,
+        "two_targets": fm.two_target_model,
     }
     for kind in ("lin", "log"):
         cases[f"piecewise_{kind}_grid"] = lambda kind=kind: fm.piecewise_grid_model(
@@ -237,10 +238,10 @@ LOOPED = (
     "iskhakov_et_al_2017",
     "mortality",
     "normal_mixture_ar1",
-    "precautionary_savings_health",
     "stochastic",
     "switching_cost",
     "taste_shocks_toy",
+    "two_targets",
 )
 
 
@@ -289,10 +290,10 @@ CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "iskhakov_et_al_2017_declared_scopes": ("iskhakov_et_al_2017", ("scopes",)),
     "many_actions": ("many_actions", ()),
     "mortality_brute_force": ("mortality", rules.ALL_RULES),
-    "precautionary_savings_health": ("precautionary_savings_health", ()),
     "stochastic": ("stochastic", ()),
     "switching_cost": ("switching_cost", ()),
     "taste_shocks_toy": ("taste_shocks_toy", ()),
+    "two_targets": ("two_targets", ()),
 }
 
 # The candidate case in which each rule must apply to at least one admitted plan.
@@ -300,12 +301,12 @@ RULE_WITNESSES: dict[rules.RuleName, str] = {
     "scopes": "many_actions",
     "declared_scopes": "iskhakov_et_al_2017_declared_scopes",
     "additive_split": "many_actions",
-    "split_reads": "precautionary_savings_health",
+    "split_reads": "two_targets",
     "early_expectation": "many_actions",
     "elimination_order": "many_actions",
     "stay_switch_split": "switching_cost",
-    "shared_draws": "precautionary_savings_health",
-    "target_mixing": "precautionary_savings_health",
+    "shared_draws": "two_targets",
+    "target_mixing": "two_targets",
 }
 
 

@@ -272,6 +272,49 @@ def switching_cost_model() -> ModelAndParams:
     )
 
 
+def two_target_model() -> ModelAndParams:
+    """`precautionary_savings_health` on coarse grids: two targets, one expectation.
+
+    Working life reaches working life and retirement over the same wealth and health
+    reads, so the targets can be mixed before their shared expectation. The grids are
+    small enough to solve every candidate plan.
+    """
+    from lcm_examples import precautionary_savings_health as psh  # noqa: PLC0415
+
+    states = {
+        "wealth": LinSpacedGrid(start=1, stop=100, n_points=12, off_grid="extrapolate"),
+        "health": LinSpacedGrid(start=0, stop=1, n_points=6, off_grid="extrapolate"),
+    }
+    working_life = dataclasses.replace(
+        psh.working_life,
+        states=states,
+        actions={
+            "labor_supply": DiscreteGrid(category_class=psh.LaborSupply),
+            "consumption": LinSpacedGrid(start=1, stop=100, n_points=12),
+            "exercise": LinSpacedGrid(start=0, stop=1, n_points=5),
+        },
+    )
+    retirement = dataclasses.replace(psh.retirement, states=states)
+    retirement_age = 21
+    ages = AgeGrid(start=18, inclusive_stop=retirement_age, step="Y")
+    model = Model(
+        edges={
+            "working_life": Transition(
+                targets={
+                    "retirement": tuple(range(18, retirement_age)),
+                    "working_life": tuple(range(18, retirement_age - 1)),
+                },
+                law=lcm.DeterministicTransition(func=psh.next_regime),
+            )
+        },
+        regimes={"working_life": working_life, "retirement": retirement},
+        ages=ages,
+        regime_id_class=psh.RegimeId,
+        initial_nodes={18: "working_life"},
+    )
+    return model, psh.get_params(retirement_age=retirement_age)
+
+
 def shock_model(variant: str) -> ModelAndParams:
     """Current-period shocks: one shock law and node rule per variant.
 
