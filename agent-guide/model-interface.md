@@ -101,7 +101,9 @@ Model(
   within the period declares one, by its edges or by a composition action that enters it
   (see `docs/user_guide/period_time.md`)
 - `state_transitions` maps state names to transition functions. Every non-process state
-  in a non-terminal regime must have an entry (checked at model build).
+  in a non-terminal regime must have an entry (checked at model build). An entry for a
+  state outside the regime's own states must reach a target that carries it; one that
+  no target carries is refused at model build.
   `fixed_transition(state_name)` marks a fixed state (identity law; its argument must
   match the dict key). `None` is rejected. Wrap in `StochasticTransition` for stochastic
   transitions.
