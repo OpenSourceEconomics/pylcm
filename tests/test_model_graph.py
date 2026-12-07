@@ -554,7 +554,7 @@ def test_law_for_a_state_no_target_carries_is_refused() -> None:
     with pytest.raises(
         ModelInitializationError,
         match=(
-            r"regime 'work'.*`next_pension`.*no target regime carries.*"
+            r"regime 'work': state_transitions\['pension'\].*no target regime carries.*"
             r"\['perceived', 'realized'\]"
         ),
     ):

@@ -268,10 +268,10 @@ def _fail_if_a_law_sets_a_state_no_target_carries(
         if not targets:
             continue
         errors.extend(
-            f"regime '{regime_name}': `next_{state_name}` sets state "
-            f"'{state_name}', which no target regime carries; targets "
-            f"{targets} all lack it. Remove the law, or add '{state_name}' "
-            "to the states of a target."
+            f"regime '{regime_name}': state_transitions['{state_name}'] sets "
+            f"state '{state_name}', which no target regime carries; declared "
+            f"targets {targets} (solve and simulate) all lack it. Remove the "
+            f"entry, or add '{state_name}' to the states of a target."
             for state_name in sorted(set(regime.state_transitions) - set(regime.states))
             if not isinstance(regime.state_transitions[state_name], _IdentityTransition)
             and not any(state_name in regimes[target].states for target in targets)
