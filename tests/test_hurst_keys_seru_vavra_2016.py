@@ -28,6 +28,7 @@ from lcm_examples.hurst_keys_seru_vavra_2016 import (
     create_dense_model,
     create_split_model,
     dense,
+    primitives,
     split,
 )
 from tests.conftest import X64_ENABLED
@@ -355,3 +356,23 @@ def _grid_nodes(values: xr.DataArray) -> dict[str, jax.Array]:
         str(name): jnp.asarray(axis.ravel())
         for name, axis in zip(names, mesh, strict=True)
     }
+
+
+@pytest.mark.parametrize(
+    ("rate_increase", "earnings_elasticity"),
+    [(0.0, 1.0), (0.0015, 1.0112), (0.0025, 1.0179), (0.0035, 1.0240)],
+)
+def test_rate_feedback_scales_with_the_rate_increase(
+    *, rate_increase: float, earnings_elasticity: float
+) -> None:
+    policy = primitives.create_policy(
+        primitives.Calibration(rate_increase=rate_increase)
+    )
+    assert policy.earnings_elasticity == pytest.approx(earnings_elasticity, abs=1e-4)
+
+
+def test_constant_rates_carry_no_feedback() -> None:
+    policy = primitives.create_policy(primitives.Calibration(rate_increase=0.0))
+    assert policy.spread_elasticity == 0.0
+    assert policy.earnings_elasticity == 1.0
+    assert policy.price_elasticity == 0.48

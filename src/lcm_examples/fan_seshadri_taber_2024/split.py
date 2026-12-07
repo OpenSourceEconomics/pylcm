@@ -80,7 +80,16 @@ def create_split_model(
     Returns:
         The model. Its parameters are fixed, so it solves with `params={}`.
 
+    Raises:
+        ValueError: If `first_age` leaves `before62` without an age.
+
     """
+    if first_age >= CLAIM_AGE - 1:
+        msg = (
+            f"first_age must be below {CLAIM_AGE - 1}, so that `before62` has an "
+            f"age; got {first_age}."
+        )
+        raise ValueError(msg)
     states = primitives.create_common_states(calibration=calibration, grids=grids)
     aime = {"aime_monthly_dollars": primitives.create_aime_grid(grids)}
     benefit = {"annual_ss_benefit": primitives.create_benefit_grid(grids)}

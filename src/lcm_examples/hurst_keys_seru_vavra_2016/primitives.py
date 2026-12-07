@@ -70,6 +70,8 @@ class Calibration:
     """Mortgage spread over the risk-free rate in an average region."""
     rate_increase: float = 0.0025
     """Rise of the mortgage rate at a two-standard-deviation regional downturn."""
+    reference_rate_increase: float = 0.0025
+    """Rate increase at which the feedback terms are calibrated (25 bp)."""
     earnings_elasticity: float = 1.0
     """Elasticity of earnings with respect to regional activity."""
     house_price_elasticity: float = 0.48
@@ -172,21 +174,24 @@ def create_policy(calibration: Calibration) -> Policy:
 
     The spread elasticity makes the mortgage rate rise by `rate_increase` at a
     downturn of two stationary standard deviations of log regional activity. The
-    feedback terms are the log changes of earnings and house prices that this rate
-    increase causes at the downturn; set them to zero with a zero `rate_increase`.
+    feedback terms are calibrated at `reference_rate_increase` and scale with the
+    spread elasticity, as in the paper (pp. 3012, 3016), so constant rates carry no
+    feedback.
     """
     downturn = -2 * _stationary_sd(
         persistence=calibration.region_persistence,
         innovation=calibration.region_innovation,
     )
-    spread_elasticity = -log1p(calibration.rate_increase / calibration.average_spread)
-    spread_elasticity /= downturn
+    spread_change = log1p(calibration.rate_increase / calibration.average_spread)
+    feedback_scale = spread_change / log1p(
+        calibration.reference_rate_increase / calibration.average_spread
+    )
     return Policy(
-        spread_elasticity=spread_elasticity,
+        spread_elasticity=-spread_change / downturn,
         earnings_elasticity=calibration.earnings_elasticity
-        + log1p(calibration.earnings_feedback) / downturn,
+        + feedback_scale * log1p(calibration.earnings_feedback) / downturn,
         price_elasticity=calibration.house_price_elasticity
-        + log1p(calibration.house_price_feedback) / downturn,
+        + feedback_scale * log1p(calibration.house_price_feedback) / downturn,
     )
 
 

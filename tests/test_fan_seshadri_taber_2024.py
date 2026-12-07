@@ -345,3 +345,8 @@ def _grid_nodes(values: xr.DataArray) -> dict[str, jax.Array]:
         str(name): jnp.asarray(axis.ravel())
         for name, axis in zip(names, mesh, strict=True)
     }
+
+
+def test_split_model_refuses_an_entry_age_without_a_year_before_claiming() -> None:
+    with pytest.raises(ValueError, match=r"first_age must be below 61"):
+        create_split_model(first_age=61)

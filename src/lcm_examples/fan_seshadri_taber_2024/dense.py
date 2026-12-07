@@ -59,7 +59,7 @@ def create_dense_model(
         calibration: Parameters, fixed at model build.
         grids: Grids of the continuous states and actions.
         schedules: Age profiles the paper does not tabulate.
-        first_age: Age at which agents enter; 18 in the paper. Must be below 61.
+        first_age: Age at which agents enter; 18 in the paper.
 
     Returns:
         The model. Its parameters are fixed, so it solves with `params={}`.
