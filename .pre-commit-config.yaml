@@ -74,7 +74,7 @@ repos:
           - pyi
           - python
   - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v1.1.0
+    rev: v1.2.0
     hooks:
       - id: ty
         # Run ty directly so import resolution uses `[tool.ty] environment.python`.
