@@ -35,17 +35,14 @@ model's and admission's business (`planner.py`, `admission.py`).
 
 Each rule returns `Decision`s, which the plan prints. The factor-graph rules are
 `GraphRule`s, one module each in `graph/`, with their conditions named; `pipeline`
-runs them in order. A plan rule in `plan/` offers the planner alternatives at a
-pattern it matches (`stay_switch_split`). The other plan rules' conditions are still
-predicates the planner calls (`legal_action_orders`, `joint_action_groups`,
-`may_share`, `mixing_groups`, `check_order`, `check_schedule`): the planner only
-searches and costs.
+runs them in order. The plan rules, one module each in `plan/`, are the planner's
+transformation rules: each matches a pattern, checks its named conditions and offers
+the planner alternatives (every legal action order; mixed and separate targets; the
+rewrite alone when it always pays). The planner only searches and costs. What stays
+here is shared by several rules (`may_share`, `shared_table_id`, `table_axes`) and the
+check of a schedule override (`check_schedule`).
 """
 
-import itertools
-
-from _lcm.bellman_compiler import algebra
-from _lcm.bellman_compiler.algebra import Semiring
 from _lcm.bellman_compiler.ir import BellmanIR, Factor, FactorId, VarName
 from _lcm.bellman_compiler.rules.base import (
     ALL_RULES,
@@ -68,32 +65,16 @@ __all__ = [
     "GraphRule",
     "GraphTarget",
     "IllegalOverrideError",
-    "MixingGroups",
     "RuleName",
     "SignedSum",
-    "check_order",
     "check_schedule",
-    "joint_action_groups",
-    "legal_action_orders",
     "may_share",
-    "mixing_groups",
-    "nesting",
     "run_graph_rules",
     "shared_table_id",
     "split_reads_legal",
     "table_axes",
 ]
 from _lcm.certainty_equivalent import CertaintyEquivalent
-from lcm.typing import RegimeName
-
-# Per target: the common tables, and each mixed target's own tables and only-draws.
-type MixingGroups = dict[
-    RegimeName,
-    tuple[
-        tuple[FactorId, ...],
-        tuple[tuple[RegimeName, tuple[FactorId, ...], tuple[VarName, ...]], ...],
-    ],
-]
 
 
 def split_reads_legal(
@@ -111,81 +92,6 @@ def split_reads_legal(
             "any sum: each target is read jointly, as GridSearch"
         )
     return True, ""
-
-
-def check_order(
-    *, ir: BellmanIR, order: tuple[VarName, ...]
-) -> tuple[tuple[VarName, ...], tuple[VarName, ...]]:
-    """Validate an elimination-order override.
-
-    Returns:
-        The draw order and the action order.
-
-    Raises:
-        IllegalOverrideError: If the order names unknown variables, misses an action,
-            moves an expectation outside a max, or breaks the taste-shock order.
-    """
-    draws = set(ir.draws)
-    actions = set(ir.actions)
-    unknown = [v for v in order if v not in draws | actions]
-    if unknown:
-        msg = f"elimination_order names unknown variables {unknown}"
-        raise IllegalOverrideError(msg)
-    action_order = tuple(v for v in order if v in actions)
-    if set(action_order) != actions:
-        msg = f"elimination_order must contain every action {sorted(actions)}"
-        raise IllegalOverrideError(msg)
-    conflict = algebra.order_conflict(nesting=nesting(ir), order=order)
-    if conflict is not None:
-        early, late = conflict
-        e, la = ir.reduction_of(early), ir.reduction_of(late)
-        msg = (
-            f"elimination_order reduces {early!r} ({e.describe()}) before {late!r} "
-            f"({la.describe()}), but the Bellman equation reduces {late!r} inside "
-            f"{early!r} and the two do not commute"
-        )
-        raise IllegalOverrideError(msg)
-    return tuple(v for v in order if v in draws), action_order
-
-
-def nesting(ir: BellmanIR) -> tuple[tuple[VarName, Semiring], ...]:
-    """Return every reduced variable with its semiring, innermost reduction first.
-
-    The Bellman equation's own order: the draws (the expectation inside every max),
-    then the actions eliminated first (taste shocks: the continuous ones), then the
-    other actions.
-    """
-    first = [a for a in ir.actions if a in ir.eliminate_first]
-    rest = [a for a in ir.actions if a not in ir.eliminate_first]
-    return tuple((v, ir.reduction_of(v)) for v in (*ir.draws, *first, *rest))
-
-
-def _action_nesting(ir: BellmanIR) -> tuple[tuple[VarName, Semiring], ...]:
-    return tuple((v, s) for v, s in nesting(ir) if v in ir.actions)
-
-
-def legal_action_orders(ir: BellmanIR) -> list[tuple[VarName, ...]]:
-    """Return every order in which the actions may be maxed out one at a time.
-
-    The orders that keep each pair of non-commuting reductions in the Bellman
-    equation's nesting (see `algebra`): any order under max-plus; under taste shocks
-    the continuous actions before the smoothed max over the discrete ones.
-    """
-    acts = _action_nesting(ir)
-    return [
-        o
-        for o in itertools.permutations(ir.actions)
-        if algebra.order_conflict(nesting=acts, order=o) is None
-    ] or [()]
-
-
-def joint_action_groups(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
-    """Return the reductions when actions are not eliminated one at a time.
-
-    The nesting's runs of one semiring, each reduced jointly: one reduction over all
-    actions, or, under taste shocks, the continuous ones and then the discrete ones.
-    """
-    return algebra.commuting_runs(_action_nesting(ir))
 
 
 def may_share(*, built: Factor, factor: Factor) -> bool:
@@ -215,57 +121,6 @@ def table_axes(*, ir: BellmanIR, factor_id: FactorId) -> tuple[VarName, ...]:
     return (
         tuple(f.read_axes) if f.kind == "read" and not f.coords else tuple(f.full_scope)
     )
-
-
-def mixing_groups(*, ir: BellmanIR, enabled: set[RuleName]) -> MixingGroups:
-    """Return the targets whose expectations differ only in tables they alone carry.
-
-    Two targets qualify when they sum the same draws and, after collapsing the tables
-    only they have (their V', their own weights) over the draws only those tables carry,
-    each is left with exactly one table besides the shared ones (the same tables, by
-    shared_draws). The rest of the expectation is linear in that table and reduces only
-    draws, never the states and actions the regime probabilities depend on, so
-    `P_a E[x_a] + P_b E[x_b] = E[P_a x_a + P_b x_b]`. Table ids are as
-    `shared_table_id` gives them.
-    """
-    if "target_mixing" not in enabled or "shared_draws" not in enabled:
-        return {}
-    by_draws: dict[frozenset[VarName], list[RegimeName]] = {}
-    for r, draws in ir.blocks.items():
-        if draws:
-            by_draws.setdefault(frozenset(draws), []).append(r)
-    out: MixingGroups = {}
-    for blocks in by_draws.values():
-        if len(blocks) == 1:
-            continue  # nothing to mix with
-        lists = {
-            b: [
-                shared_table_id(ir=ir, factor=f)
-                for f in ir.factors
-                if f.block == b and f.kind in ("weight", "read")
-            ]
-            for b in blocks
-        }
-        common = [t for t in lists[blocks[0]] if all(t in lists[b] for b in blocks)]
-        if not common:
-            continue
-        shared_axes = set().union(*(table_axes(ir=ir, factor_id=t) for t in common))
-        parts = []
-        for b in blocks:
-            own = [t for t in lists[b] if t not in common]
-            only = tuple(
-                d
-                for d in ir.blocks[b]
-                if d not in shared_axes
-                and any(d in table_axes(ir=ir, factor_id=t) for t in own)
-            )
-            if not own or (len(own) > 1 and not only):
-                break
-            parts.append((b, tuple(own), only))
-        else:
-            for b in blocks:
-                out[b] = (tuple(common), tuple(parts))
-    return out
 
 
 def check_schedule(*, ir: BellmanIR, schedule: Schedule) -> None:

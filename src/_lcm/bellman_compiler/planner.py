@@ -32,7 +32,13 @@ from dataclasses import dataclass, field
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.primitives import PRIMITIVES
-from _lcm.bellman_compiler.rules.plan import stay_switch
+from _lcm.bellman_compiler.rules.plan import (
+    early_expectation,
+    elimination_order,
+    stay_switch,
+    target_mixing,
+)
+from _lcm.bellman_compiler.rules.plan.elimination_order import ActionOrder
 from _lcm.bellman_compiler.steps import (
     Combination,
     Koopmans,
@@ -55,11 +61,6 @@ _SPLIT_READ_INPUTS = 2
 # A max over two terms that each carry an axis the other lacks is a product.
 _PRODUCT_TERMS = 2
 
-# Actions reduced by one max step.
-type ActionGroup = VarName | tuple[VarName, ...]
-
-# The max steps' actions, innermost first.
-type ActionOrder = tuple[ActionGroup, ...]
 
 # The draw order and the action order a plan was built with.
 type PlanOrder = tuple[tuple[VarName, ...], ActionOrder]
@@ -374,7 +375,7 @@ class _PlanBuilder:
         draw_order: tuple[VarName, ...],
     ) -> BellmanPlan:
         ir = self.ir
-        if ir.lottery is not None and ir.blocks:
+        if early_expectation.refusal(ir):
             # a nonlinear certainty equivalent: no draw is summed before its
             # transform, so every target's nodes meet in one lottery step (no early
             # sums, no mixing)
@@ -392,13 +393,11 @@ class _PlanBuilder:
             order=(draw_order, a_order),
         )
 
-    def expectation_steps(  # noqa: C901, PLR0912 - mixed, early and joint blocks
-        self, *, draw_order: tuple[VarName, ...]
-    ) -> list[StepId]:
+    def expectation_steps(self, *, draw_order: tuple[VarName, ...]) -> list[StepId]:
         """Add the expectation, one block per target regime; return its terms."""
         ir = self.ir
-        early = "early_expectation" in self.enabled
-        groups = rules.mixing_groups(ir=ir, enabled=self.enabled) if early else {}
+        early = early_expectation.applies(ir=ir, enabled=self.enabled)
+        groups = target_mixing.groups(ir=ir, enabled=self.enabled)
         for r in groups:  # build the grouped blocks' tables first, in block order
             self.block_inputs(r)
         block_tables: list[tuple[StepId, tuple[StepId, ...]]] = []
@@ -477,41 +476,11 @@ class _PlanBuilder:
                     )
                 )
             block_tables.append((e, p))
-        if groups:
-            self.decisions.append(
-                rules.Decision(
-                    "target_mixing",
-                    "applied",
-                    "; ".join(
-                        f"{', '.join(b for b, _, _ in parts)} mixed before their "
-                        "shared expectation"
-                        for r, (_, parts) in groups.items()
-                        if r == parts[0][0]
-                    ),
-                )
-            )
-        else:
-            self.decisions.append(
-                rules.Decision(
-                    "target_mixing",
-                    "not used",
-                    "targets kept separate (none share their expectation, or separate "
-                    "is cheaper)",
-                )
-            )
+        self.decisions.append(target_mixing.decide(groups))
         if not ir.blocks:
             return []
         self.decisions.append(
-            rules.Decision(
-                "early_expectation",
-                "applied" if early else "disabled",
-                (
-                    "draws summed one at a time, inside every max: "
-                    + "; ".join(self.early_notes)
-                )
-                if early
-                else "each block sums all its draws in one contraction",
-            )
+            early_expectation.decide(early=early, notes=self.early_notes)
         )
         disc = tuple(self.build(f) for f in ir.factors if f.kind == "discount")
         flat = [i for e, ps in block_tables for i in (e, *ps)] + list(disc)
@@ -539,31 +508,10 @@ class _PlanBuilder:
         """Add the max steps, the outer sum and the final step; return the order."""
         ir = self.ir
         masks = [self.build(f) for f in ir.factors if f.kind == "mask"]
-        a_order: ActionOrder
-        if "elimination_order" in self.enabled:
-            a_order = action_order or ir.actions
-            self.decisions.append(
-                rules.Decision(
-                    "elimination_order",
-                    "applied",
-                    "actions maxed out one at a time: "
-                    + " -> ".join(_group_label(a) for a in a_order),
-                )
-            )
-        else:
-            a_order = rules.joint_action_groups(ir)
-            self.decisions.append(
-                rules.Decision(
-                    "elimination_order",
-                    "disabled",
-                    "one reduction over all actions jointly"
-                    + (
-                        " (continuous first, then discrete)"
-                        if ir.eliminate_first
-                        else ""
-                    ),
-                )
-            )
+        a_order, decision = elimination_order.choose(
+            ir=ir, enabled=self.enabled, action_order=action_order
+        )
+        self.decisions.append(decision)
         ss_applied: list[stay_switch.SwitchMatch] = []
         ss_refused: list[str] = []
         for group in a_order:
@@ -716,9 +664,9 @@ class _PlanBuilder:
                 detail=LotteryNodes(blocks=tuple(blocks)),
             )
         )
-        why = f"{ce}: the transform comes before any sum"
-        self.decisions.append(rules.Decision("early_expectation", "refused", why))
-        self.decisions.append(rules.Decision("target_mixing", "refused", why))
+        why = early_expectation.refusal(ir)
+        for name in (early_expectation.NAME, target_mixing.NAME):
+            self.decisions.append(rules.Decision(name, "refused", why))
         return sid
 
     def koopmans_step(self, terms: list[StepId]) -> StepId:
@@ -751,10 +699,6 @@ class _PlanBuilder:
         )
 
 
-def _group_label(group: ActionGroup) -> str:
-    return group if isinstance(group, str) else "+".join(group)
-
-
 # --------------------------------------------------------------------------- candidates
 
 
@@ -769,17 +713,11 @@ def candidate_plans(
 ) -> list[BellmanPlan]:
     """Return every legal elimination order's plan, cheapest work first."""
     decisions = tuple(decisions)
-    if action_order is not None or "elimination_order" not in enabled:
-        orders: list[tuple[VarName, ...] | None] = [action_order]
-    else:
-        orders = list(rules.legal_action_orders(ir))
-    # target_mixing is a choice: mixing many targets whose regime probabilities depend
-    # on different states can make the shared expectation larger than the separate ones
-    variants = (
-        [enabled, enabled - {"target_mixing"}]
-        if "target_mixing" in enabled and "target_mixing" not in force
-        else [enabled]
+    # the plan rules that offer more than one plan: the search builds each
+    orders = elimination_order.alternatives(
+        ir=ir, enabled=enabled, action_order=action_order
     )
+    variants = target_mixing.alternatives(enabled=enabled, force=force)
     plans = [
         build_plan(
             ir=ir,

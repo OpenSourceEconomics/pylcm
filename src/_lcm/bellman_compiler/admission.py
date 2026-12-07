@@ -37,6 +37,7 @@ from _lcm.bellman_compiler.planner import (
     auto_schedules,
     candidate_plans,
 )
+from _lcm.bellman_compiler.rules.plan import elimination_order
 from lcm.typing import FunctionName, RegimeName
 
 # Where admission reports its progress, line by line.
@@ -311,7 +312,9 @@ def _candidates(
         draw_order = action_order = None
         order = (opts.elimination_order or {}).get(regime)
         if order is not None:
-            draw_order, action_order = rules.check_order(ir=ir, order=tuple(order))
+            draw_order, action_order = elimination_order.check_order(
+                ir=ir, order=tuple(order)
+            )
         plans += candidate_plans(
             ir=ir,
             enabled=enabled,
