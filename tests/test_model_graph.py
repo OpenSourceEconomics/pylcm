@@ -539,3 +539,69 @@ def test_declared_edge_mapping_is_read_only() -> None:
     model = _declaration_model(edges={"work": {"perceived": 0}}, enable_jit=False)
     with pytest.raises(TypeError):
         cast("dict[str, dict[str, int]]", model.edges)["work"]["realized"] = 0
+
+
+def _pension_wealth_utility(*, wealth: float, pension: float) -> float:
+    return wealth + pension
+
+
+def test_law_for_a_state_no_target_carries_is_refused() -> None:
+    """A law for a state that no target regime carries names the law and targets."""
+    regimes = _graph_regimes()
+    regimes["work"] = regimes["work"].replace(
+        state_transitions={"wealth": _invest, "pension": _keep_wealth}
+    )
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"regime 'work'.*`next_pension`.*no target regime carries.*"
+            r"\['perceived', 'realized'\]"
+        ),
+    ):
+        Model(
+            regimes=regimes,
+            ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+            regime_id_class=_GraphRegimeId,
+            initial_nodes=((0, "work"),),
+            edges={
+                "work": Transition(
+                    targets={"perceived": 0, "realized": 0},
+                    law={
+                        "perceived": StochasticTransition(func=_mass),
+                        "realized": StochasticTransition(func=_complement_mass),
+                    },
+                )
+            },
+            enable_jit=False,
+        )
+
+
+def test_law_whose_only_carrier_is_fixed_at_zero_probability_is_kept() -> None:
+    """A carrier removed by a probability fixed at zero still counts as a target."""
+    grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+    regimes = _graph_regimes()
+    regimes["work"] = regimes["work"].replace(
+        state_transitions={"wealth": _invest, "pension": _keep_wealth}
+    )
+    regimes["perceived"] = Regime(
+        states={"wealth": grid, "pension": grid},
+        functions={"utility": _pension_wealth_utility},
+    )
+    model = Model(
+        regimes=regimes,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_GraphRegimeId,
+        initial_nodes=((0, "work"),),
+        edges={
+            "work": Transition(
+                targets={"perceived": 0, "realized": 0},
+                law={
+                    "perceived": StochasticTransition(func=_mass),
+                    "realized": StochasticTransition(func=_complement_mass),
+                },
+            )
+        },
+        fixed_params={"mass": 0.0},
+        enable_jit=False,
+    )
+    assert model.graph.solution.targets(step=0, source="work") == ("realized",)

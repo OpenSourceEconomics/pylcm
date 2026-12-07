@@ -10,9 +10,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A `state_transitions` entry for a state that neither its own regime nor any of its
   target regimes carries was dropped without a word. It now raises
   `ModelInitializationError` that names the law (`next_<state>`), its regime and the
-  targets that lack the state. A law for a state that some targets carry keeps its
-  laws toward those targets, as before. A law for one of the regime's own states is
-  still required, also where no target carries that state.
+  targets that lack the state. The targets are the edges declared in
+  `Model(edges=...)`, so a target that a probability fixed at zero removes still
+  counts. A law for a state that some targets carry keeps its laws toward those
+  targets, as before. A law for one of the regime's own states is still required,
+  also where no target carries that state.
 
 ### A shock observed through a pass-through is refused by name
 

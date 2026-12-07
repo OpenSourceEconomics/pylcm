@@ -239,14 +239,14 @@ def _entry_model(*, drop_and_reenter: bool) -> Model:
     edges: dict[str, dict[str, int | tuple[int, ...]] | Transition] = {
         "young": {"work": 0},
         "work": Transition(
-            targets={"work": 1, "gap": 1, "dead": (1, 2)}
+            targets={"work": 1, "gap": 1, "dead": (1, 2, 3)}
             if drop_and_reenter
             else {"work": 1, "dead": (1, 2)},
             law=DeterministicTransition(func=next_work_regime),
         ),
     }
     if drop_and_reenter:
-        edges["gap"] = {"dead": 2}
+        edges["gap"] = {"work": 2}
     regimes = {
         "young": Regime(
             actions=consumption,

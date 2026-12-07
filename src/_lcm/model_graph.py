@@ -244,6 +244,39 @@ def naming_cells_without_edges(
         raise InvalidRegimeTransitionProbabilitiesError(msg) from error
 
 
+def _fail_if_a_law_sets_a_state_no_target_carries(
+    *,
+    regimes: Mapping[RegimeName, Regime],
+    edges: GraphEdges,
+) -> None:
+    """Refuse a law for a state that neither its regime nor any target carries.
+
+    A law for one of the regime's own states is required even where no target
+    carries the state, so only laws for states outside the regime are checked.
+    The targets are the declared edges of both phases, so a target that a
+    parameter removes from the graph, such as a probability fixed at zero,
+    still counts as a carrier.
+    """
+    errors: list[str] = []
+    for regime_name, regime in regimes.items():
+        targets = sorted(
+            set(edges.solve.get(regime_name, {}))
+            | set(edges.simulate.get(regime_name, {}))
+        )
+        if not targets:
+            continue
+        errors.extend(
+            f"regime '{regime_name}': `next_{state_name}` sets state "
+            f"'{state_name}', which no target regime carries; targets "
+            f"{targets} all lack it. Remove the law, or add '{state_name}' "
+            "to the states of a target."
+            for state_name in sorted(set(regime.state_transitions) - set(regime.states))
+            if not any(state_name in regimes[target].states for target in targets)
+        )
+    if errors:
+        raise ModelInitializationError("\n".join(errors))
+
+
 def prepare_graph(
     *,
     regimes: Mapping[RegimeName, Regime],
@@ -254,6 +287,7 @@ def prepare_graph(
     fixed_params: UserParams,
 ) -> GraphPreparation:
     """Bind laws, prove fixed zeros, and close physical and value demand."""
+    _fail_if_a_law_sets_a_state_no_target_carries(regimes=regimes, edges=edges)
     bound, cells_without_edges = bind_graph_support(laws=laws, edges=edges, ages=ages)
     declarations = MappingProxyType(
         {name: law.transition for name, law in bound.items()}
