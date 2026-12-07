@@ -60,10 +60,10 @@ class GraphTarget:
 
 
 @runtime_checkable
-class Check(Protocol):
-    """A condition's predicate: an empty string if it holds, else why not."""
+class Check[T](Protocol):
+    """A condition's predicate on a rule's match: empty if it holds, else why not."""
 
-    def __call__(self, *, target: GraphTarget) -> str: ...
+    def __call__(self, *, target: T) -> str: ...
 
 
 @runtime_checkable
@@ -74,11 +74,20 @@ class Rewrite(Protocol):
 
 
 @dataclass(frozen=True)
-class Condition:
+class Condition[T]:
     """A named condition under which a rule's rewrite is exact."""
 
     name: str
-    check: Check
+    check: Check[T]
+
+
+def first_failure[T](*, conditions: tuple[Condition[T], ...], target: T) -> str:
+    """Return the reason of the first condition `target` fails, or an empty string."""
+    for c in conditions:
+        reason = c.check(target=target)
+        if reason:
+            return reason
+    return ""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -97,16 +106,15 @@ class GraphRule:
     off: Rewrite
     """The baseline when the rule is disabled."""
 
-    conditions: tuple[Condition, ...] = ()
+    conditions: tuple[Condition[GraphTarget], ...] = ()
 
     def run(self, *, target: GraphTarget) -> list[Decision]:
         """Apply the rule, or its baseline, to `target`; return the decisions."""
         if self.name not in target.enabled:
             return self.off(target=target)
-        for c in self.conditions:
-            reason = c.check(target=target)
-            if reason:
-                return [Decision(self.name, "refused", reason)]
+        reason = first_failure(conditions=self.conditions, target=target)
+        if reason:
+            return [Decision(self.name, "refused", reason)]
         return self.rewrite(target=target)
 
 

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.primitives import PRIMITIVES
+from _lcm.bellman_compiler.rules.plan import stay_switch
 from _lcm.bellman_compiler.steps import (
     Combination,
     Koopmans,
@@ -532,7 +533,7 @@ class _PlanBuilder:
             )
         ]
 
-    def action_steps(  # noqa: C901, PLR0912 - max, stay/switch and outer sums
+    def action_steps(
         self, *, terms: list[StepId], action_order: tuple[VarName, ...] | None
     ) -> ActionOrder:
         """Add the max steps, the outer sum and the final step; return the order."""
@@ -563,7 +564,7 @@ class _PlanBuilder:
                     ),
                 )
             )
-        ss_done: list[str] = []
+        ss_applied: list[stay_switch.SwitchMatch] = []
         ss_refused: list[str] = []
         for group in a_order:
             # a kept action (`BellmanIR.keep`) stays an axis of the output
@@ -578,19 +579,17 @@ class _PlanBuilder:
             used_m = [m for m in masks if set(acts) & set(self.axes_of(m))]
             sel = None
             if len(acts) == 1:
-                for t in used_t:
-                    f = self.by_factor.get(t)
-                    if f is None or f.select is None:
-                        continue
-                    ok, why = rules.stay_switch_legal(ir=ir, factor=f, action=acts[0])
-                    if ok and "stay_switch_split" in self.enabled:
-                        sel = f
-                        ss_done.append(why)
-                        break
-                    if why != "not this action":
-                        ss_refused.append(
-                            f"{t} over {acts[0]}: {why if not ok else 'disabled'}"
-                        )
+                site = stay_switch.Site(
+                    action=acts[0], terms=[(t, self.by_factor.get(t)) for t in used_t]
+                )
+                offered, refused = stay_switch.alternatives(
+                    ir=ir, site=site, enabled=self.enabled
+                )
+                ss_refused += refused
+                if offered:
+                    # always profitable: the rule offers its rewrite alone
+                    sel = offered[0].factor
+                    ss_applied.append(offered[0])
             if sel is not None:
                 sid = self.stay_switch_step(
                     factor=sel, action=acts[0], used=used_t + used_m
@@ -616,8 +615,8 @@ class _PlanBuilder:
             terms = [t for t in terms if t not in used_t] + [sid]
             masks = [m for m in masks if m not in used_m]
         self.decisions.append(
-            _stay_switch_decision(
-                ir=ir, enabled=self.enabled, done=ss_done, refused=ss_refused
+            stay_switch.decide(
+                ir=ir, enabled=self.enabled, applied=ss_applied, refused=ss_refused
             )
         )
         if ir.outer and not set(ir.outer) <= set(ir.keep):
@@ -754,28 +753,6 @@ class _PlanBuilder:
 
 def _group_label(group: ActionGroup) -> str:
     return group if isinstance(group, str) else "+".join(group)
-
-
-def _stay_switch_decision(
-    *,
-    ir: BellmanIR,
-    enabled: set[rules.RuleName],
-    done: list[str],
-    refused: list[str],
-) -> rules.Decision:
-    if not any(f.select is not None for f in ir.factors):
-        return rules.Decision(
-            "stay_switch_split",
-            "refused",
-            "no term has a select fact (where(a != l, d, 0))",
-        )
-    if done:
-        return rules.Decision("stay_switch_split", "applied", "; ".join(done))
-    if "stay_switch_split" not in enabled:
-        return rules.Decision("stay_switch_split", "disabled", "by override")
-    return rules.Decision(
-        "stay_switch_split", "refused", "; ".join(refused) or "no applicable max"
-    )
 
 
 # --------------------------------------------------------------------------- candidates

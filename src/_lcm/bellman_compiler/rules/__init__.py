@@ -35,9 +35,11 @@ model's and admission's business (`planner.py`, `admission.py`).
 
 Each rule returns `Decision`s, which the plan prints. The factor-graph rules are
 `GraphRule`s, one module each in `graph/`, with their conditions named; `pipeline`
-runs them in order. The plan rules' conditions are predicates the planner calls
-(`legal_action_orders`, `joint_action_groups`, `stay_switch_legal`, `may_share`,
-`mixing_groups`, `check_order`, `check_schedule`): the planner only searches and costs.
+runs them in order. A plan rule in `plan/` offers the planner alternatives at a
+pattern it matches (`stay_switch_split`). The other plan rules' conditions are still
+predicates the planner calls (`legal_action_orders`, `joint_action_groups`,
+`may_share`, `mixing_groups`, `check_order`, `check_schedule`): the planner only
+searches and costs.
 """
 
 import itertools
@@ -79,7 +81,6 @@ __all__ = [
     "run_graph_rules",
     "shared_table_id",
     "split_reads_legal",
-    "stay_switch_legal",
     "table_axes",
 ]
 from _lcm.certainty_equivalent import CertaintyEquivalent
@@ -110,38 +111,6 @@ def split_reads_legal(
             "any sum: each target is read jointly, as GridSearch"
         )
     return True, ""
-
-
-def stay_switch_legal(  # noqa: PLR0911 - one refusal per failed condition
-    *, ir: BellmanIR, factor: Factor, action: VarName
-) -> tuple[bool, str]:
-    """Return whether the switch cost of `factor` may leave the max over `action`."""
-    if factor.select is None:
-        return False, "no select fact"
-    select = factor.select
-    if action not in (select.a, select.b):
-        return False, "not this action"
-    other = select.b if action == select.a else select.a
-    if not ir.semiring_of(action).idempotent:
-        return False, (
-            f"{ir.semiring_of(action).describe()} is not idempotent, so "
-            f"max(g(l,l), max_e g - d) has no analogue"
-        )
-    if ir.vars[other].kind != "state":
-        return False, f"{other} is not a state"
-    if not (ir.vars[other].discrete and ir.vars[action].discrete) or (
-        list(ir.vars[other].values) != list(ir.vars[action].values)
-    ):
-        return False, f"{action} and {other} are not on the same discrete grid"
-    if action in select.value_scope or other in select.value_scope:
-        return False, f"the switch cost reads {action} or {other}"
-    return (
-        True,
-        (
-            f"{factor.id}: [{action} != {other}] * d({', '.join(select.value_scope)}) "
-            "leaves the max"
-        ),
-    )
 
 
 def check_order(
