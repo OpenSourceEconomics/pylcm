@@ -303,6 +303,9 @@ def test_looped_schedules_agree_with_grid_search(
 CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "couple_pareto_weights": ("couple_pareto_weights", ()),
     "current_shocks_two": ("current_shocks_two", ()),
+    # every factor over the full product: the current shocks' weight still spans
+    # no action, since its sum runs outside the max
+    "current_shocks_brute_force": ("current_shocks_two", rules.ALL_RULES),
     "iskhakov_et_al_2017": ("iskhakov_et_al_2017", ()),
     "iskhakov_et_al_2017_declared_scopes": ("iskhakov_et_al_2017", ("scopes",)),
     "many_actions": ("many_actions", ()),

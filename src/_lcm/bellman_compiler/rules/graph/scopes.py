@@ -6,7 +6,9 @@
   included. Known when the model is built, and an upper bound of the exact scope, so
   the exact scope is checked against it;
 - both off: every state and action, as `GridSearch` evaluates the regime, plus the
-  draws the body is declared to read (a fed draw is not a state or action).
+  draws the body is declared to read (a fed draw is not a state or action). The
+  current shocks' weight is the exception: the shocks are realised before the choice
+  and summed outside the max, so their weight spans the states but no action.
 """
 
 from _lcm.bellman_compiler.ir import MEMBER, BellmanIR, VarName
@@ -53,16 +55,20 @@ def _off(*, target: GraphTarget) -> list[Decision]:
         if mode == "declared":
             f.scope = ir.order(ir.declared_scopes[f.id])
         else:
+            # a factor summed outside the actions cannot carry one: the max has
+            # already reduced it
+            acts = set() if f.kind == "outer_weight" else set(ir.actions)
             f.scope = ir.order(
                 set(ir.states)
-                | set(ir.actions)
+                | acts
                 | declared_draws(ir=ir, names=ir.declared_scopes[f.id], out=f.out_var)
                 | ({MEMBER} & set(ir.declared_scopes[f.id]))
             )
     what = (
         "declared scopes: each factor spans the variables its functions declare"
         if mode == "declared"
-        else "every factor spans all states and actions, plus the draws it reads"
+        else "every factor spans all states and actions (the current shocks' weight: "
+        "the states), plus the draws it reads"
     )
     return [
         Decision("scopes", "disabled", what),
