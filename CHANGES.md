@@ -5,6 +5,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Fan, Seshadri and Taber (2024) as an example in two regime layouts
+
+- `lcm_examples.fan_seshadri_taber_2024` implements the baseline life-cycle model of
+  Fan, Seshadri and Taber (2024): human capital, labor supply, saving and the claim of
+  Social Security, with taxes, the earnings test and the benefit formula. It declares
+  the same primitives in two layouts: `create_split_model` gives each stage of the
+  claim history its own regime, and `create_dense_model` keeps the history as a
+  `claim_status` state of one regime. A test solves and simulates both on a small grid
+  and checks that values, choices and simulated paths agree.
+
 ### A shock observed through a pass-through is refused by name
 
 - A composition action that enters a pass-through and observes a shock drawn in a later
