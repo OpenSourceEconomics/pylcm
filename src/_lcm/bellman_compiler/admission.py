@@ -26,8 +26,9 @@ from dataclasses import dataclass
 import jax
 
 from _lcm.bellman_compiler import codegen, rules
+from _lcm.bellman_compiler.algebra import MAX_PLUS, Semiring
 from _lcm.bellman_compiler.frontend import ModelContext, aggregation, lower
-from _lcm.bellman_compiler.ir import MAX_PLUS, BellmanIR, Factor, Semiring, VarName
+from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.planner import (
     MAX_LOOPS,
     BellmanPlan,

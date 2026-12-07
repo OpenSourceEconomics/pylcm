@@ -23,9 +23,9 @@ import numpy as np
 from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler import params
+from _lcm.bellman_compiler.algebra import MAX_PLUS, Semiring, log_sum_exp_param
 from _lcm.bellman_compiler.facts import Facts, analyze
 from _lcm.bellman_compiler.ir import (
-    MAX_PLUS,
     MEMBER,
     Aggregator,
     AggregatorArgument,
@@ -39,12 +39,10 @@ from _lcm.bellman_compiler.ir import (
     Lottery,
     LoweringHooks,
     Period,
-    Semiring,
     Var,
     VarName,
     VarValues,
     carries_member_axis,
-    log_sum_exp_param,
 )
 from _lcm.bellman_compiler.params import FlatParamsView, ParamAddress
 from _lcm.certainty_equivalent import CertaintyEquivalent

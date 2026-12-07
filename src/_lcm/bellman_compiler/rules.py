@@ -50,7 +50,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler import params
+from _lcm.bellman_compiler import algebra, params
+from _lcm.bellman_compiler.algebra import Semiring
 from _lcm.bellman_compiler.facts import Atom, Facts, Term, piece_function
 from _lcm.bellman_compiler.ir import (
     MEMBER,
@@ -341,29 +342,16 @@ def check_order(
     if set(action_order) != actions:
         msg = f"elimination_order must contain every action {sorted(actions)}"
         raise IllegalOverrideError(msg)
-    seen_action = None
-    for v in order:
-        if v in actions:
-            seen_action = seen_action or v
-        elif seen_action is not None:
-            msg = (
-                f"elimination_order moves the expectation over {v!r} outside the max "
-                f"over {seen_action!r}: E[max] != max E[], an expectation must stay "
-                "inside every max"
-            )
-            raise IllegalOverrideError(msg)
-    first = set(ir.eliminate_first)
-    if first:
-        later = [a for a in action_order if a not in first]
-        if later and any(
-            a in first for a in action_order[action_order.index(later[0]) :]
-        ):
-            msg = (
-                f"elimination_order reduces {later[0]!r} before {sorted(first)}: under "
-                "taste shocks the continuous actions are maxed out before the smoothed "
-                "max over the discrete ones, and the two do not commute"
-            )
-            raise IllegalOverrideError(msg)
+    conflict = algebra.order_conflict(nesting=nesting(ir), order=order)
+    if conflict is not None:
+        early, late = conflict
+        e, la = ir.reduction_of(early), ir.reduction_of(late)
+        msg = (
+            f"elimination_order reduces {early!r} ({e.describe()}) before {late!r} "
+            f"({la.describe()}), but the Bellman equation reduces {late!r} inside "
+            f"{early!r} and the two do not commute"
+        )
+        raise IllegalOverrideError(msg)
     return tuple(v for v in order if v in draws), action_order
 
 
@@ -424,32 +412,44 @@ def apply_shared_draws(
     ]
 
 
+def nesting(ir: BellmanIR) -> tuple[tuple[VarName, Semiring], ...]:
+    """Return every reduced variable with its semiring, innermost reduction first.
+
+    The Bellman equation's own order: the draws (the expectation inside every max),
+    then the actions eliminated first (taste shocks: the continuous ones), then the
+    other actions.
+    """
+    first = [a for a in ir.actions if a in ir.eliminate_first]
+    rest = [a for a in ir.actions if a not in ir.eliminate_first]
+    return tuple((v, ir.reduction_of(v)) for v in (*ir.draws, *first, *rest))
+
+
+def _action_nesting(ir: BellmanIR) -> tuple[tuple[VarName, Semiring], ...]:
+    return tuple((v, s) for v, s in nesting(ir) if v in ir.actions)
+
+
 def legal_action_orders(ir: BellmanIR) -> list[tuple[VarName, ...]]:
     """Return every order in which the actions may be maxed out one at a time.
 
-    Max-plus reductions over different actions commute, so any order is exact, except
-    that under taste shocks the continuous actions (`eliminate_first`) are maxed out
-    before the smoothed max over the discrete ones: max and log-sum-exp do not commute.
+    The orders that keep each pair of non-commuting reductions in the Bellman
+    equation's nesting (see `algebra`): any order under max-plus; under taste shocks
+    the continuous actions before the smoothed max over the discrete ones.
     """
-    first = set(ir.eliminate_first)
+    acts = _action_nesting(ir)
     return [
         o
         for o in itertools.permutations(ir.actions)
-        if not first or all(a in first for a in o[: len(first)])
+        if algebra.order_conflict(nesting=acts, order=o) is None
     ] or [()]
 
 
 def joint_action_groups(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
     """Return the reductions when actions are not eliminated one at a time.
 
-    One joint reduction over all actions, or, under taste shocks, the continuous ones
-    jointly first and then the discrete ones (see `legal_action_orders`).
+    The nesting's runs of one semiring, each reduced jointly: one reduction over all
+    actions, or, under taste shocks, the continuous ones and then the discrete ones.
     """
-    first = tuple(a for a in ir.actions if a in ir.eliminate_first)
-    rest = tuple(a for a in ir.actions if a not in ir.eliminate_first)
-    if first:
-        return tuple(g for g in (first, rest) if g)
-    return (ir.actions,) if ir.actions else ()
+    return algebra.commuting_runs(_action_nesting(ir))
 
 
 def may_share(*, built: Factor, factor: Factor) -> bool:

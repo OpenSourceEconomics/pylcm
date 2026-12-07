@@ -20,15 +20,13 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
-import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler import params
+from _lcm.bellman_compiler.algebra import EXPECTATION, MAX_PLUS, Semiring
 from _lcm.bellman_compiler.facts import Facts
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.typing import ArgumentTree, HostArray, QualifiedName
 from lcm.typing import (
-    FloatND,
     FunctionName,
     ParameterName,
     RegimeName,
@@ -216,46 +214,6 @@ class Factor:
         return self.scope + ((self.out_var,) if self.out_var else ())
 
 
-@dataclass(frozen=True)
-class Semiring:
-    """The reduction over actions. Expectations always use the weighted sum."""
-
-    name: Literal["max", "logsumexp"]
-    """Maximum (max-plus) or smoothed maximum (log-sum-exp)."""
-
-    idempotent: bool
-    """Whether `max(x, x) = x`; stay/switch needs it."""
-
-    scale: float = 0.0
-    """The log-sum-exp temperature, when it is a constant."""
-
-    scale_param: tuple[RegimeName, QualifiedName] | None = None
-    """The log-sum-exp temperature's parameter, when it is a runtime parameter."""
-
-    def scale_value(self) -> float | FloatND:
-        """Return the temperature, read from the current parameters if one."""
-        if self.scale_param is None:
-            return self.scale
-        return jnp.asarray(
-            params.get(regime=self.scale_param[0], key=self.scale_param[1])
-        )
-
-    def describe(self) -> str:
-        """Return the semiring's name for printing."""
-        if self.name == "max":
-            return "max-plus"
-        scale = self.scale_param[1] if self.scale_param else self.scale
-        return f"log-sum-exp(scale={scale})-plus"
-
-
-MAX_PLUS = Semiring("max", idempotent=True)
-
-
-def log_sum_exp_param(*, regime: RegimeName, key: QualifiedName) -> Semiring:
-    """Return the log-sum-exp semiring whose temperature is a runtime parameter."""
-    return Semiring("logsumexp", idempotent=False, scale_param=(regime, key))
-
-
 type AggregatorArgument = (
     tuple[Literal["param"], tuple[RegimeName, QualifiedName]]
     | tuple[Literal["factor"], FactorId]
@@ -403,6 +361,10 @@ class BellmanIR:
     def semiring_of(self, action: VarName) -> Semiring:
         """Return the semiring that reduces `action`."""
         return self.action_semiring.get(action, self.semiring)
+
+    def reduction_of(self, var: VarName) -> Semiring:
+        """Return the semiring that reduces `var` (a draw's: the expectation)."""
+        return EXPECTATION if var in self.draws else self.semiring_of(var)
 
     def size(self, scope: Iterable[VarName]) -> int:
         """Return the number of cells of a scope."""
