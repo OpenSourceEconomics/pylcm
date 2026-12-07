@@ -4,11 +4,13 @@ import importlib
 import importlib.util
 import re
 from collections.abc import Callable
+from fractions import Fraction
 from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from numpy.testing import assert_array_almost_equal
 
 from _lcm.grids import Grid
 from _lcm.shock_registry import ShockBinding, create_shock_registry
@@ -27,6 +29,7 @@ from lcm import (
     MutualConsent,
     PCOnActions,
     PCOnWeight,
+    Periods,
     Phased,
     Regime,
     Transfer,
@@ -42,6 +45,7 @@ from lcm.shocks import (
     UserNodes,
 )
 from lcm.typing import BoolND, ContinuousState, DiscreteState, FloatND, ScalarInt
+from tests.conftest import DECIMAL_PRECISION
 
 
 @categorical(ordered=True)
@@ -1133,3 +1137,145 @@ def test_refusal_names_the_counterparty_under_consent() -> None:
         r"Give the member and the counterparty the same law at landing",
     ):
         _consent_formation()
+
+
+# Two periods, a regime `pair` with members f and m, and a regime `single` with one
+# member. Both draw group `own` (fair). Only `single` draws group `second`; its law
+# reads the helper `second_high`, which is 1/3 in `single` and 2/3 in `pair`, where
+# no law evaluates it. The state is one bit `kept`. In the last period every agent
+# gets 20 at kept = 0 and 10 at kept = 1. In period 0 staying pays each member 3 if
+# `own` is high, else 1; under the composition action both members land in `single`
+# at the same kept bit, where the payoff is 2 if either group is high, else 0. The
+# transition flips `kept`, and nothing is discounted. With `c` the continuation at the
+# flipped bit, the members stay at (low, low), leave at (low, high) and stay where
+# `own` is high, so under the law of `single` each member's value is c + 13/6:
+# 73/6 at kept = 0 and 133/6 at kept = 1. The law of `pair` would give c + 7/3.
+@categorical(ordered=False)
+class _ProvedIds:
+    pair: ScalarInt
+    single: ScalarInt
+    pair_last: ScalarInt
+    single_last: ScalarInt
+
+
+_BIT = DiscreteGrid(values=jnp.asarray([0, 1]))
+
+
+def _last_payoff(kept: DiscreteState) -> FloatND:
+    return 20.0 - 10.0 * kept
+
+
+def _stay_payoff(own: ScalarInt) -> FloatND:
+    return 1.0 + 2.0 * own
+
+
+def _single_payoff(*, own: ScalarInt, second: ScalarInt) -> FloatND:
+    return 2.0 * jnp.maximum(own, second)
+
+
+def _second_high_in_single() -> FloatND:
+    return jnp.asarray(1.0 / 3.0)
+
+
+def _second_high_in_pair() -> FloatND:
+    return jnp.asarray(2.0 / 3.0)
+
+
+def _second_probs(second_high: FloatND) -> FloatND:
+    return jnp.stack((1.0 - second_high, second_high))
+
+
+def _flip(kept: DiscreteState) -> DiscreteState:
+    return 1 - kept
+
+
+def _same_kept(kept: DiscreteState) -> DiscreteState:
+    return kept
+
+
+def _proved_two_period_model() -> Model:
+    """Build the two-period model whose values are proved above."""
+    states = {"kept": _BIT}
+    transitions = {"kept": _flip}
+    landing = {"kept": _same_kept}
+    return Model(
+        n_periods=2,
+        regimes={
+            "pair": Regime(
+                states=states,
+                state_transitions=transitions,
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"f": _stay_payoff, "m": _stay_payoff}
+                    ),
+                    "second_high": _second_high_in_pair,
+                },
+                output_only_functions=("second_high",),
+                shocks=("own_group",),
+                composition_action=CompositionAction(
+                    destinations={
+                        "f": Destination(regime="single", projection=landing),
+                        "m": Destination(regime="single", projection=landing),
+                    },
+                    rule=PCOnActions(),
+                    observes=("own", "second"),
+                ),
+            ),
+            "single": Regime(
+                states=states,
+                state_transitions=transitions,
+                functions={
+                    "utility": _single_payoff,
+                    "second_high": _second_high_in_single,
+                },
+                shocks=("own_group", "second_group"),
+            ),
+            "pair_last": Regime(
+                states=states,
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"f": _last_payoff, "m": _last_payoff}
+                    )
+                },
+            ),
+            "single_last": Regime(states=states, functions={"utility": _last_payoff}),
+        },
+        regime_id_class=_ProvedIds,
+        initial_nodes=InitialNodes(by_period={0: ("pair",)}),
+        edges={
+            "pair": {"pair_last": Periods(values=(0,))},
+            "single": {"single_last": Periods(values=(0,))},
+        },
+        shocks={
+            "own_group": ShockGroup(
+                shocks={"own": Discrete(categories=_Outcome, probs=(0.5, 0.5))}
+            ),
+            "second_group": ShockGroup(
+                shocks={"second": Discrete(categories=_Outcome, probs=_second_probs)}
+            ),
+        },
+    )
+
+
+def test_pair_values_use_the_law_of_the_regime_that_draws_the_observed_group() -> None:
+    """Each member of `pair` is worth 73/6 at kept = 0 and 133/6 at kept = 1; the
+    last period pays 20 and 10. The law of `pair` for `second` would give 37/3 and
+    67/3 instead."""
+    discount = {"koopmans_aggregator": {"discount_factor": 1.0}}
+    result = _proved_two_period_model().solve(
+        params={"pair": discount, "single": discount}, log_level="off"
+    )
+    period_0 = np.asarray(result.values[0]["pair"])
+    period_1 = np.asarray(result.values[1]["pair_last"])
+    by_kept_0 = [float(Fraction(73, 6)), float(Fraction(133, 6))]
+    by_kept_1 = [20.0, 10.0]
+    assert_array_almost_equal(
+        period_0,
+        np.broadcast_to(np.asarray(by_kept_0)[:, None], (2, 2)),
+        decimal=DECIMAL_PRECISION,
+    )
+    assert_array_almost_equal(
+        period_1,
+        np.broadcast_to(np.asarray(by_kept_1)[:, None], (2, 2)),
+        decimal=DECIMAL_PRECISION,
+    )
