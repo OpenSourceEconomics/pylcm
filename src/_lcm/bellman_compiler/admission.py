@@ -297,17 +297,7 @@ def _candidates(
         )
         ir.keep = tuple(opts.keep)
         reads = [f for f in ir.factors if f.interp or f.coords]
-        decisions = rules.apply_shared_draws(
-            ir=ir, enabled="shared_draws" in enabled, flat=ctx.flat
-        )
-        decisions += rules.apply_scopes(
-            ir=ir,
-            enabled="scopes" in enabled,
-            declared="declared_scopes" in enabled,
-        )
-        decisions += rules.apply_additive_split(
-            ir=ir, enabled="additive_split" in enabled
-        )
+        decisions = rules.run_graph_rules(ir=ir, enabled=enabled, flat=ctx.flat)
         if reads:
             decisions.append(
                 _split_reads_decision(
