@@ -44,7 +44,7 @@ import itertools
 import operator
 from collections.abc import Hashable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
@@ -65,15 +65,10 @@ from _lcm.bellman_compiler.ir import (
     VarValues,
 )
 from _lcm.bellman_compiler.params import FlatParamsLevel, FlatParamsView
+from _lcm.bellman_compiler.steps import Schedule
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.typing import ArgumentTree
 from lcm.typing import FunctionName, RegimeName, ScalarInt, ValueND
-
-if TYPE_CHECKING:
-    from _lcm.bellman_compiler.planner import Schedule
-else:
-    # The planner imports this module, so the claw sees a wide fallback.
-    type Schedule = object
 
 type RuleName = Literal[
     "scopes",

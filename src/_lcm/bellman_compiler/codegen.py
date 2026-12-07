@@ -24,167 +24,44 @@ from jax.core import Tracer
 
 from _lcm.bellman_compiler import params
 from _lcm.bellman_compiler import tables as tb
+from _lcm.bellman_compiler.env import (
+    Actions,
+    Blocks,
+    Env,
+    EnvTable,
+    Grids,
+    ProgramArguments,
+    ValueInputs,
+)
+from _lcm.bellman_compiler.env import as_table as _table
+from _lcm.bellman_compiler.env import slice_table as _slice_obj
+from _lcm.bellman_compiler.env import value_of as _value
 from _lcm.bellman_compiler.frontend import ModelContext
 from _lcm.bellman_compiler.ir import (
-    MEMBER,
     FactorFunction,
     Period,
     VarName,
     carries_member_axis,
 )
 from _lcm.bellman_compiler.params import FlatParamsView
-from _lcm.bellman_compiler.planner import (
-    EVAL_CHUNK,
-    BellmanPlan,
-    Combination,
-    Koopmans,
-    LotteryNodes,
-    Mixing,
-    OuterSum,
-    Schedule,
-    StaySwitchParts,
-    Step,
-    StepId,
-)
+from _lcm.bellman_compiler.planner import BellmanPlan
+from _lcm.bellman_compiler.primitives import EvalContext
+from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
+from _lcm.bellman_compiler.steps import EVAL_CHUNK, Schedule, Step, StepId
 from _lcm.typing import ArgumentTree
 from lcm.typing import (
     FloatND,
-    ParameterName,
     ReferenceName,
     RegimeName,
     ScalarInt,
     ValueND,
 )
 
-# What a step leaves behind: a table, an expectation table or weights.
-type EnvTable = tb.Table | tb.ETable | tb.Weight
-
-type Env = dict[StepId, EnvTable]
-
-type Grids = Mapping[VarName, ValueND]
-
-# The loop blocks a step runs in: per looped axis its start and width.
-type Blocks = Mapping[VarName, tuple[ScalarInt | int, int]]
-
-# Each target's next-period value, over its states.
-type ValueInputs = Mapping[RegimeName, FloatND]
-
-# A program's inputs, laid out like GridSearch's CoreProgram arguments.
-type ProgramArguments = dict[ReferenceName, ArgumentTree]
-
-type Actions = dict[VarName, ValueND]
-
-
 # An agent's noise row, mapped beside its states.
 _NOISE = "taste_shock_noise~"
 
 # The prefix of an agent's realised current shocks.
 _SHOCK = "current_shock~"
-
-
-def _evaluate(
-    *, fn: FactorFunction, scope: tuple[VarName, ...], grids: Grids, period: Period
-) -> ValueND:
-    """Return `fn` at every point of the product of `scope`'s grids.
-
-    Up to `EVAL_CHUNK` points: one vmap over a meshgrid. Beyond it, blocks of
-    `EVAL_CHUNK` points in a `lax.map`, each point's inputs read from the grids at its
-    unravelled flat index: no meshgrid of the inputs and no full-size intermediate of
-    `fn`'s body is materialized, only the output (which the planner charges).
-    """
-    if not scope:
-        return jnp.asarray(fn(values={}, period=period))
-    f = jax.vmap(
-        lambda *xs: jnp.asarray(
-            fn(values=dict(zip(scope, xs, strict=True)), period=period)
-        )
-    )
-    sizes = tuple(int(grids[v].shape[0]) for v in scope)
-    n = math.prod(sizes)
-    if n <= EVAL_CHUNK:
-        mesh = jnp.meshgrid(*[grids[v] for v in scope], indexing="ij")
-        out = f(*[m.ravel() for m in mesh])
-        return out.reshape(sizes + out.shape[1:])
-    n_blocks = -(-n // EVAL_CHUNK)
-
-    def block(b: ScalarInt) -> ValueND:
-        ids = jnp.minimum(b * EVAL_CHUNK + jnp.arange(EVAL_CHUNK), n - 1)
-        idx = jnp.unravel_index(ids, sizes)
-        return f(*[jnp.asarray(grids[v])[i] for v, i in zip(scope, idx, strict=True)])
-
-    out = jax.lax.map(block, jnp.arange(n_blocks, dtype=jnp.int32))
-    out = out.reshape((n_blocks * EVAL_CHUNK, *out.shape[2:]))[:n]
-    return out.reshape(sizes + out.shape[1:])
-
-
-def _slice(*, arr: ValueND, axes: tuple[VarName, ...], blocks: Blocks) -> ValueND:
-    for a, (start, width) in blocks.items():
-        if a in axes:
-            arr = jax.lax.dynamic_slice_in_dim(arr, start, width, axis=axes.index(a))
-    return arr
-
-
-def _slice_obj(*, obj: EnvTable, blocks: Blocks) -> EnvTable:
-    def cut(*, arr: ValueND, axes: tuple[VarName, ...]) -> ValueND:
-        return _slice(arr=arr, axes=axes, blocks=blocks)
-
-    if isinstance(obj, tb.Table):
-        return tb.Table(
-            None if obj.value is None else cut(arr=obj.value, axes=obj.axes),
-            obj.axes,
-            None if obj.feas is None else cut(arr=obj.feas, axes=obj.axes),
-        )
-    if isinstance(obj, tb.ETable):
-        return tb.ETable(
-            cut(arr=obj.val, axes=obj.axes),
-            obj.axes,
-            cut(arr=obj.ninf, axes=obj.axes),
-            cut(arr=obj.pinf, axes=obj.axes),
-            cut(arr=obj.nan, axes=obj.axes),
-        )
-    if obj.coord is not None:
-        return tb.Weight(
-            w=None,
-            axes=obj.axes,
-            interp=True,
-            coord=cut(arr=obj.coord, axes=obj.axes[:-1]),
-            pinned=obj.pinned,
-            n=obj.n,
-        )
-    return tb.Weight(
-        w=cut(arr=obj.dense(), axes=obj.axes),
-        axes=obj.axes,
-        interp=obj.interp,
-        signed=obj.signed,
-    )
-
-
-def _table(obj: EnvTable) -> tb.Table:
-    if not isinstance(obj, tb.Table):
-        msg = f"expected a table, got {type(obj).__name__}"
-        raise TypeError(msg)
-    return obj
-
-
-def _etable(obj: EnvTable) -> tb.ETable:
-    if not isinstance(obj, tb.ETable):
-        msg = f"expected an expectation table, got {type(obj).__name__}"
-        raise TypeError(msg)
-    return obj
-
-
-def _weight(obj: EnvTable) -> tb.Weight:
-    if not isinstance(obj, tb.Weight):
-        msg = f"expected weights, got {type(obj).__name__}"
-        raise TypeError(msg)
-    return obj
-
-
-def _value(t: tb.Table) -> ValueND:
-    if t.value is None:
-        msg = f"the table over {t.axes} is a pure mask"
-        raise ValueError(msg)
-    return t.value
 
 
 class Program:
@@ -319,374 +196,6 @@ class Program:
                 v_next=next_regime_to_V_arr,
             )
 
-    def _at_agent(
-        self,
-        *,
-        arr: ValueND,
-        axes: tuple[VarName, ...],
-        grids: Grids,
-        interpolate: bool,
-    ) -> ValueND:
-        """Return an array indexed by current states, at one agent's states.
-
-        On the solve's grid a plain current-state axis is the state's own grid. An
-        agent's state is a node for discrete states and for processes (a table's
-        rows: the node itself) but may lie between nodes for a continuous state read
-        by an identity law: there V' is interpolated linearly, as on the grid.
-        """
-        ir = self.ir
-        for i, a in enumerate(axes):
-            if a not in ir.states:
-                continue
-            nodes, x = jnp.asarray(self.full_grids[a]), jnp.asarray(grids[a])
-            if ir.vars[a].discrete or not interpolate:
-                k = jnp.argmin(jnp.abs(nodes[:, None] - x[None, :]), axis=0)
-                arr = jnp.take(arr, k, axis=i)
-                continue
-            lo = jnp.clip(
-                jnp.searchsorted(nodes, x, side="right") - 1, 0, nodes.size - 2
-            )
-            u = (x - nodes[lo]) / (nodes[lo + 1] - nodes[lo])
-            a_lo, a_hi = jnp.take(arr, lo, axis=i), jnp.take(arr, lo + 1, axis=i)
-            shape = [1] * arr.ndim
-            shape[i] = -1
-            u = u.reshape(shape)
-            arr = jnp.where(
-                u == 0, a_lo, jnp.where(u == 1, a_hi, (1 - u) * a_lo + u * a_hi)
-            )
-        return arr
-
-    def _run_step(  # noqa: C901, PLR0911, PLR0912 - one branch per step kind
-        self,
-        *,
-        step: Step,
-        env: Env,
-        grids: Grids,
-        blocks: Blocks,
-        period: Period,
-        v_next: ValueInputs,
-    ) -> EnvTable:
-        s, ir, order = step, self.ir, self.order
-        if s.factor is not None:
-            return self._build(
-                step=s, grids=grids, blocks=blocks, period=period, v_next=v_next
-            )
-        ins = [env[i] for i in s.inputs]
-        detail = s.detail
-        if s.kind == "sum":
-            ws = [x for x in ins if isinstance(x, tb.Weight)]
-            ets = [x for x in ins if isinstance(x, tb.ETable)]
-            out_axes = tuple(
-                a for a in tb.union(*(t.axes for t in ins), order=order) if a in s.axes
-            )
-            if not ets:  # a draw summed out of weights only (before V' is read)
-                return tb.mix_weights(weights=ws, out_axes=out_axes)
-            (x,) = ets
-            return tb.contract(weights=ws, x=x, out_axes=out_axes)
-        if isinstance(detail, Mixing):
-            return self._mix(detail=detail, env=env)
-        if isinstance(detail, Combination):
-            return self._combine(detail=detail, env=env)
-        if isinstance(detail, LotteryNodes):
-            return self._lottery(step=s, detail=detail, env=env)
-        if isinstance(detail, Koopmans):
-            return self._koopmans(step=s, detail=detail, env=env)
-        if isinstance(detail, StaySwitchParts):
-            return self._stay_switch(step=s, detail=detail, env=env, grids=grids)
-        if isinstance(detail, OuterSum):
-            return self._outer_sum(step=s, detail=detail, env=env)
-        tables = [_table(x) for x in ins]
-        if s.kind == "max" and ir.collective:
-            # the members' common choice: the Pareto-weighted objective decides,
-            # every member keeps its own value at the choice
-            if self.schedule.stream and self.schedule.stream[0] == s.id:
-                msg = "a streamed max over a regime with several members"
-                raise NotImplementedError(msg)
-            t, argmax = tb.collective_max(
-                t=tb.add(tables=tables, order=order),
-                axes_out=s.axes,
-                member=MEMBER,
-                weights=ir.pareto,
-            )
-            if self.decide:
-                self.argmaxes[s.id] = argmax
-            return t
-        if s.kind == "max":
-            semiring = ir.semiring_of(s.reduces[0])
-            if self.schedule.stream and self.schedule.stream[0] == s.id:
-                return self._streamed_max(
-                    step=s, tables=tables, width=self.schedule.stream[1]
-                )
-            t = tb.add(tables=tables, order=order)
-            if self.decide and semiring.name != "max":
-                # taste shocks: the discrete choice is a draw over the conditional
-                # values, so keep the discrete axes (see `_draw_discrete`)
-                return t
-            if self.decide:
-                self.argmaxes[s.id] = tb.argmax(t=t, axes_out=s.axes)
-            return tb.reduce(t=t, axes_out=s.axes, semiring=semiring)
-        if s.kind == "final":
-            t = (
-                tb.add(tables=tables, order=order)
-                if tables
-                else tb.Table(jnp.zeros(()), ())
-            )
-            if self.decide and self.drawn:
-                return t  # the conditional values over the discrete actions
-            # the value's axes, and any axes the plan keeps (`BellmanIR.keep`)
-            shape = tuple(grids[a].shape[0] for a in s.axes)
-            return tb.Table(
-                jnp.broadcast_to(
-                    tb.expand(x=tb.masked(t), axes=t.axes, target=s.axes), shape
-                ),
-                s.axes,
-                None
-                if t.feas is None
-                else jnp.broadcast_to(
-                    tb.expand(x=t.feas, axes=t.axes, target=s.axes), shape
-                ),
-            )
-        raise NotImplementedError(s.kind)
-
-    def _mix(self, *, detail: Mixing, env: Env) -> tb.ETable:
-        # target_mixing: sum_r P_r x_r, each x_r scaled by all its block's weights
-        xs = []
-        for x_id, p_ids in detail.parts:
-            x = _etable(env[x_id])
-            for p in p_ids:
-                x = tb.scale(x=x, w=_weight(env[p]), order=self.order)
-            xs.append(x)
-        return tb.esum(xs=xs, order=self.order)
-
-    def _combine(self, *, detail: Combination, env: Env) -> tb.Table:
-        order = self.order
-        parts: list[tb.ETable] = []
-        probs: list[tb.Weight] = []
-        prescaled: list[int] = []
-        for e_id, p_ids in detail.blocks:
-            e = _etable(env[e_id])
-            if e_id in detail.mixed:
-                # already P-weighted; a NaN from a zero-mass draw counts only where
-                # some mixed target has positive probability, as in separate blocks
-                ws = [_weight(env[ps[0]]) for ps in detail.mixed[e_id]]
-                parts.append(tb.mask_nan(x=e, probs=ws, order=order))
-                probs.extend(ws)
-                prescaled.append(len(ws))
-                continue
-            for p in p_ids[1:]:
-                e = tb.scale(x=e, w=_weight(env[p]), order=order)
-            parts.append(e)
-            probs.append(_weight(env[p_ids[0]]))
-            prescaled.append(0)
-        mix = tb.regime_mixture(
-            parts=parts, probs=probs, order=order, prescaled=prescaled
-        )
-        for d in detail.discount:
-            w = _weight(env[d])
-            axes = tb.union(mix.axes, w.axes, order=order)
-            mix = tb.Table(
-                tb.expand(x=_value(mix), axes=mix.axes, target=axes)
-                * tb.expand(x=w.dense(), axes=w.axes, target=axes),
-                axes,
-                None,
-            )
-        return mix
-
-    def _lottery(self, *, step: Step, detail: LotteryNodes, env: Env) -> tb.Table:
-        lottery = self.ir.lottery
-        if lottery is None:
-            msg = "a lottery step needs the IR's lottery"
-            raise ValueError(msg)
-        blocks_in: list[tb.LotteryBlock] = []
-        for tables, p_ids, _ in detail.blocks:
-            xs = [env[i] for i in tables]
-            blocks_in.append(
-                (
-                    [x for x in xs if isinstance(x, tb.ETable)],
-                    [x for x in xs if isinstance(x, tb.Weight)]
-                    + [_weight(env[p]) for p in p_ids],
-                    _weight(env[p_ids[0]]) if p_ids else None,
-                )
-            )
-
-        def aggregate(*, values: FloatND, weights: FloatND) -> FloatND:
-            ce_params = {
-                a: jnp.asarray(params.get(regime=k[0], key=k[1]))
-                for a, k in lottery.params.items()
-            }
-            return lottery.ce.aggregate(
-                values=values, weights=weights, params=ce_params
-            )
-
-        return tb.lottery(
-            blocks=blocks_in, out_axes=step.axes, order=self.order, aggregate=aggregate
-        )
-
-    def _koopmans(self, *, step: Step, detail: Koopmans, env: Env) -> tb.Table:
-        aggregator = self.ir.aggregator
-        if aggregator is None:
-            msg = "a koopmans step needs the IR's aggregator"
-            raise ValueError(msg)
-        u = tb.add(tables=[_table(env[i]) for i in detail.utility], order=self.order)
-        ce = _table(env[detail.continuation])
-        axes = step.axes
-        kw: dict[ParameterName, ValueND] = {}
-        for name, (kind, ref) in aggregator.args.items():
-            if kind == "param":
-                kw[name] = jnp.asarray(params.get(regime=ref[0], key=ref[1]))
-            else:
-                ref_id = detail.args[name]
-                if ref_id is None:
-                    msg = f"the aggregator's argument {name} has no table"
-                    raise ValueError(msg)
-                a = _table(env[ref_id])
-                kw[name] = tb.expand(x=_value(a), axes=a.axes, target=axes)
-        w = aggregator.fn(
-            utility=tb.expand(x=_value(u), axes=u.axes, target=axes),
-            CE=tb.expand(x=_value(ce), axes=ce.axes, target=axes),
-            **kw,
-        )
-        inputs = [_table(env[i]) for i in step.inputs]
-        shape = jnp.broadcast_shapes(
-            jnp.shape(w),
-            *(
-                tb.expand(x=t.value, axes=t.axes, target=axes).shape
-                for t in inputs
-                if t.value is not None
-            ),
-        )
-        return tb.Table(jnp.broadcast_to(w, shape), axes, None)
-
-    def _stay_switch(
-        self, *, step: Step, detail: StaySwitchParts, env: Env, grids: Grids
-    ) -> tb.Table:
-        action = step.reduces[0]
-        g = tb.add(tables=[_table(env[i]) for i in detail.values], order=self.order)
-        d = _table(env[detail.switch_cost])
-        grid_a, grid_l = grids[action], grids[detail.state]
-        if not self.decide:
-            return tb.stay_switch(
-                g=g,
-                action=action,
-                state=detail.state,
-                d=d,
-                order=self.order,
-                grid_a=grid_a,
-                grid_l=grid_l,
-            )
-        out, self.argmaxes[step.id] = tb.stay_switch_with_argmax(
-            g=g,
-            action=action,
-            state=detail.state,
-            d=d,
-            order=self.order,
-            grid_a=grid_a,
-            grid_l=grid_l,
-        )
-        return out
-
-    def _outer_sum(self, *, step: Step, detail: OuterSum, env: Env) -> tb.Table:
-        t = tb.add(tables=[_table(env[i]) for i in detail.parts], order=self.order)
-        if self.decide:
-            # the agent's shocks are realised: one row, nothing to sum
-            keep = tuple(a for a in t.axes if a not in step.reduces)
-            take = tuple(0 if a in step.reduces else slice(None) for a in t.axes)
-            return tb.Table(
-                _value(t)[take], keep, None if t.feas is None else t.feas[take]
-            )
-        v = tb.masked(t)  # infeasible -> -inf
-        w = _weight(env[detail.weight])
-        axes = tb.union(t.axes, w.axes, order=self.order)
-        vv = tb.expand(x=v, axes=t.axes, target=axes)
-        ww = tb.expand(x=w.dense(), axes=w.axes, target=axes)
-        # a zero-weight row contributes nothing, whatever its value
-        terms = jnp.where(ww == 0, 0.0, ww * vv)
-        red = tuple(i for i, a in enumerate(axes) if a in step.reduces)
-        return tb.Table(
-            jnp.sum(terms, axis=red),
-            tuple(a for a in axes if a not in step.reduces),
-            None,
-        )
-
-    def _build(  # noqa: C901, PLR0911 - one branch per factor kind
-        self,
-        *,
-        step: Step,
-        grids: Grids,
-        blocks: Blocks,
-        period: Period,
-        v_next: ValueInputs,
-    ) -> EnvTable:
-        ir = self.ir
-        f = step.factor
-        if f is None:
-            msg = f"step {step.id} builds no factor"
-            raise ValueError(msg)
-        if f.kind == "read":
-            if f.block is None:
-                msg = f"read {f.id} has no target"
-                raise ValueError(msg)
-            arr = _slice(
-                arr=jnp.asarray(v_next[f.block]), axes=f.read_axes, blocks=blocks
-            )
-            if self.decide:
-                arr = self._at_agent(
-                    arr=arr, axes=f.read_axes, grids=grids, interpolate=True
-                )
-            if not f.coords:
-                return tb.etable(v=arr, axes=f.read_axes)
-            # joint read of every interpolated axis, as GridSearch: one map_coordinates
-            coords = {
-                i: (_evaluate(fn=fn, scope=sc, grids=grids, period=period), sc)
-                for i, fn, sc, _, _ in f.coords
-            }
-            # the axes the read depends on (V''s plain axes and the coordinates'); a
-            # declared axis beyond those (all states and actions, with `scopes` off)
-            # is broadcast by name downstream
-            carried = {a for i, a in enumerate(f.read_axes) if i not in coords}
-            carried |= {a for _, sc in coords.values() for a in sc}
-            have = tuple(a for a in step.axes if a in carried)
-            out = tb.read_linear(
-                values=arr,
-                axes=f.read_axes,
-                coords=coords,
-                out_axes=have,
-                pinned=[c[0] for c in f.coords if c[3]],
-            )
-            return tb.etable(v=out, axes=have)
-        if f.fn is None:
-            msg = f"factor {f.id} has no function"
-            raise ValueError(msg)
-        scope = tuple(a for a in step.axes if a != f.out_var)
-        val = _evaluate(fn=f.fn, scope=scope, grids=grids, period=period)
-        if f.kind == "mask":
-            return tb.Table(None, scope, val.astype(bool))
-        if f.kind not in ("weight", "regime_weight", "discount", "outer_weight"):
-            return tb.Table(val.astype(jnp.result_type(float)), scope)
-        if f.out_var is None:
-            return tb.Weight(w=val, axes=scope)
-        if f.interp:
-            return tb.Weight(
-                w=None,
-                axes=(*scope, f.out_var),
-                interp=True,
-                coord=val,
-                pinned=f.pinned,
-                n=ir.vars[f.out_var].size,
-            )
-        if f.extend is not None and (self.decide or f.extend[2]):
-            # beyond the outer nodes, pylcm's linear extension of the
-            # continuation: w + d * (w - neighbour) (d = 0 between nodes)
-            nb = _evaluate(fn=f.extend[0], scope=scope, grids=grids, period=period)
-            dist = _evaluate(fn=f.extend[1], scope=scope, grids=grids, period=period)
-            return tb.Weight(
-                w=val + jnp.asarray(dist)[..., None] * (val - nb),
-                axes=(*scope, f.out_var),
-                interp=f.interp,
-                signed=True,
-            )
-        return tb.Weight(w=val, axes=(*scope, f.out_var), interp=f.interp)
-
     def _run(
         self,
         *,
@@ -700,15 +209,24 @@ class Program:
     ) -> Env:
         ir, depth = self.ir, self.depth
 
+        ctx = EvalContext(
+            ir=ir,
+            order=self.order,
+            grids=grids,
+            full_grids=self.full_grids,
+            blocks=blocks,
+            period=period,
+            v_next=v_next,
+            schedule=self.schedule,
+            drawn=self.drawn,
+            decide=self.decide,
+        )
+
         def run_step(s: Step) -> EnvTable:
-            return self._run_step(
-                step=s,
-                env=env,
-                grids=grids,
-                blocks=blocks,
-                period=period,
-                v_next=v_next,
-            )
+            table, argmax = run_step_by_rule(ctx=ctx, step=s, env=env)
+            if self.decide and argmax is not None:
+                self.argmaxes[s.id] = argmax
+            return table
 
         if level == len(self.schedule.loops):
             for s in steps:
@@ -770,40 +288,6 @@ class Program:
                 _merge(x=feas, axis=k) if has_feas else None,
             )
         return env
-
-    def _streamed_max(
-        self, *, step: Step, tables: list[tb.Table], width: int
-    ) -> tb.Table:
-        """Return the max over one action in blocks of `width`, folded as it runs."""
-        a = step.reduces[0]
-        semiring = self.ir.semiring_of(a)
-
-        def part(b: ScalarInt | int) -> tb.Table:
-            here = {a: (b * width, width)}
-            blk = [_table(_slice_obj(obj=t, blocks=here)) for t in tables]
-            r = tb.reduce(
-                t=tb.add(tables=blk, order=self.order),
-                axes_out=step.axes,
-                semiring=semiring,
-            )
-            f = r.feas if r.feas is not None else jnp.ones(_value(r).shape, bool)
-            return tb.Table(r.value, r.axes, f)
-
-        init = part(0)
-
-        # keyword-only-exempt: library-callback=jax.lax.fori_loop
-        def body(
-            b: ScalarInt | int, carry: tuple[ValueND, ValueND | None]
-        ) -> tuple[ValueND, ValueND | None]:
-            acc = tb.combine(
-                a=tb.Table(carry[0], init.axes, carry[1]), b=part(b), semiring=semiring
-            )
-            return _value(acc), acc.feas
-
-        v, f = jax.lax.fori_loop(
-            1, self.ir.vars[a].size // width, body, (_value(init), init.feas)
-        )
-        return tb.Table(v, init.axes, f)
 
     def _draw_discrete(
         self, *, table: tb.Table, grids: Grids, noise: FloatND | None

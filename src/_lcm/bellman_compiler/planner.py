@@ -28,14 +28,22 @@ import itertools
 import math
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Literal
 
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
-from lcm.typing import ParameterName, RegimeName
-
-# Points per block when codegen evaluates a factor over a large product.
-EVAL_CHUNK = 2**18
+from _lcm.bellman_compiler.primitives import PRIMITIVES
+from _lcm.bellman_compiler.steps import (
+    Combination,
+    Koopmans,
+    LotteryNodes,
+    Mixing,
+    OuterSum,
+    Schedule,
+    StaySwitchParts,
+    Step,
+    StepId,
+)
+from lcm.typing import RegimeName
 
 # Most loops a memory-driven schedule nests (`auto_schedules`).
 MAX_LOOPS = 3
@@ -45,22 +53,6 @@ _SPLIT_READ_INPUTS = 2
 
 # A max over two terms that each carry an axis the other lacks is a product.
 _PRODUCT_TERMS = 2
-
-# A step's id: its factor's id for a build, `t<n>` otherwise, `V` for the final.
-type StepId = str
-
-type StepKind = Literal[
-    "build",
-    "sum",
-    "mix",
-    "combine",
-    "lottery",
-    "koopmans",
-    "max",
-    "stay_switch",
-    "outer_sum",
-    "final",
-]
 
 # Actions reduced by one max step.
 type ActionGroup = VarName | tuple[VarName, ...]
@@ -72,118 +64,6 @@ type ActionOrder = tuple[ActionGroup, ...]
 type PlanOrder = tuple[tuple[VarName, ...], ActionOrder]
 
 
-@dataclass(frozen=True, kw_only=True)
-class Mixing:
-    """A mix step's parts: each target's own table and its regime weights."""
-
-    parts: tuple[tuple[StepId, tuple[StepId, ...]], ...]
-
-
-@dataclass(frozen=True, kw_only=True)
-class Combination:
-    """A combine step's blocks, discount factors and mixed expectations."""
-
-    blocks: tuple[tuple[StepId, tuple[StepId, ...]], ...]
-    """Per target: its expectation and its regime weights."""
-
-    discount: tuple[StepId, ...]
-    """The discount factors' tables."""
-
-    mixed: Mapping[StepId, tuple[tuple[StepId, ...], ...]]
-    """Mixed expectations: the regime weights of every target mixed into them."""
-
-
-@dataclass(frozen=True, kw_only=True)
-class LotteryNodes:
-    """A lottery step's blocks: per target its tables, regime weights and draws."""
-
-    blocks: tuple[
-        tuple[tuple[StepId, ...], tuple[StepId, ...], tuple[VarName, ...]], ...
-    ]
-
-
-@dataclass(frozen=True, kw_only=True)
-class Koopmans:
-    """A koopmans step's utility tables, continuation and aggregator arguments."""
-
-    utility: tuple[StepId, ...]
-    continuation: StepId
-    args: Mapping[ParameterName, StepId | None]
-
-
-@dataclass(frozen=True, kw_only=True)
-class StaySwitchParts:
-    """A stay_switch step's value tables, switch cost and the state it compares."""
-
-    values: tuple[StepId, ...]
-    switch_cost: StepId
-    state: VarName
-
-
-@dataclass(frozen=True, kw_only=True)
-class OuterSum:
-    """An outer_sum step's shock weights and the tables it sums."""
-
-    weight: StepId
-    parts: tuple[StepId, ...]
-
-
-type StepDetail = (
-    Factor | Mixing | Combination | LotteryNodes | Koopmans | StaySwitchParts | OuterSum
-)
-
-
-@dataclass(frozen=True, kw_only=True)
-class Step:
-    """One step of a plan: a table computed from earlier steps' tables."""
-
-    id: StepId
-    kind: StepKind
-    inputs: tuple[StepId, ...]
-    axes: tuple[VarName, ...]
-    """The output table's axes."""
-
-    reduces: tuple[VarName, ...] = ()
-    work: int = 0
-    note: str = ""
-    detail: StepDetail | None = None
-    """The factor a build evaluates, or what a composite step combines."""
-
-    @property
-    def factor(self) -> Factor | None:
-        """Return the factor a build step evaluates, or None for other steps."""
-        return self.detail if isinstance(self.detail, Factor) else None
-
-    @property
-    def is_input_read(self) -> bool:
-        """Return whether the step is the next-period value itself (no joint read)."""
-        f = self.factor
-        return f is not None and f.kind == "read" and not f.coords
-
-
-@dataclass(frozen=True, kw_only=True)
-class Schedule:
-    """Where a plan's loops go: split axes, a streamed max, and stored steps."""
-
-    loops: tuple[tuple[VarName, int], ...] = ()
-    """(axis, width), outermost first."""
-
-    stream: tuple[StepId, int] | None = None
-    """A max step and the block width over its action."""
-
-    store: frozenset[StepId] = frozenset()
-    """Steps forced out of every loop."""
-
-    def describe(self) -> str:
-        """Return the schedule in one line."""
-        parts = [f"loop {a} (width {w})" for a, w in self.loops]
-        if self.stream:
-            parts.append(f"stream {self.stream[0]} (width {self.stream[1]})")
-        if self.store:
-            parts.append("store " + ",".join(sorted(self.store)))
-        return ", ".join(parts) or "no loops"
-
-
 @dataclass(kw_only=True)
 class BellmanPlan:
     """A regime's elimination plan, its rule decisions and its schedule."""
@@ -192,7 +72,7 @@ class BellmanPlan:
     steps: list[Step]
     decisions: list[rules.Decision]
     order: PlanOrder
-    schedule: Schedule = Schedule()
+    schedule: Schedule = field(default_factory=Schedule)
     dropped: list[str] = field(default_factory=list)
     """Rules admission dropped to fit the plan."""
 
@@ -209,20 +89,8 @@ class BellmanPlan:
         return sum(s.work for s in self.steps)
 
     def table_bytes(self, step: Step) -> int:
-        """Return the bytes of a step's table.
-
-        Float64 values, plus a mask or the three support-tracking flags of an
-        expectation table.
-        """
-        n = self.ir.size(step.axes)
-        f = step.factor
-        if step.kind == "sum" or (f is not None and f.kind == "read"):
-            return n * 11
-        if f is not None and f.kind == "mask":
-            return n
-        if f is not None and f.interp:
-            return n // self.ir.vars[_out_var(f)].size * 8  # the coordinate
-        return n * (9 if step.kind in ("max", "stay_switch", "final") else 8)
+        """Return the bytes of a step's table, by its primitive's rule."""
+        return PRIMITIVES[step.kind].table_bytes(ir=self.ir, step=step)
 
     def placement(self) -> dict[StepId, int]:
         """Return every step's loop depth: 0 = outside every loop."""
@@ -254,72 +122,21 @@ class BellmanPlan:
         depth = self.placement()
         return sorted(self.steps, key=lambda s: depth[s.id])  # stable
 
-    def temp_bytes(  # noqa: C901 - one cost rule per step kind
+    def temp_bytes(
         self, *, step: Step, depth: int, place: Mapping[StepId, int] | None = None
     ) -> int:
         """Return the bytes a step needs while it runs, beyond its inputs and output.
 
-        Modelled on what `codegen` and `tables` materialize, per kind:
-        - build: a chunked evaluation keeps its padded output while slicing it, and a
-          chunk of the body's intermediates (measured by XLA, see codegen);
-        - sum, split read: the finalized input and one int32 linear index per entry;
-        - sum, contraction: the input's three support flags as float64 and each
-          weight's support, and the four float64 einsum results before the flags;
-        - mix, combine, max, stay_switch: one more copy of the result (XLA fuses the
-          elementwise parts and the add into the reduction);
-        - inside a loop: the block slice of every input stored outside the loop.
+        The whole step's need is its primitive's rule (`primitives/`), modelled on what
+        the rule's evaluation and `tables` materialize; inside a loop it scales to one
+        block, plus the block slice of every input stored outside the loop.
         """
-        ir = self.ir
         by_id = {s.id: s for s in self.steps}
-        out = ir.size(step.axes)
-
-        def size(i: StepId) -> int:
-            """Return the entries a table holds (a read coordinate has no read axis)."""
-            if i not in by_id:
-                return 0
-            s = by_id[i]
-            n = ir.size(s.axes)
-            f = s.factor
-            if f is not None and f.interp:
-                n //= ir.vars[_out_var(f)].size
-            return n
-
-        f = step.factor
-        if f is not None:
-            if f.kind == "read" and not f.coords:
-                b = 0
-            else:
-                n = out // (ir.vars[_out_var(f)].size if f.interp else 1)
-                # a chunked build keeps its padded output and one chunk of its body's
-                # intermediates: measured by XLA when
-                # codegen.attach_chunk_workspace ran, otherwise 16 values per point of
-                # a chunk
-                ws = ir.hooks.chunk_workspace.get(step.id) if ir.hooks else None
-                if n > EVAL_CHUNK:
-                    b = n * 8 + (ws if ws is not None else EVAL_CHUNK * 8 * 16)
-                else:
-                    b = n * 8 * 2
-                if f.coords:
-                    # a joint read: per point and corner an int32 index and a value
-                    b += out * (4 + 8) * 2 ** sum(not c[3] for c in f.coords)
-        elif step.kind == "sum" and "split read" in step.note:
-            # the finalized input, and per point and corner a linear index and a value
-            x = max(
-                (size(i) for i in step.inputs if not _is_coordinate(by_id[i])),
-                default=0,
-            )
-            b = x * 8 + out * 4  # XLA fuses the corner values into the weighted sum
-        elif step.kind == "sum":
-            # XLA fuses the flag casts into the einsums
-            b = max((size(i) for i in step.inputs), default=0) * 8 + out * 16
-        elif step.kind == "lottery":
-            # the concatenated lottery: values, weights, the neutralized values and the
-            # transformed values over every node (work = the nodes over the output)
-            b = step.work * 8 * 4
-        else:
-            # elementwise, or an add fused into its reduction: XLA materializes the
-            # result only (once more while it is finalized)
-            b = out * 8
+        b = PRIMITIVES[step.kind].temp_bytes(
+            ir=self.ir,
+            step=step,
+            inputs=tuple(by_id[i] for i in step.inputs if i in by_id),
+        )
         b *= self._block_fraction(depth)
         # inputs stored outside the loop are sliced into each block
         place = place if place is not None else self.placement()
@@ -377,11 +194,6 @@ def _out_var(factor: Factor) -> VarName:
         msg = f"factor {factor.id} has no output variable"
         raise ValueError(msg)
     return factor.out_var
-
-
-def _is_coordinate(step: Step) -> bool:
-    f = step.factor
-    return f is not None and f.interp
 
 
 # ------------------------------------------------------------------------- elimination

@@ -1,0 +1,141 @@
+"""The values a plan's steps leave behind, and the helpers every interpreter shares.
+
+A step's output is a table, an expectation table or weights (`tables.py`). These helpers
+evaluate a factor over its scope, cut a table to a loop block, and check what kind of
+table a rule receives.
+"""
+
+import math
+from collections.abc import Mapping
+
+import jax
+import jax.numpy as jnp
+
+from _lcm.bellman_compiler import tables as tb
+from _lcm.bellman_compiler.ir import FactorFunction, Period, VarName
+from _lcm.bellman_compiler.steps import EVAL_CHUNK, StepId
+from _lcm.typing import ArgumentTree
+from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt, ValueND
+
+# What a step leaves behind: a table, an expectation table or weights.
+type EnvTable = tb.Table | tb.ETable | tb.Weight
+
+type Env = dict[StepId, EnvTable]
+
+type Grids = Mapping[VarName, ValueND]
+
+# The loop blocks a step runs in: per looped axis its start and width.
+type Blocks = Mapping[VarName, tuple[ScalarInt | int, int]]
+
+# Each target's next-period value, over its states.
+type ValueInputs = Mapping[RegimeName, FloatND]
+
+# A program's inputs, laid out like GridSearch's CoreProgram arguments.
+type ProgramArguments = dict[ReferenceName, ArgumentTree]
+
+type Actions = dict[VarName, ValueND]
+
+
+def evaluate(
+    *, fn: FactorFunction, scope: tuple[VarName, ...], grids: Grids, period: Period
+) -> ValueND:
+    """Return `fn` at every point of the product of `scope`'s grids.
+
+    Up to `EVAL_CHUNK` points: one vmap over a meshgrid. Beyond it, blocks of
+    `EVAL_CHUNK` points in a `lax.map`, each point's inputs read from the grids at its
+    unravelled flat index: no meshgrid of the inputs and no full-size intermediate of
+    `fn`'s body is materialized, only the output (which the planner charges).
+    """
+    if not scope:
+        return jnp.asarray(fn(values={}, period=period))
+    f = jax.vmap(
+        lambda *xs: jnp.asarray(
+            fn(values=dict(zip(scope, xs, strict=True)), period=period)
+        )
+    )
+    sizes = tuple(int(grids[v].shape[0]) for v in scope)
+    n = math.prod(sizes)
+    if n <= EVAL_CHUNK:
+        mesh = jnp.meshgrid(*[grids[v] for v in scope], indexing="ij")
+        out = f(*[m.ravel() for m in mesh])
+        return out.reshape(sizes + out.shape[1:])
+    n_blocks = -(-n // EVAL_CHUNK)
+
+    def block(b: ScalarInt) -> ValueND:
+        ids = jnp.minimum(b * EVAL_CHUNK + jnp.arange(EVAL_CHUNK), n - 1)
+        idx = jnp.unravel_index(ids, sizes)
+        return f(*[jnp.asarray(grids[v])[i] for v, i in zip(scope, idx, strict=True)])
+
+    out = jax.lax.map(block, jnp.arange(n_blocks, dtype=jnp.int32))
+    out = out.reshape((n_blocks * EVAL_CHUNK, *out.shape[2:]))[:n]
+    return out.reshape(sizes + out.shape[1:])
+
+
+def slice_array(*, arr: ValueND, axes: tuple[VarName, ...], blocks: Blocks) -> ValueND:
+    for a, (start, width) in blocks.items():
+        if a in axes:
+            arr = jax.lax.dynamic_slice_in_dim(arr, start, width, axis=axes.index(a))
+    return arr
+
+
+def slice_table(*, obj: EnvTable, blocks: Blocks) -> EnvTable:
+    def cut(*, arr: ValueND, axes: tuple[VarName, ...]) -> ValueND:
+        return slice_array(arr=arr, axes=axes, blocks=blocks)
+
+    if isinstance(obj, tb.Table):
+        return tb.Table(
+            None if obj.value is None else cut(arr=obj.value, axes=obj.axes),
+            obj.axes,
+            None if obj.feas is None else cut(arr=obj.feas, axes=obj.axes),
+        )
+    if isinstance(obj, tb.ETable):
+        return tb.ETable(
+            cut(arr=obj.val, axes=obj.axes),
+            obj.axes,
+            cut(arr=obj.ninf, axes=obj.axes),
+            cut(arr=obj.pinf, axes=obj.axes),
+            cut(arr=obj.nan, axes=obj.axes),
+        )
+    if obj.coord is not None:
+        return tb.Weight(
+            w=None,
+            axes=obj.axes,
+            interp=True,
+            coord=cut(arr=obj.coord, axes=obj.axes[:-1]),
+            pinned=obj.pinned,
+            n=obj.n,
+        )
+    return tb.Weight(
+        w=cut(arr=obj.dense(), axes=obj.axes),
+        axes=obj.axes,
+        interp=obj.interp,
+        signed=obj.signed,
+    )
+
+
+def as_table(obj: EnvTable) -> tb.Table:
+    if not isinstance(obj, tb.Table):
+        msg = f"expected a table, got {type(obj).__name__}"
+        raise TypeError(msg)
+    return obj
+
+
+def as_etable(obj: EnvTable) -> tb.ETable:
+    if not isinstance(obj, tb.ETable):
+        msg = f"expected an expectation table, got {type(obj).__name__}"
+        raise TypeError(msg)
+    return obj
+
+
+def as_weight(obj: EnvTable) -> tb.Weight:
+    if not isinstance(obj, tb.Weight):
+        msg = f"expected weights, got {type(obj).__name__}"
+        raise TypeError(msg)
+    return obj
+
+
+def value_of(t: tb.Table) -> ValueND:
+    if t.value is None:
+        msg = f"the table over {t.axes} is a pure mask"
+        raise ValueError(msg)
+    return t.value

@@ -33,6 +33,7 @@ import numpy as np
 from _lcm.bellman_compiler import codegen, params
 from _lcm.bellman_compiler import tables as tb
 from _lcm.bellman_compiler.admission import PlanOptions, compile_group, plan_record
+from _lcm.bellman_compiler.env import evaluate
 from _lcm.bellman_compiler.frontend import (
     CURRENT_DRAW,
     Function,
@@ -294,7 +295,7 @@ class _Sub:
             raise ValueError(msg)
         composed = hooks.compose(target=name, extra={name: fn})
         scope = (*self.ir.states, *self.ir.outer)
-        return codegen._evaluate(  # noqa: SLF001
+        return evaluate(
             fn=composed, scope=scope, grids=self.grids(), period=period
         ), scope
 
@@ -800,9 +801,7 @@ def root_weights(*, root: _Sub, period: Period) -> FloatND:
         raise ValueError(msg)
     grids = root.grids()
     # the factor returns every row's weight at once: the draw axis trails its scope
-    w = codegen._evaluate(  # noqa: SLF001
-        fn=factor.fn, scope=factor.scope, grids=grids, period=period
-    )
+    w = evaluate(fn=factor.fn, scope=factor.scope, grids=grids, period=period)
     target = (*ir.states, CURRENT_DRAW)
     return jnp.broadcast_to(
         tb.expand(x=w, axes=(*factor.scope, CURRENT_DRAW), target=target),

@@ -1,0 +1,57 @@
+"""lottery: a nonlinear certainty equivalent over every target's nodes.
+
+No draw is summed before the transform: every target's nodes meet in one step, laid
+end to end, and the certainty equivalent reduces the whole joint lottery, as GridSearch.
+"""
+
+import jax.numpy as jnp
+
+from _lcm.bellman_compiler import params
+from _lcm.bellman_compiler import tables as tb
+from _lcm.bellman_compiler.env import Env, EnvTable, as_weight
+from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
+from _lcm.bellman_compiler.steps import LotteryNodes, Step
+from lcm.typing import FloatND
+
+
+def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
+    detail = step.detail
+    lottery = ctx.ir.lottery
+    if not isinstance(detail, LotteryNodes) or lottery is None:
+        msg = f"lottery step {step.id} needs its nodes and the IR's lottery"
+        raise TypeError(msg)
+    blocks_in: list[tb.LotteryBlock] = []
+    for tables, p_ids, _ in detail.blocks:
+        xs = [env[i] for i in tables]
+        blocks_in.append(
+            (
+                [x for x in xs if isinstance(x, tb.ETable)],
+                [x for x in xs if isinstance(x, tb.Weight)]
+                + [as_weight(env[p]) for p in p_ids],
+                as_weight(env[p_ids[0]]) if p_ids else None,
+            )
+        )
+
+    def aggregate(*, values: FloatND, weights: FloatND) -> FloatND:
+        ce_params = {
+            a: jnp.asarray(params.get(regime=k[0], key=k[1]))
+            for a, k in lottery.params.items()
+        }
+        return lottery.ce.aggregate(values=values, weights=weights, params=ce_params)
+
+    return tb.lottery(
+        blocks=blocks_in, out_axes=step.axes, order=ctx.order, aggregate=aggregate
+    )
+
+
+def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """The concatenated lottery: values, weights, the neutralized values and the
+    transformed values over every node (the step's work: the nodes over the output)."""
+    del ir, inputs
+    return step.work * 8 * 4
+
+
+register(
+    Primitive(kind="lottery", impl=_impl, temp_bytes=_temp_bytes, doc=__doc__ or "")
+)
