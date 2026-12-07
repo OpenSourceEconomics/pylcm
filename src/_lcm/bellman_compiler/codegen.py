@@ -25,7 +25,13 @@ from jax.core import Tracer
 from _lcm.bellman_compiler import params
 from _lcm.bellman_compiler import tables as tb
 from _lcm.bellman_compiler.frontend import ModelContext
-from _lcm.bellman_compiler.ir import MEMBER, FactorFunction, Period, VarName
+from _lcm.bellman_compiler.ir import (
+    MEMBER,
+    FactorFunction,
+    Period,
+    VarName,
+    carries_member_axis,
+)
 from _lcm.bellman_compiler.params import FlatParamsView
 from _lcm.bellman_compiler.planner import (
     EVAL_CHUNK,
@@ -1064,7 +1070,7 @@ def v_specs(
     out = {}
     for t in targets:
         target = ctx.targets[t]
-        members = (len(target.members),) if len(target.members) > 1 else ()
+        members = (len(target.members),) if carries_member_axis(target.members) else ()
         out[t] = jax.ShapeDtypeStruct(
             (*(np.shape(target.grids[s])[0] for s in target.state_names), *members),
             jnp.result_type(float),

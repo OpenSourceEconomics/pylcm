@@ -41,7 +41,13 @@ from _lcm.bellman_compiler.frontend import (
     _bind,
     _Bound,
 )
-from _lcm.bellman_compiler.ir import MEMBER, BellmanIR, Period, VarName
+from _lcm.bellman_compiler.ir import (
+    MEMBER,
+    BellmanIR,
+    Period,
+    VarName,
+    carries_member_axis,
+)
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import ArgumentTree, HostArray
@@ -754,7 +760,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             prefix="composition_action__counterparty",
             through=through_root,
         )
-        if len(other.members) != 1:
+        if carries_member_axis(other.members):
             msg = f"{root_ctx.regime}: a counterparty of several members"
             raise NotRepresentable(msg)
         keep = (CURRENT_DRAW,) if draws else ()

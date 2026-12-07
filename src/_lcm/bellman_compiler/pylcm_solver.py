@@ -62,7 +62,7 @@ from _lcm.bellman_compiler.frontend import (
     TargetContext,
     unsupported,
 )
-from _lcm.bellman_compiler.ir import Period, VarName
+from _lcm.bellman_compiler.ir import Period, VarName, carries_member_axis
 from _lcm.bellman_compiler.params import FlatParamsLevel, FlatParamsView
 from _lcm.bellman_compiler.planner import BellmanPlan
 from _lcm.certainty_equivalent import CertaintyEquivalent
@@ -428,7 +428,9 @@ class _LazyGroupProgram:
         budget = build.device_memory_bytes
         self.memory_budget = _UNBUDGETED if budget is None else budget
         self.verbose = verbose
-        self.collective = len(build.user_regimes[build.regime_name].members) > 1
+        self.collective = carries_member_axis(
+            build.user_regimes[build.regime_name].members
+        )
         """Whether the regime has several members: its value keeps their axis."""
         self.fixed: Mapping[QualifiedName, ParamsLeaf] = {}
         # the targets' grids as this group reads them, at build (outside any trace)

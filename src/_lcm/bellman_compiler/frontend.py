@@ -43,6 +43,7 @@ from _lcm.bellman_compiler.ir import (
     Var,
     VarName,
     VarValues,
+    carries_member_axis,
     log_sum_exp_param,
 )
 from _lcm.bellman_compiler.params import FlatParamsView, ParamAddress
@@ -1030,7 +1031,7 @@ class _Lowering:
     def _utility(self, *, ir: BellmanIR, name: FunctionName) -> None:
         """Add the utility term: the one member's, or every member's over their axis."""
         members = tuple(self.ctx.user.members)
-        if len(members) == 1:
+        if not carries_member_axis(members):
             self._add(ir=ir, fid="u0", kind="term", name=name)
             return
         self._members(ir=ir, members=members)
@@ -1136,7 +1137,7 @@ class _Lowering:
         if agg is None:
             return
         regime = self.ctx.regime
-        if len(self.ctx.user.members) > 1:
+        if carries_member_axis(self.ctx.user.members):
             msg = (
                 f"{regime}: a nonlinear aggregator or certainty equivalent in a "
                 "regime with several members"

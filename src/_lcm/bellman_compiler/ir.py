@@ -47,6 +47,18 @@ type VarKind = Literal["state", "action", "draw", "member"]
 # it, trailing like pylcm's value arrays, and no step reduces it.
 MEMBER: VarName = "member~"
 
+
+def carries_member_axis(members: Iterable[str]) -> bool:
+    """Return whether a regime's tables carry the `MEMBER` axis.
+
+    pylcm gives every value a trailing members axis, of size 1 for a single. The
+    compiler drops it for a single at the kernel boundary and restores it on the way
+    out, so a single's plan is the plain one-agent plan with no axis that no step
+    reduces. This is the compiler's one condition on how many members a regime has.
+    """
+    return len(tuple(members)) > 1
+
+
 type FactorKind = Literal[
     "term",
     "mask",
@@ -376,7 +388,7 @@ class BellmanIR:
     @property
     def collective(self) -> bool:
         """Return whether the regime has several members (the `MEMBER` axis)."""
-        return len(self.members) > 1
+        return carries_member_axis(self.members)
 
     @property
     def value_axes(self) -> tuple[VarName, ...]:
