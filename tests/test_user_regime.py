@@ -457,7 +457,9 @@ def _law_model(*, law: UserFunction) -> Model:
         actions={"consumption": CONSUMPTION_GRID},
         state_transitions={"wealth": next_wealth},
     )
-    retired = UserRegime(functions={"utility": _wealth_utility})
+    retired = UserRegime(
+        functions={"utility": _wealth_utility}, states={"wealth": WEALTH_GRID}
+    )
     ages = AgeGrid(start=0, inclusive_stop=3, step="Y")
     return Model(
         regimes={"working": working, "retired": retired},

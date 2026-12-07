@@ -229,13 +229,16 @@ def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     )
 
 
+def _age_bonus(age: float) -> FloatND:
+    """A bonus every regime can compute, `dead` included, since all have an age."""
+    return jnp.asarray(age * 0.01)
+
+
 def test_model_functions_broadcast_to_every_regime() -> None:
     """A model-level function is part of every finalized regime."""
-
-    def _bonus(wealth: float) -> FloatND:
-        return jnp.asarray(wealth * 0.01)
-
-    model = _build_model(functions={"bonus": _bonus}, output_only_functions=("bonus",))
+    model = _build_model(
+        functions={"bonus": _age_bonus}, output_only_functions=("bonus",)
+    )
     assert all("bonus" in regime.functions for regime in model.user_regimes.values())
 
 
@@ -271,10 +274,6 @@ def test_same_key_at_both_levels_raises() -> None:
 
 def test_none_masks_the_model_entry() -> None:
     """A regime-level `None` removes the broadcast entry for that regime."""
-
-    def _bonus(wealth: float) -> FloatND:
-        return jnp.asarray(wealth * 0.01)
-
     model = _build_model(
         regimes={
             "work": _work_regime(),
@@ -283,7 +282,7 @@ def test_none_masks_the_model_entry() -> None:
             ),
             "dead": UserRegime(functions={"utility": lambda: 0.0}),
         },
-        functions={"bonus": _bonus},
+        functions={"bonus": _age_bonus},
         output_only_functions=("bonus",),
     )
     assert "bonus" in model.user_regimes["work"].functions
