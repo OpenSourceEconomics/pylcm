@@ -113,6 +113,7 @@ from _lcm.params.regime_template import (
     create_edge_params_template,
     create_edge_vocabulary,
     create_regime_params_template,
+    create_variable_owners,
 )
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.processes import _ContinuousStochasticProcess, _IIDProcess
@@ -877,6 +878,10 @@ def prepare_regime_builder(
         )
         for regime_name in representative_user_regimes
     }
+    # A regime's callables read its own states and actions; one naming a state or
+    # action only other regimes declare is refused, except in a gate or a route
+    # projection, which run on the target's grid.
+    variable_owners = create_variable_owners(user_regimes=representative_user_regimes)
     regime_to_params_template = MappingProxyType(
         {
             # The representative regime already carries first-active concrete
@@ -898,6 +903,8 @@ def prepare_regime_builder(
                 current_iid_helpers=current_iid_helpers[regime_name],
                 user_regime=user_regime,
                 law=laws[regime_name],
+                regime_name=regime_name,
+                variable_owners=variable_owners,
                 other_regime_state_names=frozenset(
                     state_name
                     for other_name, other in representative_user_regimes.items()
@@ -937,6 +944,7 @@ def prepare_regime_builder(
                     regime_name, ()
                 ),
                 vocabulary_by_regime=edge_vocabulary,
+                variable_owners=variable_owners,
             )
             for regime_name in representative_user_regimes
         }

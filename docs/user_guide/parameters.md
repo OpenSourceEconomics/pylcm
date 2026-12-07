@@ -220,6 +220,15 @@ pylcm inspects function signatures and classifies each argument:
 - **Other functions** (from `functions` dict) — not a parameter (resolved via the
   function DAG)
 - **Special names** (`continuation_value`) — not a parameter
+- **States and actions of another regime only** — refused at model creation, with an
+  error naming the regime, the function, the argument and the regimes that declare it. A
+  regime's functions, constraints, state laws and regime law run on its own states and
+  actions, so such an argument would have no value there. Supplying it through
+  `fixed_params` does not change that. Declare the name in the regime, as a state, an
+  action or a function, or rename the argument if it is a parameter. A gate predicate
+  and a route projection are the exception: they run on the target's grid, and a name
+  the target does not declare is an [edge parameter](#edge-parameters) even where
+  another regime has a state of that name.
 - **Everything else** — a parameter (must appear in the params dict)
 
 Functions retained only for reporting use the same parameter rules. Declare them with

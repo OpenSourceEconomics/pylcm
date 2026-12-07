@@ -46,6 +46,11 @@ def _impute_pension_wealth(aime: float) -> float:
     return aime * 0.1
 
 
+def _impute_pension_wealth_by_age(age: float) -> float:
+    """Retirement's solve-phase imputation, from what `retired` itself knows."""
+    return age * 0.1
+
+
 def _evolve_pension_wealth(pension_wealth: float) -> float:
     return pension_wealth * 1.03
 
@@ -91,7 +96,7 @@ def _carried_retired() -> UserRegime:
     return UserRegime(
         states={
             "pension_wealth": Phased(
-                solve=_impute_pension_wealth,
+                solve=_impute_pension_wealth_by_age,
                 simulate=LinSpacedGrid(start=0.0, stop=20.0, n_points=4),
             ),
         },
