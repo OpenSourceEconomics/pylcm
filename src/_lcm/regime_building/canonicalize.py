@@ -93,11 +93,16 @@ def canonicalize_phased_regimes(
 
     Raises:
         ModelInitializationError: If a per-target regime transition or state
-            law names an unknown regime, or a state law does not cover every
-            retained temporal target carrying the state.
+            law names an unknown regime, a state law does not cover every
+            retained temporal target carrying the state, or a law sets a state
+            that neither its regime nor any target regime carries.
 
     """
-    errors: list[str] = []
+    errors = _uncarried_law_errors(
+        raw_specs=raw_specs,
+        all_regime_names=all_regime_names,
+        reachabilities=(solution_reachability, simulation_reachability),
+    )
 
     canonical_specs: dict[RegimeName, PhasedRegimeSpec] = {}
     for phase_name in ("solution", "simulation"):
@@ -163,6 +168,56 @@ def canonicalize_phased_regimes(
         raise ModelInitializationError(format_messages(sorted(set(errors))))
 
     return MappingProxyType(canonical_specs)
+
+
+def _uncarried_law_errors(
+    *,
+    raw_specs: Mapping[RegimeName, PhasedRegimeSpec],
+    all_regime_names: frozenset[RegimeName],
+    reachabilities: tuple[PhaseReachability | None, PhaseReachability | None],
+) -> list[str]:
+    """Report laws for a state that neither the source nor any target carries.
+
+    A law for one of the source's own states is required even where no target
+    carries the state, so only laws for states outside the source are checked.
+    Targets and states are read across both phases; a phase's targets are the
+    ones its graph retains, or the declared support where no graph is given.
+    """
+    states_per_regime = {
+        regime_name: frozenset(spec.solution.grid_states)
+        | frozenset(spec.simulation.grid_states)
+        for regime_name, spec in raw_specs.items()
+    }
+    errors: list[str] = []
+    for regime_name, spec in raw_specs.items():
+        targets = all_regime_names & frozenset(
+            target
+            for phase_slice, reachability in zip(
+                (spec.solution, spec.simulation), reachabilities, strict=True
+            )
+            for target in (
+                candidate_targets_from_transition(
+                    transition=phase_slice.regime_transition,
+                    all_regime_names=all_regime_names,
+                )
+                if reachability is None
+                else reachability.union_targets(source=regime_name)
+            )
+        )
+        if not targets:
+            continue
+        law_states = frozenset(spec.solution.state_transitions) | frozenset(
+            spec.simulation.state_transitions
+        )
+        errors.extend(
+            f"regime '{regime_name}': `next_{state_name}` sets state "
+            f"'{state_name}', which no target regime carries; targets "
+            f"{sorted(targets)} all lack it. Remove the law, or add "
+            f"'{state_name}' to the states of a target."
+            for state_name in sorted(law_states - states_per_regime[regime_name])
+            if not any(state_name in states_per_regime[t] for t in targets)
+        )
+    return errors
 
 
 def _canonicalize_phase_transitions(

@@ -22,6 +22,7 @@ from types import MappingProxyType
 from typing import Unpack
 
 import jax.numpy as jnp
+import pytest
 
 from _lcm.reachability import build_phase_reachability
 from _lcm.regime_building.canonicalize import (
@@ -41,6 +42,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
+from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
 from lcm.typing import FloatND, RegimeName, ScalarInt
@@ -348,3 +350,39 @@ def test_terminal_regime_has_empty_canonical_transitions() -> None:
     specs = _two_regime_model_specs({"state_transitions": {"wealth": _next_wealth}})
     assert specs["dead"].solution.state_transitions == {}
     assert specs["dead"].solution.regime_transition is None
+
+
+def _next_pension(pension: float) -> float:
+    return pension * 1.03
+
+
+def test_law_for_a_state_no_target_carries_is_refused() -> None:
+    """A law for a state that no target regime carries names the law and targets."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"regime 'work'.*`next_pension`.*no target regime carries.*"
+            r"\['dead', 'retire', 'work'\]"
+        ),
+    ):
+        _two_regime_model_specs(
+            {
+                "state_transitions": {
+                    "wealth": _next_wealth,
+                    "pension": _next_pension,
+                }
+            }
+        )
+
+
+def test_law_for_a_state_some_target_carries_keeps_only_the_carriers() -> None:
+    """A law for a state only some targets carry is kept toward those targets."""
+    retire = _regime(
+        states={"wealth": _wealth_grid(), "pension": _wealth_grid()},
+        state_transitions={"wealth": _next_wealth, "pension": _next_pension},
+    )
+    work = _regime(state_transitions={"wealth": _next_wealth, "pension": _next_pension})
+    specs = _canonicalize({"work": work, "retire": retire, "dead": _dead()})
+    canonical = specs["work"].solution.state_transitions["pension"]
+    assert isinstance(canonical, Mapping)
+    assert dict(canonical) == {"retire": _next_pension}
