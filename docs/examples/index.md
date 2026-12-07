@@ -21,6 +21,7 @@ importable and testable.
 | [Precautionary savings with health](precautionary_savings_health.md) | Joint wealth, health, and exercise       | Multiple states/actions and constraints              | Grid search                             |
 | [Mahler and Yum (2024)](mahler_yum_2024.md)                          | Quantitative lifecycle health model      | Large state space and empirical inputs               | Specialized EGM family; GPU recommended |
 | [Fan, Seshadri and Taber (2024)](fan_seshadri_taber_2024.md)         | Human capital, labor supply and claiming | One model in a split and a dense regime layout       | Grid search                             |
+| [Hurst, Keys, Seru and Vavra (2016)](hurst_keys_seru_vavra_2016.md)  | Housing, mortgages and regional risk     | One model in a split and a dense regime layout       | Grid search                             |
 | [Collective regimes](collective_regimes.md)                          | Shared choice, formation, separation     | Member values, composition actions that compare them | Grid search                             |
 
 The tiny example is a pedagogical baseline, not the starting declaration for every

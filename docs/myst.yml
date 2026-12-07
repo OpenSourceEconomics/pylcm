@@ -92,6 +92,7 @@ project:
         - file: examples/precautionary_savings_health.md
         - file: examples/mahler_yum_2024.md
         - file: examples/fan_seshadri_taber_2024.md
+        - file: examples/hurst_keys_seru_vavra_2016.md
         - file: examples/collective_regimes.md
     - file: reference/index.md
       title: Reference

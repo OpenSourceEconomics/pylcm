@@ -5,7 +5,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### Fan, Seshadri and Taber (2024) as an example in two regime layouts
+### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 
 - `lcm_examples.fan_seshadri_taber_2024` implements the baseline life-cycle model of
   Fan, Seshadri and Taber (2024): human capital, labor supply, saving and the claim of
@@ -14,6 +14,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   claim history its own regime, and `create_dense_model` keeps the history as a
   `claim_status` state of one regime. A test solves and simulates both on a small grid
   and checks that values, choices and simulated paths agree.
+- `lcm_examples.hurst_keys_seru_vavra_2016` implements the life-cycle housing and
+  mortgage model of Hurst, Keys, Seru and Vavra (2016): buying, keeping, refinancing or
+  renting a house, voluntary equity and a locked mortgage rate under regional and
+  individual earnings risk, with a pension and mortality in retirement. It declares the
+  same primitives in two layouts: `create_split_model` gives working and retirement
+  their own regimes, and `create_dense_model` keeps them as ages of one regime that
+  carries both income states. A test solves and simulates both on a small grid and
+  checks that values, choices and simulated paths agree.
 
 ### A shock observed through a pass-through is refused by name
 
