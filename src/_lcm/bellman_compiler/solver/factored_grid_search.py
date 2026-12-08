@@ -17,7 +17,8 @@ class FactoredGridSearch(GridSearch):
     not depend on), and compiles the cheapest plan whose memory fits the per-device
     budget of the model's `ExecutionConfig` (`device_memory_bytes`); on CPU, where
     that budgets nothing, the budget is half the host's physical memory. Simulation
-    decides with the plan the solve recorded, also for a loaded solution.
+    recomputes each agent's choice from the stored values, as for `GridSearch`; where
+    two actions agree to rounding it can choose otherwise than the solve's max.
 
     A regime using a construct the compiler does not support raises
     `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved
@@ -30,8 +31,8 @@ class FactoredGridSearch(GridSearch):
 
     def __post_init__(self) -> None:
         if self.lottery_contraction:
-            # the plan takes expectations where the rules allow, and the replay
-            # decides with the plan: GridSearch's contraction has no effect here
+            # the plan takes expectations where the rules allow: GridSearch's
+            # contraction has no effect on the solve
             msg = (
                 "FactoredGridSearch does not take `lottery_contraction`: its plan "
                 "already sums each draw where the arithmetic allows."
@@ -75,5 +76,4 @@ class FactoredGridSearch(GridSearch):
         return build_factored_kernels(
             build=context,
             verbose=self.verbose,
-            identity=self.identity,
         )

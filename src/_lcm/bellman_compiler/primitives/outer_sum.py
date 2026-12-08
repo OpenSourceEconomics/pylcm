@@ -1,7 +1,6 @@
 """outer_sum: sum the current shocks out, outside every action.
 
-A zero-weight row contributes nothing, whatever its value. Deciding, the agent's
-shocks are realised: one row, nothing to sum.
+A zero-weight row contributes nothing, whatever its value.
 """
 
 import jax.numpy as jnp
@@ -14,10 +13,8 @@ from _lcm.bellman_compiler.primitives.env import (
     EnvTable,
     as_table,
     as_weight,
-    value_of,
 )
 from _lcm.bellman_compiler.primitives.registry import (
-    Argmax,
     EvalContext,
     Primitive,
     register,
@@ -50,15 +47,6 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     )
 
 
-def _decide(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:
-    t, _ = _summed(ctx=ctx, step=step, env=env)
-    keep = tuple(a for a in t.axes if a not in step.reduces)
-    take = tuple(0 if a in step.reduces else slice(None) for a in t.axes)
-    return tb.Table(
-        value_of(t)[take], keep, None if t.feas is None else t.feas[take]
-    ), None
-
-
 def _abstract_eval(
     *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
 ) -> tuple[VarName, ...]:
@@ -79,7 +67,6 @@ register(
         abstract_eval=_abstract_eval,
         work=_work,
         impl=_impl,
-        decide=_decide,
         doc=__doc__ or "",
     )
 )

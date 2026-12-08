@@ -19,10 +19,9 @@ from _lcm.bellman_compiler.primitives import (  # noqa: F401 - registers each pr
 )
 from _lcm.bellman_compiler.primitives.registry import (
     PRIMITIVES,
-    Argmax,
     EvalContext,
     Primitive,
     run_step,
 )
 
-__all__ = ["PRIMITIVES", "Argmax", "EvalContext", "Primitive", "run_step"]
+__all__ = ["PRIMITIVES", "EvalContext", "Primitive", "run_step"]

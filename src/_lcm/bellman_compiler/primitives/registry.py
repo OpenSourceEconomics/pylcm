@@ -11,28 +11,21 @@ here:
   size of its inputs' joint axes;
 - `table_bytes`, `temp_bytes`: the memory of its table and of its evaluation;
 - `impl`: evaluate the step on the solve's grid (every kind has one);
-- `decide`: evaluate it while deciding for one agent, returning the argmax tables the
-  backtrack reads (kinds that choose nothing, or decide as they solve, have none);
 - `members`: evaluate it in a regime with several members (the members' common
   choice); kinds that only carry the member axis have none;
 - `stream`: evaluate it streamed over the action it reduces, when the schedule says so.
 
-`run_step` picks the rule: members first (a collective regime decides by its own rule
-in both modes), then a stream, then decide, then impl. A missing rule a mode needs is a
+`run_step` picks the rule: members first (a collective regime has its own rule), then
+a stream, then impl. A missing rule a mode needs is a
 named error, not a fall-through.
 """
 
 import dataclasses
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-import jax.numpy as jnp
-import numpy as np
-
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
 from _lcm.bellman_compiler.ir.steps import Schedule, Step, StepKind
-from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
     Blocks,
     Env,
@@ -40,9 +33,6 @@ from _lcm.bellman_compiler.primitives.env import (
     Grids,
     ValueInputs,
 )
-from lcm.typing import ValueND
-
-type Argmax = tb.ArgmaxTables | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -54,8 +44,6 @@ class EvalContext:
     """Every variable, in the IR's order: the axis order of every table."""
 
     grids: Grids
-    full_grids: Mapping[VarName, np.ndarray]
-    """Each variable's whole grid (an agent's state lies on or between its nodes)."""
 
     blocks: Blocks
     """The loop blocks the step runs in."""
@@ -63,11 +51,6 @@ class EvalContext:
     period: Period
     v_next: ValueInputs
     schedule: Schedule
-    drawn: tuple[VarName, ...]
-    """The actions reduced by a smoothed max (taste shocks): drawn when deciding."""
-
-    decide: bool = False
-    """Whether the evaluation decides for one agent (`decide` rules apply)."""
 
 
 @runtime_checkable
@@ -75,15 +58,6 @@ class Rule(Protocol):
     """Evaluate a step: its table."""
 
     def __call__(self, *, ctx: EvalContext, step: Step, env: Env) -> EnvTable: ...
-
-
-@runtime_checkable
-class DecideRule(Protocol):
-    """Evaluate a step and say what it chose: its table and argmax tables, if any."""
-
-    def __call__(
-        self, *, ctx: EvalContext, step: Step, env: Env
-    ) -> tuple[EnvTable, Argmax]: ...
 
 
 @runtime_checkable
@@ -170,8 +144,7 @@ class Primitive:
 
     kind: StepKind
     impl: Rule
-    decide: DecideRule | None = None
-    members: DecideRule | None = None
+    members: Rule | None = None
     stream: Rule | None = None
     abstract_eval: AbstractEvalRule = reduced_axes
     work: WorkRule = joint_work
@@ -203,8 +176,8 @@ def infer(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> Step:
     )
 
 
-def run_step(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:
-    """Evaluate one step by the rule its mode needs; return its table and argmax."""
+def run_step(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
+    """Evaluate one step by the rule its mode needs; return its table."""
     primitive = PRIMITIVES.get(step.kind)
     if primitive is None:
         msg = f"no primitive is registered for the step kind {step.kind!r}"
@@ -216,38 +189,5 @@ def run_step(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argma
         if primitive.stream is None:
             msg = f"the step kind {step.kind!r} has no stream rule"
             raise NotImplementedError(msg)
-        return primitive.stream(ctx=ctx, step=step, env=env), None
-    if ctx.decide and primitive.decide is not None:
-        return primitive.decide(ctx=ctx, step=step, env=env)
-    return primitive.impl(ctx=ctx, step=step, env=env), None
-
-
-def at_agent(
-    *, ctx: EvalContext, arr: ValueND, axes: tuple[VarName, ...], interpolate: bool
-) -> ValueND:
-    """Return an array indexed by current states, at one agent's states.
-
-    On the solve's grid a plain current-state axis is the state's own grid. An agent's
-    state is a node for discrete states and for processes (a table's rows: the node
-    itself) but may lie between nodes for a continuous state read by an identity law:
-    there V' is interpolated linearly, as on the grid.
-    """
-    ir = ctx.ir
-    for i, a in enumerate(axes):
-        if a not in ir.states:
-            continue
-        nodes, x = jnp.asarray(ctx.full_grids[a]), jnp.asarray(ctx.grids[a])
-        if ir.vars[a].discrete or not interpolate:
-            k = jnp.argmin(jnp.abs(nodes[:, None] - x[None, :]), axis=0)
-            arr = jnp.take(arr, k, axis=i)
-            continue
-        lo = jnp.clip(jnp.searchsorted(nodes, x, side="right") - 1, 0, nodes.size - 2)
-        u = (x - nodes[lo]) / (nodes[lo + 1] - nodes[lo])
-        a_lo, a_hi = jnp.take(arr, lo, axis=i), jnp.take(arr, lo + 1, axis=i)
-        shape = [1] * arr.ndim
-        shape[i] = -1
-        u = u.reshape(shape)
-        arr = jnp.where(
-            u == 0, a_lo, jnp.where(u == 1, a_hi, (1 - u) * a_lo + u * a_hi)
-        )
-    return arr
+        return primitive.stream(ctx=ctx, step=step, env=env)
+    return primitive.impl(ctx=ctx, step=step, env=env)

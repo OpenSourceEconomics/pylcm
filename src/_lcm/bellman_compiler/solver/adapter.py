@@ -7,8 +7,8 @@ inside `model.solve()`. This module fits the factored solver into that contract:
 - At `Model(...)`: check that the IR lowers each regime, and raise
   `UnsupportedModelError` if not (no regime silently runs on another solver). Every
   period group gets one shared `program.LazyGroupProgram`, and each period a
-  `CoreProgram` over it that declares the targets' values it reads, and a replay
-  program simulation decides with (`replay`).
+  `CoreProgram` over it that declares the targets' values it reads. Simulation
+  recomputes each agent's choice from the stored values (grid recomputation).
 - At the first trace of a group's program (pylcm lowering it inside `model.solve()`):
   build the front end's `ModelContext` from the build context, the traced parameters'
   shapes and the fixed parameters (`model_context`), lower and plan the group, compile
@@ -32,11 +32,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler.ir.graph import Period
-from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
-from _lcm.bellman_compiler.solver.admission import (
-    PLAN_RECORD_SIZE,
-)
+from _lcm.bellman_compiler.ir.params import FlatParamsLevel
 from _lcm.bellman_compiler.solver.model_context import (
     grid_values,
     target_infos,
@@ -45,15 +41,7 @@ from _lcm.bellman_compiler.solver.model_context import (
 )
 from _lcm.bellman_compiler.solver.program import (
     CORE,
-    REPLAY,
     LazyGroupProgram,
-)
-from _lcm.bellman_compiler.solver.replay import (
-    DECISION_KEY,
-    RECORD_DTYPE,
-    FactoredReplayRoute,
-    record_authority,
-    value_reads,
 )
 from _lcm.continuation import ContinuationPayload
 from _lcm.engine import StateActionSpace
@@ -63,8 +51,15 @@ from _lcm.execution.core_program import (
     CoreExecutionRequirements,
     CoreProgram,
     ProgramScope,
+    ValueRead,
 )
-from _lcm.execution.output_layout import OutputRole, StateAxesLeading
+from _lcm.execution.output_layout import OutputRole
+from _lcm.execution.value_transfer import (
+    ValueArtifactAddress,
+    ValueArtifactKind,
+    ValueConsumerAddress,
+    ValueInputChannel,
+)
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import (
     SolutionKernels,
@@ -81,14 +76,12 @@ from _lcm.typing import (
 )
 from lcm.exceptions import UnsupportedModelError
 from lcm.solver_api import (
+    DeclaredReplay,
     KernelOutput,
-    SolverIdentity,
 )
 from lcm.typing import (
     FloatND,
-    IntND,
     RegimeName,
-    ValueND,
 )
 
 
@@ -127,7 +120,7 @@ class _Kernel:
     lazy: LazyGroupProgram
 
     def core_programs(self) -> MappingProxyType[str, CoreProgram]:
-        """Return the kernel's programs: values only, and values and plan record."""
+        """Return the kernel's program: the values."""
         return self.programs
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
@@ -198,48 +191,14 @@ class _Kernel:
             period=period,
             ages=ages,
         )
-        if REPLAY in compiled_cores:
-            # simulation will replay this period: the value and the plan record
-            arguments = self.programs[REPLAY].argument_builder(context)
-            value, record = cast(
-                "tuple[FloatND, IntND]", compiled_cores[REPLAY](**arguments)
-            )
-            return KernelOutput(value=value, replay={DECISION_KEY: record})
         arguments = self.programs[CORE].argument_builder(context)
         return KernelOutput(value=cast("FloatND", compiled_cores[CORE](**arguments)))
-
-
-class _WithRecord:
-    """The group's program, also returning its plan record (the replay program)."""
-
-    def __init__(self, lazy: LazyGroupProgram) -> None:
-        self.lazy = lazy
-        self.__name__ = f"{lazy.__name__}_replay"
-
-    def __call__(
-        self,
-        *,
-        period: Period,
-        age: ValueND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        flat_params: FlatParamsView,
-        **grids: ValueND,
-    ) -> tuple[FloatND, IntND]:
-        value = self.lazy(
-            period=period,
-            age=age,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            flat_params=flat_params,
-            **grids,
-        )
-        return value, jnp.asarray(self.lazy.record, dtype=RECORD_DTYPE)
 
 
 def build_factored_kernels(
     *,
     build: SolverBuildContext,
     verbose: bool,
-    identity: SolverIdentity,
 ) -> SolutionKernels:
     """Return the factored kernels for this regime.
 
@@ -251,10 +210,6 @@ def build_factored_kernels(
     reason = unsupported_reason(build)
     if reason is not None:
         raise UnsupportedModelError(regime=regime, reason=reason)
-    # simulation decides with this regime's plan: pylcm hands the reader the stored
-    # values, the parameters, the taste noise and the realised current shocks
-    route = FactoredReplayRoute(plugin=identity, lazies={})
-    record = jnp.zeros((PLAN_RECORD_SIZE,), dtype=RECORD_DTYPE)
     groups: dict[tuple[tuple[RegimeName, ...], Hashable], list[int]] = {}
     for period in build.regimes_to_active_periods[regime]:
         targets = targets_of_period(build=build, period=period)
@@ -269,10 +224,7 @@ def build_factored_kernels(
             targets=targets,
             verbose=verbose,
         )
-        with_record = _WithRecord(lazy)  # one callable for the group, as `lazy`
         for period in periods:
-            # the values-only program, replaced by the replay one when the solve is
-            # to be simulated
             program = CoreProgram(
                 name=CORE,
                 function=lazy,
@@ -287,31 +239,18 @@ def build_factored_kernels(
                 disposition_reason="factored_plan_owns_its_loops",
                 scope=ProgramScope.VALUES_ONLY,
             )
-            replay = dataclasses.replace(
-                program,
-                name=REPLAY,
-                function=with_record,
-                output_roles=(
-                    OutputRole.VALUE,
-                    StateAxesLeading(
-                        state_names=(), dtype=record.dtype, shape=record.shape
-                    ),
-                ),
-                scope=ProgramScope.REPLAY,
-                retained_artifact_keys=(DECISION_KEY,),
-                retained_artifact_payload_types={DECISION_KEY: jax.Array},
-                replaces_program=CORE,
-            )
-            route.lazies[period] = lazy
             kernels[period] = _Kernel(
-                programs=MappingProxyType({CORE: program, REPLAY: replay}), lazy=lazy
+                programs=MappingProxyType({CORE: program}), lazy=lazy
             )
             keys[period] = ("factored_grid_search", regime, tuple(periods))
     return SolutionKernels(
         period_kernels=MappingProxyType(kernels),
         period_group_keys=MappingProxyType(keys),
-        replay_route=route,
-        artifact_authorities=MappingProxyType({DECISION_KEY: record_authority(record)}),
+        # simulation recomputes each agent's argmax over the action grids from the
+        # stored values, as for GridSearch: memory per agent stays at its actions
+        # times its next-period outcomes. The solve's factored order rounds
+        # differently, so a near-tie can resolve otherwise than the solve would.
+        replay_route=DeclaredReplay.GRID_RECOMPUTATION,
     )
 
 
@@ -342,3 +281,24 @@ def _period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
         leaves = jax.tree.leaves(plan.node_operands)
         sig.append(("shocks", tuple(np.asarray(leaf).tobytes() for leaf in leaves)))
     return tuple(sig)
+
+
+def value_reads(
+    *, regime: RegimeName, period: int, targets: tuple[RegimeName, ...]
+) -> tuple[ValueRead, ...]:
+    """Return the next-period values of `targets` a period's program reads."""
+    return tuple(
+        ValueRead(
+            target=ValueArtifactAddress(
+                kind=ValueArtifactKind.REGIME_VALUE, period=period + 1, regime=t
+            ),
+            source=ValueConsumerAddress(
+                source_period=period,
+                source_regime=regime,
+                core_key=CORE,
+                channel=ValueInputChannel.NEXT_REGIME_VALUE,
+                path=(t,),
+            ),
+        )
+        for t in targets
+    )

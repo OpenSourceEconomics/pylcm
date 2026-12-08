@@ -1,8 +1,7 @@
 """final: add the remaining terms; infeasible cells become -inf.
 
 The value is broadcast over its axes and any axes the plan keeps (`BellmanIR.keep`),
-with its feasibility mask. Deciding under taste shocks, the conditional values over
-the discrete actions are kept for the draw.
+with its feasibility mask.
 """
 
 import jax.numpy as jnp
@@ -12,7 +11,6 @@ from _lcm.bellman_compiler.ir.steps import Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table
 from _lcm.bellman_compiler.primitives.registry import (
-    Argmax,
     EvalContext,
     Primitive,
     masked_table_bytes,
@@ -45,14 +43,6 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     )
 
 
-def _decide(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:
-    if ctx.drawn:
-        return _added(
-            ctx=ctx, step=step, env=env
-        ), None  # the conditional values to draw over
-    return _impl(ctx=ctx, step=step, env=env), None
-
-
 def _abstract_eval(
     *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
 ) -> tuple[VarName, ...]:
@@ -73,7 +63,6 @@ register(
         work=_work,
         table_bytes=masked_table_bytes,
         impl=_impl,
-        decide=_decide,
         doc=__doc__ or "",
     )
 )

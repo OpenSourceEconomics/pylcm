@@ -13,7 +13,7 @@ from collections.abc import Generator, Mapping
 from typing import cast
 
 from _lcm.typing import ParamsLeaf, QualifiedName
-from lcm.typing import FloatND, RegimeName
+from lcm.typing import RegimeName
 
 # One regime's flat params, or the edges' (one level deeper, by regime).
 type FlatParamsLevel = Mapping[
@@ -36,9 +36,6 @@ _OVERRIDE: contextvars.ContextVar[Mapping[ParamAddress, ParamValue] | None] = (
 )
 _RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.ContextVar(
     "bellman_compiler_record", default=None
-)
-_REALISED: contextvars.ContextVar[Mapping[str, FloatND] | None] = (
-    contextvars.ContextVar("bellman_compiler_realised_shocks", default=None)
 )
 
 
@@ -91,18 +88,3 @@ def get(*, regime: RegimeName, key: QualifiedName) -> ParamValue:
         edges = cast("Mapping[RegimeName, FlatParamsLevel]", flat["edges"])
         return edges[regime.split("/", 1)[1]][key]
     return flat[regime][key]
-
-
-@contextlib.contextmanager
-def realised(values: Mapping[str, FloatND]) -> Generator[None]:
-    """Read an agent's realised current shocks in place of the shocks' node rows."""
-    token = _REALISED.set(values)
-    try:
-        yield
-    finally:
-        _REALISED.reset(token)
-
-
-def realised_shocks() -> Mapping[str, FloatND] | None:
-    """Return the realised current shocks in effect, or None in the solve."""
-    return _REALISED.get()

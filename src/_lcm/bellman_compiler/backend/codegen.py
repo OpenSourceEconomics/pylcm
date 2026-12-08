@@ -12,15 +12,12 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
   stream over the action it reduces (`lax.fori_loop` with a running max).
 """
 
-import contextlib
-import functools
 import math
 from collections.abc import Iterable, Mapping
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.core import Tracer
 
 from _lcm.bellman_compiler.backend.planner import BellmanPlan
 from _lcm.bellman_compiler.frontend.context import ModelContext
@@ -32,12 +29,11 @@ from _lcm.bellman_compiler.ir.graph import (
     carries_member_axis,
 )
 from _lcm.bellman_compiler.ir.params import FlatParamsView
-from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Schedule, Step, StepId
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step, StepId
 from _lcm.bellman_compiler.primitives import EvalContext
 from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
-    Actions,
     Blocks,
     Env,
     EnvTable,
@@ -51,41 +47,23 @@ from _lcm.bellman_compiler.primitives.env import value_of as _value
 from _lcm.typing import ArgumentTree
 from lcm.typing import (
     FloatND,
-    ReferenceName,
     RegimeName,
     ScalarInt,
     ValueND,
 )
 
-# An agent's noise row, mapped beside its states.
-_NOISE = "taste_shock_noise~"
-
-# The prefix of an agent's realised current shocks.
-_SHOCK = "current_shock~"
-
 
 class Program:
     """A plan's regime and period group as one function of the program inputs.
 
-    Called with GridSearch's CoreProgram inputs, it returns V over the states. With
-    `decide`, `decide_at` returns the actions that attain V instead: every max step
-    keeps its argmax, and the actions are read back from the outermost max inwards.
-    The state grids are then one agent's states (length 1 each).
+    Called with GridSearch's CoreProgram inputs, it returns V over the states.
     """
 
-    def __init__(self, *, plan: BellmanPlan, decide: bool = False) -> None:
-        if decide:
-            # one agent at a time: no loops (they only block the same arithmetic)
-            plan = plan.with_schedule(Schedule())
+    def __init__(self, *, plan: BellmanPlan) -> None:
         self.plan = plan
         self.ir = plan.ir
-        self.decide = decide
         self.order = tuple(self.ir.vars)
         self.schedule = plan.schedule
-        # actions reduced by a smoothed max (taste shocks): drawn in a decision
-        self.drawn = tuple(
-            a for a in self.ir.actions if self.ir.semiring_of(a).name != "max"
-        )
         self.depth = plan.placement()
         self.consumers: dict[StepId, list[StepId]] = {}
         for s in plan.steps:
@@ -95,7 +73,6 @@ class Program:
         # (the first call may run inside one) belongs to that trace, and a later trace
         # reusing this program would take it as an input JAX does not account for
         self.full_grids = {v: np.asarray(var.values) for v, var in self.ir.vars.items()}
-        self.argmaxes: dict[StepId, tb.ArgmaxTables] = {}
 
     def __call__(
         self,
@@ -141,36 +118,6 @@ class Program:
         )
         return _table(env["V"])
 
-    def decide_at(
-        self,
-        *,
-        period: Period,
-        next_regime_to_V_arr: ValueInputs,
-        flat_params: FlatParamsView,
-        taste_shock_noise: FloatND | None,
-        grids: Grids,
-    ) -> tuple[Actions, FloatND]:
-        """Return the actions attaining V at one agent's states, and that V."""
-        g = self._grids(grids)
-        for a in self.ir.outer:  # the realised shocks: one row (see `params.realised`)
-            g[a] = jnp.zeros((1,), dtype=g[a].dtype)
-        self.argmaxes = {}
-        env = self._run_all(
-            period=period,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            flat_params=flat_params,
-            grids=g,
-        )
-        if self.drawn:
-            chosen, value = self._draw_discrete(
-                table=_table(env["V"]), grids=g, noise=taste_shock_noise
-            )
-            return self._backtrack(grids=g, chosen=chosen), value
-        v = _value(_table(env["V"]))
-        return self._backtrack(grids=g, chosen={}), (
-            v.reshape(()) if v.size == 1 else v
-        )
-
     def _grids(self, grids: Grids) -> dict[VarName, ValueND]:
         return {
             **{v: jnp.asarray(x) for v, x in self.full_grids.items()},
@@ -213,20 +160,14 @@ class Program:
             ir=ir,
             order=self.order,
             grids=grids,
-            full_grids=self.full_grids,
             blocks=blocks,
             period=period,
             v_next=v_next,
             schedule=self.schedule,
-            drawn=self.drawn,
-            decide=self.decide,
         )
 
         def run_step(s: Step) -> EnvTable:
-            table, argmax = run_step_by_rule(ctx=ctx, step=s, env=env)
-            if self.decide and argmax is not None:
-                self.argmaxes[s.id] = argmax
-            return table
+            return run_step_by_rule(ctx=ctx, step=s, env=env)
 
         if level == len(self.schedule.loops):
             for s in steps:
@@ -289,75 +230,6 @@ class Program:
             )
         return env
 
-    def _draw_discrete(
-        self, *, table: tb.Table, grids: Grids, noise: FloatND | None
-    ) -> tuple[Actions, FloatND]:
-        """Return the drawn discrete choice: the argmax of value plus taste noise.
-
-        As pylcm's replay: the conditional values (the continuous actions maxed out,
-        -inf where infeasible) flattened over the discrete actions in action order, one
-        noise draw per combination. One agent (one-point state grids). Returns the
-        chosen index of every drawn action and the conditional value of the
-        combination.
-        """
-        if noise is None:
-            msg = "a taste-shock decision needs the simulation's taste-shock noise"
-            raise ValueError(msg)
-        ir, drawn = self.ir, self.drawn
-        sizes = tuple(int(jnp.shape(grids[a])[0]) for a in drawn)
-        v = tb.expand(x=tb.masked(table), axes=table.axes, target=ir.states + drawn)
-        v = jnp.broadcast_to(v, v.shape[: len(ir.states)] + sizes).reshape(-1)
-        flat = jnp.argmax(v + jnp.reshape(noise, (-1,)))
-        idx = jnp.unravel_index(flat, sizes)
-        shape = (1,) * len(ir.states)
-        return (
-            {a: jnp.reshape(i, shape) for a, i in zip(drawn, idx, strict=True)},
-            v[flat],
-        )
-
-    def _backtrack(self, *, grids: Grids, chosen: Actions) -> Actions:
-        """Return the actions attaining V: each max's argmax at the actions chosen.
-
-        A max step's output keeps the actions eliminated after it, so reading the steps
-        from the last one back, every action an argmax table is indexed by is chosen.
-        The result is over the state grids (one point each for an agent).
-        """
-        ir = self.ir
-        sizes = [int(jnp.shape(grids[s])[0]) for s in ir.states]
-
-        def state_index(a: VarName) -> ValueND:
-            k = ir.states.index(a)
-            shape = [1] * len(sizes)
-            shape[k] = sizes[k]
-            return jnp.arange(sizes[k]).reshape(shape)
-
-        chosen = dict(chosen)
-        steps = [s for s in self.plan.steps if s.kind in ("max", "stay_switch")]
-        for s in reversed(steps):
-            if s.id not in self.argmaxes:
-                continue  # a smoothed max: its actions were drawn
-            kept, idx = self.argmaxes[s.id]
-            sel = []
-            for a in kept:
-                if a in ir.actions:
-                    sel.append(chosen[a])
-                else:  # a state axis (or a broadcast one of size 1)
-                    sel.append(state_index(a) if a in ir.states else 0)
-            for a, table in idx.items():
-                full = jnp.broadcast_to(
-                    table,
-                    tuple(
-                        sizes[ir.states.index(k)] if k in ir.states else t
-                        for k, t in zip(kept, table.shape, strict=True)
-                    ),
-                )
-                chosen[a] = full[tuple(sel)]
-        shape = tuple(sizes)
-        return {
-            a: jnp.broadcast_to(jnp.asarray(grids[a])[chosen[a]], shape)
-            for a in ir.actions
-        }
-
 
 def emit(plan: BellmanPlan) -> Program:
     """Return `fn(period, V_next, ...) -> V` for the plan's regime and period group."""
@@ -370,116 +242,6 @@ def _merge(*, x: ValueND, axis: int) -> ValueND:
     return x.reshape(
         (*x.shape[:axis], x.shape[axis] * x.shape[axis + 1], *x.shape[axis + 2 :])
     )
-
-
-class DecisionProgram:
-    """The plan evaluated at each agent's states, with every max step's argmax.
-
-    The actions that attain the plan's V there, ties broken as the max steps break
-    them (the first index). Agents are vmapped: pylcm's simulation admits the reader
-    against the device budget and hands it as many agents as fit.
-    """
-
-    def __init__(self, *, plan: BellmanPlan) -> None:
-        self.program = Program(plan=plan, decide=True)
-        self.ir = plan.ir
-        # compiled, as the solve is: XLA's fusion rounds like the solve's program, so
-        # the decision run reproduces the solve's V bit for bit (un-jitted, op by op,
-        # it can differ in the last bit and turn a tie within one ulp)
-        self.one_jitted = jax.jit(self.one)
-
-    def one(
-        self,
-        *,
-        state_values: Mapping[ReferenceName, ValueND],
-        nodes: Grids,
-        v_next: ValueInputs,
-        flat_params: FlatParamsView,
-        period: Period,
-    ) -> tuple[Actions, FloatND]:
-        """Return one agent's actions and value."""
-        ir = self.ir
-        # the solve's grids and dtypes (pylcm's nodes): a simulated state may arrive
-        # wider (int64 for int32), and the IR's own copy of a grid is numpy's
-        grids = {
-            s: jnp.asarray(state_values[s], dtype=jnp.asarray(nodes[s]).dtype)[None]
-            for s in ir.states
-        }
-        grids |= {a: jnp.asarray(nodes[a]) for a in ir.actions}
-        shocks = {
-            k[len(_SHOCK) :]: v for k, v in state_values.items() if k.startswith(_SHOCK)
-        }
-        with params.realised(shocks) if shocks else contextlib.nullcontext():
-            actions, value = self.program.decide_at(
-                period=jnp.asarray(period, jnp.int32),  # as the solve passes it
-                next_regime_to_V_arr=v_next,
-                flat_params=flat_params,
-                taste_shock_noise=state_values.get(_NOISE),
-                grids=grids,
-            )
-        # the value: a scalar, or one per member
-        shape = (len(ir.members),) if ir.collective else ()
-        return {a: x.reshape(()) for a, x in actions.items()}, value.reshape(shape)
-
-    def __call__(
-        self,
-        *,
-        states: Mapping[VarName, ValueND],
-        nodes: Grids,
-        next_regime_to_V_arr: ValueInputs,
-        flat_params: FlatParamsView,
-        period: Period,
-        n_agents: int | None = None,
-        taste_shock_noise: FloatND | None = None,
-        current_shocks: Mapping[VarName, ValueND] | None = None,
-    ) -> tuple[Actions, FloatND]:
-        """Return the chosen actions per agent and the V they attain.
-
-        `nodes`: the regime's state and action grids as the solve had them.
-        `taste_shock_noise`: per agent, the noise of every discrete combination
-        (taste shocks: the discrete choice is a draw).
-        """
-        ir = self.ir
-        one = functools.partial(
-            self.one_jitted,
-            nodes=nodes,
-            v_next=next_regime_to_V_arr,
-            flat_params=flat_params,
-            period=period,
-        )
-        if not ir.states and taste_shock_noise is None and not current_shocks:
-            # a regime without states decides once, for every agent alike
-            out, value = one(state_values={})
-            shape = () if n_agents is None else (n_agents,)
-            return (
-                {a: jnp.broadcast_to(v, shape) for a, v in out.items()},
-                jnp.broadcast_to(value, shape + value.shape),
-            )
-        xs = {s: jnp.asarray(states[s]) for s in ir.states}
-        if taste_shock_noise is not None:
-            xs[_NOISE] = jnp.asarray(taste_shock_noise)  # one row per agent
-        for name, value in (current_shocks or {}).items():
-            xs[_SHOCK + name] = jnp.asarray(value)  # the agent's realised shock
-        # inside a caller's trace (pylcm profiles and runs the reader compiled) the
-        # caller's jit compiles this too: no jit of our own there
-        traced = any(
-            isinstance(leaf, Tracer)
-            for leaf in jax.tree.leaves((xs, next_regime_to_V_arr, flat_params))
-        )
-        if traced:
-            one = functools.partial(
-                self.one,
-                nodes=nodes,
-                v_next=next_regime_to_V_arr,
-                flat_params=flat_params,
-                period=period,
-            )
-        return jax.vmap(lambda x: one(state_values=x))(xs)
-
-
-def decision_program(*, plan: BellmanPlan) -> DecisionProgram:
-    """Return the plan's decision program (see `DecisionProgram`)."""
-    return DecisionProgram(plan=plan)
 
 
 def _abstract(tree: ArgumentTree) -> ArgumentTree:

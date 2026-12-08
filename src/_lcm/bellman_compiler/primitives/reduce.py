@@ -1,8 +1,6 @@
 """max: max (or log-sum-exp) one or more actions out of the tables that hold them.
 
 - impl: add the tables under their masks and reduce by the action's semiring;
-- decide: keep the argmax tables for the backtrack; under taste shocks (a smoothed
-  max) keep the discrete axes instead, so the choice is drawn over them;
 - members: the members' common choice, by the Pareto-weighted objective, each member
   keeping its own value at it (`tables.collective_max`);
 - stream: the max in blocks of the schedule's width, folded as it runs.
@@ -22,7 +20,6 @@ from _lcm.bellman_compiler.primitives.env import (
     value_of,
 )
 from _lcm.bellman_compiler.primitives.registry import (
-    Argmax,
     EvalContext,
     Primitive,
     masked_table_bytes,
@@ -42,27 +39,17 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     )
 
 
-def _decide(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:
-    semiring = ctx.ir.semiring_of(step.reduces[0])
-    t = _added(ctx=ctx, step=step, env=env)
-    if semiring.name != "max":
-        # taste shocks: the discrete choice is a draw over the conditional values,
-        # so keep the discrete axes (see `Program._draw_discrete`)
-        return t, None
-    argmax = tb.argmax(t=t, axes_out=step.axes)
-    return tb.reduce(t=t, axes_out=step.axes, semiring=semiring), argmax
-
-
-def _members(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:
+def _members(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if ctx.schedule.stream and ctx.schedule.stream[0] == step.id:
         msg = "a streamed max over a regime with several members"
         raise NotImplementedError(msg)
-    return tb.collective_max(
+    table, _ = tb.collective_max(
         t=_added(ctx=ctx, step=step, env=env),
         axes_out=step.axes,
         member=MEMBER,
         weights=ctx.ir.pareto,
     )
+    return table
 
 
 def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
@@ -106,7 +93,6 @@ register(
         kind="max",
         table_bytes=masked_table_bytes,
         impl=_impl,
-        decide=_decide,
         members=_members,
         stream=_stream,
         doc=__doc__ or "",

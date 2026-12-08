@@ -2,8 +2,8 @@
 
 A read takes V' (a plain read keeps V''s axes; a joint read interpolates every
 interpolated axis, as GridSearch); any other factor runs its function over the product
-of its scope's grids. Deciding, a read is taken at the agent's states, and a weight
-past the outer nodes extends linearly as pylcm's continuation does.
+of its scope's grids. A weight past the outer nodes extends linearly as pylcm's
+continuation does, where the factor asks for it.
 """
 
 import jax.numpy as jnp
@@ -13,16 +13,14 @@ from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, evaluate, slice_array
 from _lcm.bellman_compiler.primitives.registry import (
-    Argmax,
     EvalContext,
     Primitive,
-    at_agent,
     register,
 )
 
 
 def _build(  # noqa: C901, PLR0911 - one branch per factor kind
-    *, ctx: EvalContext, step: Step, agent: bool
+    *, ctx: EvalContext, step: Step
 ) -> EnvTable:
     ir, grids, period = ctx.ir, ctx.grids, ctx.period
     f = step.factor
@@ -36,8 +34,6 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
         arr = slice_array(
             arr=jnp.asarray(ctx.v_next[f.block]), axes=f.read_axes, blocks=ctx.blocks
         )
-        if agent:
-            arr = at_agent(ctx=ctx, arr=arr, axes=f.read_axes, interpolate=True)
         if not f.coords:
             return tb.etable(v=arr, axes=f.read_axes)
         # joint read of every interpolated axis, as GridSearch: one map_coordinates
@@ -79,7 +75,7 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
             pinned=f.pinned,
             n=ir.vars[f.out_var].size,
         )
-    if f.extend is not None and (agent or f.extend[2]):
+    if f.extend is not None:
         # beyond the outer nodes, pylcm's linear extension of the
         # continuation: w + d * (w - neighbour) (d = 0 between nodes)
         nb = evaluate(fn=f.extend[0], scope=scope, grids=grids, period=period)
@@ -95,12 +91,7 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     del env
-    return _build(ctx=ctx, step=step, agent=False)
-
-
-def _decide(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:
-    del env
-    return _build(ctx=ctx, step=step, agent=True), None
+    return _build(ctx=ctx, step=step)
 
 
 def _table_bytes(*, ir: BellmanIR, step: Step) -> int:
@@ -179,7 +170,6 @@ register(
         abstract_eval=_abstract_eval,
         work=_work,
         impl=_impl,
-        decide=_decide,
         table_bytes=_table_bytes,
         temp_bytes=_temp_bytes,
         doc=__doc__ or "",

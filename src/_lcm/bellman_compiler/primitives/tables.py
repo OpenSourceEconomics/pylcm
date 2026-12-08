@@ -193,24 +193,6 @@ def reduce(*, t: Table, axes_out: Axes, semiring: Semiring) -> Table:
     return Table(out, tuple(a for a in t.axes if a not in gone), feas)
 
 
-def argmax(*, t: Table, axes_out: Axes) -> ArgmaxTables:
-    """Return `reduce`'s max with its argument: kept axes and the index tables.
-
-    The reduced axes are flattened in the table's axis order and the first maximal
-    entry wins, the entry `jnp.max` returns; an all-infeasible cell gives index 0.
-    """
-    kept = [i for i, a in enumerate(t.axes) if a in axes_out]
-    red = [i for i, a in enumerate(t.axes) if a not in axes_out]
-    v = jnp.transpose(masked(t), kept + red)
-    sizes = v.shape[len(kept) :]
-    flat = jnp.argmax(v.reshape((*v.shape[: len(kept)], -1)), axis=-1)
-    idx = [i.astype(jnp.int32) for i in jnp.unravel_index(flat, sizes)]
-    return (
-        tuple(t.axes[i] for i in kept),
-        {t.axes[r]: ix for r, ix in zip(red, idx, strict=True)},
-    )
-
-
 def collective_max(
     *, t: Table, axes_out: Axes, member: VarName, weights: Sequence[float]
 ) -> tuple[Table, ArgmaxTables]:
@@ -308,38 +290,6 @@ def stay_switch(
     return _stay_switch(
         g=g, action=action, state=state, d=d, order=order, grid_a=grid_a, grid_l=grid_l
     )[0]
-
-
-def stay_switch_with_argmax(
-    *,
-    g: Table,
-    action: VarName,
-    state: VarName,
-    d: Table,
-    order: Axes,
-    grid_a: ValueND,
-    grid_l: ValueND,
-) -> tuple[Table, ArgmaxTables]:
-    """Return `stay_switch` and the action attaining it.
-
-    The stay action (a = l) unless switching is strictly better, then the best
-    a != l; on a tie both attain the max and stay is taken.
-    """
-    out, candidates, stay, switch = _stay_switch(
-        g=g, action=action, state=state, d=d, order=order, grid_a=grid_a, grid_l=grid_l
-    )
-    kept = tuple(a for a in candidates.axes if a != action)
-    _, sw_arg = argmax(t=candidates, axes_out=kept)
-    stay_idx = jnp.argmax(grid_a[:, None] == grid_l[None, :], axis=0).astype(
-        jnp.int32
-    )  # over l
-    axes = switch.axes
-    pick = jnp.where(
-        masked(stay) >= masked(switch),
-        expand(x=stay_idx, axes=(state,), target=axes),
-        expand(x=sw_arg[action], axes=kept, target=axes),
-    )
-    return out, (axes, {action: jnp.broadcast_to(pick, _value(out).shape)})
 
 
 def _stay_switch(

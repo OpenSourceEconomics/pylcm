@@ -77,7 +77,7 @@ type FactorSource = str
 # The values of the variables a factor function reads, by name.
 type VarValues = Mapping[VarName, ValueND]
 
-# A period: an int, or a scalar array of any integer width (replay passes int64).
+# A period: an int, or a scalar array of any integer width (pylcm may pass int64).
 type Period = ValueND | int
 
 
@@ -99,9 +99,9 @@ type ComposeFunction = Callable[..., FactorFunction]
 # A joint read's axis: (V' axis, coordinate function, its scope, pinned, law).
 type JointCoordinate = tuple[int, FactorFunction, tuple[VarName, ...], bool, str]
 
-# A process weight pylcm extends beyond its outer nodes: neighbour row, distance,
-# and whether the extension applies in the solve.
-type EdgeExtension = tuple[FactorFunction, FactorFunction, bool]
+# A process weight pylcm extends beyond its outer nodes in the solve: neighbour row
+# and distance.
+type EdgeExtension = tuple[FactorFunction, FactorFunction]
 
 
 @dataclass(frozen=True)
@@ -204,8 +204,7 @@ class Factor:
     extend: EdgeExtension | None = None
     """For a process weight: pylcm's extension beyond the outer nodes.
 
-    Applied as `w + d * (w - neighbour)` in a decision, where simulated states leave
-    the nodes, and in a solve when the process asks for it.
+    Applied as `w + d * (w - neighbour)`, when the process asks for it in the solve.
     """
 
     @property

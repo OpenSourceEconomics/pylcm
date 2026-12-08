@@ -25,7 +25,6 @@ from _lcm.bellman_compiler.frontend.context import ModelContext
 from _lcm.bellman_compiler.ir.graph import BellmanIR
 from _lcm.bellman_compiler.solver import admission, composition, program
 from _lcm.bellman_compiler.solver.admission import (
-    PLAN_RECORD_FIELDS,
     CompiledGroup,
     PlanOptions,
 )
@@ -245,9 +244,8 @@ SIMULATED = (
 def test_simulation_agrees_with_grid_search(case: str) -> None:
     """Agents simulated from the same draws make the same choices under both solvers.
 
-    The factored solver decides with its own plan: every max keeps its argmax, read
-    back from the outermost max inwards. Ties break as `GridSearch` breaks them, so
-    states and actions agree exactly and values to rounding.
+    Simulation recomputes each agent's choice from the stored values, as for
+    `GridSearch`: states and actions agree exactly and values to rounding.
     """
     model, params = CASES[case]()
     with _factored_regimes():
@@ -295,7 +293,7 @@ def test_looped_schedules_agree_with_grid_search(
     A budget too small for the whole tables makes admission loop over state axes;
     these models fit any device, so loops are forced instead: the widest single loop
     admission would try first, or its deepest nest (up to three loops, the narrowest
-    widths). Simulation replays the looped plan the solve recorded.
+    widths). Simulation recomputes the choices from the looped plan's values.
     """
     model, params = CASES[case]()
     initial_conditions = _initial_conditions(model)
@@ -575,14 +573,12 @@ def test_a_plan_whose_estimate_alone_is_over_budget_is_compiled_and_admitted(
     )
 
 
-def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A model built under another budget simulates a loaded solution with its plan.
+def test_a_loaded_solution_simulates_as_grid_search(*, tmp_path: Path) -> None:
+    """A model built under another budget simulates a loaded solution.
 
-    The solve, under a budget that needs loops, records each period's plan; the
-    loading model, unbudgeted, would admit plans without loops. It rebuilds the
-    recorded ones instead, and its agents choose as `GridSearch`'s.
+    The solve runs under a budget that needs loops; the loading model is unbudgeted.
+    Simulation recomputes each agent's choice from the stored values, so the plans
+    need not agree, and its agents choose as `GridSearch`'s.
     """
     model, params = CASES["mortality"]()
     initial_conditions = _initial_conditions(model)
@@ -599,37 +595,12 @@ def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
     )
     with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
         loading_model, _ = CASES["mortality"]()
-    rebuilt: list[tuple[int, ...]] = []
-    rebuild = program.rebuild_plan
-
-    def recording_rebuild(
-        *,
-        ctx: ModelContext,
-        regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
-        opts: PlanOptions,
-        record: Sequence[int],
-    ) -> BellmanPlan:
-        rebuilt.append(tuple(record))
-        return rebuild(
-            ctx=ctx,
-            regime=regime,
-            periods=periods,
-            targets=targets,
-            opts=opts,
-            record=record,
-        )
-
-    monkeypatch.setattr(program, "rebuild_plan", recording_rebuild)
     got = _simulate(
         model=loading_model,
         params=params,
         initial_conditions=initial_conditions,
         solution=load_solution(path=path),
     )
-    n_loops = PLAN_RECORD_FIELDS.index("n_loops")
-    assert any(record[n_loops] > 0 for record in rebuilt)
     _assert_simulations_agree(got=got, expected=expected, values=False)
 
 
@@ -788,9 +759,7 @@ def _rotated(
 ) -> Callable[..., tuple[list[BellmanPlan], BellmanIR]]:
     """Return the candidate plans rotated, so candidate `rotation` comes first.
 
-    Admission tries the candidates in order and records the index it admitted, and
-    the replay rebuilds from the same rotated list. `sizes` collects every list's
-    length.
+    Admission tries the candidates in order. `sizes` collects every list's length.
     """
 
     def candidates(

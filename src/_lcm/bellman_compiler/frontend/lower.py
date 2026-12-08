@@ -700,7 +700,7 @@ class _Lowering:
                 weight = self.funcs[wname]
                 rows = weight.edge_rows if isinstance(weight, Bound) else None
                 extend = None
-                if rows is not None:
+                if rows is not None and rows.in_solve:
                     # pylcm extends the continuation beyond the process's outer
                     # nodes with the neighbour row and the distance (`EdgeRows`)
                     nb, dist = f"edge_neighbour__{wname}", f"edge_distance__{wname}"
@@ -711,7 +711,6 @@ class _Lowering:
                         self.compose(
                             target=dist, extra={dist: rows.distance}, block=target
                         ),
-                        rows.in_solve,
                     )
                 self._add(
                     ir=ir,

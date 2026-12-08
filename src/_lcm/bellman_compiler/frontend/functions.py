@@ -127,8 +127,6 @@ class Realiser:
 
     Returns (physical value of every shock, weight of the row): `plan.realise_nodes`
     with the group parameters from the flat parameters, the plan's node banks and rows.
-    In a decision (simulation) the agent's realised shocks, the one row of a known
-    outcome.
     """
 
     plan: CurrentIIDPlan
@@ -139,9 +137,6 @@ class Realiser:
         self, *, values: VarValues, period: Period
     ) -> tuple[dict[VarName, FloatND | IntND], FloatND]:
         plan = self.plan
-        agent = params.realised_shocks()
-        if agent is not None:
-            return {k: agent[k] for k in plan.physical_names}, jnp.asarray(1.0)
         arguments = {
             s: values.get(s, self.vars[s].values[0] if s in self.vars else 0)
             for s in plan.state_inputs

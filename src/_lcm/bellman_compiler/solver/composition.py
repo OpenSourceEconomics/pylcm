@@ -51,7 +51,6 @@ from _lcm.bellman_compiler.primitives.env import evaluate
 from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
     compile_group,
-    plan_record,
 )
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
@@ -256,9 +255,6 @@ class _Sub:
     inputs: Mapping[VarName, HostArray]
     """The grids the program reads, by variable name."""
 
-    record: tuple[int, ...]
-    """The admitted plan as integers (`admission.plan_record`)."""
-
     @property
     def ir(self) -> BellmanIR:
         return self.program.ir
@@ -330,7 +326,6 @@ def compile_sub(
             for t, spec in codegen.v_specs(ctx=ctx, targets=targets).items()
         },
         inputs={v: np.asarray(ctx.grids[v]) for v in (*ir.states, *ir.actions)},
-        record=plan_record(group),
     )
 
 

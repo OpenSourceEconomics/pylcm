@@ -18,7 +18,6 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.bellman_compiler.backend import codegen
-from _lcm.bellman_compiler.backend.planner import BellmanPlan
 from _lcm.bellman_compiler.frontend.context import (
     CURRENT_DRAW,
     ModelContext,
@@ -32,8 +31,6 @@ from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
     compile_group,
     log_progress,
-    plan_record,
-    rebuild_plan,
 )
 from _lcm.bellman_compiler.solver.composition import (
     Built,
@@ -65,7 +62,6 @@ from lcm.typing import (
 )
 
 CORE = "main"
-REPLAY = "replay"
 
 # The flat parameters as shape and dtype descriptors.
 type FlatParamsShapes = Mapping[RegimeName, ShapeDtypePytree]
@@ -147,9 +143,6 @@ class LazyGroupProgram:
         self.group: CompiledGroup | None = None
         self.program: codegen.Program | None = None
         self.v_rank: dict[RegimeName, int] = {}
-        self.record: tuple[int, ...] | None = None
-        """The admitted plan as integers (`admission.plan_record`)."""
-        self._decisions: dict[tuple[int, ...], codegen.DecisionProgram] = {}
         self.contexts: Mapping[RegimeName, SolverBuildContext] | None = None
         """Every regime's build context, for a regime with a composition action."""
         self.composition: Built | None = None
@@ -242,7 +235,6 @@ class LazyGroupProgram:
                 raise _over_budget(regime=regime, error=e) from e
             # the stay problem's plan: pylcm simulates the composition action with
             # its own queries, which read only the values
-            self.record = self.composition.root.record
             self.program = self.composition.root.program
             self._read_ranks(ctx)
             return
@@ -260,7 +252,6 @@ class LazyGroupProgram:
         except MemoryError as e:
             raise _over_budget(regime=regime, error=e) from e
         self.group = group
-        self.record = plan_record(group)
         self.program = codegen.emit(group.plan)
         self._read_ranks(ctx)
         if log:
@@ -279,22 +270,6 @@ class LazyGroupProgram:
                 functools.partial(self.compile, flat_params=_shapes(flat_params))
             )
 
-    def _restore(
-        self, *, record: tuple[int, ...], flat_params: FlatParamsShapes
-    ) -> None:
-        """Build the decision program of a recorded plan: no admission, no compile."""
-        ctx = self._context(flat_params)
-        plan = rebuild_plan(
-            ctx=ctx,
-            regime=self.build.regime_name,
-            periods=self.periods,
-            targets=self.targets,
-            opts=PlanOptions(memory_budget=self.memory_budget),
-            record=record,
-        )
-        self._read_ranks(ctx)
-        self._decisions[record] = self._decision_program(plan)
-
     def _composed(
         self,
         *,
@@ -308,29 +283,6 @@ class LazyGroupProgram:
             next_regime_to_V_arr=next_regime_to_V_arr,
             flat_params=flat_params,
         )
-
-    def _decision_program(self, plan: BellmanPlan) -> codegen.DecisionProgram:
-        return codegen.decision_program(plan=plan)
-
-    def decisions(
-        self, *, record: tuple[int, ...], flat_params: FlatParamsView
-    ) -> codegen.DecisionProgram:
-        """Return the decision program of the plan the solve recorded.
-
-        The plan the solve admitted when it is the recorded one; otherwise (a loaded
-        solution, solved under another budget or on another device) the recorded plan
-        rebuilt from the candidates, outside any trace, as `ensure_compiled` runs.
-        """
-        if record not in self._decisions:
-            if self.group is not None and record == self.record:
-                self._decisions[record] = self._decision_program(self.group.plan)
-            else:
-                _run_outside_trace(
-                    functools.partial(
-                        self._restore, record=record, flat_params=_shapes(flat_params)
-                    )
-                )
-        return self._decisions[record]
 
     def __call__(
         self,

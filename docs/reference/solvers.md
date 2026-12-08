@@ -285,10 +285,12 @@ after its headroom; when it budgets nothing, half the host's physical memory on 
 and unbounded on an accelerator) is compiled, checked against XLA's
 own memory report at the first solve. `verbose=True` logs each regime's planning and admission to the `lcm` logger.
 
-Simulation decides with the plan the solve admitted, so a simulated action is the
-solve's argmax on the grid, ties included. Each period retains that plan as a small
-integer record; a saved solution loaded into a model with another budget, or on another
-device, rebuilds the recorded plan instead of admitting a new one.
+Simulation recomputes each agent's choice from the stored values, as for `GridSearch`:
+per agent and action, the current utility and the expected next-period value at the
+agent's next states. Its memory grows with the agents' actions and next-period
+outcomes, not with the regime's state grid. The solve sums in another order, so where
+two actions' values agree to rounding the simulated choice can differ from the one the
+solve's maximization took; a saved solution simulates the same way under any budget.
 
 A regime with several members ([`CollectiveUtility`](collective_regimes.md#api-collective-utility)) is solved
 with every table carrying the member axis: each maximization picks the members' common
