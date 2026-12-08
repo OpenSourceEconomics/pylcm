@@ -48,6 +48,9 @@ _logger = logging.getLogger("lcm")
 
 _MIB = 2**20
 
+# How far over the budget a raw estimate may be for admission to compile it anyway.
+_CALIBRATE_WITHIN = 2.0
+
 
 @dataclass(frozen=True, kw_only=True)
 class PlanOptions:
@@ -383,6 +386,8 @@ class _Admission:
         self.dropped = dropped
         self.log = log
         self.compiles = 0
+        self.calibration_failed = False
+        """A calibration compile did not fit: the other plans' would not either."""
 
     def _need(self, *, plan: BellmanPlan, label: str) -> int:
         """Compile the plan's program; return the bytes XLA says it needs."""
@@ -410,66 +415,129 @@ class _Admission:
         factor that depends on the plan but barely on its schedule: the first compile
         of a plan calibrates the estimates of its other schedules. Schedules run from
         loose to tight; after calibrating, a looser one skipped by the raw estimate
-        that now fits is tried first.
+        that now fits is tried first. When every schedule's raw estimate is over the
+        budget, the tightest within `_CALIBRATE_WITHIN` of it is compiled anyway: the
+        estimate may be the only thing that does not fit. Once such a compile does not
+        fit, no other plan of the regime is calibrated: their tightest schedules
+        estimate alike.
         """
         budget = self.opts.memory_budget
-        ratio = None
+        ratio: float | None = None
         skipped: list[Schedule] = []
         pending = list(schedules)
         best_fit: tuple[BellmanPlan, int] | None = None
-        while pending:
-            schedule = pending.pop(0)
-            candidate = plan.with_schedule(schedule)
-            order = " -> ".join(
-                a if isinstance(a, str) else "+".join(a) for a in candidate.order[1]
+        while True:
+            while pending:
+                schedule = pending.pop(0)
+                candidate = plan.with_schedule(schedule)
+                label = self._label(candidate=candidate, schedule=schedule)
+                est = candidate.peak_bytes() * (ratio or 1.0)
+                if est > budget:
+                    self.dropped.append(
+                        f"{label}: estimated {est / _MIB:.0f} MiB > budget "
+                        f"{budget / _MIB:.0f} MiB"
+                        + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else "")
+                    )
+                    if ratio is None:
+                        skipped.append(schedule)
+                    continue
+                if self.compiles >= self.opts.max_compiles:
+                    break
+                need = self._measure(plan=candidate, label=label)
+                if need is None:
+                    continue
+                first = ratio is None
+                if need and candidate.peak_bytes():
+                    ratio = need / candidate.peak_bytes()
+                if need > budget:
+                    self.dropped.append(
+                        f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
+                        f"{budget / _MIB:.0f} MiB"
+                    )
+                    continue
+                if first and ratio is not None and best_fit is None:
+                    looser = [
+                        s
+                        for s in skipped
+                        if plan.with_schedule(s).peak_bytes() * ratio <= budget
+                    ]
+                    if looser:
+                        # the raw estimate was too high: try the loosest that fits
+                        best_fit = (candidate, need)
+                        pending = looser[:1]
+                        continue
+                return self._admitted(plan=candidate, need=need)
+            if best_fit is not None:
+                # the looser schedule did not fit after all: keep the one that did
+                return self._admitted(plan=best_fit[0], need=best_fit[1])
+            # no schedule fit by its raw estimate: calibrate on the tightest one
+            calibrated = (
+                None
+                if ratio is not None
+                else self._calibrate(plan=plan, skipped=skipped)
             )
-            label = f"order {order or '-'}, {schedule.describe()}"
-            est = candidate.peak_bytes() * (ratio or 1.0)
-            if est > budget:
-                self.dropped.append(
-                    f"{label}: estimated {est / _MIB:.0f} MiB > budget "
-                    f"{budget / _MIB:.0f} MiB"
-                    + (f" (calibrated x{ratio:.2f} by XLA)" if ratio else "")
-                )
-                if ratio is None:
-                    skipped.append(schedule)
-                continue
-            if self.compiles >= self.opts.max_compiles:
-                break
-            try:
-                need = self._need(plan=candidate, label=label)
-            except jax.errors.JaxRuntimeError as e:
-                if "RESOURCE_EXHAUSTED" not in str(e):
-                    raise
-                # XLA's autotuning allocates while it compiles: a schedule whose
-                # compile does not fit in the device's free memory does not fit
-                self.dropped.append(f"{label}: XLA ran out of memory compiling it")
-                continue
-            first = ratio is None
-            if need and candidate.peak_bytes():
-                ratio = need / candidate.peak_bytes()
-            if need > budget:
+            if calibrated is None:
+                return None
+            best_fit, ratio, probe = calibrated
+            # retry the looser schedules under the calibrated estimate, loose first
+            pending = [
+                s
+                for s in skipped
+                if s is not probe
+                and plan.with_schedule(s).peak_bytes() * ratio <= budget
+            ][:1]
+            skipped = []
+
+    def _calibrate(
+        self, *, plan: BellmanPlan, skipped: list[Schedule]
+    ) -> tuple[tuple[BellmanPlan, int] | None, float, Schedule] | None:
+        """Compile the tightest skipped schedule; None when it is not compiled.
+
+        Return the schedule's plan and need when it fits, XLA's ratio to the
+        estimate, and the schedule.
+        """
+        if not skipped:
+            return None
+        budget = self.opts.memory_budget
+        probe = min(skipped, key=lambda s: plan.with_schedule(s).peak_bytes())
+        candidate = plan.with_schedule(probe)
+        peak = candidate.peak_bytes()
+        if (
+            self.calibration_failed
+            or peak > _CALIBRATE_WITHIN * budget
+            or self.compiles >= self.opts.max_compiles
+        ):
+            return None
+        label = self._label(candidate=candidate, schedule=probe)
+        need = self._measure(plan=candidate, label=f"{label} (calibration)")
+        if need is None or need > budget:
+            self.calibration_failed = True
+            if need is not None:
                 self.dropped.append(
                     f"{label}: XLA needs {need / _MIB:.0f} MiB > budget "
-                    f"{budget / _MIB:.0f} MiB"
+                    f"{budget / _MIB:.0f} MiB (calibration)"
                 )
-                continue
-            if first and ratio is not None and best_fit is None:
-                looser = [
-                    s
-                    for s in skipped
-                    if plan.with_schedule(s).peak_bytes() * ratio <= budget
-                ]
-                if looser:
-                    # the raw estimate was too high: try the loosest schedule that fits
-                    best_fit = (candidate, need)
-                    pending = looser[:1]
-                    continue
-            return self._admitted(plan=candidate, need=need)
-        if best_fit is not None:
-            # the looser schedule did not fit after all: keep the one that did
-            return self._admitted(plan=best_fit[0], need=best_fit[1])
-        return None
+            return None
+        return (candidate, need), (need / peak if need and peak else 1.0), probe
+
+    @staticmethod
+    def _label(*, candidate: BellmanPlan, schedule: Schedule) -> str:
+        order = " -> ".join(
+            a if isinstance(a, str) else "+".join(a) for a in candidate.order[1]
+        )
+        return f"order {order or '-'}, {schedule.describe()}"
+
+    def _measure(self, *, plan: BellmanPlan, label: str) -> int | None:
+        """Return XLA's need for the plan; None when its compile runs out of memory."""
+        try:
+            return self._need(plan=plan, label=label)
+        except jax.errors.JaxRuntimeError as e:
+            if "RESOURCE_EXHAUSTED" not in str(e):
+                raise
+            # XLA's autotuning allocates while it compiles: a schedule whose
+            # compile does not fit in the device's free memory does not fit
+            self.dropped.append(f"{label}: XLA ran out of memory compiling it")
+            return None
 
     def _admitted(self, *, plan: BellmanPlan, need: int) -> BellmanPlan:
         plan.dropped = self.dropped

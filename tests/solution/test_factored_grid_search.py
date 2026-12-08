@@ -516,6 +516,31 @@ def test_a_regime_no_plan_fits_the_budget_for_is_refused_at_solve() -> None:
         model.solve(params=params, log_level="off")
 
 
+def test_a_plan_whose_estimate_alone_is_over_budget_is_compiled_and_admitted(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Admission compiles a plan the cost model overestimates, and XLA admits it.
+
+    Every schedule is estimated at 1.5 budgets, within the calibration margin: the
+    raw estimate alone would refuse the regime, XLA's own report admits it.
+    """
+    budget = 2**30
+
+    def overestimated(self: BellmanPlan) -> int:  # noqa: ARG001
+        return int(1.5 * budget)
+
+    model, params = CASES["mortality"]()
+    monkeypatch.setattr(BellmanPlan, "peak_bytes", overestimated)
+    with _factored_regimes(
+        execution_config=ExecutionConfig(device_memory_bytes=budget)
+    ):
+        factored_model, _ = CASES["mortality"]()
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
 def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
