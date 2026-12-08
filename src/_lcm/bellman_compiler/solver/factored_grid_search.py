@@ -15,8 +15,9 @@ class FactoredGridSearch(GridSearch):
     regime to a factor graph of the regime's functions, rewrites it with exact rules
     (narrower scopes, split sums, expectations taken before the maximizations they do
     not depend on), and compiles the cheapest plan whose memory fits the per-device
-    budget of the model's `ExecutionConfig` (`device_memory_bytes`). Simulation decides
-    with the plan the solve recorded, also for a loaded solution.
+    budget of the model's `ExecutionConfig` (`device_memory_bytes`); on CPU, where
+    that budgets nothing, the budget is half the host's physical memory. Simulation
+    decides with the plan the solve recorded, also for a loaded solution.
 
     A regime using a construct the compiler does not support raises
     `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved

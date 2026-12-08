@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Concatenate, Literal, cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import numpy.typing as npt
@@ -511,6 +512,22 @@ def test_a_regime_no_plan_fits_the_budget_for_is_refused_at_solve() -> None:
     """A device budget below every plan's memory raises `UnsupportedModelError`."""
     config = ExecutionConfig(device_memory_bytes=_NO_PLAN_BUDGET)
     with _factored_regimes(execution_config=config):
+        model, params = CASES["mortality"]()
+    with pytest.raises(UnsupportedModelError, match="memory budget"):
+        model.solve(params=params, log_level="off")
+
+
+@pytest.mark.skipif(jax.default_backend() != "cpu", reason="the CPU default budget")
+def test_on_cpu_an_unbudgeted_model_is_budgeted_by_host_memory(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On CPU, a configuration budgeting nothing gets a share of the host's memory.
+
+    With that share made smaller than every plan, the regime is refused at its solve
+    instead of exhausting the host.
+    """
+    monkeypatch.setattr(adapter, "_HOST_MEMORY_FRACTION", 1e-9)
+    with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
         model, params = CASES["mortality"]()
     with pytest.raises(UnsupportedModelError, match="memory budget"):
         model.solve(params=params, log_level="off")

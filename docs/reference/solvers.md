@@ -281,7 +281,8 @@ rewritten with exact rules: narrower scopes, utility split into additive terms, 
 expectations and maximizations reordered where the arithmetic allows. The cheapest plan
 whose memory fits the model's per-device budget
 ([`ExecutionConfig.device_memory_bytes`](runtime_and_results.md#execution-configuration),
-after its headroom; unbounded when that is `None`) is compiled, checked against XLA's
+after its headroom; when it budgets nothing, half the host's physical memory on CPU
+and unbounded on an accelerator) is compiled, checked against XLA's
 own memory report at the first solve. `verbose=True` logs each regime's planning and admission to the `lcm` logger.
 
 Simulation decides with the plan the solve admitted, so a simulated action is the

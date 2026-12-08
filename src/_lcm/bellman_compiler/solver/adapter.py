@@ -24,6 +24,7 @@ import contextvars
 import dataclasses
 import functools
 import logging
+import os
 import threading
 from collections.abc import Callable, Hashable, Mapping
 from types import MappingProxyType
@@ -392,8 +393,25 @@ def _over_budget(*, regime: RegimeName, error: MemoryError) -> UnsupportedModelE
     )
 
 
-# The plan budget when `ExecutionConfig` budgets nothing: the first schedule fits.
+# The plan budget when `ExecutionConfig` budgets nothing on an accelerator: the
+# first schedule fits.
 _UNBUDGETED = 2**62
+
+# The share of the host's physical memory a plan may take on CPU, where pylcm
+# budgets nothing: a plan that does not fit is refused instead of exhausting the
+# host's memory.
+_HOST_MEMORY_FRACTION = 0.5
+
+
+def _default_budget() -> int:
+    """Return the plan budget when `ExecutionConfig` budgets nothing."""
+    if jax.default_backend() != "cpu":
+        return _UNBUDGETED
+    try:
+        host = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except AttributeError, ValueError, OSError:  # no POSIX sysconf
+        return _UNBUDGETED
+    return int(host * _HOST_MEMORY_FRACTION)
 
 
 def _shapes(flat_params: FlatParamsView) -> FlatParamsShapes:
@@ -427,7 +445,7 @@ class _LazyGroupProgram:
         self.periods = periods
         self.targets = targets
         budget = build.device_memory_bytes
-        self.memory_budget = _UNBUDGETED if budget is None else budget
+        self.memory_budget = _default_budget() if budget is None else budget
         self.verbose = verbose
         self.collective = carries_member_axis(
             build.user_regimes[build.regime_name].members
