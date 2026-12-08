@@ -13,6 +13,7 @@ scopes and split the terms (see `rules/`).
 import inspect
 from collections.abc import Callable, Mapping
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.typing import DTypeLike
@@ -45,7 +46,13 @@ from _lcm.bellman_compiler.frontend.support import (
 )
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring, log_sum_exp_param
-from _lcm.bellman_compiler.ir.facts import Facts, analyze
+from _lcm.bellman_compiler.ir.facts import (
+    Facts,
+    InputSpec,
+    NodeShape,
+    analyze,
+    example_input,
+)
 from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     Aggregator,
@@ -68,6 +75,7 @@ from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.grids import Grid
 from _lcm.regime_building.collective import build_pareto_weights, member_name
 from _lcm.solution.contract import one_member_utility_name
+from _lcm.typing import ArgumentTree, ReferenceName
 from lcm.grids import (
     IrregSpacedGrid,
 )
@@ -176,35 +184,52 @@ class _Lowering:
             | set(self.fed_inner)
         )
         bodies: dict[FunctionName, Facts] = {}
-        out_dtypes: dict[FunctionName, DTypeLike] = {}
+        out_dtypes: dict[FunctionName, InputSpec] = {}
+        # a lottery with a support function (a joint transition) feeds its laws one
+        # node of the support: they wait for the support's trace, which gives its shape
+        supports: dict[FunctionName, VarName] = {}
         for tg, laws in self.lotteries.items():
-            # a discrete target state's draw feeds its code
             for law in laws:
                 g = ctx.targets[tg].grids.get(law.removeprefix("next_"))
                 if law.startswith("next_") and g is not None and is_discrete(g):
-                    out_dtypes[law] = jnp.int32
+                    out_dtypes[law] = jnp.int32  # a discrete target state: its code
+                if f"support_{law}@{tg}" in funcs:
+                    supports[f"support_{law}@{tg}"] = law
+        waits = {law: s for s, law in supports.items()}
         pending = dict(funcs)
         while pending:
             ready = [
                 n
                 for n, f in pending.items()
                 if all(
-                    a not in pending or a == n for a in inspect.signature(f).parameters
+                    (a not in pending or a == n) and waits.get(a) not in pending
+                    for a in inspect.signature(f).parameters
                 )
             ] or list(pending)  # a cycle cannot happen in a valid DAG; trace the rest
             for name in ready:
                 f = pending.pop(name)
                 signature = inspect.signature(f).parameters
+                dtypes = {a: out_dtypes.get(a, self._dtype(a)) for a in signature}
                 bodies[name] = analyze(
                     name=name,
                     fn=f,
                     inputs=dag_inputs & set(signature),
-                    dtypes={a: out_dtypes.get(a, self._dtype(a)) for a in signature},
+                    dtypes=dtypes,
                     opaque=name in self.opaque,
                 )
                 outs = bodies[name].closed.out_avals
                 if outs:
                     out_dtypes[name] = outs[0].dtype
+                if name in supports:
+                    node = _support_node(name=name, fn=f, dtypes=dtypes)
+                    law = supports[name]
+                    if out_dtypes.get(law, node) != node:
+                        msg = (
+                            f"{ctx.regime}: lottery {law!r} has supports of different "
+                            "shapes toward different targets; not lowered yet"
+                        )
+                        raise NotRepresentable(msg)
+                    out_dtypes[law] = node
         return bodies
 
     def scope(
@@ -585,11 +610,13 @@ class _Lowering:
             d = f"{ts if is_state else law}'@{target}"
             support = f"support_{law}@{target}"
             if support in self.funcs:
+                # every leaf of the support has the nodes on its leading axis (a joint
+                # transition's support is a pytree); the draw feeds one node
                 avals = self.bodies[support].closed.out_avals
-                if len(avals) != 1 or len(avals[0].shape) != 1:
+                if any(not a.shape or a.shape[0] != n_nodes for a in avals):
                     msg = (
-                        f"{self.ctx.regime}: lottery {law!r} toward {target} feeds a "
-                        "structured node; not lowered yet"
+                        f"{self.ctx.regime}: lottery {law!r} toward {target}: its "
+                        f"support's leaves do not all have {n_nodes} nodes"
                     )
                     raise NotRepresentable(msg)
                 value = SupportNode(
@@ -847,6 +874,35 @@ class _Lowering:
                 + (("joint interpolated read",) if coords else ()),
             )
         )
+
+
+def _support_node(
+    *,
+    name: FunctionName,
+    fn: Callable[..., ArgumentTree],
+    dtypes: Mapping[ReferenceName, InputSpec],
+) -> InputSpec:
+    """Return the shape of one node of a lottery's support.
+
+    A support is a pytree whose leaves have the nodes on their leading axis; a node
+    is the same pytree without that axis. A bare array's node is a scalar of its dtype,
+    as for any other draw.
+    """
+    shape = jax.eval_shape(
+        lambda: fn(**{a: example_input(d) for a, d in dtypes.items()})
+    )
+    leaves, treedef = jax.tree.flatten(shape)
+    if not leaves or any(not leaf.shape for leaf in leaves):
+        msg = f"{name}: a support needs its nodes on the leading axis of every leaf"
+        raise NotRepresentable(msg)
+    if treedef == jax.tree.structure(0) and len(leaves[0].shape) == 1:
+        return leaves[0].dtype
+    return NodeShape(
+        treedef=treedef,
+        leaves=tuple(
+            jax.ShapeDtypeStruct(leaf.shape[1:], leaf.dtype) for leaf in leaves
+        ),
+    )
 
 
 def _runtime_points(

@@ -45,6 +45,31 @@ type Atom = Var | JaxprLiteral
 # What a regime function returns: an array, or a Python number for a constant.
 type BodyValue = ValueND | float
 
+
+@dataclass(frozen=True)
+class NodeShape:
+    """A structured input: one node of a joint transition's support.
+
+    The function reads it as a pytree (a mapping of arrays, say); the trace feeds one
+    jaxpr input per leaf, and every leaf depends on the input as a whole.
+    """
+
+    treedef: jax.tree_util.PyTreeDef
+    leaves: tuple[jax.ShapeDtypeStruct, ...]
+
+    def example(self) -> ArgumentTree:
+        """Return the abstract pytree the trace feeds the function."""
+        return jax.tree.unflatten(self.treedef, self.leaves)
+
+
+# How an argument is traced: a scalar of a dtype, or a structured node.
+type InputSpec = DTypeLike | NodeShape
+
+
+def _n_leaves(spec: InputSpec | None) -> int:
+    return len(spec.leaves) if isinstance(spec, NodeShape) else 1
+
+
 # A parameter-only factor of a term; `("inv", x)` divides by `x`.
 type Coefficient = Atom | tuple[Literal["inv"], Atom]
 
@@ -261,7 +286,7 @@ def analyze(
     name: str,
     fn: Callable[..., ArgumentTree],
     inputs: set[ReferenceName],
-    dtypes: Mapping[ReferenceName, DTypeLike],
+    dtypes: Mapping[ReferenceName, InputSpec],
     opaque: bool = False,
 ) -> Facts:
     """Trace `fn` with scalar inputs and derive its facts.
@@ -271,7 +296,8 @@ def analyze(
         fn: The function, parameters bound.
         inputs: The arguments that carry grid axes or are other DAG nodes; every
             other argument (parameters, `period`) is treated as a parameter.
-        dtypes: The dtype of each argument; float where missing.
+        dtypes: The dtype of each argument, or its node shape when the argument is
+            a structured node; float where missing.
         opaque: Whether to keep only the body's dependence.
 
     Returns:
@@ -279,24 +305,45 @@ def analyze(
     """
     signature = list(inspect.signature(fn).parameters)
     closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes)
-    in_abstract = [
-        Abstract(
-            deps=frozenset({a}),
-            terms=(Term(frozenset({a}), None, origin=a),),
-            mono={a: 1},
-            origin=a,
-        )
-        if a in inputs
-        else Abstract()
-        for a in signature
-    ]
+    in_abstract: list[Abstract] = []
+    invars: dict[ReferenceName, Var] = {}
+    position = 0
+    for a in signature:
+        spec = dtypes.get(a)
+        if isinstance(spec, NodeShape):
+            # each leaf of a structured node depends on the node, with no other facts
+            in_abstract += [
+                Abstract(
+                    deps=frozenset({a}) if a in inputs else frozenset(), terms=None
+                )
+                for _ in spec.leaves
+            ]
+        else:
+            in_abstract.append(
+                Abstract(
+                    deps=frozenset({a}),
+                    terms=(Term(frozenset({a}), None, origin=a),),
+                    mono={a: 1},
+                    origin=a,
+                )
+                if a in inputs
+                else Abstract()
+            )
+            invars[a] = closed.jaxpr.invars[position]
+        position += _n_leaves(spec)
     in_abstract += [Abstract() for _ in param_keys]  # runtime parameters: no grid axes
     unsupported: set[str] = set()
-    (out,) = _evaluate(
+    outs = _evaluate(
         jaxpr=closed.jaxpr,
         in_abstract=in_abstract,
         unsupported=unsupported,
         top=True,
+    )
+    # a structured output (a joint transition's support) keeps only its dependence
+    out = (
+        outs[0]
+        if len(outs) == 1
+        else Abstract(deps=frozenset().union(*(o.deps for o in outs)), terms=None)
     )
     if opaque:
         return Facts(
@@ -315,7 +362,6 @@ def analyze(
             param_keys=param_keys,
         )
     # input terms reference their invars
-    invars = dict(zip(signature, closed.jaxpr.invars[: len(signature)], strict=True))
     terms = out.terms
     if terms is not None:
         terms = tuple(
@@ -347,24 +393,22 @@ def trace(
     *,
     fn: Callable[..., ArgumentTree],
     signature: Sequence[ReferenceName],
-    dtypes: Mapping[ReferenceName, DTypeLike],
+    dtypes: Mapping[ReferenceName, InputSpec],
 ) -> tuple[ClosedJaxpr, tuple[ParamKey, ...]]:
     """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
 
     A parameter read through `params.get` would otherwise enter the jaxpr as a constant
     with its value at lowering, and anything evaluated from the jaxpr (additive pieces,
     stay/switch values) would keep that value forever. So the body is traced once to
-    record which parameters it reads, and again with those as inputs.
+    record which parameters it reads, and again with those as inputs. A structured
+    node (`NodeShape`) is fed as its pytree, one jaxpr input per leaf.
 
     Returns:
         The closed jaxpr and the (regime, key) of each trailing input.
     """
-    avals = [
-        jax.ShapeDtypeStruct((), dtypes.get(a, jnp.result_type(float)))
-        for a in signature
-    ]
+    avals = [example_input(dtypes.get(a)) for a in signature]
 
-    def call(*values: ValueND) -> ArgumentTree:
+    def call(*values: ArgumentTree) -> ArgumentTree:
         return fn(**dict(zip(signature, values, strict=True)))
 
     if params.current() is None:
@@ -379,13 +423,24 @@ def trace(
             keys.append(k)
             array = jnp.asarray(value)
             specs.append(jax.ShapeDtypeStruct(array.shape, array.dtype))
-    n = len(signature)
 
-    def call_with_params(*args: ValueND) -> ArgumentTree:
-        with params.overriding(dict(zip(keys, args[n:], strict=True))):
-            return call(*args[:n])
+    def call_with_params(
+        values: tuple[ArgumentTree, ...], param_values: tuple[ValueND, ...]
+    ) -> ArgumentTree:
+        with params.overriding(dict(zip(keys, param_values, strict=True))):
+            return call(*values)
 
-    return jax.make_jaxpr(call_with_params)(*avals, *specs), tuple(keys)
+    # the jaxpr's inputs: the arguments' leaves in order, then the parameters
+    return jax.make_jaxpr(call_with_params)(tuple(avals), tuple(specs)), tuple(keys)
+
+
+def example_input(spec: InputSpec | None) -> ArgumentTree:
+    """Return the abstract value the trace feeds one argument."""
+    if isinstance(spec, NodeShape):
+        return spec.example()
+    return jax.ShapeDtypeStruct(
+        (), spec if spec is not None else jnp.result_type(float)
+    )
 
 
 def piece_function(
@@ -404,10 +459,11 @@ def piece_function(
     divides = [isinstance(c, tuple) for c in coefs]
     param_keys = facts.param_keys
 
-    def piece(**kwargs: ValueND) -> BodyValue:
+    def piece(**kwargs: ArgumentTree) -> BodyValue:
         # the parameters current now, not at lowering (see `trace`)
         outs = fun(
-            *[kwargs[a] for a in signature],
+            # a structured node enters the jaxpr as its leaves
+            *[leaf for a in signature for leaf in jax.tree.leaves(kwargs[a])],
             *[params.get(regime=k[0], key=k[1]) for k in param_keys],
         )
         value = outs[0]

@@ -174,6 +174,17 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         cases[f"certainty_equivalent_{kind}"] = lambda kind=kind: (
             fm.certainty_equivalent_model(kind)
         )
+    return cases | _joint_transition_models()
+
+
+def _joint_transition_models() -> dict[str, Callable[[], ModelAndParams]]:
+    cases: dict[str, Callable[[], ModelAndParams]] = {
+        "joint_transition_couple": fm.joint_transition_couple_model
+    }
+    for support in ("literal", "callable", "phased"):
+        cases[f"joint_transition_{support}"] = lambda support=support: (
+            fm.joint_transition_model(support)
+        )
     return cases
 
 
@@ -207,6 +218,10 @@ def test_values_agree_with_grid_search(case: str) -> None:
 # common choice and the composition rules (divorce, formation by consent).
 SIMULATED = (
     "collective_household",
+    "joint_transition_callable",
+    "joint_transition_couple",
+    "joint_transition_literal",
+    "joint_transition_phased",
     "couple_her_decides",
     "couple_pareto_weights",
     "divorce_actions_leave",
@@ -253,6 +268,7 @@ def test_simulation_agrees_with_grid_search(case: str) -> None:
 LOOPED = (
     "couple_pareto_weights",
     "divorce_actions_stay",
+    "joint_transition_callable",
     "current_shocks_two",
     "epstein_zin_power_mean",
     "iskhakov_et_al_2017",
@@ -310,6 +326,7 @@ CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "current_shocks_brute_force": ("current_shocks_two", rules.ALL_RULES),
     "iskhakov_et_al_2017": ("iskhakov_et_al_2017", ()),
     "iskhakov_et_al_2017_declared_scopes": ("iskhakov_et_al_2017", ("scopes",)),
+    "joint_transition_callable": ("joint_transition_callable", ()),
     "many_actions": ("many_actions", ()),
     "mortality_brute_force": ("mortality", rules.ALL_RULES),
     "stochastic": ("stochastic", ()),

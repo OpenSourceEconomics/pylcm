@@ -18,6 +18,8 @@ from lcm import (
     AgeGrid,
     DiscreteGrid,
     GridBreakpoint,
+    IrregSpacedGrid,
+    JointTransition,
     LinSpacedGrid,
     Model,
     NormalMixtureIIDProcess,
@@ -98,6 +100,19 @@ PERIOD_EDGES = {
 }
 
 type ModelAndParams = tuple[Model, UserParams]
+
+
+@categorical(ordered=True)
+class Children:
+    none: ScalarInt
+    one: ScalarInt
+    two: ScalarInt
+
+
+@categorical(ordered=False)
+class Conceive:
+    no: ScalarInt
+    yes: ScalarInt
 
 
 def piecewise_grid_model(kind: str) -> ModelAndParams:
@@ -386,6 +401,41 @@ def couple_model(
     }
 
 
+def joint_transition_couple_model() -> ModelAndParams:
+    """The couple's wealth law as a windfall lottery whose odds depend on their work."""
+    model, _ = couple_model(weights={"her": 0.6, "him": 0.4})
+    regimes = dict(model.user_regimes)
+    regimes["couple"] = dataclasses.replace(
+        regimes["couple"],
+        state_transitions={"wealth": {"retired": _next_wealth_couple}},
+        joint_transitions={
+            "couple": {
+                "windfall": JointTransition(
+                    support_size=2,
+                    support={"gift": jnp.asarray([0.0, 1.5])},
+                    probabilities=_windfall_probabilities,
+                    outputs={"wealth": _next_wealth_couple_windfall},
+                )
+            }
+        },
+    )
+    model = Model(
+        regimes=regimes,
+        ages=AGES,
+        regime_id_class=CoupleRegimeId,
+        initial_nodes={AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+    interest = {"next_wealth": {"interest_rate": 0.03}}
+    return model, {
+        "couple": {
+            "koopmans_aggregator": {"discount_factor": 0.95},
+            "retired": interest,
+            "couple": interest,
+        }
+    }
+
+
 def divorce_model(rule: str) -> ModelAndParams:
     """A couple that may divorce into two singles, under one composition rule.
 
@@ -521,6 +571,68 @@ def certainty_equivalent_model(kind: str) -> ModelAndParams:
     alive = cast("Mapping[str, UserParamsNode]", params["alive"])
     params = {**params, "alive": {**alive, "certainty_equivalent": ce_params}}
     return epstein_zin.get_model(certainty_equivalent=certainty_equivalent), params
+
+
+def joint_transition_model(support: str) -> ModelAndParams:
+    """A birth lottery shared by the child count and the youngest child's age.
+
+    A birth resets the age to zero and adds a child; without one the age moves on.
+    `support` is `"literal"` (a fixed support), `"callable"` (a support function of
+    the parameters, whose gift also moves wealth) or `"phased"` (the simulation
+    perceives another conception rate than the solve).
+    """
+    outputs: dict[str, Callable[..., ContinuousState | DiscreteState]] = {
+        "n_children": _next_n_children,
+        "age_youngest": _next_age_youngest,
+    }
+    laws: dict[str, Callable[..., ContinuousState]] = {"wealth": _next_wealth_kids}
+    kernel_params: dict[str, UserParamsNode] = {
+        "probabilities": {"conception_rate": 0.4}
+    }
+    birth: JointTransition | lcm.Phased
+    if support == "callable":
+        outputs["wealth"] = _next_wealth_gift
+        laws = {}
+        birth = JointTransition(
+            support_size=2,
+            support=_birth_support,
+            probabilities=_birth_probabilities,
+            outputs=outputs,
+        )
+        kernel_params["support"] = {"gift": 0.8}
+    else:
+        birth = JointTransition(
+            support_size=2,
+            support={"born": jnp.asarray([0, 1])},
+            probabilities=_birth_probabilities,
+            outputs=outputs,
+        )
+        if support == "phased":
+            birth = lcm.Phased(
+                solve=birth,
+                simulate=dataclasses.replace(
+                    birth, probabilities=_birth_probabilities_perceived
+                ),
+            )
+    alive = Regime(
+        states={
+            "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+            "n_children": DiscreteGrid(category_class=Children),
+            "age_youngest": IrregSpacedGrid(
+                points=jnp.asarray([0.0, 1.0, 3.0, 6.0, 9.0])
+            ),
+        },
+        state_transitions=laws,
+        joint_transitions={"alive": {"birth": birth}},
+        actions={
+            "consumption": CONSUMPTION,
+            "conceive": DiscreteGrid(category_class=Conceive),
+        },
+        functions={"utility": _utility_kids},
+        constraints={"affordable": _affordable},
+    )
+    params = {"discount_factor": 0.95, "alive": {"alive": {"birth": kernel_params}}}
+    return _model(alive=alive), params
 
 
 @dataclasses.dataclass(frozen=True)
@@ -935,3 +1047,86 @@ def _cara(*, value: FloatND, cara: float) -> FloatND:
 
 def _cara_inverse(*, value: FloatND, cara: float) -> FloatND:
     return -jnp.log(-value) / cara
+
+
+def _utility_kids(
+    *,
+    consumption: ContinuousAction,
+    n_children: DiscreteState,
+    age_youngest: ContinuousState,
+    conceive: DiscreteAction,
+) -> FloatND:
+    joy = jnp.where(n_children > 0, 0.3 * n_children - 0.05 * age_youngest, 0.0)
+    return jnp.log(consumption) + joy - 0.1 * conceive
+
+
+def _birth_probabilities(
+    *, conceive: DiscreteAction, n_children: DiscreteState, conception_rate: float
+) -> FloatND:
+    p = conception_rate * conceive * (n_children < Children.two)
+    return jnp.stack([1.0 - p, p], axis=-1)
+
+
+def _birth_probabilities_perceived(
+    *, conceive: DiscreteAction, n_children: DiscreteState, conception_rate: float
+) -> FloatND:
+    p = 0.5 * conception_rate * conceive * (n_children < Children.two)
+    return jnp.stack([1.0 - p, p], axis=-1)
+
+
+def _birth_support(*, gift: float) -> Mapping[str, FloatND]:
+    return {"born": jnp.asarray([0, 1]), "gift": jnp.asarray([0.0, gift])}
+
+
+def _next_n_children(
+    *, n_children: DiscreteState, birth: Mapping[str, FloatND]
+) -> DiscreteState:
+    return jnp.minimum(n_children + birth["born"], Children.two)
+
+
+def _next_age_youngest(
+    *, age_youngest: ContinuousState, birth: Mapping[str, FloatND]
+) -> ContinuousState:
+    return jnp.where(birth["born"] > 0, 0.0, jnp.minimum(age_youngest + 1.0, 9.0))
+
+
+def _next_wealth_kids(
+    *, wealth: ContinuousState, consumption: ContinuousAction, n_children: DiscreteState
+) -> ContinuousState:
+    return 1.03 * (wealth - consumption) + 1.0 - 0.2 * n_children
+
+
+def _next_wealth_gift(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    n_children: DiscreteState,
+    birth: Mapping[str, FloatND],
+) -> ContinuousState:
+    return 1.03 * (wealth - consumption) + 1.0 - 0.2 * n_children + birth["gift"]
+
+
+def _windfall_probabilities(*, work: DiscreteAction) -> FloatND:
+    p = 0.2 + 0.3 * work
+    return jnp.stack([1.0 - p, p], axis=-1)
+
+
+def _next_wealth_couple_windfall(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    income: ContinuousState,
+    windfall: Mapping[str, FloatND],
+    interest_rate: float,
+) -> ContinuousState:
+    return (
+        _next_wealth_couple(
+            wealth=wealth,
+            consumption=consumption,
+            work=work,
+            income=income,
+            interest_rate=interest_rate,
+        )
+        + windfall["gift"]
+    )

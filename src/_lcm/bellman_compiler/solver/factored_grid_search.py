@@ -47,8 +47,8 @@ class FactoredGridSearch(GridSearch):
             prerequisites=(
                 "Constructs the IR lowers (`UnsupportedModelError` names any other); "
                 "EV1 taste shocks with one member; several members with constant "
-                "Pareto weights; composition actions under PCOnActions, PCOnWeight "
-                "without a state, or Consent"
+                "Pareto weights; transition-local joint lotteries; composition "
+                "actions under PCOnActions, PCOnWeight without a state, or Consent"
             ),
             main_tradeoff=(
                 "Narrow tables and early expectations from exact rewrites; the "

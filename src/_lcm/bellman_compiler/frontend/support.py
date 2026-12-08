@@ -42,7 +42,6 @@ from lcm.typing import (
 
 # Regime fields the IR understands. Every other field must hold its default.
 _DEFAULT_FIELDS = {
-    "joint_transitions": "joint transitions",
     "taste_shocks": "EV1 taste shocks",
     "koopmans_aggregator": "a custom Koopmans aggregator",
     "certainty_equivalent": "a certainty equivalent",
@@ -53,6 +52,7 @@ _DEFAULT_FIELDS = {
 # Regime fields the IR reads. A field pylcm adds or renames is refused, not ignored.
 _LOWERED_FIELDS = {
     "states",
+    "joint_transitions",
     "state_transitions",
     "actions",
     "functions",
