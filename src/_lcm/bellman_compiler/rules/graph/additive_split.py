@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.facts import Atom, Facts, Term, piece_function
-from _lcm.bellman_compiler.ir import (
+from _lcm.bellman_compiler.ir.facts import Atom, Facts, Term, piece_function
+from _lcm.bellman_compiler.ir.graph import (
     BellmanIR,
     Factor,
     FactorFunction,

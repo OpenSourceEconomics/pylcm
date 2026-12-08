@@ -67,7 +67,7 @@ class FactoredGridSearch(GridSearch):
                 support.
         """
         # the compiler's modules import pylcm's solver contract: load them on use
-        from _lcm.bellman_compiler.pylcm_solver import (  # noqa: PLC0415
+        from _lcm.bellman_compiler.solver.adapter import (  # noqa: PLC0415
             build_factored_kernels,
         )
 

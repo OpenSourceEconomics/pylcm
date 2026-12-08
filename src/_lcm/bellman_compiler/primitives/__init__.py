@@ -1,6 +1,8 @@
 """The plan's primitives: one module per step kind, each registering its rules.
 
-See `registry.py`. Importing this package registers every primitive.
+See `registry.py`. Importing this package registers every primitive. The kernels the
+rules call are in `tables.py` (named-axis tables), and the values steps leave behind
+in `env.py`.
 """
 
 from _lcm.bellman_compiler.primitives import (  # noqa: F401 - registers each primitive

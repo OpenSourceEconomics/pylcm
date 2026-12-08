@@ -4,8 +4,9 @@
 cost leaves the max. Deciding, the argmax over `e` is kept for the backtrack.
 """
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, as_table
+from _lcm.bellman_compiler.ir.steps import StaySwitchParts, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table
 from _lcm.bellman_compiler.primitives.registry import (
     Argmax,
     EvalContext,
@@ -13,7 +14,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     masked_table_bytes,
     register,
 )
-from _lcm.bellman_compiler.steps import StaySwitchParts, Step
 
 
 def _parts(

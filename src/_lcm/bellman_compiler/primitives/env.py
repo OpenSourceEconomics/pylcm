@@ -11,9 +11,9 @@ from collections.abc import Mapping
 import jax
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.ir import FactorFunction, Period, VarName
-from _lcm.bellman_compiler.steps import EVAL_CHUNK, StepId
+from _lcm.bellman_compiler.ir.graph import FactorFunction, Period, VarName
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, StepId
+from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.typing import ArgumentTree
 from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt, ValueND
 

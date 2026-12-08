@@ -2,7 +2,7 @@
 
 Rules decide legality only: whether a rewrite is an identity in real arithmetic, checked
 on the facts of the IR. Which legal plan runs, and whether its tables fit, is the cost
-model's and admission's business (`planner.py`, `admission.py`).
+model's and admission's business (`backend/planner.py`, `solver/admission.py`).
 
 | rule               | level        | rewrite                                          |
 | ------------------ | ------------ | ------------------------------------------------ |
@@ -43,7 +43,8 @@ here is shared by several rules (`may_share`, `shared_table_id`, `table_axes`) a
 check of a schedule override (`check_schedule`).
 """
 
-from _lcm.bellman_compiler.ir import BellmanIR, Factor, FactorId, VarName
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, FactorId, VarName
+from _lcm.bellman_compiler.ir.steps import Schedule
 from _lcm.bellman_compiler.rules.base import (
     ALL_RULES,
     Condition,
@@ -55,7 +56,6 @@ from _lcm.bellman_compiler.rules.base import (
 )
 from _lcm.bellman_compiler.rules.graph.additive_split import SignedSum
 from _lcm.bellman_compiler.rules.pipeline import GRAPH_RULES, run_graph_rules
-from _lcm.bellman_compiler.steps import Schedule
 
 __all__ = [
     "ALL_RULES",

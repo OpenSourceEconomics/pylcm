@@ -14,7 +14,7 @@ contraction.
 
 from collections.abc import Sequence
 
-from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.ir.graph import BellmanIR
 from _lcm.bellman_compiler.rules.base import (
     Condition,
     Decision,

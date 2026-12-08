@@ -16,8 +16,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler import params
-from _lcm.bellman_compiler.ir import (
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.graph import (
     BellmanIR,
     Factor,
     FactorFunction,
@@ -25,7 +25,7 @@ from _lcm.bellman_compiler.ir import (
     VarName,
     VarValues,
 )
-from _lcm.bellman_compiler.params import FlatParamsLevel, FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
 from _lcm.bellman_compiler.rules.base import Decision, GraphRule, GraphTarget
 from _lcm.typing import ArgumentTree
 from lcm.typing import ScalarInt, ValueND

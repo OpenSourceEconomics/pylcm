@@ -22,10 +22,16 @@ from typing import Protocol, runtime_checkable
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Blocks, Env, EnvTable, Grids, ValueInputs
-from _lcm.bellman_compiler.ir import BellmanIR, Period, VarName
-from _lcm.bellman_compiler.steps import Schedule, Step, StepKind
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
+from _lcm.bellman_compiler.ir.steps import Schedule, Step, StepKind
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import (
+    Blocks,
+    Env,
+    EnvTable,
+    Grids,
+    ValueInputs,
+)
 from lcm.typing import ValueND
 
 type Argmax = tb.ArgmaxTables | None

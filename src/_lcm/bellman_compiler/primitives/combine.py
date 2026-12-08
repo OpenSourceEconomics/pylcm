@@ -5,10 +5,16 @@ probability (`tables.regime_mixture`, support-tracked); a mixed expectation is a
 P-weighted. The discount factors multiply the result.
 """
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, as_etable, as_weight, value_of
+from _lcm.bellman_compiler.ir.steps import Combination, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import (
+    Env,
+    EnvTable,
+    as_etable,
+    as_weight,
+    value_of,
+)
 from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
-from _lcm.bellman_compiler.steps import Combination, Step
 
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:

@@ -12,14 +12,14 @@ the rewrite alone when it applies.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
+from _lcm.bellman_compiler.ir.steps import StepId
 from _lcm.bellman_compiler.rules.base import (
     Condition,
     Decision,
     RuleName,
     first_failure,
 )
-from _lcm.bellman_compiler.steps import StepId
 
 NAME: RuleName = "stay_switch_split"
 

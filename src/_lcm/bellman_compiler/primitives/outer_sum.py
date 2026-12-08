@@ -6,15 +6,21 @@ shocks are realised: one row, nothing to sum.
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, as_table, as_weight, value_of
+from _lcm.bellman_compiler.ir.steps import OuterSum, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import (
+    Env,
+    EnvTable,
+    as_table,
+    as_weight,
+    value_of,
+)
 from _lcm.bellman_compiler.primitives.registry import (
     Argmax,
     EvalContext,
     Primitive,
     register,
 )
-from _lcm.bellman_compiler.steps import OuterSum, Step
 
 
 def _summed(*, ctx: EvalContext, step: Step, env: Env) -> tuple[tb.Table, OuterSum]:

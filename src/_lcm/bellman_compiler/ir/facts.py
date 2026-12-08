@@ -32,7 +32,7 @@ from jax.extend.core import ClosedJaxpr, Jaxpr, Var, jaxpr_as_fun
 from jax.extend.core import Literal as JaxprLiteral
 from numpy.typing import DTypeLike
 
-from _lcm.bellman_compiler import params
+from _lcm.bellman_compiler.ir import params
 from _lcm.typing import ArgumentTree, ReferenceName
 from lcm.typing import ValueND
 

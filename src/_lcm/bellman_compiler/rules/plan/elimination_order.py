@@ -14,9 +14,9 @@ commuting reductions at a time. An override names one order, checked by `check_o
 
 import itertools
 
-from _lcm.bellman_compiler import algebra
-from _lcm.bellman_compiler.algebra import Semiring
-from _lcm.bellman_compiler.ir import BellmanIR, VarName
+from _lcm.bellman_compiler.ir import algebra
+from _lcm.bellman_compiler.ir.algebra import Semiring
+from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
 from _lcm.bellman_compiler.rules.base import Decision, IllegalOverrideError, RuleName
 
 NAME: RuleName = "elimination_order"

@@ -11,15 +11,16 @@
 import jax
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import (
+from _lcm.bellman_compiler.ir.graph import MEMBER
+from _lcm.bellman_compiler.ir.steps import Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import (
     Env,
     EnvTable,
     as_table,
     slice_table,
     value_of,
 )
-from _lcm.bellman_compiler.ir import MEMBER
 from _lcm.bellman_compiler.primitives.registry import (
     Argmax,
     EvalContext,
@@ -27,7 +28,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     masked_table_bytes,
     register,
 )
-from _lcm.bellman_compiler.steps import Step
 from lcm.typing import ScalarInt, ValueND
 
 

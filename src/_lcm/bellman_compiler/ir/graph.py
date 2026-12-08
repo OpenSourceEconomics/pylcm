@@ -22,8 +22,8 @@ from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
 
-from _lcm.bellman_compiler.algebra import EXPECTATION, MAX_PLUS, Semiring
-from _lcm.bellman_compiler.facts import Facts
+from _lcm.bellman_compiler.ir.algebra import EXPECTATION, MAX_PLUS, Semiring
+from _lcm.bellman_compiler.ir.facts import Facts
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.typing import ArgumentTree, HostArray, QualifiedName
 from lcm.typing import (

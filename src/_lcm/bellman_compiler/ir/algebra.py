@@ -19,7 +19,7 @@ from typing import Literal
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import params
+from _lcm.bellman_compiler.ir import params
 from _lcm.typing import QualifiedName
 from lcm.typing import FloatND, RegimeName
 

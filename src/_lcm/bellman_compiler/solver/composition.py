@@ -30,11 +30,8 @@ from typing import cast
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler import codegen, params
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.admission import PlanOptions, compile_group, plan_record
-from _lcm.bellman_compiler.env import evaluate
-from _lcm.bellman_compiler.frontend import (
+from _lcm.bellman_compiler.backend import codegen
+from _lcm.bellman_compiler.frontend.lower import (
     CURRENT_DRAW,
     Function,
     ModelContext,
@@ -42,12 +39,20 @@ from _lcm.bellman_compiler.frontend import (
     _bind,
     _Bound,
 )
-from _lcm.bellman_compiler.ir import (
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     BellmanIR,
     Period,
     VarName,
     carries_member_axis,
+)
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import evaluate
+from _lcm.bellman_compiler.solver.admission import (
+    PlanOptions,
+    compile_group,
+    plan_record,
 )
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
@@ -562,7 +567,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
 
     `contexts`: every regime's pylcm `SolverBuildContext`.
     """
-    from _lcm.bellman_compiler.pylcm_solver import (  # noqa: PLC0415
+    from _lcm.bellman_compiler.solver.adapter import (  # noqa: PLC0415
         _targets,
         solver_model_context,
         target_grid_values,

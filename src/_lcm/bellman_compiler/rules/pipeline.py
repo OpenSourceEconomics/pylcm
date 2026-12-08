@@ -6,8 +6,8 @@ then read), `scopes` next (the split's pieces take the scope mode it sets), then
 `additive_split`.
 """
 
-from _lcm.bellman_compiler.ir import BellmanIR
-from _lcm.bellman_compiler.params import FlatParamsView
+from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.rules.base import Decision, GraphRule, GraphTarget, RuleName
 from _lcm.bellman_compiler.rules.graph.additive_split import ADDITIVE_SPLIT
 from _lcm.bellman_compiler.rules.graph.scopes import SCOPES

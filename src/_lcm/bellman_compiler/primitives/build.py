@@ -8,9 +8,10 @@ past the outer nodes extends linearly as pylcm's continuation does.
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, evaluate, slice_array
-from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import Env, EnvTable, evaluate, slice_array
 from _lcm.bellman_compiler.primitives.registry import (
     Argmax,
     EvalContext,
@@ -18,7 +19,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     at_agent,
     register,
 )
-from _lcm.bellman_compiler.steps import EVAL_CHUNK, Step
 
 
 def _build(  # noqa: C901, PLR0911 - one branch per factor kind

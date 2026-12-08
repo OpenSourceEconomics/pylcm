@@ -5,7 +5,7 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
 
 - a factor no rule touched runs the user's function, mapped over exactly its scope with
   `vmap`; a split function runs the piece of its traced body;
-- the elimination steps are array operations on named axes (`tables.py`);
+- the elimination steps are array operations on named axes (`primitives/tables.py`);
 - there is no outer loop over the state space: loops come from the schedule. A loop
   over a state axis encloses exactly the steps that read that axis (`lax.map` over
   blocks, results concatenated); everything else runs once, outside. A max step can
@@ -22,9 +22,21 @@ import jax.numpy as jnp
 import numpy as np
 from jax.core import Tracer
 
-from _lcm.bellman_compiler import params
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import (
+from _lcm.bellman_compiler.backend.planner import BellmanPlan
+from _lcm.bellman_compiler.frontend.lower import ModelContext
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.graph import (
+    FactorFunction,
+    Period,
+    VarName,
+    carries_member_axis,
+)
+from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Schedule, Step, StepId
+from _lcm.bellman_compiler.primitives import EvalContext
+from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import (
     Actions,
     Blocks,
     Env,
@@ -33,21 +45,9 @@ from _lcm.bellman_compiler.env import (
     ProgramArguments,
     ValueInputs,
 )
-from _lcm.bellman_compiler.env import as_table as _table
-from _lcm.bellman_compiler.env import slice_table as _slice_obj
-from _lcm.bellman_compiler.env import value_of as _value
-from _lcm.bellman_compiler.frontend import ModelContext
-from _lcm.bellman_compiler.ir import (
-    FactorFunction,
-    Period,
-    VarName,
-    carries_member_axis,
-)
-from _lcm.bellman_compiler.params import FlatParamsView
-from _lcm.bellman_compiler.planner import BellmanPlan
-from _lcm.bellman_compiler.primitives import EvalContext
-from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
-from _lcm.bellman_compiler.steps import EVAL_CHUNK, Schedule, Step, StepId
+from _lcm.bellman_compiler.primitives.env import as_table as _table
+from _lcm.bellman_compiler.primitives.env import slice_table as _slice_obj
+from _lcm.bellman_compiler.primitives.env import value_of as _value
 from _lcm.typing import ArgumentTree
 from lcm.typing import (
     FloatND,

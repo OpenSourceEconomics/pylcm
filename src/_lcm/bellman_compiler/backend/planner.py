@@ -30,16 +30,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from _lcm.bellman_compiler import rules
-from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
-from _lcm.bellman_compiler.primitives import PRIMITIVES
-from _lcm.bellman_compiler.rules.plan import (
-    early_expectation,
-    elimination_order,
-    stay_switch,
-    target_mixing,
-)
-from _lcm.bellman_compiler.rules.plan.elimination_order import ActionOrder
-from _lcm.bellman_compiler.steps import (
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
+from _lcm.bellman_compiler.ir.steps import (
     Combination,
     Koopmans,
     LotteryNodes,
@@ -50,6 +42,14 @@ from _lcm.bellman_compiler.steps import (
     Step,
     StepId,
 )
+from _lcm.bellman_compiler.primitives import PRIMITIVES
+from _lcm.bellman_compiler.rules.plan import (
+    early_expectation,
+    elimination_order,
+    stay_switch,
+    target_mixing,
+)
+from _lcm.bellman_compiler.rules.plan.elimination_order import ActionOrder
 from lcm.typing import RegimeName
 
 # Most loops a memory-driven schedule nests (`auto_schedules`).

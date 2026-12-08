@@ -4,16 +4,16 @@ Before V' is read the weights alone are mixed (`tables.mix_weights`); after, the
 is contracted against one expectation table (`tables.contract`, support-tracked).
 """
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable
-from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.ir.steps import Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import Env, EnvTable
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     entries,
     register,
 )
-from _lcm.bellman_compiler.steps import Step
 
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:

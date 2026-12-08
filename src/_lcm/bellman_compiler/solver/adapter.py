@@ -34,8 +34,19 @@ import jax.numpy as jnp
 import numpy as np
 from jax.core import Tracer
 
-from _lcm.bellman_compiler import codegen, params
-from _lcm.bellman_compiler.admission import (
+from _lcm.bellman_compiler.backend import codegen
+from _lcm.bellman_compiler.backend.planner import BellmanPlan
+from _lcm.bellman_compiler.frontend.lower import (
+    CURRENT_DRAW,
+    ModelContext,
+    NotRepresentable,
+    TargetContext,
+    unsupported,
+)
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.graph import Period, VarName, carries_member_axis
+from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
+from _lcm.bellman_compiler.solver.admission import (
     PLAN_RECORD_FIELDS,
     PLAN_RECORD_SIZE,
     CompiledGroup,
@@ -45,26 +56,16 @@ from _lcm.bellman_compiler.admission import (
     plan_record,
     rebuild_plan,
 )
-from _lcm.bellman_compiler.composition import (
+from _lcm.bellman_compiler.solver.composition import (
     Built,
     reached_regimes,
     root_weights,
     unsupported_composition,
 )
-from _lcm.bellman_compiler.composition import build as build_composition
-from _lcm.bellman_compiler.composition import (
+from _lcm.bellman_compiler.solver.composition import build as build_composition
+from _lcm.bellman_compiler.solver.composition import (
     expectation as composition_expectation,
 )
-from _lcm.bellman_compiler.frontend import (
-    CURRENT_DRAW,
-    ModelContext,
-    NotRepresentable,
-    TargetContext,
-    unsupported,
-)
-from _lcm.bellman_compiler.ir import Period, VarName, carries_member_axis
-from _lcm.bellman_compiler.params import FlatParamsLevel, FlatParamsView
-from _lcm.bellman_compiler.planner import BellmanPlan
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.continuation import ContinuationPayload
 from _lcm.engine import StateActionSpace

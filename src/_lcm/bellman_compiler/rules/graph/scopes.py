@@ -11,7 +11,7 @@
   and summed outside the max, so their weight spans the states but no action.
 """
 
-from _lcm.bellman_compiler.ir import MEMBER, BellmanIR, VarName
+from _lcm.bellman_compiler.ir.graph import MEMBER, BellmanIR, VarName
 from _lcm.bellman_compiler.rules.base import (
     Decision,
     GraphRule,

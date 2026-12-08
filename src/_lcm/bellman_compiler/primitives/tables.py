@@ -24,8 +24,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler.algebra import MAX_PLUS, Semiring
-from _lcm.bellman_compiler.ir import VarName
+from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring
+from _lcm.bellman_compiler.ir.graph import VarName
 from _lcm.logsum import logsum_and_softmax
 from _lcm.probability import is_represented_zero, regime_mass_is_a_distribution
 from _lcm.regime_building.argmax import NO_ID, max_lexicographic_and_smallest_id

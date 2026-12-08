@@ -7,7 +7,7 @@ structure comes from the regime's DAG and the facts derived from the bodies.
 
 The lowered IR is deliberately unrewritten: every term and mask has the full scope
 (all states and actions), and utility is one term. The rewrite rules then narrow the
-scopes and split the terms (see `rules.py`).
+scopes and split the terms (see `rules/`).
 """
 
 import dataclasses
@@ -22,10 +22,10 @@ import jax.numpy as jnp
 import numpy as np
 from numpy.typing import DTypeLike
 
-from _lcm.bellman_compiler import params
-from _lcm.bellman_compiler.algebra import MAX_PLUS, Semiring, log_sum_exp_param
-from _lcm.bellman_compiler.facts import Facts, analyze
-from _lcm.bellman_compiler.ir import (
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring, log_sum_exp_param
+from _lcm.bellman_compiler.ir.facts import Facts, analyze
+from _lcm.bellman_compiler.ir.graph import (
     MEMBER,
     Aggregator,
     AggregatorArgument,
@@ -44,7 +44,7 @@ from _lcm.bellman_compiler.ir import (
     VarValues,
     carries_member_axis,
 )
-from _lcm.bellman_compiler.params import FlatParamsView, ParamAddress
+from _lcm.bellman_compiler.ir.params import FlatParamsView, ParamAddress
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.current_iid import AdmittedGroupParams, CurrentIIDPlan
 from _lcm.grids import Grid

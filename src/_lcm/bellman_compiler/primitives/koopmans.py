@@ -6,11 +6,11 @@ or from tables the plan built.
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import params
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, as_table, value_of
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.steps import Koopmans, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table, value_of
 from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
-from _lcm.bellman_compiler.steps import Koopmans, Step
 from lcm.typing import ParameterName, ValueND
 
 

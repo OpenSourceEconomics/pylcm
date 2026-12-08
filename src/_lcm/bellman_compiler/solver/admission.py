@@ -25,11 +25,9 @@ from dataclasses import dataclass
 
 import jax
 
-from _lcm.bellman_compiler import codegen, rules
-from _lcm.bellman_compiler.algebra import MAX_PLUS, Semiring
-from _lcm.bellman_compiler.frontend import ModelContext, aggregation, lower
-from _lcm.bellman_compiler.ir import BellmanIR, Factor, VarName
-from _lcm.bellman_compiler.planner import (
+from _lcm.bellman_compiler import rules
+from _lcm.bellman_compiler.backend import codegen
+from _lcm.bellman_compiler.backend.planner import (
     MAX_LOOPS,
     BellmanPlan,
     Schedule,
@@ -37,6 +35,9 @@ from _lcm.bellman_compiler.planner import (
     auto_schedules,
     candidate_plans,
 )
+from _lcm.bellman_compiler.frontend.lower import ModelContext, aggregation, lower
+from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.rules.plan import elimination_order
 from lcm.typing import FunctionName, RegimeName
 

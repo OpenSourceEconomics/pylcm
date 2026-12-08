@@ -39,7 +39,7 @@ _ALLOWED: dict[tuple[str, str], str] = {
         "_validate_consent_context",
     ): "consent compares the raw channels of two singles",
     (
-        "_lcm/bellman_compiler/ir.py",
+        "_lcm/bellman_compiler/ir/graph.py",
         "carries_member_axis",
     ): "FactoredGridSearch plans a single without the member axis, which it drops "
     "and restores at the kernel boundary",

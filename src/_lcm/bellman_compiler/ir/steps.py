@@ -1,15 +1,15 @@
 """A plan's steps: the equations the planner emits and the primitives evaluate.
 
 A step is one equation, `out = kind[detail](inputs)`, over named axes; `Schedule` says
-where a plan's loops go. The planner builds steps (`planner.py`), each step kind's rules
-evaluate and cost them (`primitives/`).
+where a plan's loops go. The planner builds steps (`backend/planner.py`), each step
+kind's rules evaluate and cost them (`primitives/`).
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
-from _lcm.bellman_compiler.ir import Factor, VarName
+from _lcm.bellman_compiler.ir.graph import Factor, VarName
 from lcm.typing import ParameterName
 
 # Points per block when codegen evaluates a factor over a large product.

@@ -72,7 +72,7 @@ importing the numerical engine. The engine dispatches polymorphically on the
 solver instance (`solver.build_period_kernels(context)`), not on its type.
 """
 
-from _lcm.bellman_compiler.factored_grid_search import FactoredGridSearch
+from _lcm.bellman_compiler.solver.factored_grid_search import FactoredGridSearch
 from _lcm.continuation import (
     ContinuationSpec,
     EGMContinuationLayout,

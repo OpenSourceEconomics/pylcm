@@ -4,10 +4,10 @@ The `target_mixing` rule's step: `sum_r P_r x_r`, each `x_r` scaled by all its b
 weights, before the shared expectation runs once on the mixed table.
 """
 
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, as_etable, as_weight
+from _lcm.bellman_compiler.ir.steps import Mixing, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_etable, as_weight
 from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
-from _lcm.bellman_compiler.steps import Mixing, Step
 
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:

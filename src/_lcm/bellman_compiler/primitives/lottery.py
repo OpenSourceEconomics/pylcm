@@ -6,12 +6,12 @@ end to end, and the certainty equivalent reduces the whole joint lottery, as Gri
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler import params
-from _lcm.bellman_compiler import tables as tb
-from _lcm.bellman_compiler.env import Env, EnvTable, as_weight
-from _lcm.bellman_compiler.ir import BellmanIR
+from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.ir.steps import LotteryNodes, Step
+from _lcm.bellman_compiler.primitives import tables as tb
+from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_weight
 from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
-from _lcm.bellman_compiler.steps import LotteryNodes, Step
 from lcm.typing import FloatND
 
 

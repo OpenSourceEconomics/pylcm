@@ -15,7 +15,7 @@ the separate ones. So the rule offers both plans and the cost model picks.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from _lcm.bellman_compiler.ir import BellmanIR, FactorId, VarName
+from _lcm.bellman_compiler.ir.graph import BellmanIR, FactorId, VarName
 from _lcm.bellman_compiler.rules import shared_table_id, table_axes
 from _lcm.bellman_compiler.rules.base import (
     Condition,

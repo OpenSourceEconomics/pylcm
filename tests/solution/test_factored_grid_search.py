@@ -18,15 +18,16 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 
-from _lcm.bellman_compiler import admission, composition, pylcm_solver, rules
-from _lcm.bellman_compiler.admission import (
+from _lcm.bellman_compiler import rules
+from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
+from _lcm.bellman_compiler.frontend.lower import ModelContext
+from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.solver import adapter, admission, composition
+from _lcm.bellman_compiler.solver.admission import (
     PLAN_RECORD_FIELDS,
     CompiledGroup,
     PlanOptions,
 )
-from _lcm.bellman_compiler.frontend import ModelContext
-from _lcm.bellman_compiler.ir import BellmanIR
-from _lcm.bellman_compiler.planner import BellmanPlan, Schedule, StepId
 from _lcm.grids import Grid
 from _lcm.time import ModelTime
 from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
@@ -351,7 +352,7 @@ def test_every_candidate_plan_agrees_with_grid_search(
     model, params = CASES[case]()
     expected = _values(model=model, params=params)
     monkeypatch.setattr(
-        pylcm_solver,
+        adapter,
         "PlanOptions",
         functools.partial(PlanOptions, disable_rules=disabled),
     )
@@ -540,7 +541,7 @@ def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
     with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
         loading_model, _ = CASES["mortality"]()
     rebuilt: list[tuple[int, ...]] = []
-    rebuild = pylcm_solver.rebuild_plan
+    rebuild = adapter.rebuild_plan
 
     def recording_rebuild(
         *,
@@ -561,7 +562,7 @@ def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
             record=record,
         )
 
-    monkeypatch.setattr(pylcm_solver, "rebuild_plan", recording_rebuild)
+    monkeypatch.setattr(adapter, "rebuild_plan", recording_rebuild)
     got = _simulate(
         model=loading_model,
         params=params,
@@ -622,7 +623,7 @@ def _switching_init[**P](
 # The compiler's own functions, before any test replaces them.
 _CANDIDATES = admission._candidates
 _AUTO_SCHEDULES = admission.auto_schedules
-_COMPILE_GROUP = pylcm_solver.compile_group
+_COMPILE_GROUP = adapter.compile_group
 
 
 def _assert_agree(
@@ -701,7 +702,7 @@ def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:
         admitted.append(group)
         return group
 
-    monkeypatch.setattr(pylcm_solver, "compile_group", recording)
+    monkeypatch.setattr(adapter, "compile_group", recording)
     return admitted
 
 

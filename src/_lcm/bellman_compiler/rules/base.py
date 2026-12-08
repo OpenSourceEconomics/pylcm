@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
-from _lcm.bellman_compiler.ir import BellmanIR, LoweringHooks
-from _lcm.bellman_compiler.params import FlatParamsView
+from _lcm.bellman_compiler.ir.graph import BellmanIR, LoweringHooks
+from _lcm.bellman_compiler.ir.params import FlatParamsView
 
 type RuleName = Literal[
     "scopes",
