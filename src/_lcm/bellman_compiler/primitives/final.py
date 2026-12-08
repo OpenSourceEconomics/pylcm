@@ -7,6 +7,7 @@ the discrete actions are kept for the draw.
 
 import jax.numpy as jnp
 
+from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
 from _lcm.bellman_compiler.ir.steps import Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_table
@@ -52,9 +53,24 @@ def _decide(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax
     return _impl(ctx=ctx, step=step, env=env), None
 
 
+def _abstract_eval(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+) -> tuple[VarName, ...]:
+    """The value function's axes."""
+    del step, inputs
+    return ir.output_axes
+
+
+def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    del inputs
+    return ir.size(step.axes)
+
+
 register(
     Primitive(
         kind="final",
+        abstract_eval=_abstract_eval,
+        work=_work,
         table_bytes=masked_table_bytes,
         impl=_impl,
         decide=_decide,

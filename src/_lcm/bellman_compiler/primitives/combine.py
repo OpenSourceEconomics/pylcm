@@ -5,6 +5,7 @@ probability (`tables.regime_mixture`, support-tracked); a mixed expectation is a
 P-weighted. The discount factors multiply the result.
 """
 
+from _lcm.bellman_compiler.ir.graph import BellmanIR
 from _lcm.bellman_compiler.ir.steps import Combination, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
@@ -14,7 +15,12 @@ from _lcm.bellman_compiler.primitives.env import (
     as_weight,
     value_of,
 )
-from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
+from _lcm.bellman_compiler.primitives.registry import (
+    EvalContext,
+    Primitive,
+    joint_work,
+    register,
+)
 
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
@@ -54,4 +60,9 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     return mix
 
 
-register(Primitive(kind="combine", impl=_impl, doc=__doc__ or ""))
+def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """Every entry of the joint axes, once per target block."""
+    return joint_work(ir=ir, step=step, inputs=inputs) * len(ir.blocks)
+
+
+register(Primitive(kind="combine", work=_work, impl=_impl, doc=__doc__ or ""))

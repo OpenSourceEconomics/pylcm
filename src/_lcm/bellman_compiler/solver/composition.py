@@ -31,13 +31,12 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.bellman_compiler.backend import codegen
-from _lcm.bellman_compiler.frontend.lower import (
+from _lcm.bellman_compiler.frontend.binding import Bound, bind
+from _lcm.bellman_compiler.frontend.context import (
     CURRENT_DRAW,
     Function,
     ModelContext,
     NotRepresentable,
-    _bind,
-    _Bound,
 )
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
@@ -207,13 +206,13 @@ class _Through:
         return self.fn(**values)
 
 
-def _bound(*, fn: Function, path: str, ctx: ModelContext) -> _Bound:
+def _bound(*, fn: Function, path: str, ctx: ModelContext) -> Bound:
     """Bind a composition callable's parameters from its own regime's parameters.
 
     It may read the regime's states, the period and the age; anything else must be a
     parameter (`composition_action__<path>__<argument>`).
     """
-    return _bind(fn=fn, name=path, ctx=ctx, dag_names=set())
+    return bind(fn=fn, name=path, ctx=ctx, dag_names=set())
 
 
 def _substituted(
@@ -567,10 +566,10 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
 
     `contexts`: every regime's pylcm `SolverBuildContext`.
     """
-    from _lcm.bellman_compiler.solver.adapter import (  # noqa: PLC0415
-        _targets,
+    from _lcm.bellman_compiler.solver.model_context import (  # noqa: PLC0415
         solver_model_context,
         target_grid_values,
+        targets_of_period,
     )
 
     period = periods[0]
@@ -587,9 +586,9 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         )
 
     def targets_of(regime: RegimeName) -> tuple[RegimeName, ...]:
-        out = _targets(build=contexts[regime], period=period)
+        out = targets_of_period(build=contexts[regime], period=period)
         for p in periods[1:]:
-            if _targets(build=contexts[regime], period=p) != out:
+            if targets_of_period(build=contexts[regime], period=p) != out:
                 msg = f"{regime}: its targets differ across the period group"
                 raise NotRepresentable(msg)
         reads.update(dict.fromkeys(out))
@@ -653,7 +652,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         dag = set(ctx.functions) | (
             set(plan.physical_names) if plan is not None else set()
         )
-        return _bind(fn=fn, name=path, ctx=ctx, dag_names=dag), path
+        return bind(fn=fn, name=path, ctx=ctx, dag_names=dag), path
 
     def with_rule(
         *,

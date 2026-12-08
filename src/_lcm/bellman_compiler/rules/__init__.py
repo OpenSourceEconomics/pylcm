@@ -35,12 +35,14 @@ model's and admission's business (`backend/planner.py`, `solver/admission.py`).
 
 Each rule returns `Decision`s, which the plan prints. The factor-graph rules are
 `GraphRule`s, one module each in `graph/`, with their conditions named; `pipeline`
-runs them in order. The plan rules, one module each in `plan/`, are the planner's
-transformation rules: each matches a pattern, checks its named conditions and offers
-the planner alternatives (every legal action order; mixed and separate targets; the
-rewrite alone when it always pays). The planner only searches and costs. What stays
-here is shared by several rules (`may_share`, `shared_table_id`, `table_axes`) and the
-check of a schedule override (`check_schedule`).
+runs them in order. `split_reads`, also in `graph/`, is chosen at lowering instead:
+it offers the search the regime lowered with split and with joint reads. The plan
+rules, one module each in `plan/`, are the planner's transformation rules: each
+matches a pattern, checks its named conditions and offers the planner alternatives
+(every legal action order; mixed and separate targets; the rewrite alone when it
+always pays). The planner only searches and costs. What stays here is shared by
+several rules (`may_share`, `shared_table_id`, `table_axes`) and the check of a
+schedule override (`check_schedule`).
 """
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, FactorId, VarName
@@ -71,27 +73,8 @@ __all__ = [
     "may_share",
     "run_graph_rules",
     "shared_table_id",
-    "split_reads_legal",
     "table_axes",
 ]
-from _lcm.certainty_equivalent import CertaintyEquivalent
-
-
-def split_reads_legal(
-    certainty_equivalent: CertaintyEquivalent | None,
-) -> tuple[bool, str]:
-    """Return whether a continuation read may be split per interpolated axis, and why.
-
-    A split read sums each interpolated axis's corners and lets the draws before it be
-    summed first. Under a nonlinear certainty equivalent no draw may be summed before
-    the transform, which needs V' at every node: every target is read jointly.
-    """
-    if certainty_equivalent is not None:
-        return False, (
-            f"{type(certainty_equivalent).__name__} transforms V' at every node before "
-            "any sum: each target is read jointly, as GridSearch"
-        )
-    return True, ""
 
 
 def may_share(*, built: Factor, factor: Factor) -> bool:

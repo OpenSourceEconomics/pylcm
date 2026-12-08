@@ -8,7 +8,7 @@ past the outer nodes extends linearly as pylcm's continuation does.
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, evaluate, slice_array
@@ -140,9 +140,44 @@ def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return b
 
 
+def _factor(step: Step) -> Factor:
+    f = step.factor
+    if f is None:
+        msg = f"step {step.id} builds no factor"
+        raise ValueError(msg)
+    return f
+
+
+def _abstract_eval(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+) -> tuple[VarName, ...]:
+    """A plain read: the axes of V' it reads; any other factor: its full scope."""
+    del inputs
+    f = _factor(step)
+    return (
+        tuple(f.read_axes)
+        if f.kind == "read" and not f.coords
+        else ir.order(f.full_scope)
+    )
+
+
+def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """Every entry, once per interpolation corner; a split read only its
+    coordinate."""
+    del inputs
+    f = _factor(step)
+    n = ir.size(step.axes) * (2 ** sum(not c[3] for c in f.coords) if f.coords else 1)
+    if f.kind == "weight" and f.interp and f.out_var is not None:
+        # a split read stores the coordinate, not weights over the read axis
+        n //= ir.vars[f.out_var].size
+    return n
+
+
 register(
     Primitive(
         kind="build",
+        abstract_eval=_abstract_eval,
+        work=_work,
         impl=_impl,
         decide=_decide,
         table_bytes=_table_bytes,

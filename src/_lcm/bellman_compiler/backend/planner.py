@@ -40,9 +40,12 @@ from _lcm.bellman_compiler.ir.steps import (
     Schedule,
     StaySwitchParts,
     Step,
+    StepDetail,
     StepId,
+    StepKind,
 )
 from _lcm.bellman_compiler.primitives import PRIMITIVES
+from _lcm.bellman_compiler.primitives.registry import infer
 from _lcm.bellman_compiler.rules.plan import (
     early_expectation,
     elimination_order,
@@ -191,13 +194,6 @@ class BellmanPlan:
         return peak
 
 
-def _out_var(factor: Factor) -> VarName:
-    if factor.out_var is None:
-        msg = f"factor {factor.id} has no output variable"
-        raise ValueError(msg)
-    return factor.out_var
-
-
 # ------------------------------------------------------------------------- elimination
 
 
@@ -240,8 +236,58 @@ class _PlanBuilder:
         self.steps.append(step)
         return step.id
 
+    def step_of(self, step_id: StepId) -> Step:
+        return next(s for s in self.steps if s.id == step_id)
+
     def axes_of(self, step_id: StepId) -> tuple[VarName, ...]:
-        return next(s.axes for s in self.steps if s.id == step_id)
+        return self.step_of(step_id).axes
+
+    def infer(
+        self,
+        *,
+        kind: StepKind,
+        inputs: Iterable[StepId],
+        sid: StepId | None = None,
+        reduces: Iterable[VarName] = (),
+        note: str = "",
+        detail: StepDetail | None = None,
+    ) -> Step:
+        """Return a step, its axes and work inferred by its primitive's rules."""
+        inputs = tuple(inputs)
+        step = Step(
+            id=self.new_id() if sid is None else sid,
+            kind=kind,
+            inputs=inputs,
+            axes=(),
+            reduces=tuple(reduces),
+            note=note,
+            detail=detail,
+        )
+        return infer(
+            ir=self.ir, step=step, inputs=tuple(self.step_of(i) for i in inputs)
+        )
+
+    def emit(
+        self,
+        *,
+        kind: StepKind,
+        inputs: Iterable[StepId],
+        sid: StepId | None = None,
+        reduces: Iterable[VarName] = (),
+        note: str = "",
+        detail: StepDetail | None = None,
+    ) -> StepId:
+        """Add a step, its axes and work inferred by its primitive's rules."""
+        return self.add(
+            self.infer(
+                kind=kind,
+                inputs=inputs,
+                sid=sid,
+                reduces=reduces,
+                note=note,
+                detail=detail,
+            )
+        )
 
     def union(self, ids: Iterable[StepId]) -> tuple[VarName, ...]:
         return self.ir.order(set[VarName]().union(*(self.axes_of(i) for i in ids)))
@@ -255,27 +301,7 @@ class _PlanBuilder:
             if shared != factor.id:
                 return self.build(self.by_factor[shared])
         if not any(s.id == factor.id for s in self.steps):
-            axes = (
-                factor.read_axes
-                if factor.kind == "read" and not factor.coords
-                else ir.order(factor.full_scope)
-            )
-            work = ir.size(axes) * (
-                2 ** sum(not c[3] for c in factor.coords) if factor.coords else 1
-            )
-            if factor.kind == "weight" and factor.interp:
-                # a split read stores the coordinate, not weights over the read axis
-                work //= ir.vars[_out_var(factor)].size
-            self.add(
-                Step(
-                    id=factor.id,
-                    kind="build",
-                    inputs=(),
-                    axes=tuple(axes),
-                    work=work,
-                    detail=factor,
-                )
-            )
+            self.emit(kind="build", inputs=(), sid=factor.id, detail=factor)
         return factor.id
 
     def block_inputs(
@@ -318,11 +344,19 @@ class _PlanBuilder:
                 )
             todo.remove(d)
             used = [t for t in tables if d in self.axes_of(t)]
-            u = self.union(used)
-            out = tuple(a for a in u if a != d)
-            sid = self.new_id()
-            acts = [a for a in out if a in ir.actions]
             read = [t for t in used if t in self.by_factor and self.by_factor[t].interp]
+            step = self.infer(
+                kind="sum",
+                inputs=used,
+                reduces=(d,),
+                note=(
+                    "split read: map_coordinates along one axis"
+                    if read and len(used) == _SPLIT_READ_INPUTS
+                    else ""
+                ),
+            )
+            sid = step.id
+            acts = [a for a in step.axes if a in ir.actions]
             same = next(
                 (
                     s
@@ -330,35 +364,14 @@ class _PlanBuilder:
                     if s.kind == "sum"
                     and s.reduces == (d,)
                     and set(s.inputs) == set(used)
-                    and s.axes == out
+                    and s.axes == step.axes
                 ),
                 None,
             )
             if same is not None and "shared_draws" in self.enabled:
                 sid = same.id  # the same sum in another target's block: reuse it
-            elif read and len(used) == _SPLIT_READ_INPUTS:
-                self.add(
-                    Step(
-                        id=sid,
-                        kind="sum",
-                        inputs=tuple(used),
-                        axes=out,
-                        reduces=(d,),
-                        work=2 * ir.size(out),
-                        note="split read: map_coordinates along one axis",
-                    )
-                )
             else:
-                self.add(
-                    Step(
-                        id=sid,
-                        kind="sum",
-                        inputs=tuple(used),
-                        axes=out,
-                        reduces=(d,),
-                        work=ir.size(u),
-                    )
-                )
+                self.add(step)
             self.early_notes.append(
                 f"{d}" + (f" (keeps {','.join(acts)})" if acts else "")
             )
@@ -417,34 +430,22 @@ class _PlanBuilder:
                 xs: list[tuple[StepId, tuple[StepId, ...]]] = []
                 for b, own, only in parts:
                     if only:
-                        u = self.union(own)
-                        sid = self.add(
-                            Step(
-                                id=self.new_id(),
-                                kind="sum",
-                                inputs=tuple(own),
-                                axes=tuple(a for a in u if a not in only),
-                                reduces=tuple(only),
-                                work=ir.size(u),
-                                note=f"{b}'s own tables, before the targets are mixed",
-                            )
+                        sid = self.emit(
+                            kind="sum",
+                            inputs=own,
+                            reduces=only,
+                            note=f"{b}'s own tables, before the targets are mixed",
                         )
                         self.early_notes.append(",".join(only))
                         xs.append((sid, self.block_inputs(b)[1]))
                     else:
                         xs.append((own[0], self.block_inputs(b)[1]))
                 ids = [i for x, ps in xs for i in (x, *ps)]
-                u = self.union(ids)
-                mid = self.add(
-                    Step(
-                        id=self.new_id(),
-                        kind="mix",
-                        inputs=tuple(ids),
-                        axes=u,
-                        work=ir.size(u) * len(xs),
-                        note="sum_r P_r x_r over targets with the same draws",
-                        detail=Mixing(parts=tuple(xs)),
-                    )
+                mid = self.emit(
+                    kind="mix",
+                    inputs=ids,
+                    note="sum_r P_r x_r over targets with the same draws",
+                    detail=Mixing(parts=tuple(xs)),
                 )
                 rest = tuple(d for d in draws if d in self.union([mid, *common]))
                 e = (
@@ -463,17 +464,11 @@ class _PlanBuilder:
             elif early:
                 e = self.eliminate(tables=tables, draws=draws, draw_order=draw_order)
             else:
-                u = self.union(tables)
-                e = self.add(
-                    Step(
-                        id=self.new_id(),
-                        kind="sum",
-                        inputs=tuple(tables),
-                        axes=tuple(a for a in u if a not in draws),
-                        reduces=tuple(draws),
-                        work=ir.size(u),
-                        note="all draws of the block in one contraction",
-                    )
+                e = self.emit(
+                    kind="sum",
+                    inputs=tables,
+                    reduces=draws,
+                    note="all draws of the block in one contraction",
                 )
             block_tables.append((e, p))
         self.decisions.append(target_mixing.decide(groups))
@@ -484,21 +479,14 @@ class _PlanBuilder:
         )
         disc = tuple(self.build(f) for f in ir.factors if f.kind == "discount")
         flat = [i for e, ps in block_tables for i in (e, *ps)] + list(disc)
-        u = self.union(flat)
         return [
-            self.add(
-                Step(
-                    id=self.new_id(),
-                    kind="combine",
-                    inputs=tuple(flat),
-                    axes=u,
-                    work=ir.size(u) * len(ir.blocks),
-                    note="beta * sum_r P_r E_r / sum_r P_r, finalized "
-                    "(support-tracked)",
-                    detail=Combination(
-                        blocks=tuple(block_tables), discount=disc, mixed=mixed
-                    ),
-                )
+            self.emit(
+                kind="combine",
+                inputs=flat,
+                note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
+                detail=Combination(
+                    blocks=tuple(block_tables), discount=disc, mixed=mixed
+                ),
             )
         ]
 
@@ -543,22 +531,13 @@ class _PlanBuilder:
                     factor=sel, action=acts[0], used=used_t + used_m
                 )
             else:
-                u = self.union(used_t + used_m)
                 note = ""
                 if len(used_t) == _PRODUCT_TERMS and not used_m:
                     pa, pb = set(self.axes_of(used_t[0])), set(self.axes_of(used_t[1]))
                     if (pa - pb - set(acts)) and (pb - pa - set(acts)):
                         note = f"max-plus product over {acts[0]}"
-                sid = self.add(
-                    Step(
-                        id=self.new_id(),
-                        kind="max",
-                        inputs=tuple(used_t + used_m),
-                        axes=tuple(a for a in u if a not in acts),
-                        reduces=acts,
-                        work=ir.size(u),
-                        note=note,
-                    )
+                sid = self.emit(
+                    kind="max", inputs=used_t + used_m, reduces=acts, note=note
                 )
             terms = [t for t in terms if t not in used_t] + [sid]
             masks = [m for m in masks if m not in used_m]
@@ -571,35 +550,21 @@ class _PlanBuilder:
             # current shocks are realised before the choice: sum them outside the
             # actions (unless the output keeps their rows)
             ow = [self.build(f) for f in ir.factors if f.kind == "outer_weight"]
-            sid = self.add(
-                Step(
-                    id=self.new_id(),
-                    kind="outer_sum",
-                    inputs=tuple(terms + masks + ow),
-                    axes=ir.value_axes,
-                    reduces=ir.outer,
-                    work=ir.size(ir.value_axes + ir.outer),
-                    note="sum over the current shocks' rows, outside the actions",
-                    detail=OuterSum(weight=ow[0], parts=tuple(terms + masks)),
-                )
+            sid = self.emit(
+                kind="outer_sum",
+                inputs=terms + masks + ow,
+                reduces=ir.outer,
+                note="sum over the current shocks' rows, outside the actions",
+                detail=OuterSum(weight=ow[0], parts=tuple(terms + masks)),
             )
             terms, masks = [sid], []
-        self.add(
-            Step(
-                id="V",
-                kind="final",
-                inputs=tuple(terms + masks),
-                axes=ir.output_axes,
-                work=ir.size(ir.output_axes),
-            )
-        )
+        self.emit(kind="final", inputs=terms + masks, sid="V")
         return a_order
 
     def stay_switch_step(
         self, *, factor: Factor, action: VarName, used: list[StepId]
     ) -> StepId:
         """Add the stay/switch split of the max over `action` on `factor`."""
-        ir = self.ir
         select = factor.select
         if select is None:
             msg = f"factor {factor.id} has no stay/switch select"
@@ -615,22 +580,15 @@ class _PlanBuilder:
             )
         )
         values = [t for t in used if t != factor.id]
-        ug = ir.order(set(self.union(values or [switch_cost])) | {state})
-        out = ir.order((set(ug) - {action}) | set(select.value_scope))
-        return self.add(
-            Step(
-                id=self.new_id(),
-                kind="stay_switch",
-                inputs=(*values, switch_cost),
-                axes=out,
-                reduces=(action,),
-                work=ir.size(ug) + ir.size(out),
-                note=f"stay/switch on {factor.id}: {', '.join(select.value_scope)} "
-                "leaves the inner max",
-                detail=StaySwitchParts(
-                    values=tuple(values), switch_cost=switch_cost, state=state
-                ),
-            )
+        return self.emit(
+            kind="stay_switch",
+            inputs=(*values, switch_cost),
+            reduces=(action,),
+            note=f"stay/switch on {factor.id}: {', '.join(select.value_scope)} "
+            "leaves the inner max",
+            detail=StaySwitchParts(
+                values=tuple(values), switch_cost=switch_cost, state=state
+            ),
         )
 
     def lottery_step(self) -> StepId:
@@ -643,26 +601,18 @@ class _PlanBuilder:
             tuple[tuple[StepId, ...], tuple[StepId, ...], tuple[VarName, ...]]
         ] = []
         ids: list[StepId] = []
-        work = 0
         for r, draws in ir.blocks.items():
             tables, p = self.block_inputs(r)
             blocks.append((tuple(tables), p, tuple(draws)))
             ids += [*tables, *p]
-            work += ir.size(self.union([*tables, *p]))
-        draws = set(ir.draws)
         ce = type(ir.lottery.ce).__name__
-        sid = self.add(
-            Step(
-                id=self.new_id(),
-                kind="lottery",
-                inputs=tuple(dict.fromkeys(ids)),
-                axes=tuple(a for a in self.union(ids) if a not in draws),
-                reduces=tuple(sorted(draws)),
-                work=work,
-                note=f"{ce} of every target's nodes, weighted by P_r (normalized; NaN "
-                "unless the P_r are a distribution)",
-                detail=LotteryNodes(blocks=tuple(blocks)),
-            )
+        sid = self.emit(
+            kind="lottery",
+            inputs=dict.fromkeys(ids),
+            reduces=sorted(set(ir.draws)),
+            note=f"{ce} of every target's nodes, weighted by P_r (normalized; NaN "
+            "unless the P_r are a distribution)",
+            detail=LotteryNodes(blocks=tuple(blocks)),
         )
         why = early_expectation.refusal(ir)
         for name in (early_expectation.NAME, target_mixing.NAME):
@@ -683,19 +633,11 @@ class _PlanBuilder:
             for name, arg in ir.aggregator.args.items()
         }
         ins = utility + cont + [i for i in args.values() if i is not None]
-        u = self.union(ins)
-        return self.add(
-            Step(
-                id=self.new_id(),
-                kind="koopmans",
-                inputs=tuple(ins),
-                axes=u,
-                work=ir.size(u),
-                note=f"W = {type(ir.aggregator.fn).__name__}(utility, CE)",
-                detail=Koopmans(
-                    utility=tuple(utility), continuation=cont[0], args=args
-                ),
-            )
+        return self.emit(
+            kind="koopmans",
+            inputs=ins,
+            note=f"W = {type(ir.aggregator.fn).__name__}(utility, CE)",
+            detail=Koopmans(utility=tuple(utility), continuation=cont[0], args=args),
         )
 
 

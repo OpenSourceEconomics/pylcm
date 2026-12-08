@@ -6,6 +6,7 @@ shocks are realised: one row, nothing to sum.
 
 import jax.numpy as jnp
 
+from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
 from _lcm.bellman_compiler.ir.steps import OuterSum, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
@@ -58,4 +59,27 @@ def _decide(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax
     ), None
 
 
-register(Primitive(kind="outer_sum", impl=_impl, decide=_decide, doc=__doc__ or ""))
+def _abstract_eval(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+) -> tuple[VarName, ...]:
+    """The value's axes: the current shocks are summed out."""
+    del step, inputs
+    return ir.value_axes
+
+
+def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """Every value entry, once per current shock row."""
+    del inputs
+    return ir.size(step.axes + ir.outer)
+
+
+register(
+    Primitive(
+        kind="outer_sum",
+        abstract_eval=_abstract_eval,
+        work=_work,
+        impl=_impl,
+        decide=_decide,
+        doc=__doc__ or "",
+    )
+)

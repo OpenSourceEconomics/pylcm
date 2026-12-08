@@ -11,7 +11,12 @@ from _lcm.bellman_compiler.ir.graph import BellmanIR
 from _lcm.bellman_compiler.ir.steps import LotteryNodes, Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import Env, EnvTable, as_weight
-from _lcm.bellman_compiler.primitives.registry import EvalContext, Primitive, register
+from _lcm.bellman_compiler.primitives.registry import (
+    EvalContext,
+    Primitive,
+    joint_axes,
+    register,
+)
 from lcm.typing import FloatND
 
 
@@ -52,6 +57,24 @@ def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return step.work * 8 * 4
 
 
+def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """Every entry of each target's joint axes, once."""
+    if not isinstance(step.detail, LotteryNodes):
+        msg = f"step {step.id} has no lottery nodes"
+        raise TypeError(msg)
+    by_id = {s.id: s for s in inputs}
+    return sum(
+        ir.size(joint_axes(ir=ir, inputs=tuple(by_id[i] for i in (*tables, *p))))
+        for tables, p, _ in step.detail.blocks
+    )
+
+
 register(
-    Primitive(kind="lottery", impl=_impl, temp_bytes=_temp_bytes, doc=__doc__ or "")
+    Primitive(
+        kind="lottery",
+        work=_work,
+        impl=_impl,
+        temp_bytes=_temp_bytes,
+        doc=__doc__ or "",
+    )
 )

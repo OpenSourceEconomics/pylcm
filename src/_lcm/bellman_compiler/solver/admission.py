@@ -35,9 +35,12 @@ from _lcm.bellman_compiler.backend.planner import (
     auto_schedules,
     candidate_plans,
 )
-from _lcm.bellman_compiler.frontend.lower import ModelContext, aggregation, lower
+from _lcm.bellman_compiler.frontend.context import ModelContext
+from _lcm.bellman_compiler.frontend.lower import lower
+from _lcm.bellman_compiler.frontend.support import aggregation
 from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring
-from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, VarName
+from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
+from _lcm.bellman_compiler.rules.graph import split_reads
 from _lcm.bellman_compiler.rules.plan import elimination_order
 from lcm.typing import FunctionName, RegimeName
 
@@ -288,8 +291,8 @@ def _candidates(
     """Return every IR variant's candidate plans, cheapest first, and the last IR."""
     enabled = opts.enabled
     plans: list[BellmanPlan] = []
-    split_ok, split_why = rules.split_reads_legal(aggregation(ctx)[1])
-    variants = [True, False] if "split_reads" in enabled and split_ok else [False]
+    ce = aggregation(ctx)[1]
+    variants = split_reads.alternatives(enabled=enabled, certainty_equivalent=ce)
     ir = None
     for split in variants:
         ir = lower(
@@ -305,12 +308,8 @@ def _candidates(
         decisions = rules.run_graph_rules(ir=ir, enabled=enabled, flat=ctx.flat)
         if reads:
             decisions.append(
-                _split_reads_decision(
-                    reads=reads,
-                    split=split,
-                    enabled=enabled,
-                    split_ok=split_ok,
-                    split_why=split_why,
+                split_reads.decide(
+                    reads=reads, split=split, enabled=enabled, certainty_equivalent=ce
                 )
             )
         draw_order = action_order = None
@@ -334,34 +333,6 @@ def _candidates(
         raise RuntimeError(msg)
     plans.sort(key=lambda p: (p.work, p.peak_bytes()))
     return plans, ir
-
-
-def _split_reads_decision(
-    *,
-    reads: Sequence[Factor],
-    split: bool,
-    enabled: set[rules.RuleName],
-    split_ok: bool,
-    split_why: str,
-) -> rules.Decision:
-    laws = sorted(
-        {b for f in reads for b in (f.bodies or ())}
-        | {c[4] for f in reads for c in f.coords}
-    )
-    if split:
-        status = "applied"
-        why = "interpolated axes read one at a time, after the sums that precede them"
-    else:
-        if "split_reads" not in enabled:
-            status = "disabled"
-        else:
-            status = "refused" if not split_ok else "not used"
-        why = (
-            split_why
-            if not split_ok
-            else "one joint read of all interpolated axes, as GridSearch"
-        )
-    return rules.Decision("split_reads", status, f"{why}: " + ", ".join(laws))
 
 
 class _Admission:

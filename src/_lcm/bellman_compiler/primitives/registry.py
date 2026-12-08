@@ -1,8 +1,15 @@
 """The primitive registry: per step kind, one rule per concern.
 
-As JAX keeps per-primitive rule tables (`def_impl`, `primitive_jvps`,
-`primitive_batchers`), each step kind of a plan registers its rules here:
+As JAX keeps per-primitive rule tables (`def_abstract_eval`, `def_impl`,
+`primitive_jvps`, `primitive_batchers`), each step kind of a plan registers its rules
+here:
 
+- `abstract_eval`: the axes of the step's table, from its inputs' (the planner builds
+  steps by it, before any data exists); by default the inputs' axes less those it
+  reduces;
+- `work`: the entries the step touches, the cost model's measure; by default the
+  size of its inputs' joint axes;
+- `table_bytes`, `temp_bytes`: the memory of its table and of its evaluation;
 - `impl`: evaluate the step on the solve's grid (every kind has one);
 - `decide`: evaluate it while deciding for one agent, returning the argmax tables the
   backtrack reads (kinds that choose nothing, or decide as they solve, have none);
@@ -15,6 +22,7 @@ in both modes), then a stream, then decide, then impl. A missing rule a mode nee
 named error, not a fall-through.
 """
 
+import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
@@ -79,6 +87,24 @@ class DecideRule(Protocol):
 
 
 @runtime_checkable
+class AbstractEvalRule(Protocol):
+    """The axes of a step's table, from its inputs (no data)."""
+
+    def __call__(
+        self, *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+    ) -> tuple[VarName, ...]: ...
+
+
+@runtime_checkable
+class WorkRule(Protocol):
+    """The entries a step touches, once its axes are known."""
+
+    def __call__(
+        self, *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+    ) -> int: ...
+
+
+@runtime_checkable
 class TableBytesRule(Protocol):
     """The bytes of a step's output table."""
 
@@ -101,6 +127,24 @@ def entries(*, ir: BellmanIR, step: Step) -> int:
     if f is not None and f.interp and f.out_var is not None:
         n //= ir.vars[f.out_var].size
     return n
+
+
+def joint_axes(*, ir: BellmanIR, inputs: tuple[Step, ...]) -> tuple[VarName, ...]:
+    """Return the union of the inputs' axes, in the IR's order."""
+    return ir.order(set[VarName]().union(*(s.axes for s in inputs)))
+
+
+def reduced_axes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+) -> tuple[VarName, ...]:
+    """The inputs' joint axes, less the ones the step reduces."""
+    return tuple(a for a in joint_axes(ir=ir, inputs=inputs) if a not in step.reduces)
+
+
+def joint_work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """Every entry of the inputs' joint axes, once."""
+    del step
+    return ir.size(joint_axes(ir=ir, inputs=inputs))
 
 
 def float_table_bytes(*, ir: BellmanIR, step: Step) -> int:
@@ -129,6 +173,8 @@ class Primitive:
     decide: DecideRule | None = None
     members: DecideRule | None = None
     stream: Rule | None = None
+    abstract_eval: AbstractEvalRule = reduced_axes
+    work: WorkRule = joint_work
     table_bytes: TableBytesRule = float_table_bytes
     temp_bytes: TempBytesRule = result_temp_bytes
     doc: str = field(default="", repr=False)
@@ -144,6 +190,17 @@ def register(primitive: Primitive) -> Primitive:
         raise ValueError(msg)
     PRIMITIVES[primitive.kind] = primitive
     return primitive
+
+
+def infer(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> Step:
+    """Return the step with its axes and work, by its primitive's rules."""
+    primitive = PRIMITIVES[step.kind]
+    step = dataclasses.replace(
+        step, axes=primitive.abstract_eval(ir=ir, step=step, inputs=inputs)
+    )
+    return dataclasses.replace(
+        step, work=primitive.work(ir=ir, step=step, inputs=inputs)
+    )
 
 
 def run_step(*, ctx: EvalContext, step: Step, env: Env) -> tuple[EnvTable, Argmax]:

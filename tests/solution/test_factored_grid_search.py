@@ -21,9 +21,9 @@ import pytest
 
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
-from _lcm.bellman_compiler.frontend.lower import ModelContext
+from _lcm.bellman_compiler.frontend.context import ModelContext
 from _lcm.bellman_compiler.ir.graph import BellmanIR
-from _lcm.bellman_compiler.solver import adapter, admission, composition
+from _lcm.bellman_compiler.solver import admission, composition, program
 from _lcm.bellman_compiler.solver.admission import (
     PLAN_RECORD_FIELDS,
     CompiledGroup,
@@ -353,7 +353,7 @@ def test_every_candidate_plan_agrees_with_grid_search(
     model, params = CASES[case]()
     expected = _values(model=model, params=params)
     monkeypatch.setattr(
-        adapter,
+        program,
         "PlanOptions",
         functools.partial(PlanOptions, disable_rules=disabled),
     )
@@ -526,7 +526,7 @@ def test_on_cpu_an_unbudgeted_model_is_budgeted_by_host_memory(
     With that share made smaller than every plan, the regime is refused at its solve
     instead of exhausting the host.
     """
-    monkeypatch.setattr(adapter, "_HOST_MEMORY_FRACTION", 1e-9)
+    monkeypatch.setattr(program, "_HOST_MEMORY_FRACTION", 1e-9)
     with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
         model, params = CASES["mortality"]()
     with pytest.raises(UnsupportedModelError, match="memory budget"):
@@ -583,7 +583,7 @@ def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
     with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
         loading_model, _ = CASES["mortality"]()
     rebuilt: list[tuple[int, ...]] = []
-    rebuild = adapter.rebuild_plan
+    rebuild = program.rebuild_plan
 
     def recording_rebuild(
         *,
@@ -604,7 +604,7 @@ def test_a_loaded_solution_replays_the_plan_its_solve_recorded(
             record=record,
         )
 
-    monkeypatch.setattr(adapter, "rebuild_plan", recording_rebuild)
+    monkeypatch.setattr(program, "rebuild_plan", recording_rebuild)
     got = _simulate(
         model=loading_model,
         params=params,
@@ -665,7 +665,7 @@ def _switching_init[**P](
 # The compiler's own functions, before any test replaces them.
 _CANDIDATES = admission._candidates
 _AUTO_SCHEDULES = admission.auto_schedules
-_COMPILE_GROUP = adapter.compile_group
+_COMPILE_GROUP = program.compile_group
 
 
 def _assert_agree(
@@ -744,7 +744,7 @@ def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:
         admitted.append(group)
         return group
 
-    monkeypatch.setattr(adapter, "compile_group", recording)
+    monkeypatch.setattr(program, "compile_group", recording)
     return admitted
 
 

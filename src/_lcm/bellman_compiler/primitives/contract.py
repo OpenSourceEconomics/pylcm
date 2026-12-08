@@ -12,6 +12,7 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     entries,
+    joint_work,
     register,
 )
 
@@ -53,9 +54,18 @@ def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return max((entries(ir=ir, step=s) for s in inputs), default=0) * 8 + out * 16
 
 
+def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+    """A split read: two corners per output entry; a contraction: every entry of
+    its inputs' joint axes."""
+    if "split read" in step.note:
+        return 2 * ir.size(step.axes)
+    return joint_work(ir=ir, step=step, inputs=inputs)
+
+
 register(
     Primitive(
         kind="sum",
+        work=_work,
         impl=_impl,
         table_bytes=_table_bytes,
         temp_bytes=_temp_bytes,

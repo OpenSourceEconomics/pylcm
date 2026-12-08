@@ -23,7 +23,7 @@ import numpy as np
 from jax.core import Tracer
 
 from _lcm.bellman_compiler.backend.planner import BellmanPlan
-from _lcm.bellman_compiler.frontend.lower import ModelContext
+from _lcm.bellman_compiler.frontend.context import ModelContext
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     FactorFunction,
