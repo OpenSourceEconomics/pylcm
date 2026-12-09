@@ -1,6 +1,5 @@
 """Lower the actual forward families from retained metadata, without populations."""
 
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -12,7 +11,6 @@ import jax.numpy as jnp
 import numpy as np
 from dags.tree import qname_from_tree_path
 
-from _lcm.current_iid import CurrentIIDDrawPlan
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import Regime, StateActionSpace
@@ -42,7 +40,6 @@ from _lcm.simulation.program_arguments import (
 )
 from _lcm.simulation.programs import PROFILED_POLICY_ROUTES
 from _lcm.simulation.random_address import scalar_draw_axis
-from _lcm.simulation.replay_inputs import PreparedReplayReader
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.shock_paths import (
     parse_supplied_shock_argument,
@@ -128,7 +125,6 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     wave: CompilationWave | None = None,
     current_iid_override_schema: CurrentIIDOverrideSchema = (),
     prepared_decision: PreparedDecisionProfile | None = None,
-    replay_reader: PreparedReplayReader | None = None,
 ) -> Mapping[str, ForwardProgramProfile]:
     """Bind one actual current carrier to its decision, transition and route.
 
@@ -157,21 +153,12 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             raise ExecutionPlanningError(
                 "Forward key profiles require placed scalar PRNG descriptors."
             )
-    external = regime.simulation.external_replay_route is not None
     if (
-        not external
-        and regime.simulation.replay_route.policy_applicable
+        regime.simulation.replay_route.policy_applicable
         and regime.simulation.replay_route.consumer_route not in PROFILED_POLICY_ROUTES
-    ):
+    ) or regime.simulation.external_replay_route is not None:
         raise ExecutionPlanningError(
             "Forward profiles require compiled decision routes."
-        )
-    # a unit that acts through its composition action's queries decides there
-    # (`prepared_decision`): a destination reached within the period may have no
-    # solve of its own in it, hence no reader
-    if external and replay_reader is None and prepared_decision is None:
-        raise ExecutionPlanningError(
-            "Profiling an external replay route requires its prepared reader."
         )
     if set(columns) != set(regime.simulation.state_names) or any(
         not isinstance(leaf, jax.ShapeDtypeStruct)
@@ -304,58 +291,6 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             arguments=MappingProxyType(decoder_arguments),
         )
         actions = decoded.executable.out_info
-    elif external:
-        # The reader's actions, one per agent in each action grid's dtype: known
-        # without compiling, so the transitions lower from them in a wave too.
-        action_dtypes = tuple(
-            (action, jnp.asarray(base.actions[action]).dtype.name)
-            for action in base.action_names
-        )
-        actions = MappingProxyType(
-            {
-                action: jax.ShapeDtypeStruct(
-                    (n_agents,), np.dtype(dtype), sharding=agent
-                )
-                for action, dtype in action_dtypes
-            }
-        )
-        if regime.simulation.current_iid_draw_plan is not None:
-            # the realised current shocks feed the transitions below
-            current_shocks = _external_current_shocks(
-                regime=regime,
-                states=current,
-                flat_params=_shared_tree(tree=flat_params, devices=devices),
-                age=age,
-                n_agents=n_agents,
-                ordinary_key=ordinary_key,
-                agent=agent,
-                current_iid_override_schema=current_iid_override_schema,
-            )
-        if wave is None:
-            profiles["external_replay"] = _profile_external_replay(
-                runtime=runtime,
-                regime=regime,
-                period=period,
-                replay_reader=cast("PreparedReplayReader", replay_reader),
-                action_names=base.action_names,
-                action_dtypes=action_dtypes,
-                states=current,
-                canonical_states=states,
-                actions=actions,
-                next_values=_shared_tree(tree=next_values, devices=devices),
-                flat_params=_shared_tree(tree=flat_params, devices=devices),
-                params=params,
-                age=age,
-                references=_shared_tree(tree=references, devices=devices),
-                n_agents=n_agents,
-                agent=agent,
-                devices=devices,
-                n_combinations=math.prod(
-                    int(np.shape(nodes)[0]) for nodes in base.discrete_actions.values()
-                ),
-                ordinary_key=ordinary_key,
-                current_iid_override_schema=current_iid_override_schema,
-            )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
         actions, _, _ = cast(
             "_FiniteDecisionOutput",
@@ -616,154 +551,6 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             wave=wave,
         )
     return MappingProxyType(profiles)
-
-
-def _profile_external_replay(
-    *,
-    runtime: SimulationRuntime,
-    regime: Regime,
-    period: int,
-    replay_reader: PreparedReplayReader,
-    action_names: tuple[ActionName, ...],
-    action_dtypes: tuple[tuple[ActionName, str], ...],
-    states: Mapping[str, jax.ShapeDtypeStruct],
-    canonical_states: Mapping[str, jax.ShapeDtypeStruct],
-    actions: Mapping[ActionName, jax.ShapeDtypeStruct],
-    next_values: Mapping[RegimeName, ShapeDtypePytree],
-    flat_params: ShapeDtypePytree,
-    params: ShapeDtypePytree,
-    age: jax.ShapeDtypeStruct,
-    references: ShapeDtypePytree,
-    n_agents: int,
-    agent: jax.sharding.Sharding,
-    devices: tuple[jax.Device, ...],
-    n_combinations: int,
-    ordinary_key: jax.ShapeDtypeStruct,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
-) -> ForwardProgramProfile:
-    """Profile an external route's reader and its canonical scoring, as dispatched.
-
-    The reader is built from the preflighted snapshot it runs from; its decision
-    and the engine's scoring of it are one producer over abstract agent operands.
-    """
-    # The dispatch module imports the complete chunk-profile constructor.
-    from _lcm.simulation.simulate import external_replay_operation  # noqa: PLC0415
-
-    route = replay_reader.route
-    reader = route.build_reader(
-        snapshot=replay_reader.snapshot, context=replay_reader.context
-    )
-    arguments: dict[str, ShapeDtypePytree] = {
-        "states": MappingProxyType(dict(states)),
-        "canonical_states": MappingProxyType(dict(canonical_states)),
-        "fallback_actions": MappingProxyType(dict(actions)),
-        "next_regime_to_V_arr": next_values,
-        "flat_params": flat_params,
-        "regime_params": params,
-        "age": age,
-        "in_regime": jax.ShapeDtypeStruct((n_agents,), jnp.bool_, sharding=agent),
-        "referenced_value_kwargs": references,
-    }
-    if regime.has_taste_shocks:
-        arguments["taste_shock_noise"] = jax.ShapeDtypeStruct(
-            (n_agents, n_combinations), canonical_float_dtype(), sharding=agent
-        )
-    plan = regime.simulation.current_iid_draw_plan
-    if plan is not None:
-        arguments["current_iid_keys"] = _current_iid_key_descriptors(
-            plan=plan, n_agents=n_agents, ordinary_key=ordinary_key, agent=agent
-        )
-        arguments["current_iid_overrides"] = current_iid_override_prototype(
-            schema=current_iid_override_schema,
-            names=plan.physical_names,
-            n_agents=n_agents,
-            sharding=agent,
-        )
-    producer = runtime.operations.prepare_producer(
-        function=external_replay_operation(
-            reader=reader,
-            reads_inputs=bool(getattr(route, "reads_replay_inputs", False)),
-            regime=regime,
-            period=period,
-            action_names=action_names,
-            action_dtypes=action_dtypes,
-        ),
-        arguments=arguments,
-        devices=devices,
-    )
-    return ForwardProgramProfile(
-        executable=producer.executable,
-        memory=producer.memory,
-        arguments=MappingProxyType(arguments),
-    )
-
-
-def _current_iid_key_descriptors(
-    *,
-    plan: CurrentIIDDrawPlan,
-    n_agents: int,
-    ordinary_key: jax.ShapeDtypeStruct,
-    agent: jax.sharding.Sharding,
-) -> dict[str, jax.ShapeDtypeStruct]:
-    """Per-agent key descriptors of the current shocks, as grid decisions take them."""
-    return {
-        name: jax.ShapeDtypeStruct(
-            (n_agents, *scalar_draw_axis(dtype=ordinary_key.dtype)),
-            ordinary_key.dtype,
-            sharding=agent,
-        )
-        for name in plan.physical_names
-    }
-
-
-def _external_current_shocks(
-    *,
-    regime: Regime,
-    states: Mapping[str, jax.ShapeDtypeStruct],
-    flat_params: ShapeDtypePytree,
-    age: jax.ShapeDtypeStruct,
-    n_agents: int,
-    ordinary_key: jax.ShapeDtypeStruct,
-    agent: jax.sharding.Sharding,
-    current_iid_override_schema: CurrentIIDOverrideSchema,
-) -> Mapping[str, jax.ShapeDtypeStruct]:
-    """Shapes of an external route's realised current shocks, per agent."""
-    # The dispatch module imports the complete chunk-profile constructor.
-    from _lcm.simulation.simulate import realise_current_shocks  # noqa: PLC0415
-
-    plan = cast("CurrentIIDDrawPlan", regime.simulation.current_iid_draw_plan)
-    physical, _ = jax.eval_shape(
-        lambda keys, params, inputs, overrides, age_value: realise_current_shocks(
-            plan=plan,
-            keys=keys,
-            group_params=params,
-            state_inputs=inputs,
-            overrides=overrides,
-            period=jnp.zeros((), jnp.int32),
-            age=age_value,
-        ),
-        _current_iid_key_descriptors(
-            plan=plan, n_agents=n_agents, ordinary_key=ordinary_key, agent=agent
-        ),
-        {
-            name: cast("Mapping[str, ShapeDtypePytree]", flat_params).get(name, {})
-            for name in plan.bindings
-        },
-        {name: states[name] for name in plan.state_inputs},
-        current_iid_override_prototype(
-            schema=current_iid_override_schema,
-            names=plan.physical_names,
-            n_agents=n_agents,
-            sharding=agent,
-        ),
-        age,
-    )
-    return MappingProxyType(
-        {
-            name: jax.ShapeDtypeStruct(leaf.shape, leaf.dtype, sharding=agent)
-            for name, leaf in physical.items()
-        }
-    )
 
 
 def _profile_finite_decision(

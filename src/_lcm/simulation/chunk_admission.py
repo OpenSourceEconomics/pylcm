@@ -41,7 +41,6 @@ from _lcm.simulation.programs import (
     budgeted_simulation_programs_ready,
     forward_regimes_by_period,
 )
-from _lcm.simulation.replay_inputs import PreparedReplayReader
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
@@ -157,7 +156,6 @@ def prepare_simulation_chunks(
     log_level: LogLevel,
     runtime_checks: bool = True,
     policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None = None,
-    readers: Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
     max_compilation_workers: int | None = None,
     group_sizes: tuple[int, ...] | None = None,
@@ -244,7 +242,6 @@ def prepare_simulation_chunks(
         # placement; reading values kept off the device would copy them.
         values=planning_stand_in(values),
         policies=planning_stand_in(policies),
-        readers=readers,
         ages=ages,
         initial_conditions=initial_conditions,
         regime_names_to_ids=regime_names_to_ids,
@@ -403,7 +400,6 @@ def _simulation_chunk_profile_key(
     runtime_checks: bool = True,
     group_sizes: tuple[int, ...] | None = None,
     current_iid_override_schema: CurrentIIDOverrideSchema = (),
-    readers: Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None = None,
 ) -> tuple[Hashable, ...]:
     """Return the canonical, versioned cache key for `profile_simulation_chunk`.
 
@@ -476,21 +472,6 @@ def _simulation_chunk_profile_key(
     # (type/shape-only, never value) structure instead, exactly like every
     # other dynamic argument above.
     policy_identity = None if policies is None else _abstract_value_key(value=policies)
-    # An external reader is profiled from its route and its snapshot's layout.
-    reader_identity = (
-        None
-        if not readers
-        else tuple(
-            (
-                step,
-                name,
-                reader.route.identity,
-                _abstract_value_key(value=dict(reader.snapshot.artifacts)),
-            )
-            for step, by_name in sorted(readers.items())
-            for name, reader in sorted(by_name.items())
-        )
-    )
     return (
         key_version,
         program_identity,
@@ -500,7 +481,6 @@ def _simulation_chunk_profile_key(
         devices_and_backend,
         diagnostics_and_precision,
         policy_identity,
-        reader_identity,
     )
 
 
@@ -525,7 +505,6 @@ class _ChunkProfiler:
     resident: Mapping[jax.Device, int]
     devices: tuple[jax.Device, ...]
     policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None = None
-    readers: Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None = None
     max_compilation_workers: int | None = None
     group_sizes: tuple[int, ...] | None = None
     current_iid_override_schema: CurrentIIDOverrideSchema = ()
@@ -590,7 +569,6 @@ class _ChunkProfiler:
             "regimes": self.regimes,
             "values": self.values,
             "policies": self.policies,
-            "readers": self.readers,
             "ages": self.ages,
             "initial_conditions": self.initial_conditions,
             "regime_names_to_ids": self.regime_names_to_ids,

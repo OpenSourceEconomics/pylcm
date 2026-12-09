@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import (
-    TYPE_CHECKING,
     Protocol,
     runtime_checkable,
 )
@@ -39,15 +38,6 @@ from lcm.typing import (
 )
 
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
-
-if TYPE_CHECKING:
-    from lcm.typing import FlatParams
-else:
-    # `lcm.typing` resolves this alias from the engine lazily, and the engine's
-    # typing module imports the solver API, so the flat parameters are named for
-    # the type checker only; the engine builds them, and the claw checks nothing
-    # here rather than import the engine at load time.
-    type FlatParams = object
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -162,45 +152,6 @@ class ActionOutput:
         object.__setattr__(self, "actions", MappingProxyType(dict(self.actions)))
 
 
-@dataclass(frozen=True, kw_only=True)
-class ReplayInputs:
-    """What the engine decides with, handed to a reader whose route asks for it.
-
-    A route that sets `reads_replay_inputs = True` receives these as the reader's
-    `inputs` argument. Its decision can then be recomputed at each agent's state
-    from the stored solution and the parameters, as grid recomputation decides,
-    without retaining a copy of either: the values are the ones the engine stores
-    and the parameters the ones the simulation runs under.
-    """
-
-    period: int
-    """Period the decision is made in."""
-
-    age: FloatND | IntND
-    """Age of that period."""
-
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    """The stored next-period values this regime's decision reads, by target regime,
-    in the engine's layout (a trailing axis of each target's members)."""
-
-    flat_params: FlatParams
-    """The engine's flat parameters (regimes and edges), as solve kernels get them."""
-
-    taste_shock_noise: FloatND | None = None
-    """Per agent, the additive EV1 taste-shock noise of every discrete-action
-    combination (flattened in action order), drawn from the simulation's taste
-    stream exactly as grid recomputation draws it; `None` without taste shocks."""
-
-    current_shocks: Mapping[str, FloatND | IntND] | None = None
-    """Per agent, the realised physical current-period shocks the decision is made
-    under, by shock name, realised from the simulation's keys exactly as grid
-    recomputation realises them; `None` without current shocks."""
-
-    def __post_init__(self) -> None:
-        values = MappingProxyType(dict(self.next_regime_to_V_arr))
-        object.__setattr__(self, "next_regime_to_V_arr", values)
-
-
 @runtime_checkable
 class ReplayReader(Protocol):
     """JAX-transformable reader built from a validated replay snapshot."""
@@ -214,9 +165,7 @@ class ReplayReader(Protocol):
         """Return each named action as a scalar or per-agent-broadcastable array.
 
         ``states`` contains the regime's full per-agent simulation state, including
-        any carried-only states omitted from ``SimulationBuildContext``. A reader
-        whose route declares ``reads_replay_inputs = True`` is also called with
-        ``inputs``, a :class:`ReplayInputs`.
+        any carried-only states omitted from ``SimulationBuildContext``.
         """
         ...
 

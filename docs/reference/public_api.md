@@ -209,7 +209,6 @@ surfaces remain outside that top-level namespace:
 | [`lcm.solver_api.ExecutableReplayRoute`](custom_solvers.md)                                                | External replay implementation                    |
 | [`lcm.solver_api.DeclaredReplay`](custom_solvers.md)                                                       | Replay declared without a route                   |
 | [`lcm.solver_api.ReplayReader`](custom_solvers.md)                                                         | JAX-transformable replay reader                   |
-| [`lcm.solver_api.ReplayInputs`](custom_solvers.md)                                                         | Decision inputs handed to a replay reader         |
 | [`lcm.solver_api.ReplayRouteSnapshot`](custom_solvers.md)                                                  | Validated immutable replay snapshot               |
 | [`lcm.solver_api.ReplayModelContext`](custom_solvers.md)                                                   | Period-specific route model view                  |
 | [`lcm.solver_api.ReplayRouteRequirements`](custom_solvers.md)                                              | Exact replay artifact dependencies                |
