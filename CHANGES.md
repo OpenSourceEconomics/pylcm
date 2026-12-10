@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### The simulation planner narrows the agent tile before the action product
+
+- Under a device-memory budget without a pinned `axis_widths["agent"]`, a simulation
+  whose whole population does not fit beside the whole action product first narrows the
+  inner agent tile, by powers of two down to 64, and keeps every other axis at its full
+  width. Only when the narrowest such tile is refused does the planner fall back to the
+  conservative map that narrows the action product. Splitting agents adds no reduction,
+  while a narrow action block reduces the product in many sequential blocks and loses
+  the structure of the action grids, which can make a simulation several times slower.
+- Chunk receipts report `frontier_version=4`.
+
 ### A shock observed through a pass-through is refused by name
 
 - A composition action that enters a pass-through and observes a shock drawn in a later

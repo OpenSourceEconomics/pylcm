@@ -4,16 +4,18 @@ import gc
 import weakref
 from collections.abc import Mapping
 from types import MappingProxyType, SimpleNamespace
-from typing import NotRequired, TypedDict, Unpack
+from typing import Literal, NotRequired, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
 import pytest
 
+from _lcm.engine import Regime
 from _lcm.execution import workspace_planning
-from _lcm.execution.core_program import TiledOutputAxis
+from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
 from _lcm.simulation import chunk_admission as admission
 from _lcm.simulation.chunk_planning import (
+    SimulationChunkPlan,
     SimulationChunkProfile,
     SimulationStageProfile,
     _required_bytes,
@@ -136,7 +138,7 @@ def test_independent_admits_a_fitting_largest_candidate_with_one_profile(
         "preferred anchor-derived map admitted at largest candidate"
     )
     assert [attempt.admitted for attempt in receipt.attempts] == [True]
-    assert receipt.frontier_version == 3
+    assert receipt.frontier_version == 4
     assert receipt.unique_backend_compile_requests is None
     assert receipt.attempts[0].devices[0].required_bytes == 65
 
@@ -170,7 +172,7 @@ def test_independent_freezes_full_map_and_descends_after_top_refusal(
         if larger_fits
         else "descending candidates rejected; admitted anchor retained"
     )
-    assert receipt.frontier_version == 3
+    assert receipt.frontier_version == 4
     assert receipt.attempts[0].devices[0].required_bytes == 110
 
 
@@ -457,3 +459,170 @@ def test_independent_reports_skipped_smaller_profiles_when_the_top_fits(
     assert selected.receipt.stopping_reason == (
         "largest candidate admitted; smaller profiles skipped"
     )
+
+
+class _UnpinnedTile:
+    """Synthetic forward programs over one agent axis and a 3 x 50 x 40 action product.
+
+    A profile's fixed reservation is its block size, agent tile times action block,
+    so a tile is admitted when that block fits what the budget leaves after the
+    resident, output and stage bytes. No width is pinned.
+    """
+
+    def __init__(
+        self, *, monkeypatch: pytest.MonkeyPatch, population: int, max_block: int
+    ) -> None:
+        device = jax.devices()[0]
+        self.calls: list[dict[str, int]] = []
+        self.profiler = object.__new__(admission._ChunkProfiler)
+        for name, value in {
+            "runtime": SimpleNamespace(
+                execution=SimpleNamespace(
+                    device_memory_bytes=max_block + 20,
+                    axis_widths=MappingProxyType({}),
+                    axis_width_ceilings=MappingProxyType({}),
+                    device_memory_cap_note=lambda: "",
+                )
+            ),
+            "population": population,
+            "original_population": population,
+            "regimes": MappingProxyType({}),
+            "resident": {device: 5},
+            "devices": (device,),
+        }.items():
+            object.__setattr__(self.profiler, name, value)
+
+        def common_axes(
+            *, regimes: Mapping[str, Regime], n_agents: int
+        ) -> tuple[ReducedAxis | TiledOutputAxis, ...]:
+            del regimes
+            return (
+                ReducedAxis(
+                    name="action_product",
+                    coordinate_names=("work", "save", "effort"),
+                    coordinate_extents=(3, 50, 40),
+                    canonical_order="c",
+                    reduction=_MaxReduction(),
+                    width_keyword="action_width",
+                ),
+                TiledOutputAxis(
+                    name="agent",
+                    state_names=("agent",),
+                    extent=n_agents,
+                    width_keyword="agent_width",
+                ),
+            )
+
+        monkeypatch.setattr(admission, "_common_axes", common_axes)
+        calls = self.calls
+
+        # keyword-only-exempt: primary-argument=_self
+        def profile_widths(
+            _self: admission._ChunkProfiler,
+            *,
+            n_agents: int,
+            widths: Mapping[str, int],
+        ) -> SimulationChunkProfile:
+            calls.append(dict(widths))
+            stage = object.__new__(SimulationStageProfile)
+            for name, value in {
+                "name": "synthetic",
+                "devices": (device,),
+                "reservation_bytes": 10,
+                "peak_bytes": 10,
+            }.items():
+                object.__setattr__(stage, name, value)
+            return SimulationChunkProfile(
+                n_agents=n_agents,
+                padded_population=-(-population // n_agents) * n_agents,
+                stages=(stage,),
+                fixed_reservation=MappingProxyType(
+                    {device: widths["agent"] * widths["action_product"]}
+                ),
+                output_reservation=MappingProxyType({device: 5}),
+                axis_widths=MappingProxyType(dict(widths)),
+            )
+
+        monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", profile_widths)
+
+    def select(self) -> SimulationChunkPlan:
+        return admission._plan_independent_chunks(profiler=self.profiler, alignment=1)
+
+
+class _MaxReduction:
+    @property
+    def semantic_key(self) -> str:
+        return "test-max"
+
+    @property
+    def exactness(self) -> Literal["exact"]:
+        """Return `"exact"`: a maximum is order independent."""
+        return "exact"
+
+
+@pytest.mark.parametrize(
+    ("max_block", "agent_width"),
+    [(2048 * 6000, 2048), (512 * 6000, 512), (64 * 6000, 64)],
+)
+def test_unpinned_agent_tile_narrows_while_the_action_product_stays_whole(
+    *, monkeypatch: pytest.MonkeyPatch, max_block: int, agent_width: int
+) -> None:
+    """The widest power-of-two agent tile that fits beside the whole product wins."""
+    tile = _UnpinnedTile(monkeypatch=monkeypatch, population=4000, max_block=max_block)
+    assert dict(tile.select().profile.axis_widths) == {
+        "action_product": 6000,
+        "agent": agent_width,
+    }
+
+
+@pytest.mark.parametrize(
+    ("max_block", "agent_widths"),
+    [
+        (2048 * 6000, [4000, 64, 2048]),
+        (512 * 6000, [4000, 64, 2048, 1024, 512]),
+        (64 * 6000, [4000, 64, 2048, 1024, 512, 256, 128]),
+    ],
+)
+def test_unpinned_agent_walk_profiles_the_floor_then_descends_from_the_widest(
+    *, monkeypatch: pytest.MonkeyPatch, max_block: int, agent_widths: list[int]
+) -> None:
+    """Each agent tile is profiled at most once, with the action product whole."""
+    tile = _UnpinnedTile(monkeypatch=monkeypatch, population=4000, max_block=max_block)
+    tile.select()
+    assert tile.calls == [
+        {"action_product": 6000, "agent": width} for width in agent_widths
+    ]
+
+
+@pytest.mark.parametrize(
+    ("population", "expected"),
+    [
+        (
+            4000,
+            [
+                {"action_product": 6000, "agent": 4000},
+                {"action_product": 6000, "agent": 64},
+                {"action_product": 64, "agent": 1024},
+            ],
+        ),
+        (
+            64,
+            [
+                {"action_product": 6000, "agent": 64},
+                {"action_product": 64, "agent": 32},
+            ],
+        ),
+    ],
+)
+def test_unpinned_action_product_narrows_once_the_floor_agent_tile_is_refused(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    population: int,
+    expected: list[dict[str, int]],
+) -> None:
+    """Without a fitting floor tile the conservative bootstrap map is profiled."""
+    tile = _UnpinnedTile(
+        monkeypatch=monkeypatch, population=population, max_block=64 * 6000 - 1
+    )
+    tile.select()
+    assert tile.calls == expected

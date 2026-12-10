@@ -558,18 +558,29 @@ declarations, without compiling or admitting the anchor size first. It then prof
 largest size. If that complete profile fits, it returns immediately: one whole-chunk
 profile, no smaller-shape sweep, and no predicted memory verdict.
 
-After a largest-size refusal, it selects the original full/bootstrap map at the anchor
-size. The full map is tried first; a distinct conservative bootstrap map is tried only
-if the full anchor fails. That complete admitted map then stays frozen while the
-remaining outer sizes are tried largest first. The first fitting descending candidate
-wins; otherwise the admitted anchor is retained. An already rejected extent/map pair is
-not repeated. If fallback changes the map, the largest size must receive its own new
-profile. If neither anchor map fits, the search refuses; unsearched configurations may
-still fit. There is no outer-by-inner width sweep or assumption of monotone memory use.
+After a largest-size refusal without an agent pin, it first narrows the agent tile at
+the largest size and keeps every other axis, the action product included, at its full
+width. The tiles are the powers of two from 64 up to, but excluding, the population. The
+narrowest tile is profiled first; if it fits, the wider tiles are profiled widest first
+and the first that fits is selected. Agents are independent, so a narrower agent tile
+adds no reduction, while a narrower action block folds the product in many sequential
+blocks and loses the structure of the action grids, which can be much slower.
+
+If even the narrowest agent tile is refused, or the agent width is pinned, it selects
+the original full/bootstrap map at the anchor size. The full map is tried first; a
+distinct conservative bootstrap map is tried only if the full anchor fails. That
+complete admitted map then stays frozen while the remaining outer sizes are tried
+largest first. The first fitting descending candidate wins; otherwise the admitted
+anchor is retained. An already rejected extent/map pair is not repeated. If fallback
+changes the map, the largest size must receive its own new profile. If neither anchor
+map fits, the search refuses; unsearched configurations may still fit. There is no
+outer-by-inner width sweep or assumption of monotone memory use.
 
 For K distinct sizes, a fitting preferred full-population candidate uses one complete
 profile. If the full map remains selected, the worst case is K profiles. A distinct
-bootstrap fallback uses at most K + 2 profiles (two for a singleton frontier). This
+bootstrap fallback uses at most K + 2 profiles (two for a singleton frontier). Without
+an agent pin, narrowing the agent tile adds one profile when the narrowest tile is
+refused, and otherwise at most one per power of two between 64 and the population. This
 trade-off favors populations that fit whole; models fitting only small cohorts can pay
 more planning cost than an ascending search. Compiler exceptions are not caught as
 memory refusals. Compilation and its host-memory cost are not bounded by the simulated
@@ -583,7 +594,7 @@ padding, and output/assembly reservations. Different outer shapes are not
 interchangeable executables. Selection is largest-first feasibility, not a measured
 speed optimum.
 
-Receipts use frontier_version=3. Their candidates remain in ascending geometric order;
+Receipts use frontier_version=4. Their candidates remain in ascending geometric order;
 attempts record actual profile order, including refusals and map fallback. Their number
 counts complete profiles, not backend compilations. Current inputs and resident owners
 are checked on each call, and live admission is still checked before chunk execution.

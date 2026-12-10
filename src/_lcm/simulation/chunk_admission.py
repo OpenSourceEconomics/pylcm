@@ -17,7 +17,10 @@ import jax
 from _lcm.engine import Regime, placed_devices_for_ids
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
 from _lcm.execution.footprint import per_device_footprint
-from _lcm.execution.workspace_planning import workspace_width_candidates
+from _lcm.execution.workspace_planning import (
+    BOOTSTRAP_WIDTH_CAP,
+    workspace_width_candidates,
+)
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.simulation.agent_groups import grouped_extent
 from _lcm.simulation.chunk_inputs import (
@@ -64,6 +67,10 @@ from _lcm.typing import (
 )
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import ExecutionPlanningError
+
+# Narrowest agent tile tried beside the other axes at their full widths before
+# the conservative bootstrap map narrows a reduced axis instead.
+AGENT_TILE_FLOOR = BOOTSTRAP_WIDTH_CAP
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -686,9 +693,12 @@ def _plan_independent_chunks(
 ) -> SimulationChunkPlan:
     """Try the largest extent first, with exact profiles and anchor-derived widths.
 
-    A successful first profile avoids compiling the smaller shapes. After refusal,
-    select the existing full/bootstrap map at the anchor, freeze it, and descend
-    through the remaining frontier. No fit or refusal is extrapolated between shapes.
+    A successful first profile avoids compiling the smaller shapes. After refusal
+    without an agent pin, narrow the agent tile at the largest extent while every
+    other axis keeps its full width (see `_narrow_agent_tile`). Only when no such
+    tile fits, select the existing full/bootstrap map at the anchor, freeze it, and
+    descend through the remaining frontier. No fit or refusal is extrapolated
+    between shapes.
     """
     started = perf_counter()
     budget = profiler.runtime.execution.device_memory_bytes
@@ -719,6 +729,20 @@ def _plan_independent_chunks(
     )
     reason = "largest candidate admitted; smaller profiles skipped"
     map_reason = "preferred anchor-derived map admitted at largest candidate"
+    if selected is None and "agent" not in configured:
+        selected = _narrow_agent_tile(
+            profiler=profiler,
+            n_agents=largest,
+            maps=_agent_tile_maps(
+                axes=axes,
+                full=choices[0],
+                ceilings=profiler.runtime.execution.axis_width_ceilings,
+            ),
+            attempts=attempts,
+        )
+        if selected is not None:
+            reason = "largest candidate admitted with a narrower agent tile"
+            map_reason = "agent tile narrowed; every other axis kept at its full width"
     if selected is None:
         selected, reason, map_reason = _admit_anchor_then_descend(
             profiler=profiler,
@@ -741,9 +765,80 @@ def _plan_independent_chunks(
             stopping_reason=reason,
             anchor_map_reason=map_reason,
             planning_seconds=perf_counter() - started,
-            frontier_version=3,
+            frontier_version=4,
         ),
     )
+
+
+def _agent_tile_maps(
+    *,
+    axes: tuple[ReducedAxis | TiledOutputAxis, ...],
+    full: Mapping[str, int],
+    ceilings: Mapping[str, int],
+) -> tuple[Mapping[str, int], ...]:
+    """Return the full map at each narrower power-of-two agent tile, widest first.
+
+    The tiles run from `AGENT_TILE_FLOOR` up to, but not including, the full map's
+    agent width. Every map passes through the same admissible clamp as the full map,
+    and a map the clamp makes equal to the full map or to a wider tile's map is
+    dropped. A full map without an agent axis, or with an agent width at or below
+    the floor, yields none.
+    """
+    full_width = full.get("agent", 0)
+    tiles = []
+    width = AGENT_TILE_FLOOR
+    while width < full_width:
+        tiles.append(width)
+        width *= 2
+    maps: list[Mapping[str, int]] = []
+    for tile in reversed(tiles):
+        widths = MappingProxyType(
+            dict(full)
+            | dict(
+                workspace_width_candidates(
+                    axes=axes,
+                    fixed_widths=dict(full) | {"agent": tile},
+                    width_ceilings=ceilings,
+                    budget_bytes=None,
+                )[0]
+            )
+        )
+        if widths != full and widths not in maps:
+            maps.append(widths)
+    return tuple(maps)
+
+
+def _narrow_agent_tile(
+    *,
+    profiler: _ChunkProfiler,
+    n_agents: int,
+    maps: tuple[Mapping[str, int], ...],
+    attempts: list[ChunkCandidateReceipt],
+) -> SimulationChunkPlan | None:
+    """Admit the widest agent tile that fits, or `None` when the narrowest is refused.
+
+    Agents are independent, so a narrower agent tile adds no reduction and keeps
+    every reduced axis whole; a narrower action block instead folds the product
+    in sequential blocks and evaluates each action from its flat index. The
+    narrowest map is profiled first, so a product too large for any agent tile
+    costs one profile before the bootstrap map takes over. Once it fits, the
+    others are profiled widest first and the first admitted one wins; the
+    narrowest map's own profile is reused, never repeated.
+    """
+    if not maps:
+        return None
+    narrowest = _profile_independent_candidate(
+        profiler=profiler, n_agents=n_agents, widths=maps[-1], attempts=attempts
+    )
+    if narrowest is None:
+        return None
+    for widths in maps[:-1]:
+        selected = _profile_independent_candidate(
+            profiler=profiler, n_agents=n_agents, widths=widths, attempts=attempts
+        )
+        if selected is not None:
+            return selected
+    return narrowest
 
 
 def _admit_anchor_then_descend(
