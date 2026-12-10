@@ -21,14 +21,15 @@ class FactoredGridSearch(GridSearch):
     agent's choice from the stored values, as for `GridSearch`; at a near-tie the
     simulated choice can differ from the solve's argmax.
 
-    A regime using a construct the compiler does not support raises
+    A regime using a construct the compiler does not support, the source of a gated
+    edge and a regime with action partitions among them, raises
     `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved
     by another solver. A regime no plan fits the memory budget for raises it at its
     first solve.
     """
 
     verbose: bool = False
-    """Whether to print each regime's planning and admission while solving."""
+    """Whether to log each regime's planning and admission (`lcm` logger, INFO)."""
 
     def __post_init__(self) -> None:
         if self.lottery_contraction:

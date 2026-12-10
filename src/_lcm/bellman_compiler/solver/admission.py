@@ -19,7 +19,7 @@ Choosing a plan, in three layers:
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax
 
@@ -144,9 +144,14 @@ def compile_group(
         dropped=list(dropped),
         log=log,
     )
+    # the candidates of one group share their bodies, so one measurement serves all
+    workspaces: codegen.ChunkWorkspaces = {}
     for index, plan in enumerate(plans):
         codegen.attach_chunk_workspace(
-            plan=plan, ctx=ctx, regime=regime, period=periods[0]
+            plan=plan,
+            ctx=ctx,
+            period=periods[0],
+            workspaces=workspaces,
         )
         schedules = (
             [override]
@@ -175,12 +180,8 @@ def compile_group(
             regime=regime,
             periods=periods,
             targets=targets,
-            opts=PlanOptions(
-                disable_rules=rules.ALL_RULES,
-                memory_budget=opts.memory_budget,
-                semiring=opts.semiring,
-                max_compiles=opts.max_compiles,
-            ),
+            # every other option holds: the kept axes, a forced schedule or order
+            opts=replace(opts, disable_rules=rules.ALL_RULES, force_rules=()),
             log=log,
             dropped=[*admission.dropped, "-> falling back to the brute-force plan"],
         )

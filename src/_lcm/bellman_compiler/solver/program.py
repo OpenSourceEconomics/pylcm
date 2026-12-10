@@ -9,8 +9,9 @@ and traces the admitted program into pylcm's.
 import contextvars
 import functools
 import threading
-from collections.abc import Callable, Mapping
-from typing import cast
+from collections.abc import Callable, Hashable, Mapping
+from types import MappingProxyType
+from typing import Self, cast
 
 import jax
 import jax.numpy as jnp
@@ -24,7 +25,7 @@ from _lcm.bellman_compiler.frontend.context import (
 )
 from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import Period, carries_member_axis
-from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
 from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
     PlanOptions,
@@ -41,6 +42,7 @@ from _lcm.bellman_compiler.solver.composition import (
     expectation as composition_expectation,
 )
 from _lcm.bellman_compiler.solver.model_context import (
+    period_signature,
     solver_model_context,
     target_grid_values,
     targets_of_period,
@@ -49,6 +51,7 @@ from _lcm.solution.contract import (
     SolverBuildContext,
 )
 from _lcm.typing import (
+    FlatParams,
     ParamsLeaf,
     QualifiedName,
     ShapeDtypePytree,
@@ -120,7 +123,8 @@ class LazyGroupProgram:
             build.user_regimes[build.regime_name].members
         )
         """Whether the regime has several members: its value keeps their axis."""
-        self.fixed: Mapping[QualifiedName, ParamsLeaf] = {}
+        self.fixed_flat_params: FlatParams = MappingProxyType({})
+        """The model's fixed flat parameters, by regime and under `edges` by regime."""
         # the targets' grids as this group reads them, at build (outside any trace)
         self.target_grids = target_grid_values(build=build, period=periods[0])
         self.group: CompiledGroup | None = None
@@ -129,6 +133,8 @@ class LazyGroupProgram:
         self.contexts: Mapping[RegimeName, SolverBuildContext] | None = None
         """Every regime's build context, for a regime with a composition action."""
         self.composition: Built | None = None
+        self.by_period: dict[int, LazyGroupProgram] | None = None
+        """Per period, the program of the periods whose composition problems agree."""
         self.__name__ = f"factored_{build.regime_name}_{periods[0]}_{periods[-1]}"
 
     @property
@@ -137,6 +143,67 @@ class LazyGroupProgram:
         return (
             self.build.user_regimes[self.build.regime_name].composition_action
             is not None
+        )
+
+    def fixed_for(self, *, regime: RegimeName) -> Mapping[QualifiedName, ParamsLeaf]:
+        """Return a regime's fixed parameters and its edges', as one mapping.
+
+        pylcm hands the regimes' fixed params and their edges' fixed params apart; the
+        front end reads them together, as the engine's resolved fixed params.
+        """
+        own = cast("FlatParamsLevel", self.fixed_flat_params.get(regime, {}))
+        edges = cast(
+            "Mapping[RegimeName, FlatParamsLevel]",
+            self.fixed_flat_params.get("edges", {}),
+        )
+        return cast(
+            "Mapping[QualifiedName, ParamsLeaf]", {**own, **edges.get(regime, {})}
+        )
+
+    def for_period(
+        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+    ) -> Self:
+        """Return the program of the group's periods whose composition problems agree.
+
+        A composition action solves its destinations' problems in every period of the
+        group, so the periods share one program only where those problems agree: the
+        same targets, age-specialized functions, state nodes, target grids and current
+        shocks. Periods that differ in any of these get a program of their own.
+        """
+        if self.by_period is None:
+            groups: dict[Hashable, list[int]] = {}
+            for p in self.periods:
+                key = self._composition_signature(contexts=contexts, period=p)
+                groups.setdefault(key, []).append(p)
+            if len(groups) == 1:
+                self.by_period = dict.fromkeys(self.periods, self)
+            else:
+                by_period: dict[int, LazyGroupProgram] = {}
+                for periods in groups.values():
+                    split = type(self)(
+                        build=self.build,
+                        periods=tuple(periods),
+                        targets=self.targets,
+                        verbose=self.verbose,
+                    )
+                    split.fixed_flat_params = self.fixed_flat_params
+                    by_period.update(dict.fromkeys(periods, split))
+                self.by_period = by_period
+        return cast("Self", self.by_period[period])
+
+    def _composition_signature(
+        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+    ) -> Hashable:
+        """Return what the composition problems of `period` depend on."""
+        return tuple(
+            (
+                regime,
+                targets_of_period(build=contexts[regime], period=period),
+                period_signature(build=contexts[regime], period=period),
+            )
+            for regime in reached_regimes(
+                regime=self.build.regime_name, user_regimes=self.build.user_regimes
+            )
         )
 
     def read_targets(
@@ -175,7 +242,7 @@ class LazyGroupProgram:
         return solver_model_context(
             build=self.build,
             flat=flat,
-            fixed=self.fixed,
+            fixed=self.fixed_for(regime=self.build.regime_name),
             target_grids=self.target_grids,
             period=self.periods[0],
         )
@@ -208,6 +275,7 @@ class LazyGroupProgram:
                 self.composition = build_composition(
                     root_ctx=ctx,
                     contexts=self.contexts,
+                    fixed={r: self.fixed_for(regime=r) for r in self.contexts},
                     periods=self.periods,
                     targets=self.targets,
                     budget=self.memory_budget,
@@ -248,7 +316,7 @@ class LazyGroupProgram:
         programs of their own, so they run on a thread of their own: JAX's trace state
         is per thread. Only shapes cross over.
         """
-        if self.group is None:
+        if self.program is None:
             _run_outside_trace(
                 functools.partial(self.compile, flat_params=_shapes(flat_params))
             )

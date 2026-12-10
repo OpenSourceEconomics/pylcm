@@ -2256,9 +2256,22 @@ def install_composition_policy_queries(
                 kernels[period] = kernel.sharing(functions=functions)
                 traced_at[period] = first
         if attached and not traced_at:
+            # a kernel that solves its composition action may split its period group
+            # by what the composition reads; its key names the split group
             updated[owner] = replace(
                 canonical_regimes[owner],
-                solution=replace(solution, period_kernels=MappingProxyType(kernels)),
+                solution=replace(
+                    solution,
+                    period_kernels=MappingProxyType(kernels),
+                    solver_period_group_keys=MappingProxyType(
+                        {
+                            period: getattr(
+                                kernels.get(period), "period_group_key", key
+                            )
+                            for period, key in solution.solver_period_group_keys.items()
+                        }
+                    ),
+                ),
             )
         if traced_at:
             solver_keys = solution.solver_period_group_keys

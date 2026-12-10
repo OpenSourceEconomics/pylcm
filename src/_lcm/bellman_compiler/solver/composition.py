@@ -54,7 +54,7 @@ from _lcm.bellman_compiler.solver.admission import (
 )
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
-from _lcm.typing import ArgumentTree, HostArray
+from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, QualifiedName
 from lcm.composition_actions import (
     CompositionAction,
     CompositionRule,
@@ -553,13 +553,15 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     *,
     root_ctx: ModelContext,
     contexts: Mapping[RegimeName, SolverBuildContext],
+    fixed: Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]],
     periods: tuple[int, ...],
     targets: tuple[RegimeName, ...],
     budget: int,
 ) -> Built:
     """Return the composition answer of `root_ctx`'s regime for one period group.
 
-    `contexts`: every regime's pylcm `SolverBuildContext`.
+    `contexts`: every regime's pylcm `SolverBuildContext`. `fixed`: every regime's
+    fixed parameters and its edges', which its problem reads as constants.
     """
     from _lcm.bellman_compiler.solver.model_context import (  # noqa: PLC0415
         solver_model_context,
@@ -575,7 +577,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         return solver_model_context(
             build=build_,
             flat=root_ctx.flat,
-            fixed={},
+            fixed=fixed.get(regime, {}),
             target_grids=target_grid_values(build=build_, period=period),
             period=period,
         )

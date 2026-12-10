@@ -72,6 +72,13 @@ class CoupleRegimeId:
 
 
 @categorical(ordered=False)
+class GatedRegimeId:
+    alive: ScalarInt
+    retired: ScalarInt
+    fallback: ScalarInt
+
+
+@categorical(ordered=False)
 class DivorceRegimeId:
     couple: ScalarInt
     retired: ScalarInt
@@ -244,6 +251,68 @@ def phased_model() -> ModelAndParams:
     """A law of motion that differs between the solve and the simulation."""
     law = lcm.Phased(solve=_next_wealth, simulate=_next_wealth_double)
     return _model(alive=_alive(law=law)), _interest_params()
+
+
+def utility_model(utility: Callable[..., FloatND]) -> ModelAndParams:
+    """The plain consumption-savings model with `utility` as the alive regime's utility.
+
+    `utility` reads only `consumption`.
+    """
+    alive = dataclasses.replace(_alive(), functions={"utility": utility})
+    return _model(alive=alive), _interest_params()
+
+
+def indexed_term_model() -> ModelAndParams:
+    """The plain model, with a utility term read out of an array.
+
+    The utility is `log(c) + (c[..., None] * arange(3))[..., 0]`: a `squeeze` follows
+    the slice that holds the second term, so that slice has one axis more than the sum.
+    """
+    return utility_model(_indexed_term_utility)
+
+
+def _indexed_term_utility(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption) + (consumption[..., None] * jnp.arange(3))[..., 0]
+
+
+def gated_edge_model() -> ModelAndParams:
+    """A regime whose edge into `retired` is gated, with `fallback` as the alternative.
+
+    The gate is open at every age, so `alive` lands in `retired` with probability one.
+    """
+    routes = {
+        "only": lcm.MemberRoute(
+            fallback=lcm.ProjectedRegimeValue(regime="fallback", projection={})
+        )
+    }
+    alive = Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=4)},
+        state_transitions={"wealth": _identity_wealth},
+        actions={"work": DiscreteGrid(category_class=Work)},
+        functions={"utility": _utility_working},
+    )
+    model = Model(
+        regimes={
+            "alive": alive,
+            "retired": Regime(functions={"utility": _dead_utility}),
+            "fallback": Regime(functions={"utility": _dead_utility}),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=GatedRegimeId,
+        initial_nodes={0: "alive"},
+        edges={
+            "alive": Transition(
+                targets={"retired": 0, "fallback": 0},
+                law=lcm.ByAge(
+                    cases={0: {"retired": lcm.StochasticTransition(func=_certain)}}
+                ),
+                gates={
+                    "retired": lcm.Gate(predicate=_open_at_every_age, routes=routes)
+                },
+            )
+        },
+    )
+    return model, {"alive": {"koopmans_aggregator": {"discount_factor": 0.95}}}
 
 
 def off_grid_model(mode: OffGrid) -> ModelAndParams:
@@ -445,6 +514,29 @@ def divorce_model(rule: str) -> ModelAndParams:
     couple's outside options have no affordable consumption, so there a partner's
     outside option is undefined.
     """
+    return _divorce_model(rule=rule, single_her="plain", divorce_cost=0.1)
+
+
+def divorce_variant_model(variant: str) -> ModelAndParams:
+    """The `"actions_stay"` divorce model, varied in her destination or in the cost.
+
+    `variant` is one of:
+    - `"fixed_rate"` ⇒ her single regime's interest rate is a fixed parameter of
+      0.10, while the couple's and his are runtime parameters of 0.03 under the same
+      name
+    - `"age_bonus"` ⇒ her single utility adds an age-specialized bonus, so her problem
+      differs between the couple's periods while the couple's own functions do not
+    - `"free_divorce"` ⇒ divorce costs nothing, so in some cells a member's
+      participation decides between the couple's actions
+    """
+    if variant == "free_divorce":
+        return _divorce_model(rule="actions_stay", single_her="plain", divorce_cost=0.0)
+    return _divorce_model(rule="actions_stay", single_her=variant, divorce_cost=0.1)
+
+
+def _divorce_model(
+    *, rule: str, single_her: str, divorce_cost: float
+) -> ModelAndParams:
     declared = {
         "actions_stay": lcm.PCOnActions(tie="stay"),
         "actions_leave": lcm.PCOnActions(tie="leave"),
@@ -490,6 +582,16 @@ def divorce_model(rule: str) -> ModelAndParams:
         )
         for member, utility in (("her", _single_her), ("him", _single_him))
     }
+    if single_her == "age_bonus":
+        singles["single_her"] = dataclasses.replace(
+            singles["single_her"],
+            functions={
+                "utility": _single_her_with_bonus,
+                "bonus": lcm.AgeSpecializedFunction(
+                    build=_bonus_at_age, signature=_identity
+                ),
+            },
+        )
     model = Model(
         regimes={
             "couple": couple,
@@ -512,6 +614,11 @@ def divorce_model(rule: str) -> ModelAndParams:
             "single_her": {"single_her": (0, 1), "dead": (2,)},
             "single_him": {"single_him": (0, 1), "dead": (2,)},
         },
+        fixed_params=(
+            {"single_her": {"next_wealth": {"interest_rate": 0.10}}}
+            if single_her == "fixed_rate"
+            else {}
+        ),
     )
     married = {"premium": -0.4}
     return model, {
@@ -522,12 +629,16 @@ def divorce_model(rule: str) -> ModelAndParams:
             "utility_him": married,
             "composition_action": {
                 "destinations": {
-                    member: {"utility_adjustment": {"divorce_cost": 0.1}}
+                    member: {"utility_adjustment": {"divorce_cost": divorce_cost}}
                     for member in ("her", "him")
                 }
             },
         },
-        "single_her": {"next_wealth": {"interest_rate": 0.03}},
+        **(
+            {}
+            if single_her == "fixed_rate"
+            else {"single_her": {"next_wealth": {"interest_rate": 0.03}}}
+        ),
         "single_him": {"next_wealth": {"interest_rate": 0.03}},
     }
 
@@ -851,6 +962,10 @@ def _single_him(*, consumption: ContinuousAction) -> FloatND:
     return jnp.sqrt(consumption)
 
 
+def _single_her_with_bonus(*, consumption: ContinuousAction, bonus: FloatND) -> FloatND:
+    return jnp.log(consumption) + bonus
+
+
 def _share_of_wealth(*, wealth: ContinuousState) -> ContinuousState:
     return 0.4 * wealth
 
@@ -887,6 +1002,22 @@ def _next_wealth_couple(
 ) -> ContinuousState:
     earnings = jnp.exp(income) * (0.5 + work)
     return (1 + interest_rate) * (wealth - consumption) + earnings
+
+
+def _identity_wealth(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _utility_working(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
+    return jnp.log(wealth) - 0.1 * work
+
+
+def _certain(*, age: FloatND) -> FloatND:
+    return jnp.ones_like(age, dtype=float)
+
+
+def _open_at_every_age(*, age: FloatND) -> BoolND:
+    return age >= 0
 
 
 def _dead_utility() -> FloatND:

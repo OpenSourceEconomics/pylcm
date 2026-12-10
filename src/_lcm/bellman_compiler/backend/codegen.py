@@ -324,18 +324,27 @@ def v_specs(
     return out
 
 
-_WORKSPACE: dict[tuple[RegimeName, int, str, bool, tuple[VarName, ...]], int] = {}
+# Measured chunk workspaces of one regime and period group, by factor source,
+# interpolation and scope.
+type ChunkWorkspaces = dict[tuple[str, bool, tuple[VarName, ...]], int]
 
 
 def attach_chunk_workspace(
-    *, plan: BellmanPlan, ctx: ModelContext, regime: RegimeName, period: int
+    *,
+    plan: BellmanPlan,
+    ctx: ModelContext,
+    period: int,
+    workspaces: ChunkWorkspaces,
 ) -> None:
     """Measure, with XLA, the memory of one chunk of every build evaluated in chunks.
 
     A chunked build (`_evaluate`, more than `EVAL_CHUNK` points) holds one chunk of its
     body's intermediates at a time; how many XLA keeps alive depends on the body (what
-    fuses), so it is measured rather than guessed: one small compile per build, cached.
-    The planner reads the result from `ir.hooks.chunk_workspace`.
+    fuses), so it is measured rather than guessed: one small compile per build. The
+    measurements are kept in `workspaces`, which the caller shares between the
+    candidate plans of one context (one regime and period group) only, so a body is
+    never planned with another model's measurement. The planner reads the result from
+    `ir.hooks.chunk_workspace`.
     """
     ir = plan.ir
     if ir.hooks is None:
@@ -354,8 +363,8 @@ def attach_chunk_workspace(
         n = math.prod(sizes)
         if n <= EVAL_CHUNK:
             continue
-        key = (regime, period, f.source, f.interp, scope)
-        if key not in _WORKSPACE:
+        key = (f.source, f.interp, scope)
+        if key not in workspaces:
             fn = f.fn
 
             def chunk(
@@ -390,7 +399,7 @@ def attach_chunk_workspace(
                 .compile()
             )
             m = compiled.memory_analysis()
-            _WORKSPACE[key] = (
+            workspaces[key] = (
                 int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
             )
-        ws[s.id] = _WORKSPACE[key]
+        ws[s.id] = workspaces[key]

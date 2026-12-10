@@ -21,6 +21,7 @@ so code generation can later evaluate a piece of a body on its own.
 """
 
 import inspect
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -454,6 +455,9 @@ def piece_function(
     body that produce that piece.
     """
     closed = facts.closed
+    # the body's value, of which the piece is a summand: a shape-only op after the sum
+    # (a `squeeze` after a slice) leaves the piece's own value with another shape
+    shape = tuple(getattr(closed.jaxpr.outvars[0].aval, "shape", ()))
     refs = [out_ref] + [c[1] if isinstance(c, tuple) else c for c in coefs]
     fun = jaxpr_as_fun(ClosedJaxpr(closed.jaxpr.replace(outvars=refs), closed.consts))
     signature = facts.signature
@@ -470,6 +474,7 @@ def piece_function(
         value = outs[0]
         for divide, c in zip(divides, outs[1:], strict=True):
             value = value / c if divide else value * c
+        value = _shaped(value=value, shape=shape)
         return sign * value if sign != 1 else value
 
     piece.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
@@ -477,6 +482,21 @@ def piece_function(
     )
     piece.__name__ = f"{facts.name}_piece"
     return piece
+
+
+def _shaped(*, value: BodyValue, shape: tuple[int, ...]) -> BodyValue:
+    """Return a piece's value with the shape of the body's value it is a summand of.
+
+    Between a piece and the body's value lie only the sum (which broadcasts) and
+    shape-only ops, none of which reorders entries: a value with as many entries is
+    reshaped, and one with fewer is broadcast.
+    """
+    value = jnp.asarray(value)
+    if value.shape == shape:
+        return value
+    if value.size == math.prod(shape):
+        return jnp.reshape(value, shape)
+    return jnp.broadcast_to(value, shape)
 
 
 def _side(side: PredicateSide) -> str:

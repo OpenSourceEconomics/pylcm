@@ -285,7 +285,8 @@ after its headroom; when it budgets nothing, as by default on CPU, the plan is
 unbounded) is compiled, checked against XLA's own memory report at the first solve.
 The plan, and with it the order of the sums, depends on the budget and the device, so
 values can differ by rounding between machines and budgets, as `GridSearch`'s do
-between action-block widths. `verbose=True` logs each regime's planning and admission to the `lcm` logger.
+between action-block widths. `verbose=True` logs each regime's planning and admission
+to the `lcm` logger at INFO.
 
 Simulation recomputes each agent's choice from the stored values, as for `GridSearch`:
 per agent and action, the current utility and the expected next-period value at the
@@ -311,7 +312,9 @@ destination grids that clip or raise on the projected state.
 
 A regime using a construct the compiler does not support raises
 `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved by
-another solver. A regime no plan fits the budget for raises it at its first solve.
+another solver. Among these are the source regime of a gated edge and a regime whose
+action product is shared between devices (`ExecutionConfig.action_partitions`). A regime
+no plan fits the budget for raises it at its first solve.
 
 (api-egm)=
 ### `EGM`

@@ -1,14 +1,16 @@
 """What the compiler reads of a pylcm regime at build: refusals and the model context.
 
 `unsupported_reason` names the first construct a regime uses that the factored
-solver does not lower; `solver_model_context` builds the front end's `ModelContext`
-from pylcm's `SolverBuildContext` and the parameters.
+solver does not lower; `period_signature` says which periods can share a program;
+`solver_model_context` builds the front end's `ModelContext` from pylcm's
+`SolverBuildContext` and the parameters.
 """
 
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping
 from types import MappingProxyType
 from typing import TypeIs
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 
@@ -50,7 +52,7 @@ type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
 # ------------------------------------------------------------------------- deciding
 
 
-def unsupported_reason(  # noqa: C901, PLR0911 - one refusal per unsupported construct
+def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
     build: SolverBuildContext,
 ) -> str | None:
     """Return why FactoredGridSearch cannot solve this regime in pylcm, or None."""
@@ -70,6 +72,13 @@ def unsupported_reason(  # noqa: C901, PLR0911 - one refusal per unsupported con
         return "current-period and post-decision shocks together (not lowered yet)"
     if build.continuation_specs.get(build.regime_name) is not None:
         return "publishes a continuation payload"
+    if build.edge_target_regimes:
+        return "gated regime edges (a `Transition` with `gates`)"
+    if build.action_partitions > 1:
+        return (
+            f"action partitions ({build.action_partitions} devices share the action "
+            "product; `ExecutionConfig.action_partitions`)"
+        )
     for period in build.regimes_to_active_periods[build.regime_name]:
         infos = target_infos(build=build, period=period + 1)
         for target in targets_of_period(build=build, period=period):
@@ -102,6 +111,35 @@ def targets_of_period(
     if period == reach.n_steps - 1:
         return ()
     return tuple(reach.targets(step=period, source=build.regime_name))
+
+
+def period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
+    """Return what must agree for two periods to share a program, as pylcm resolves it.
+
+    The signature of every age/period-specialized function, the regime's state nodes,
+    the targets' grids as this period reads them (period + 1), and the current shocks'
+    node banks (resolved per exact age).
+    """
+    sig: list[Hashable] = []
+    for name, f in {**build.functions, **build.constraints}.items():
+        if isinstance(f, PeriodizedEconFunction):
+            sig.append((name, f.signature(period)))
+    if build.period_to_state_nodes is not None:
+        for name, nodes in sorted(build.period_to_state_nodes.get(period, {}).items()):
+            sig.append((name, np.asarray(nodes).tobytes()))
+    if build.period_to_regime_v_interp is not None:
+        infos = target_infos(build=build, period=period + 1)
+        for target, info in sorted(infos.items()):
+            for name, grid in sorted(
+                {**info.discrete_states, **info.continuous_states}.items()
+            ):
+                values = grid_values(grid)
+                sig.append((target, name, None if values is None else values.tobytes()))
+    plan = build.current_iid_plans.get(period)
+    if plan is not None:
+        leaves = jax.tree.leaves(plan.node_operands)
+        sig.append(("shocks", tuple(np.asarray(leaf).tobytes() for leaf in leaves)))
+    return tuple(sig)
 
 
 def target_infos(

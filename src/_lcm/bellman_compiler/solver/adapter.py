@@ -7,8 +7,11 @@ inside `model.solve()`. This module fits the factored solver into that contract:
 - At `Model(...)`: check that the IR lowers each regime, and raise
   `UnsupportedModelError` if not (no regime silently runs on another solver). Every
   period group gets one shared `program.LazyGroupProgram`, and each period a
-  `CoreProgram` over it that declares the targets' values it reads. Simulation
-  recomputes each agent's choice from the stored values (grid recomputation).
+  `CoreProgram` over it that declares the targets' values it reads. A group of a
+  regime with a composition action is split further, once pylcm hands the kernel
+  every regime's context, where its destinations' problems differ between periods
+  (`LazyGroupProgram.for_period`). Simulation recomputes each agent's choice from the
+  stored values (grid recomputation).
 - At the first trace of a group's program (pylcm lowering it inside `model.solve()`):
   build the front end's `ModelContext` from the build context, the traced parameters'
   shapes and the fixed parameters (`model_context`), lower and plan the group, compile
@@ -28,14 +31,10 @@ from collections.abc import Callable, Hashable, Mapping
 from types import MappingProxyType
 from typing import Self, cast
 
-import jax
 import jax.numpy as jnp
-import numpy as np
 
-from _lcm.bellman_compiler.ir.params import FlatParamsLevel
 from _lcm.bellman_compiler.solver.model_context import (
-    grid_values,
-    target_infos,
+    period_signature,
     targets_of_period,
     unsupported_reason,
 )
@@ -60,7 +59,6 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
 )
-from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import (
     SolutionKernels,
     SolverBuildContext,
@@ -68,9 +66,7 @@ from _lcm.solution.contract import (
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     FlatParams,
-    ParamsLeaf,
     PytreeValue,
-    QualifiedName,
     ReferenceName,
     ShapeDtypePytree,
 )
@@ -119,25 +115,21 @@ class _Kernel:
     programs: MappingProxyType[str, CoreProgram]
     lazy: LazyGroupProgram
 
+    period_group_key: Hashable
+    """The key pylcm groups this period's program under: one per program object."""
+
     def core_programs(self) -> MappingProxyType[str, CoreProgram]:
         """Return the kernel's program: the values."""
         return self.programs
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
-        """Bind the regime's fixed params, and its edges', into the group's program.
+        """Bind the model's fixed params into the group's program.
 
-        The group's periods share one program object, so they share one binding.
-        pylcm hands the regime's fixed params and its edges' fixed params apart; the
-        front end reads them together, as the engine's resolved fixed params.
+        The group's periods share one program object, so they share one binding. The
+        program reads the regime's own fixed params and, for a composition action,
+        those of every regime whose problem it solves.
         """
-        name = self.lazy.build.regime_name
-        own = cast("FlatParamsLevel", fixed_flat_params.get(name, {}))
-        edges = cast(
-            "Mapping[RegimeName, FlatParamsLevel]", fixed_flat_params.get("edges", {})
-        )
-        self.lazy.fixed = cast(
-            "Mapping[QualifiedName, ParamsLeaf]", {**own, **edges.get(name, {})}
-        )
+        self.lazy.fixed_flat_params = fixed_flat_params
         return self
 
     def with_composition_contexts(
@@ -149,11 +141,13 @@ class _Kernel:
         regime that declares a composition action. The kernel then reads the
         next-period values of its destinations' targets as well.
         """
-        reads = self.lazy.read_targets(contexts)
-        regime = self.lazy.build.regime_name
+        lazy = self.lazy.for_period(contexts=contexts, period=period)
+        reads = lazy.read_targets(contexts)
+        regime = lazy.build.regime_name
         programs = {
             name: dataclasses.replace(
                 program,
+                function=lazy,
                 argument_builder=_Arguments(targets=reads),
                 requirements=dataclasses.replace(
                     program.requirements,
@@ -164,7 +158,12 @@ class _Kernel:
             )
             for name, program in self.programs.items()
         }
-        return dataclasses.replace(self, programs=MappingProxyType(programs))
+        return dataclasses.replace(
+            self,
+            programs=MappingProxyType(programs),
+            lazy=lazy,
+            period_group_key=_group_key(regime=regime, periods=lazy.periods),
+        )
 
     def __call__(
         self,
@@ -213,7 +212,7 @@ def build_factored_kernels(
     groups: dict[tuple[tuple[RegimeName, ...], Hashable], list[int]] = {}
     for period in build.regimes_to_active_periods[regime]:
         targets = targets_of_period(build=build, period=period)
-        key = (targets, _period_signature(build=build, period=period))
+        key = (targets, period_signature(build=build, period=period))
         groups.setdefault(key, []).append(period)
     kernels: dict[int, _Kernel] = {}
     keys: dict[int, Hashable] = {}
@@ -240,9 +239,11 @@ def build_factored_kernels(
                 scope=ProgramScope.VALUES_ONLY,
             )
             kernels[period] = _Kernel(
-                programs=MappingProxyType({CORE: program}), lazy=lazy
+                programs=MappingProxyType({CORE: program}),
+                lazy=lazy,
+                period_group_key=_group_key(regime=regime, periods=tuple(periods)),
             )
-            keys[period] = ("factored_grid_search", regime, tuple(periods))
+            keys[period] = kernels[period].period_group_key
     return SolutionKernels(
         period_kernels=MappingProxyType(kernels),
         period_group_keys=MappingProxyType(keys),
@@ -254,33 +255,9 @@ def build_factored_kernels(
     )
 
 
-def _period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
-    """Return what must agree for two periods to share a program, as pylcm resolves it.
-
-    The signature of every age/period-specialized function, the regime's state nodes,
-    the targets' grids as this period reads them (period + 1), and the current shocks'
-    node banks (resolved per exact age).
-    """
-    sig: list[Hashable] = []
-    for name, f in {**build.functions, **build.constraints}.items():
-        if isinstance(f, PeriodizedEconFunction):
-            sig.append((name, f.signature(period)))
-    if build.period_to_state_nodes is not None:
-        for name, nodes in sorted(build.period_to_state_nodes.get(period, {}).items()):
-            sig.append((name, np.asarray(nodes).tobytes()))
-    if build.period_to_regime_v_interp is not None:
-        infos = target_infos(build=build, period=period + 1)
-        for target, info in sorted(infos.items()):
-            for name, grid in sorted(
-                {**info.discrete_states, **info.continuous_states}.items()
-            ):
-                values = grid_values(grid)
-                sig.append((target, name, None if values is None else values.tobytes()))
-    plan = build.current_iid_plans.get(period)
-    if plan is not None:
-        leaves = jax.tree.leaves(plan.node_operands)
-        sig.append(("shocks", tuple(np.asarray(leaf).tobytes() for leaf in leaves)))
-    return tuple(sig)
+def _group_key(*, regime: RegimeName, periods: tuple[int, ...]) -> Hashable:
+    """Return the key pylcm groups the periods of one program object under."""
+    return ("factored_grid_search", regime, periods)
 
 
 def value_reads(

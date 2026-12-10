@@ -20,6 +20,7 @@ import pandas as pd
 import pytest
 
 from _lcm.bellman_compiler import rules
+from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.context import ModelContext
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period
@@ -47,7 +48,7 @@ from lcm.persistence import load_solution, save_solution
 from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
-from lcm.typing import FloatND, RegimeName, UserParams, ValueND
+from lcm.typing import ContinuousAction, FloatND, RegimeName, UserParams, ValueND
 from tests.conftest import assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
 
@@ -175,7 +176,21 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         cases[f"certainty_equivalent_{kind}"] = lambda kind=kind: (
             fm.certainty_equivalent_model(kind)
         )
-    return cases | _joint_transition_models()
+    return (
+        cases
+        | _joint_transition_models()
+        | _divorce_variant_models()
+        | {"term_indexed": fm.indexed_term_model}
+    )
+
+
+def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
+    return {
+        f"divorce_into_{variant}": lambda variant=variant: fm.divorce_variant_model(
+            variant
+        )
+        for variant in ("fixed_rate", "age_bonus")
+    }
 
 
 def _joint_transition_models() -> dict[str, Callable[[], ModelAndParams]]:
@@ -628,6 +643,141 @@ def test_a_plan_whose_estimate_alone_is_over_budget_is_compiled_and_admitted(
     )
 
 
+def test_a_regime_with_gated_edges_is_refused_when_the_model_is_built() -> None:
+    """The source of a gated edge raises `UnsupportedModelError` from `Model(...)`."""
+    with (
+        _factored_regimes(),
+        pytest.raises(UnsupportedModelError, match="gated regime edges"),
+    ):
+        fm.gated_edge_model()
+
+
+@pytest.mark.requires(min_devices=2, device="cpu")
+def test_action_partitions_are_refused_when_the_model_is_built() -> None:
+    """A regime whose action product is shared by two devices is refused by `Model`."""
+    if len(jax.devices()) < 2:
+        pytest.skip("Requires two visible CPU devices.")
+    from tests.test_models import many_actions  # noqa: PLC0415
+
+    config = ExecutionConfig(devices=(0, 1), action_partitions={"working": 2})
+    with (
+        _factored_regimes(execution_config=config),
+        pytest.raises(UnsupportedModelError, match="action partitions"),
+    ):
+        many_actions.get_model()
+
+
+def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no factored plan admitted, `PCOnActions` still checks every action.
+
+    The rule admits the couple's best action at which every member would rather stay,
+    so the couple's stay problem keeps its actions. Without a divorce cost, a member's
+    participation decides between actions in some cells, so a plan that maximized over
+    the actions first would change the couple's value there.
+    """
+    admit = admission._Admission.admit
+
+    # keyword-only-exempt: primary-argument=self
+    def refuse_factored(
+        self: admission._Admission, *, plan: BellmanPlan, schedules: list[Schedule]
+    ) -> BellmanPlan | None:
+        if set(self.opts.disable_rules) != set(rules.ALL_RULES):
+            return None
+        return admit(self, plan=plan, schedules=schedules)
+
+    monkeypatch.setattr(admission._Admission, "admit", refuse_factored)
+    model, params = fm.divorce_variant_model("free_divorce")
+    with _factored_regimes():
+        factored_model, _ = fm.divorce_variant_model("free_divorce")
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
+def test_a_composition_group_is_lowered_once_without_jit(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without JIT, each composition group is lowered once across periods and solves."""
+    compile_group_program = program.LazyGroupProgram.compile
+    lowered: list[tuple[int, ...]] = []
+
+    # keyword-only-exempt: primary-argument=self
+    def counted(
+        self: program.LazyGroupProgram, *, flat_params: program.FlatParamsShapes
+    ) -> None:
+        if self.composes:
+            lowered.append(self.periods)
+        compile_group_program(self, flat_params=flat_params)
+
+    monkeypatch.setattr(program.LazyGroupProgram, "compile", counted)
+    with _factored_regimes(enable_jit=False):
+        model, params = fm.divorce_model("actions_stay")
+    for _ in range(2):
+        model.solve(params=params, log_level="off")
+    assert sorted(lowered) == sorted(set(lowered))
+
+
+# Length of the array `_sorting_utility` sorts at every point.
+_SORTED_LENGTH = 100_000
+
+
+def _log_utility(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _sorting_utility(*, consumption: ContinuousAction) -> FloatND:
+    """Return the log of consumption plus the smallest entry of a sorted array, 0."""
+    smallest = jnp.sort(consumption[..., None] * jnp.arange(_SORTED_LENGTH), axis=-1)
+    return jnp.log(consumption + smallest[..., 0])
+
+
+def test_each_model_is_planned_with_the_workspace_of_its_own_functions(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two models whose utilities share a regime, name and scope are measured apart.
+
+    A utility that sorts a large array at every point needs more workspace per chunk
+    of points than a logarithm, so the second model's plan reads a larger workspace
+    than the first's.
+    """
+    # a few points per chunk, so every utility table is evaluated in chunks
+    monkeypatch.setattr(codegen, "EVAL_CHUNK", 4)
+    admitted = _record_admitted(monkeypatch)
+    workspaces: dict[str, int] = {}
+    for name, utility in (("log", _log_utility), ("sorting", _sorting_utility)):
+        start = len(admitted)
+        with _factored_regimes():
+            model, params = fm.utility_model(utility)
+        model.solve(params=params, log_level="off")
+        workspaces[name] = max(
+            workspace
+            for group in admitted[start:]
+            if group.regime == "alive" and group.plan.ir.hooks is not None
+            for workspace in group.plan.ir.hooks.chunk_workspace.values()
+        )
+    assert workspaces["sorting"] > workspaces["log"]
+
+
+def test_lottery_contraction_in_the_examples_keeps_a_factored_regime() -> None:
+    """The examples' lottery-contraction switch changes only `GridSearch` regimes."""
+    from lcm_examples import with_lottery_contraction  # noqa: PLC0415
+
+    regimes = {
+        "last": Regime(
+            functions={"utility": _constant_utility}, solver=FactoredGridSearch()
+        )
+    }
+    contracted = with_lottery_contraction(regimes=regimes, lottery_contraction=True)
+    assert type(contracted["last"].solver) is FactoredGridSearch
+
+
+def _constant_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
 def test_a_loaded_solution_simulates_as_grid_search(*, tmp_path: Path) -> None:
     """A model built under another budget simulates a loaded solution.
 
@@ -665,16 +815,20 @@ _N_ULP = 64
 
 @contextlib.contextmanager
 def _factored_regimes(
+    *,
     execution_config: ExecutionConfig | None = None,
+    enable_jit: bool = True,
 ) -> Generator[None]:
     """Give every regime declaring plain `GridSearch` the factored solver instead.
 
-    With `execution_config`, every model is built with it.
+    With `execution_config`, every model is built with it; with `enable_jit=False`,
+    every model is built without JIT.
     """
     switched = _switching_init(
         init=Model.__init__,
         solver=FactoredGridSearch(),
         execution_config=execution_config,
+        enable_jit=enable_jit,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Model, "__init__", switched)
@@ -686,6 +840,7 @@ def _switching_init[**P](
     init: Callable[Concatenate[Model, P], None],
     solver: FactoredGridSearch,
     execution_config: ExecutionConfig | None,
+    enable_jit: bool,
 ) -> Callable[Concatenate[Model, P], None]:
     """Wrap `Model.__init__` to replace plain `GridSearch` regimes' solver."""
 
@@ -700,6 +855,8 @@ def _switching_init[**P](
         }
         if execution_config is not None:
             kwargs["execution_config"] = execution_config  # ty: ignore[invalid-assignment] - a Model keyword
+        if not enable_jit:
+            kwargs["enable_jit"] = False  # ty: ignore[invalid-assignment] - a Model keyword
         init(self, *args, **kwargs)
 
     return switched
