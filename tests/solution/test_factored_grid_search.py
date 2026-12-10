@@ -843,11 +843,12 @@ def _simulate(
 def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
     """A -inf node a draw reaches keeps the expectation at -inf, as in GridSearch.
 
-    The draw has probability 1e-200 and lands 1e-200 off node 0, so its mixed weight
-    on node 1 underflows to 0 in float64. GridSearch reads -inf there and keeps the
-    draw in its scaled lottery, so the expectation is -inf.
+    The draw has a tiny probability and lands as far off node 0, so its mixed weight
+    on node 1 (the square of that) underflows to 0. GridSearch reads -inf there and
+    keeps the draw in its scaled lottery, so the expectation is -inf.
     """
-    tiny = 1e-200
+    # positive in the active float type, while its square underflows to 0
+    tiny = float(jnp.finfo(jnp.asarray(0.0).dtype).tiny) ** 0.75
     values = tables.etable(v=jnp.array([0.0, -jnp.inf]), axes=("n",))
     draw = tables.Weight(w=jnp.array([1.0 - tiny, tiny]), axes=("d",))
     read = tables.Weight(

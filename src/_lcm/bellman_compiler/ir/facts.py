@@ -424,6 +424,7 @@ def trace(
             array = jnp.asarray(value)
             specs.append(jax.ShapeDtypeStruct(array.shape, array.dtype))
 
+    # keyword-only-exempt: library-callback=jax.make_jaxpr
     def call_with_params(
         values: tuple[ArgumentTree, ...], param_values: tuple[ValueND, ...]
     ) -> ArgumentTree:
