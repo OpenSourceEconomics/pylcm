@@ -68,8 +68,8 @@ from _lcm.typing import (
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import ExecutionPlanningError
 
-# Narrowest agent tile tried beside the other axes at their full widths before
-# the conservative bootstrap map narrows a reduced axis instead.
+# Narrowest agent tile tried beside the other axes at their starting-map widths
+# before the conservative bootstrap map narrows a reduced axis instead.
 AGENT_TILE_FLOOR = BOOTSTRAP_WIDTH_CAP
 
 
@@ -695,7 +695,8 @@ def _plan_independent_chunks(
 
     A successful first profile avoids compiling the smaller shapes. After refusal
     without an agent pin, narrow the agent tile at the largest extent while every
-    other axis keeps its full width (see `_narrow_agent_tile`). Only when no such
+    other axis keeps its starting-map width, its full extent unless pinned or capped
+    (see `_narrow_agent_tile`). Only when no such
     tile fits, select the existing full/bootstrap map at the anchor, freeze it, and
     descend through the remaining frontier. No fit or refusal is extrapolated
     between shapes.
@@ -742,7 +743,9 @@ def _plan_independent_chunks(
         )
         if selected is not None:
             reason = "largest candidate admitted with a narrower agent tile"
-            map_reason = "agent tile narrowed; every other axis kept at its full width"
+            map_reason = (
+                "agent tile narrowed; every other axis kept at its starting-map width"
+            )
     if selected is None:
         selected, reason, map_reason = _admit_anchor_then_descend(
             profiler=profiler,

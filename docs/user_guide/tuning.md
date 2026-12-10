@@ -559,9 +559,10 @@ largest size. If that complete profile fits, it returns immediately: one whole-c
 profile, no smaller-shape sweep, and no predicted memory verdict.
 
 After a largest-size refusal without an agent pin, it first narrows the agent tile at
-the largest size and keeps every other axis, the action product included, at its full
-width. The tiles are the powers of two from 64 up to, but excluding, the population. The
-narrowest tile is profiled first; if it fits, the planner bisects between the widest
+the largest size and keeps every other axis, the action product included, at its width
+in the full map: its whole extent unless `axis_widths` pins it or `axis_width_ceilings`
+caps it. The tiles are the powers of two from 64 up to, but excluding, the population.
+The narrowest tile is profiled first; if it fits, the planner bisects between the widest
 tile that fits and the narrowest refused one, the whole population counting as refused,
 and selects the widest tile it saw fit. This bisection is the one place the planner
 assumes memory grows with the width: where it does not, it can select a narrower tile

@@ -9,12 +9,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 - Under a device-memory budget without a pinned `axis_widths["agent"]`, a simulation
   whose whole population does not fit beside the whole action product first narrows the
-  inner agent tile and keeps every other axis at its full width. The tile is found by
-  bisection over the powers of two from 64 up to the population, after the 64-agent
-  tile is shown to fit. Only when the narrowest such tile is refused does the planner fall back to the
-  conservative map that narrows the action product. Splitting agents adds no reduction,
-  while a narrow action block reduces the product in many sequential blocks and loses
-  the structure of the action grids, which can make a simulation several times slower.
+  inner agent tile and keeps every other axis at its full extent, or at the width a pin
+  or ceiling gives it. The tile is found by bisection over the powers of two from 64 up
+  to the population, after the 64-agent tile is shown to fit. Only when the narrowest
+  such tile is refused does the planner fall back to the conservative map that narrows
+  the action product. Splitting agents adds no reduction, while a narrow action block
+  reduces the product in many sequential blocks and loses the structure of the action
+  grids, which can make a simulation several times slower.
 - Chunk receipts report `frontier_version=4`.
 
 ### A shock observed through a pass-through is refused by name

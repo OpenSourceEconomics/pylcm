@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "20f2262c9a0a45bff3a958ff005400b4af0f796872d9e4d916fa1820b49c6933",
+  "source_inventory_sha256": "44306eeb43c5b0cfea7c232b6876402358a9f11df5d4add74a0ad3ad7d81ca87",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -374,7 +374,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_admission.py",
-      "sha256": "12407cc218489f598b6d846369e080ab44674973be51e65acb6ece6500005430"
+      "sha256": "6fd8fa8fa8992043142af6495506b4154a2b35d5cee054c1c8cbbfcff1f4cb3d"
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
