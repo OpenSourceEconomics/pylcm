@@ -815,30 +815,44 @@ def _narrow_agent_tile(
     maps: tuple[Mapping[str, int], ...],
     attempts: list[ChunkCandidateReceipt],
 ) -> SimulationChunkPlan | None:
-    """Admit the widest agent tile that fits, or `None` when the narrowest is refused.
+    """Admit an agent tile by bisection, or `None` when the narrowest is refused.
 
     Agents are independent, so a narrower agent tile adds no reduction and keeps
     every reduced axis whole; a narrower action block instead folds the product
     in sequential blocks and evaluates each action from its flat index. The
     narrowest map is profiled first, so a product too large for any agent tile
     costs one profile before the bootstrap map takes over. Once it fits, the
-    others are profiled widest first and the first admitted one wins; the
-    narrowest map's own profile is reused, never repeated.
+    search bisects between the widest admitted and the narrowest refused tile,
+    the full map counting as refused, so it needs about the logarithm of the
+    number of tiles in profiles.
+
+    Bisection treats a refusal as refusing every wider tile, an exception to the
+    planner's rule of extrapolating no refusal between shapes. Where memory is not
+    monotone in the tile, it can return a narrower tile than the widest that fits;
+    it always returns one whose own profile was admitted.
     """
     if not maps:
         return None
-    narrowest = _profile_independent_candidate(
-        profiler=profiler, n_agents=n_agents, widths=maps[-1], attempts=attempts
+    ascending = maps[::-1]
+    admitted = _profile_independent_candidate(
+        profiler=profiler, n_agents=n_agents, widths=ascending[0], attempts=attempts
     )
-    if narrowest is None:
+    if admitted is None:
         return None
-    for widths in maps[:-1]:
-        selected = _profile_independent_candidate(
-            profiler=profiler, n_agents=n_agents, widths=widths, attempts=attempts
+    fits, refused = 0, len(ascending)
+    while refused - fits > 1:
+        middle = (fits + refused) // 2
+        candidate = _profile_independent_candidate(
+            profiler=profiler,
+            n_agents=n_agents,
+            widths=ascending[middle],
+            attempts=attempts,
         )
-        if selected is not None:
-            return selected
-    return narrowest
+        if candidate is None:
+            refused = middle
+        else:
+            fits, admitted = middle, candidate
+    return admitted
 
 
 def _admit_anchor_then_descend(

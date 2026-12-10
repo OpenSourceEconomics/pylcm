@@ -466,11 +466,18 @@ class _UnpinnedTile:
 
     A profile's fixed reservation is its block size, agent tile times action block,
     so a tile is admitted when that block fits what the budget leaves after the
-    resident, output and stage bytes. No width is pinned.
+    resident, output and stage bytes. `refused_agent_tiles` names agent tiles whose
+    reservation exceeds the budget whatever their block, to model memory that is not
+    monotone in the tile. No width is pinned.
     """
 
     def __init__(
-        self, *, monkeypatch: pytest.MonkeyPatch, population: int, max_block: int
+        self,
+        *,
+        monkeypatch: pytest.MonkeyPatch,
+        population: int,
+        max_block: int,
+        refused_agent_tiles: frozenset[int] = frozenset(),
     ) -> None:
         device = jax.devices()[0]
         self.calls: list[dict[str, int]] = []
@@ -537,7 +544,11 @@ class _UnpinnedTile:
                 padded_population=-(-population // n_agents) * n_agents,
                 stages=(stage,),
                 fixed_reservation=MappingProxyType(
-                    {device: widths["agent"] * widths["action_product"]}
+                    {
+                        device: max_block + 1
+                        if widths["agent"] in refused_agent_tiles
+                        else widths["agent"] * widths["action_product"]
+                    }
                 ),
                 output_reservation=MappingProxyType({device: 5}),
                 axis_widths=MappingProxyType(dict(widths)),
@@ -578,15 +589,15 @@ def test_unpinned_agent_tile_narrows_while_the_action_product_stays_whole(
 @pytest.mark.parametrize(
     ("max_block", "agent_widths"),
     [
-        (2048 * 6000, [4000, 64, 2048]),
-        (512 * 6000, [4000, 64, 2048, 1024, 512]),
-        (64 * 6000, [4000, 64, 2048, 1024, 512, 256, 128]),
+        (2048 * 6000, [4000, 64, 512, 1024, 2048]),
+        (512 * 6000, [4000, 64, 512, 1024]),
+        (64 * 6000, [4000, 64, 512, 128]),
     ],
 )
-def test_unpinned_agent_walk_profiles_the_floor_then_descends_from_the_widest(
+def test_unpinned_agent_walk_profiles_the_floor_then_bisects_the_tiles(
     *, monkeypatch: pytest.MonkeyPatch, max_block: int, agent_widths: list[int]
 ) -> None:
-    """Each agent tile is profiled at most once, with the action product whole."""
+    """After the floor, tiles are bisected between it and the refused full width."""
     tile = _UnpinnedTile(monkeypatch=monkeypatch, population=4000, max_block=max_block)
     tile.select()
     assert tile.calls == [
@@ -626,3 +637,19 @@ def test_unpinned_action_product_narrows_once_the_floor_agent_tile_is_refused(
     )
     tile.select()
     assert tile.calls == expected
+
+
+def test_unpinned_agent_bisection_selects_only_a_profiled_admitted_tile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused middle tile ends the search below it, never at an unprofiled tile."""
+    tile = _UnpinnedTile(
+        monkeypatch=monkeypatch,
+        population=4000,
+        max_block=2048 * 6000,
+        refused_agent_tiles=frozenset({512}),
+    )
+    assert dict(tile.select().profile.axis_widths) == {
+        "action_product": 6000,
+        "agent": 256,
+    }
