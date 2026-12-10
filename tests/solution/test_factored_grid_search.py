@@ -23,6 +23,7 @@ from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.context import ModelContext
 from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.primitives import tables
 from _lcm.bellman_compiler.solver import admission, composition, program
 from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
@@ -837,3 +838,24 @@ def _simulate(
         taste_shock_seed=1,
     )
     return result.to_dataframe().reset_index(drop=True)
+
+
+def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
+    """A -inf node a draw reaches keeps the expectation at -inf, as in GridSearch.
+
+    The draw has probability 1e-200 and lands 1e-200 off node 0, so its mixed weight
+    on node 1 underflows to 0 in float64. GridSearch reads -inf there and keeps the
+    draw in its scaled lottery, so the expectation is -inf.
+    """
+    tiny = 1e-200
+    values = tables.etable(v=jnp.array([0.0, -jnp.inf]), axes=("n",))
+    draw = tables.Weight(w=jnp.array([1.0 - tiny, tiny]), axes=("d",))
+    read = tables.Weight(
+        w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.0, tiny]), n=2
+    )
+    mixed = tables.mix_weights(weights=[draw, read], out_axes=("n",))
+    assert mixed.dense()[1] == 0.0
+    expectation = tables.finalize(
+        tables.contract(weights=[mixed], x=values, out_axes=())
+    )
+    assert expectation.value == -jnp.inf

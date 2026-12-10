@@ -110,6 +110,7 @@ def slice_table(*, obj: EnvTable, blocks: Blocks) -> EnvTable:
         axes=obj.axes,
         interp=obj.interp,
         signed=obj.signed,
+        sup=None if obj.sup is None else cut(arr=obj.sup, axes=obj.axes),
     )
 
 

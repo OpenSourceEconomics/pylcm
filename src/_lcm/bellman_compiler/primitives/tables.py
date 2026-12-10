@@ -103,9 +103,15 @@ class Weight:
     signed: bool = False
     """An extended process row: entries may be negative."""
 
+    sup: BoolND | None = None
+    """Where the weights are nonzero, when known apart from `w`: a mixed weight's
+    entry can underflow to 0 although some draw reaches the node."""
+
     @property
     def support(self) -> BoolND:
         """Return where the weights are nonzero (positive, for probabilities)."""
+        if self.sup is not None:
+            return self.sup
         w = self.dense()
         return (w != 0) if (self.interp or self.signed) else (w > 0)
 
@@ -127,7 +133,11 @@ class Weight:
     def densified(self) -> Weight:
         """Return the weight with dense weights over every axis."""
         return Weight(
-            w=self.dense(), axes=self.axes, interp=self.interp, signed=self.signed
+            w=self.dense(),
+            axes=self.axes,
+            interp=self.interp,
+            signed=self.signed,
+            sup=self.sup,
         )
 
 
@@ -423,7 +433,9 @@ def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
 
     The probability weights are normalized over the summed draws (the mass the later
     contraction would divide by), so the result is a read weight (interp, not
-    renormalized again): sum_d p(d) tent(c(d)) / sum_d p(d).
+    renormalized again): sum_d p(d) tent(c(d)) / sum_d p(d). Its support is mixed
+    from the factors' supports, so a node some draw reaches stays supported when its
+    mixed weight underflows to 0.
     """
     reads = [w for w in weights if w.coord is not None]
     if len(reads) == 1 and reads[0].axes[-1] in out_axes:
@@ -445,29 +457,48 @@ def mix_weights(*, weights: list[Weight], out_axes: Axes) -> Weight:
         )
         lo = jnp.clip(jnp.floor(c), 0, r.n - 2)
         up = c - lo
+        dtype = c.dtype
 
-        def node(k: FloatND) -> FloatND:
+        def node(k: FloatND) -> tuple[FloatND, BoolND]:
             tent = (
                 (jnp.round(c) == k).astype(c.dtype)
                 if r.pinned
                 else jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0)
             )
-            return jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
+            mixed = jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
+            # the node's support from the factors' supports, not from `mixed`: a
+            # draw's weight times its tent weight can underflow to 0 and must still
+            # let a -inf at the node through, as GridSearch's scaled lottery does
+            reached = jnp.einsum(
+                eq,
+                (tent != 0).astype(dtype),
+                *(w.support.astype(dtype) for w in others),
+                precision=HIGHEST,
+            )
+            return mixed, reached > 0
 
-        val = jax.lax.map(node, jnp.arange(r.n, dtype=c.dtype))  # (k, *rest)
+        val, sup = jax.lax.map(node, jnp.arange(r.n, dtype=c.dtype))  # (k, *rest)
         val = jnp.moveaxis(val, 0, out_axes.index(k_axis))
+        sup = jnp.moveaxis(sup, 0, out_axes.index(k_axis))
         weights = others
     else:
         weights = [w.densified() for w in weights]
         spec = _speller(*(w.axes for w in weights))
         eq = ",".join(spec(w.axes) for w in weights) + "->" + spec(out_axes)
         val = jnp.einsum(eq, *(w.w for w in weights), precision=HIGHEST)
+        dtype = jnp.result_type(val)
+        sup = (
+            jnp.einsum(
+                eq, *(w.support.astype(dtype) for w in weights), precision=HIGHEST
+            )
+            > 0
+        )
     probs = [w for w in weights if not w.interp]
     if probs:
         m_axes = tuple(a for a in out_axes if any(a in w.axes for w in probs))
         mass = _mass(probs=probs, spec=spec, m_axes=m_axes, out_axes=out_axes)
         val = val / jnp.where(mass == 0, 1.0, mass)
-    return Weight(w=val, axes=out_axes, interp=True)
+    return Weight(w=val, axes=out_axes, interp=True, sup=sup)
 
 
 def read_along(*, wt: Weight, x: ETable, out_axes: Axes) -> ETable:
