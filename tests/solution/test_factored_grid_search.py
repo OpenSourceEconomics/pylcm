@@ -22,7 +22,8 @@ import pytest
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.context import ModelContext
-from _lcm.bellman_compiler.ir.graph import BellmanIR
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Period
+from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.primitives import tables
 from _lcm.bellman_compiler.solver import admission, composition, program
 from _lcm.bellman_compiler.solver.admission import (
@@ -46,7 +47,7 @@ from lcm.persistence import load_solution, save_solution
 from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
-from lcm.typing import FloatND, RegimeName, UserParams
+from lcm.typing import FloatND, RegimeName, UserParams, ValueND
 from tests.conftest import assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
 
@@ -534,19 +535,72 @@ def test_a_regime_no_plan_fits_the_budget_for_is_refused_at_solve() -> None:
 
 
 @pytest.mark.skipif(jax.default_backend() != "cpu", reason="the CPU default budget")
-def test_on_cpu_an_unbudgeted_model_is_budgeted_by_host_memory(
+def test_on_cpu_an_unbudgeted_model_takes_the_first_plan(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """On CPU, a configuration budgeting nothing gets a share of the host's memory.
+    """On CPU, a configuration budgeting nothing gives the plan no budget either.
 
-    With that share made smaller than every plan, the regime is refused at its solve
-    instead of exhausting the host.
+    Every schedule is estimated far above any machine's memory; with pylcm budgeting
+    nothing, the regime is still solved instead of refused.
     """
-    monkeypatch.setattr(program, "_HOST_MEMORY_FRACTION", 1e-9)
+
+    def oversized(self: BellmanPlan) -> int:  # noqa: ARG001
+        return 2**61
+
+    model, params = CASES["mortality"]()
+    monkeypatch.setattr(BellmanPlan, "peak_bytes", oversized)
     with _factored_regimes(execution_config=ExecutionConfig(device_memory_bytes=None)):
-        model, params = CASES["mortality"]()
-    with pytest.raises(UnsupportedModelError, match="memory budget"):
-        model.solve(params=params, log_level="off")
+        factored_model, _ = CASES["mortality"]()
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
+def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lowering runs on its own thread even two `jit` traces deep in pylcm's trace.
+
+    Each period program is called inside a `jit` inside a `jit` while pylcm traces its
+    own program, so the group's first lowering and admission start from there.
+    """
+    model, params = CASES["mortality"]()
+    called = program.LazyGroupProgram.__call__
+    lowered_nested: list[bool] = []
+
+    # keyword-only-exempt: primary-argument=self
+    def nested(
+        self: program.LazyGroupProgram,
+        *,
+        period: Period,
+        age: ValueND,
+        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        flat_params: FlatParamsView,
+        **grids: ValueND,
+    ) -> FloatND:
+        lowered_nested.append(self.group is None and self.composition is None)
+        return jax.jit(
+            jax.jit(
+                lambda: called(
+                    self,
+                    period=period,
+                    age=age,
+                    next_regime_to_V_arr=next_regime_to_V_arr,
+                    flat_params=flat_params,
+                    **grids,
+                )
+            )
+        )()
+
+    monkeypatch.setattr(program.LazyGroupProgram, "__call__", nested)
+    with _factored_regimes():
+        factored_model, _ = CASES["mortality"]()
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
+    assert any(lowered_nested), "no group was lowered inside the nested jit"
 
 
 def test_a_plan_whose_estimate_alone_is_over_budget_is_compiled_and_admitted(

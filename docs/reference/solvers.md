@@ -281,16 +281,18 @@ rewritten with exact rules: narrower scopes, utility split into additive terms, 
 expectations and maximizations reordered where the arithmetic allows. The cheapest plan
 whose memory fits the model's per-device budget
 ([`ExecutionConfig.device_memory_bytes`](runtime_and_results.md#execution-configuration),
-after its headroom; when it budgets nothing, half the host's physical memory on CPU
-and unbounded on an accelerator) is compiled, checked against XLA's
-own memory report at the first solve. `verbose=True` logs each regime's planning and admission to the `lcm` logger.
+after its headroom; when it budgets nothing, as by default on CPU, the plan is
+unbounded) is compiled, checked against XLA's own memory report at the first solve.
+The plan, and with it the order of the sums, depends on the budget and the device, so
+values can differ by rounding between machines and budgets, as `GridSearch`'s do
+between action-block widths. `verbose=True` logs each regime's planning and admission to the `lcm` logger.
 
 Simulation recomputes each agent's choice from the stored values, as for `GridSearch`:
 per agent and action, the current utility and the expected next-period value at the
 agent's next states. Its memory grows with the agents' actions and next-period
-outcomes, not with the regime's state grid. The solve sums in another order, so where
-two actions' values agree to rounding the simulated choice can differ from the one the
-solve's maximization took; a saved solution simulates the same way under any budget.
+outcomes, not with the regime's state grid. At a near-tie, where two actions' values
+agree to rounding, the simulated choice can differ from the solve's argmax, because the
+solve sums in another order. A saved solution simulates the same way under any budget.
 
 A regime with several members ([`CollectiveUtility`](collective_regimes.md#api-collective-utility)) is solved
 with every table carrying the member axis: each maximization picks the members' common
