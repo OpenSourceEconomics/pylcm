@@ -66,18 +66,20 @@ These obligations apply to ordinary work:
 
 ### Running tests
 
-Never run the test suite directly in this session — dispatch it to a subagent (the
-`Agent` tool: `subagent_type: "fork"` for a quick check, a fresh agent for a longer
-one). This keeps a battery's console output out of this session's context.
+A battery's console output must not enter the session's context, and its evidence must
+survive a killed run. Redirect the console to a log file and read the counts from the
+junit XML. A subagent is worthwhile when the battery is long, runs remotely, or needs
+its own babysitting; for a run you can start in the background and read back from the
+XML, it adds cost and a lossy handoff.
 
 Local test batteries, including full suites, share one aggregate `cap` memory budget and
 must remain serialized. Full suites in independent Marvin Slurm allocations may run
 concurrently when each job has explicit CPU and memory limits.
 
-Give the subagent the exact invocation:
+The invocation, whoever runs it:
 
 ```
-pixi run -e <env> pytest <target> -v --junitxml=<abs-path>.xml
+pixi run -e <env> pytest <target> -v --junitxml=<abs-path>.xml > <abs-path>.log 2>&1
 ```
 
 - Never `-q` — `--junitxml` is written only when the run finishes, so a run that gets
@@ -87,13 +89,9 @@ pixi run -e <env> pytest <target> -v --junitxml=<abs-path>.xml
 - Never pipe into `head`/`tail` — it truncates the output *and* hands you the filter's
   exit status instead of pytest's, so a run that failed and a run that passed both read
   as success.
-- Have the subagent read the junit XML itself and report back the exact pass/fail/error
-  counts and each failing test's nodeid — not a console dump, not a paraphrase.
+- Report the exact pass/fail/error counts and each failing test's nodeid from the junit
+  XML — not a console dump, not a paraphrase. A subagent given a battery does the same.
 
-A global `PreToolUse` hook (`enforce-observability.py`) already rejects `-q` and
-tail/head piping and requires `--junitxml` on any battery-shaped run, including one
-wrapped in `zsh -ic "cap pixi run … pytest …"` for a Marvin job. It does **not** enforce
-dispatch to a subagent — that was tried and reverted, because PreToolUse hooks apply
-identically inside a subagent's own Bash calls, so a hard "you must delegate" rule
-denies the subagent the moment it tries to run the very command it was told to run.
-Delegation is therefore a convention here, not a mechanically enforced one.
+A global `PreToolUse` hook (`enforce-observability.py`) rejects `-q` and tail/head
+piping and requires `--junitxml` on any battery-shaped run, including one wrapped in
+`zsh -ic "cap pixi run … pytest …"` for a Marvin job.
