@@ -589,7 +589,7 @@ _CERTIFIED_CORRIDOR_SOURCES = (
 # Source seals and corridor anchors require semantic verification of the combined
 # inventories before refresh; these inherited pins deliberately retain that gate.
 _SOURCE_SEALS = {
-    "src/_lcm/current_iid.py": "a2c81879e79c3d65ebc40dc6271b3e54d98b44efb87e331b4205736b56b4116a",
+    "src/_lcm/current_iid.py": "d3ea1eea129bd8385e5b3e3631c2050f69dcdec88b388b4e6b3409264c711a0b",
     "src/_lcm/simulation/current_iid.py": "3b35b30d2c6d220ea34d78190fa64dc2188410fd3768da81f8507ecb1bdec556",
     "src/_lcm/egm/asset_row.py": "af596494b8807e25324ddeffd9796e7b7e77bbf21106956976d3ba3c3a842182",
     "src/_lcm/egm/continuation.py": "dcd7b86e6013ae529450d29525f1ed65599f505e1c109dc5d53f650ebb89cc56",
@@ -768,7 +768,7 @@ _SOURCE_SEALS = {
     "src/_lcm/power_mean.py": "c6765430269abadea3d46196071be20173411632836848b73844b9a8c833b60c",
     "src/_lcm/simulation/random_address.py": "d8c04604441bc6cd05131dc664b85b4fe71052eeffa017d98b06fbef6f8564c0",
     "src/lcm/shocks.py": "48862d96c900d673bc5844fdc9f62e58e3e1b6086d3f1f2a95094100c3d80e6f",
-    "src/_lcm/shock_overrides.py": "c7ad8a1271908bce5b4bdf1b2e1df6d2192c1e26b166c9794d6d16a0e73c6ede",
+    "src/_lcm/shock_overrides.py": "df9a12ebd4c5caf9d1d6705fc8be6422c25974145769becc7593d2380f5bf2e2",
     "src/_lcm/simulation/current_iid_overrides.py": "89b895faadc35e9e69777593c9035b50595b6d297c099ce1fa807c6b1ffad8fb",
 }
 
@@ -844,7 +844,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_CurrentIIDExpectation.__call__": "2b28b731bf028e0c2306e9cf3c2ed09966df501e1e9dd1a33fba4f740f9545d1",
             "_CurrentIIDDraw.__call__": "7ce39001b0ed20783c07d11cd154f8c0cbef19a2b36f7be1b6145a20830b8b0b",
             "_evaluate_node": "ac1440ffe2adb9a429bbd8106513dc2837b831da70c043cad710f48c023ec645",
-            "CurrentIIDDrawPlan.realise": "019dad917df68369e9a283d6a3ae44c1fdf1a31e7b96927032ad87fa93420cf2",
+            "CurrentIIDDrawPlan.realise": "39853ab25e031b4a9c3ffd7fefdd0b3b5b11a1c9ec836e159a078f5ca583de5a",
             "_draw_base_value": "cff2aa1500defa96d27574326cb93f587f63f9ba7f189abfd7d91b16c388c6cb",
             "_law_inputs": "a505c6eea76c5b2556e7df4284d3c938d93387fed9cf2d50c4090d3349c76ac2",
         },

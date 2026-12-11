@@ -293,9 +293,11 @@ def _recover_factor(
     all_observed, none_observed = jnp.all(observed), ~jnp.any(observed)
     # A seedless baseline is only a private support candidate, never draw evidence.
     independent = (
-        jnp.stack(tuple(completion.values()))
+        jnp.stack(tuple(completion[name] for name in group.shocks))
         if completion is not None
-        else jnp.zeros_like(jnp.stack(tuple(coordinates.values())))
+        else jnp.zeros_like(
+            jnp.stack(tuple(coordinates[name] for name in group.shocks))
+        )
     )
     for index, name in enumerate(group.shocks):
         contribution = jnp.sum(factor[index, :index] * independent[:index])
@@ -669,7 +671,7 @@ def _finish_supplied_group(
         )
         valid &= factor_valid
     realised, _ = group._realise(  # noqa: SLF001 - same producing forward image
-        base_nodes=jnp.stack(tuple(coordinates.values()))[None],
+        base_nodes=jnp.stack(tuple(coordinates[name] for name in group.shocks))[None],
         nodes=None,
         params=params,
         inputs=inputs,
