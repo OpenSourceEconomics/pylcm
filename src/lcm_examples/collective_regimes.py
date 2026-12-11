@@ -110,7 +110,7 @@ def get_shared_decision_model() -> Model:
     both members' values at that common argmax.
     """
     shared_utility = CollectiveUtility(
-        utilities={"f": _shared_utility_f, "m": _shared_utility_m}
+        utilities={"m": _shared_utility_m, "f": _shared_utility_f}, tie_order=("f", "m")
     )
     couple = Regime(
         states={"wage": _SHARED_WAGE_GRID},
@@ -210,7 +210,11 @@ def get_dissolution_model(
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _participation_utility_f, "m": _participation_utility_m}
+                utilities={
+                    "m": _participation_utility_m,
+                    "f": _participation_utility_f,
+                },
+                tie_order=("f", "m"),
             )
         },
         composition_action=CompositionAction(
@@ -235,7 +239,8 @@ def get_dissolution_model(
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _effort_cost_utility, "m": _effort_cost_utility}
+                utilities={"m": _effort_cost_utility, "f": _effort_cost_utility},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -244,7 +249,8 @@ def get_dissolution_model(
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _effort_cost_utility, "m": _effort_cost_utility}
+                utilities={"m": _effort_cost_utility, "f": _effort_cost_utility},
+                tie_order=("f", "m"),
             )
         },
     )

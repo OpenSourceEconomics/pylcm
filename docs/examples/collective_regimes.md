@@ -16,8 +16,8 @@ through the values by hand.
 
 The couple chooses work or leisure at a wage of 8 or 40. Member `f` gains 30 from
 leisure and consumes her wage when working; member `m` values consumption twice as
-strongly and gets nothing from leisure. One `CollectiveUtility` declares both, and its
-keys are the regime's members in the order written:
+strongly and gets nothing from leisure. One `CollectiveUtility` declares both: its keys
+are the regime's members, and `tie_order` names their order:
 
 ```python
 couple = Regime(
@@ -27,6 +27,7 @@ couple = Regime(
     functions={
         "utility": CollectiveUtility(
             utilities={"f": utility_f, "m": utility_m},
+            tie_order=("f", "m"),
         )
     },
 )
@@ -49,11 +50,11 @@ solution.values[0]["couple"]
  [ 78. 156.]]
 ```
 
-Rows are the two wage nodes, columns `f` and `m` in the order the `utilities` keys were
-written. Both entries of a row are read at one common choice, so they are not two
-separate optimizations. At the low wage node the couple works — working lifts next
-period's wage to 40, where `m`'s consumption value dominates — and `f` is carried to 46
-even though the leisure branch would have been worth 58.5 to her.
+Rows are the two wage nodes, columns `f` and `m` in the order `tie_order` names. Both
+entries of a row are read at one common choice, so they are not two separate
+optimizations. At the low wage node the couple works — working lifts next period's wage
+to 40, where `m`'s consumption value dominates — and `f` is carried to 46 even though
+the leisure branch would have been worth 58.5 to her.
 
 ## Participation and dissolution
 

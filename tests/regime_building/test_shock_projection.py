@@ -473,11 +473,12 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _wife_stay_bargained if bargained else _wife_stay,
                             "m": _husband_stay_bargained
                             if bargained
                             else _husband_stay,
-                        }
+                            "f": _wife_stay_bargained if bargained else _wife_stay,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -485,7 +486,7 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                         "f": Destination(regime="alone_f", projection=projection),
                         "m": Destination(regime="alone_m", projection=projection),
                     },
-                    rule=PCOnWeight(state="theta", tie="leave")
+                    rule=PCOnWeight(state="theta", tie="leave", increasing_favours="f")
                     if bargained
                     else PCOnActions(tie="leave"),
                     available=_bonus_seen if rule == "available" else None,
@@ -561,7 +562,7 @@ def _formation(*, law: Law) -> Model:
                 states={"skill": skill, "assets": IrregSpacedGrid(points=_ASSETS / 2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _couple_f, "m": _alone_m}
+                        utilities={"m": _alone_m, "f": _couple_f}, tie_order=("f", "m")
                     )
                 },
                 shocks=("bonuses",),
@@ -720,7 +721,9 @@ def _destination_law_formation(*, shock: str) -> Model:
             "couple": Regime(
                 states={"edu_m": binary, "edu_f": binary},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": wife, "m": husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": husband, "f": wife}, tie_order=("f", "m")
+                    )
                 },
                 shocks=("jobs_m",),
             ),
@@ -896,7 +899,9 @@ def _separating_pair(
             "couple": Regime(
                 states={"x": _X},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _land_m, "f": _land_f}, tie_order=("f", "m")
+                    )
                 },
                 shocks=("gg",),
             )
@@ -930,7 +935,9 @@ def _separating_pair(
             "pair": Regime(
                 states={"y": _X} if source_state else {},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _stay, "m": _stay})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _stay, "f": _stay}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations=destinations,
@@ -1048,6 +1055,7 @@ def test_observed_group_law_read_at_two_transfers_names_the_member_and_transfer(
         name="s",
         candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
         default=_no_transfer,
+        increasing_favours="f",
     )
     with pytest.raises(RegimeInitializationError) as error:
         _separating_pair(
@@ -1111,7 +1119,9 @@ def _consent_formation() -> Model:
             "couple": Regime(
                 states={"x": _X},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _land_m, "f": _land_f}, tie_order=("f", "m")
+                    )
                 },
                 shocks=("gg",),
             ),
@@ -1206,7 +1216,8 @@ def _proved_two_period_model() -> Model:
                 state_transitions=transitions,
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _stay_payoff, "m": _stay_payoff}
+                        utilities={"m": _stay_payoff, "f": _stay_payoff},
+                        tie_order=("f", "m"),
                     ),
                     "second_high": _second_high_in_pair,
                 },
@@ -1234,7 +1245,8 @@ def _proved_two_period_model() -> Model:
                 states=states,
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _last_payoff, "m": _last_payoff}
+                        utilities={"m": _last_payoff, "f": _last_payoff},
+                        tie_order=("f", "m"),
                     )
                 },
             ),

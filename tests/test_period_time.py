@@ -2037,7 +2037,8 @@ def _consent_shock_model(*, single_f_reads: bool) -> lcm.Model:
             "couple": lcm.Regime(
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": _couple_f_utility, "m": _couple_m_utility}
+                        utilities={"m": _couple_m_utility, "f": _couple_f_utility},
+                        tie_order=("f", "m"),
                     )
                 }
             ),
@@ -2259,6 +2260,7 @@ def _player_regime(
                         for player in players
                     }
                 ),
+                tie_order=players,
             )
         },
     )
@@ -2440,7 +2442,8 @@ def _marriage() -> lcm.Model:
             state_transitions={"wealth": _wealth_kept},
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"f": _match_quality, "m": _match_quality}
+                    utilities={"m": _match_quality, "f": _match_quality},
+                    tie_order=("f", "m"),
                 )
             },
             composition_action=lcm.CompositionAction(
@@ -2461,9 +2464,10 @@ def _marriage() -> lcm.Model:
                 "consumption": _shared_consumption,
                 "utility": lcm.CollectiveUtility(
                     utilities={
-                        "f": _half_of_consumption_utility,
                         "m": _half_of_consumption_utility,
-                    }
+                        "f": _half_of_consumption_utility,
+                    },
+                    tie_order=("f", "m"),
                 ),
             },
         ),
@@ -2471,7 +2475,8 @@ def _marriage() -> lcm.Model:
             states={"wealth": couple_wealth},
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"f": _final_couple_utility, "m": _final_couple_utility}
+                    utilities={"m": _final_couple_utility, "f": _final_couple_utility},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -3814,7 +3819,7 @@ def _paid(*, share: FloatND) -> FloatND:
 def _settling_couple() -> lcm.Model:
     """A couple that may separate at a transfer in the first stage of a period."""
     household = lcm.CollectiveUtility(
-        utilities={"a": _couple_utility, "b": _couple_utility}
+        utilities={"b": _couple_utility, "a": _couple_utility}, tie_order=("a", "b")
     )
     return lcm.Model(
         n_periods=2,
@@ -3833,6 +3838,7 @@ def _settling_couple() -> lcm.Model:
                                 start=0.0, stop=1.0, n_points=5
                             ),
                             default=_half_reading_period,
+                            increasing_favours="a",
                         )
                     ),
                     destinations={
@@ -3925,6 +3931,7 @@ def _landing_settlement() -> lcm.MutualConsent:
             name="share",
             candidates=lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=5),
             default=_half,
+            increasing_favours="a",
         )
     )
 
@@ -3994,7 +4001,8 @@ def _landing_couple(
                 "utility": lcm.CollectiveUtility(
                     utilities=dict(reversed(utilities.items()))
                     if permuted
-                    else utilities
+                    else utilities,
+                    tie_order=("b", "a") if permuted else ("a", "b"),
                 )
             },
             constraints=stay,
@@ -4143,7 +4151,7 @@ def test_later_stage_destination_requires_feasibility_at_each_possible_shock(
     "rule",
     [
         lcm.PCOnActions(tie="leave"),
-        lcm.PCOnWeight(state="mu", tie="leave"),
+        lcm.PCOnWeight(state="mu", tie="leave", increasing_favours="a"),
         _landing_settlement(),
     ],
     ids=_rule_id,
@@ -4349,7 +4357,8 @@ def test_a_later_stage_destination_solved_on_an_endogenous_grid_is_refused() -> 
                     states={"wealth": wealth},
                     functions={
                         "utility": lcm.CollectiveUtility(
-                            utilities={"a": _landed_wealth, "b": _landed_wealth}
+                            utilities={"b": _landed_wealth, "a": _landed_wealth},
+                            tie_order=("a", "b"),
                         )
                     },
                     composition_action=lcm.CompositionAction(
@@ -5266,7 +5275,8 @@ def _onward_couple(*, topology: str, by_hand: bool) -> lcm.Model:
                 states={"wealth": _couple_wealth_grid()},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"a": _onward_inside_a, "b": _seven}
+                        utilities={"b": _seven, "a": _onward_inside_a},
+                        tie_order=("a", "b"),
                     )
                 },
                 constraints={"allowed": _onward_couple_may_stay},

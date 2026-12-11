@@ -1554,7 +1554,11 @@ def _household(*, m_utility: UserFunction | Phased) -> UserRegime:
         states={"wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
         state_transitions={"wealth": fixed_transition("wealth")},
         actions={"work": DiscreteGrid(category_class=_Work)},
-        functions={"utility": CollectiveUtility(utilities={"f": _u_f, "m": m_utility})},
+        functions={
+            "utility": CollectiveUtility(
+                utilities={"m": m_utility, "f": _u_f}, tie_order=("f", "m")
+            )
+        },
     )
 
 
@@ -1567,7 +1571,9 @@ def test_phased_member_utility_without_value_grids_builds_and_solves(
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_terminal, "m": _u_terminal})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_terminal, "f": _u_terminal}, tie_order=("f", "m")
+            )
         },
     )
     model = Model(
@@ -1637,7 +1643,8 @@ def test_phased_member_utility_beside_a_value_grid_elsewhere_builds(
                 states={"wealth": wealth},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _u_terminal, "m": _u_terminal}
+                        utilities={"m": _u_terminal, "f": _u_terminal},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -2792,9 +2799,10 @@ def _couple_regime(*, values: bool, terminal: bool) -> UserRegime:
             functions={
                 "utility": CollectiveUtility(
                     utilities={
-                        "f": convert(_income_utility_terminal),
                         "m": convert(_income_utility_terminal),
-                    }
+                        "f": convert(_income_utility_terminal),
+                    },
+                    tie_order=("f", "m"),
                 )
             },
         )
@@ -2805,9 +2813,10 @@ def _couple_regime(*, values: bool, terminal: bool) -> UserRegime:
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": convert(_income_utility_f),
                     "m": convert(_income_utility_m),
+                    "f": convert(_income_utility_f),
                 },
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights={"f": convert(_weight_f), "m": 0.5}),
             )
         },

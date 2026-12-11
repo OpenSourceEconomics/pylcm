@@ -91,7 +91,9 @@ def test_terminal_members_without_per_member_utility_is_rejected() -> None:
             "consumption": _CONSUMPTION,
         },
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     widowed = Regime(
@@ -101,7 +103,9 @@ def test_terminal_members_without_per_member_utility_is_rejected() -> None:
             "consumption": _CONSUMPTION,
         },
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": None})
+            "utility": CollectiveUtility(
+                utilities={"m": None, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
 
@@ -159,7 +163,9 @@ def test_household_with_a_one_member_solver_is_refused(
             actions={"consumption": _CONSUMPTION},
             state_transitions={"wealth": lambda wealth: wealth},
             functions={
-                "utility": CollectiveUtility(utilities={"f": _utility, "m": _utility})
+                "utility": CollectiveUtility(
+                    utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
+                )
             },
             solver=solver,
             liquid=LiquidMargin(

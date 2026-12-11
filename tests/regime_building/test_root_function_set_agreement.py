@@ -233,9 +233,10 @@ def _make_regimes() -> dict[str, Regime]:
             "wage_group": _wage_group,
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _utility_f_with_group,
                     "m": Phased(solve=_utility_m_solve, simulate=_utility_m_simulate),
-                }
+                    "f": _utility_f_with_group,
+                },
+                tie_order=("f", "m"),
             ),
         },
         derived_categoricals={"wage_group": DiscreteGrid(category_class=WageGroup)},
@@ -247,7 +248,8 @@ def _make_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_collective, "m": _utility_collective}
+                utilities={"m": _utility_collective, "f": _utility_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -256,7 +258,8 @@ def _make_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_collective, "m": _utility_collective}
+                utilities={"m": _utility_collective, "f": _utility_collective},
+                tie_order=("f", "m"),
             )
         },
     )

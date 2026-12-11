@@ -124,7 +124,9 @@ def _build_model(
         states={"wage_shock_f": shock},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _married_f, "m": _married_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _married_m, "f": _married_f}, tie_order=("f", "m")
+            )
         },
     )
     single_f = Regime(

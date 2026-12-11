@@ -347,7 +347,8 @@ class ExecutionConfig:
     feasibility, and a collective regime's member values at its winner — which every
     device merges in partition order. Values equal the unpartitioned solve. The
     winning action is also the same, because both routes give a tie to the
-    members in declared order and then to the lowest action identity, and the
+    members in the order of `CollectiveUtility.tie_order` and then to the lowest
+    action identity, and the
     partition does not change identities. Feasible `-inf` stays distinct from
     an all-infeasible cell, and signed zeros and NaNs keep their usual
     conventions.

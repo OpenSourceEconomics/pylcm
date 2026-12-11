@@ -430,7 +430,7 @@ def test_physical_name_cannot_shadow_generated_collective_function() -> None:
             regime=Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _utility, "m": _utility}
+                        utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
                     )
                 }
             ),

@@ -139,7 +139,9 @@ def _build_nan_model(
         states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=3)},
         state_transitions={"wealth": next_wealth},
         functions={
-            "utility": CollectiveUtility(utilities={"f": utility, "m": utility})
+            "utility": CollectiveUtility(
+                utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+            )
             if household
             else utility
         },
@@ -148,7 +150,8 @@ def _build_nan_model(
     terminal = UserRegime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": terminal_utility, "m": terminal_utility}
+                utilities={"m": terminal_utility, "f": terminal_utility},
+                tie_order=("f", "m"),
             )
             if household
             else terminal_utility

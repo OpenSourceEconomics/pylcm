@@ -5,6 +5,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A collective regime names its member order
+
+- `CollectiveUtility` takes `tie_order`, the tuple of its members. It is required with
+  two or more members and must name each member exactly once; a regime with one member
+  may omit it. The member axis of every published array and the tie rule of the
+  members' joint choice follow `tie_order`. The order in which the `utilities` keys are
+  written no longer means anything.
+- `PCOnWeight` takes `increasing_favours`, the member whom an increasing node of the
+  Pareto weight state favours, required exactly when `state` is given. `Transfer`
+  takes the required `increasing_favours`, the member whom increasing candidate
+  transfers favour. Each must name a member of the regime. Both directions used to
+  favour the first `utilities` key.
+
 ### A law for a state that no regime carries is refused
 
 - A `state_transitions` entry for a state that neither its own regime nor any of its

@@ -521,7 +521,7 @@ def _make_one_axis_collective_model(
                 actions={"consumption": LinSpacedGrid(start=0.5, stop=1, n_points=2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": utility_f, "m": utility_m}
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
                     )
                 },
             ),
@@ -529,7 +529,8 @@ def _make_one_axis_collective_model(
                 states={"wealth": LinSpacedGrid(start=1, stop=4, n_points=4)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": terminal_f, "m": terminal_m}
+                        utilities={"m": terminal_m, "f": terminal_f},
+                        tie_order=("f", "m"),
                     )
                 },
             ),

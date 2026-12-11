@@ -186,7 +186,9 @@ def _household(
                 },
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _female, "m": _male})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _male, "f": _female}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -317,11 +319,12 @@ def test_query_only_temporal_params_cover_the_consuming_phase_date(
                     functions={
                         "utility": CollectiveUtility(
                             utilities={
+                                "m": _male,
                                 "f": lcm.Phased(
                                     solve=_dated_female, simulate=_dated_replay_female
                                 ),
-                                "m": _male,
-                            }
+                            },
+                            tie_order=("f", "m"),
                         )
                     },
                 ),
@@ -1034,7 +1037,8 @@ def test_formation_requires_target_policy_information_at_the_actual_choice(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _female_offer, "m": _male_offer}
+                    utilities={"m": _male_offer, "f": _female_offer},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -1277,7 +1281,8 @@ def test_nested_information_uses_each_ancestors_transfer_operands(
             states={"wealth": wealth},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _information_wealth, "m": _information_wealth}
+                    utilities={"m": _information_wealth, "f": _information_wealth},
+                    tie_order=("f", "m"),
                 )
             },
             shocks=("middle_noise",),
@@ -1981,7 +1986,8 @@ def _household_model(
                 state_transitions={"wage": _moved_wage if with_move else _keep},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": source_utility, "m": source_utility},
+                        utilities={"m": source_utility, "f": source_utility},
+                        tie_order=("f", "m"),
                         objective=ParetoObjective(weights={"f": 0.0, "m": 1.0}),
                     )
                 },
@@ -1989,7 +1995,9 @@ def _household_model(
             "pair": Regime(
                 states={"wage": grid},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _husband, "f": _wife}, tie_order=("f", "m")
+                    )
                 },
                 shocks=pair_shocks,
                 composition_action=CompositionAction(
@@ -2304,7 +2312,7 @@ def _formation_model(*, rule: Literal["extrapolate", "clip_state"]) -> Model:
                 states={"wage": grid},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _couple_f, "m": _couple_m}
+                        utilities={"m": _couple_m, "f": _couple_f}, tie_order=("f", "m")
                     )
                 },
                 composition_action=CompositionAction(

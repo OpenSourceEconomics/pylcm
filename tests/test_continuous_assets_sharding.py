@@ -302,7 +302,9 @@ def _regime(
     return Regime(
         actions={"decision": DiscreteGrid(_Three)},
         functions={
-            "utility": CollectiveUtility(utilities={"a": utility, "b": partner})
+            "utility": CollectiveUtility(
+                utilities={"b": partner, "a": utility}, tie_order=("a", "b")
+            )
             if household
             else utility,
             "landing": landing if shift else _landing,
@@ -356,7 +358,7 @@ def _model(
             "terminal": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"a": terminal, "b": terminal}
+                        utilities={"b": terminal, "a": terminal}, tie_order=("a", "b")
                     )
                     if household
                     else terminal

@@ -885,6 +885,7 @@ def _build_terminal_regime(
             "utility": CollectiveUtility(
                 utilities=utilities,
                 objective=objective,
+                tie_order=("f", "m"),
             )
         },
     }

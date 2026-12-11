@@ -1548,9 +1548,13 @@ def unique_maximizer_model() -> Model:
 def collective_model() -> Model:
     """A two-member model whose params name the one admissible candidate."""
     return _build_model(
-        utility=CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m}),
+        utility=CollectiveUtility(
+            utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+        ),
         constraints={"only_target": _only_target},
-        terminal_utility=CollectiveUtility(utilities={"f": _zero_f, "m": _zero_m}),
+        terminal_utility=CollectiveUtility(
+            utilities={"m": _zero_m, "f": _zero_f}, tie_order=("f", "m")
+        ),
     )
 
 
@@ -1589,11 +1593,15 @@ def masked_taste_shock_runtime_model() -> Model:
 @pytest.fixture(scope="module")
 def masked_collective_model() -> Model:
     """Collective model with the same strict ordering for both members."""
-    utility = CollectiveUtility(utilities={"f": _ranked_utility, "m": _ranked_utility})
+    utility = CollectiveUtility(
+        utilities={"m": _ranked_utility, "f": _ranked_utility}, tie_order=("f", "m")
+    )
     return _build_model(
         utility=utility,
         constraints={"candidate_mask": _candidate_mask},
-        terminal_utility=CollectiveUtility(utilities={"f": _zero_f, "m": _zero_m}),
+        terminal_utility=CollectiveUtility(
+            utilities={"m": _zero_m, "f": _zero_f}, tie_order=("f", "m")
+        ),
     )
 
 

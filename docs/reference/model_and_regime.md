@@ -381,23 +381,26 @@ destination must be solved by `GridSearch`, and the composition action cannot ob
 shock that the destination draws. See
 [Several decisions in one period](../user_guide/period_time.md#several-decisions-in-one-period).
 
-`PCOnWeight(state="mu")` first optimizes the Raw stay policy at every node of the
-ordered discrete state that holds the Pareto weight. It supports a regime with two
-members: increasing node order favors the first member in the utility mapping,
-decreasing order the second. If both members accept at the incumbent node, the Pareto
-weight stays there. If one member refuses, the Pareto weight moves one node at a time
-toward that member and stops at the first node where both accept. The members separate
-when both refuse at once, when the path reaches the edge of the grid, or when the other
-member refuses on the path. A later feasible island does not reopen the path. Equality
-follows the rule's `tie`. The values of the outside options are those at the original
-source state, its incumbent node included. They are not evaluated again along the path.
+`PCOnWeight(state="mu", increasing_favours="f")` first optimizes the Raw stay policy at
+every node of the ordered discrete state that holds the Pareto weight. It supports a
+regime with two members: increasing node order favours the member named in
+`increasing_favours`, decreasing order the other member. `increasing_favours` is
+required exactly when `state` is given and must name a member of the regime. If both
+members accept at the incumbent node, the Pareto weight stays there. If one member
+refuses, the Pareto weight moves one node at a time toward that member and stops at the
+first node where both accept. The members separate when both refuse at once, when the
+path reaches the edge of the grid, or when the other member refuses on the path. A later
+feasible island does not reopen the path. Equality follows the rule's `tie`. The values
+of the outside options are those at the original source state, its incumbent node
+included. They are not evaluated again along the path.
 
-`MutualConsent(transfer=Transfer(name="share", candidates=grid, default=f))` lets two
-members shift the divorce transfer before they decide. Every destination's projection
-functions and utility adjustment may read the transfer as the argument `name`. A
-transfer that no destination reads is refused when the model is built, and so is a name
-that is a state, action, function or shock of the source. `candidates` is a continuous
-grid with fixed points; increasing values favour the first member. `default` is the
+`MutualConsent(transfer=Transfer(name="share", candidates=grid, increasing_favours="f", default=f))`
+lets two members shift the divorce transfer before they decide. Every destination's
+projection functions and utility adjustment may read the transfer as the argument
+`name`. A transfer that no destination reads is refused when the model is built, and so
+is a name that is a state, action, function or shock of the source. `candidates` is a
+continuous grid with fixed points; increasing values favour the member named in the
+required `increasing_favours`, which must be a member of the regime. `default` is the
 division by law. It is evaluated at the source node before the action and returns one
 number there: it may read states, parameters, the period, functions of the regime and
 shocks the regime itself draws, and it reads neither an action nor the transfer. Its

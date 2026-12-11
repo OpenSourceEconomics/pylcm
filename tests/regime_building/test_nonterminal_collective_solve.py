@@ -130,14 +130,18 @@ def _make_couple_regimes() -> dict[str, Regime]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
         states={"wage": _WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     return {"couple": couple, "couple_terminal": couple_terminal}
@@ -209,7 +213,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f_mood, "m": _utility_m}
+                utilities={"m": _utility_m, "f": _utility_f_mood}, tie_order=("f", "m")
             )
         },
     )
@@ -230,7 +234,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f_mood, "m": _utility_m}
+                utilities={"m": _utility_m, "f": _utility_f_mood}, tie_order=("f", "m")
             )
         },
     )
@@ -313,7 +317,9 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     laws = bind_laws(
@@ -452,11 +458,13 @@ def test_each_member_aggregates_with_its_own_w_and_certainty_equivalent(
     )
     household = _epstein_zin(
         alive_utility=CollectiveUtility(
-            utilities={"f": epstein_zin.utility_alive, "m": epstein_zin.utility_alive},
+            utilities={"m": epstein_zin.utility_alive, "f": epstein_zin.utility_alive},
+            tie_order=("f", "m"),
             objective=ParetoObjective(weights=weights),
         ),
         dead_utility=CollectiveUtility(
-            utilities={"f": epstein_zin.utility_dead, "m": epstein_zin.utility_dead}
+            utilities={"m": epstein_zin.utility_dead, "f": epstein_zin.utility_dead},
+            tie_order=("f", "m"),
         ),
         koopmans_aggregator={"f": CESAggregator(), "m": LinearAggregator()},
         certainty_equivalent={"f": PowerMean(), "m": LinearExpectation()},
@@ -545,7 +553,8 @@ def _scalar_W_model(
         return CollectiveUtility(
             utilities={
                 member: _SCALAR_W_FUNCTIONS[member][index] for member in member_names
-            }
+            },
+            tie_order=member_names,
         )
 
     return Model(
@@ -665,6 +674,7 @@ def test_a_labelled_parameter_of_a_member_aggregator_is_read_by_label(
     household = CollectiveUtility(
         utilities=dict.fromkeys(members, _invest),
         objective=None if weights is None else ParetoObjective(weights=weights),
+        tie_order=members,
     )
     model = Model(
         regimes={
@@ -672,7 +682,8 @@ def test_a_labelled_parameter_of_a_member_aggregator_is_read_by_label(
                 states={"wealth": _INVESTED_WEALTH_GRID},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities=dict.fromkeys(members, _keep_wealth)
+                        utilities=dict.fromkeys(members, _keep_wealth),
+                        tie_order=members,
                     )
                 },
             ),

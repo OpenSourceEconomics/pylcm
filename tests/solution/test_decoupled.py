@@ -457,14 +457,16 @@ def _household_model(single: lcm.Model) -> lcm.Model:
                 states={"wealth": lcm.DiscreteGrid(Wealth)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": terminal_utility, "m": terminal_utility}
+                        utilities={"m": terminal_utility, "f": terminal_utility},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
             "decide": regime.replace(
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": utility, "m": indifferent_utility},
+                        utilities={"m": indifferent_utility, "f": utility},
+                        tie_order=("f", "m"),
                         objective=lcm.ParetoObjective(weights={"f": 1.0, "m": 0.0}),
                     )
                 }
@@ -918,7 +920,9 @@ def _tie_model(
                 functions={
                     "utility": end_utilities["self"]
                     if single
-                    else lcm.CollectiveUtility(utilities=dict(end_utilities))
+                    else lcm.CollectiveUtility(
+                        utilities=dict(end_utilities), tie_order=("f", "m")
+                    )
                 },
             ),
             "decide": lcm.Regime(
@@ -934,6 +938,7 @@ def _tie_model(
                     else lcm.CollectiveUtility(
                         utilities=dict(utilities),
                         objective=lcm.ParetoObjective(weights=weights),
+                        tie_order=("f", "m"),
                     )
                 },
                 koopmans_aggregator=lcm.Decoupled(
@@ -1564,12 +1569,13 @@ def _rule_composition_action(rule: str) -> lcm.CompositionAction:
     }
     rules = {
         "unilateral": lcm.PCOnActions(),
-        "renegotiation": lcm.PCOnWeight(state="mu"),
+        "renegotiation": lcm.PCOnWeight(state="mu", increasing_favours="f"),
         "transfer": lcm.MutualConsent(
             transfer=lcm.Transfer(
                 name="t",
                 candidates=lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
                 default=_no_payment,
+                increasing_favours="f",
             )
         ),
     }
@@ -1607,7 +1613,8 @@ def _composition_action_model(
                 state_transitions={"s": _s_is_c, "mu": lcm.fixed_transition("mu")},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": _her_utility, "m": _his_utility}
+                        utilities={"m": _his_utility, "f": _her_utility},
+                        tie_order=("f", "m"),
                     )
                 },
                 koopmans_aggregator=additive if forms else aggregator,
@@ -1619,7 +1626,7 @@ def _composition_action_model(
                 states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": _end_s_mu, "m": _end_s_mu}
+                        utilities={"m": _end_s_mu, "f": _end_s_mu}, tie_order=("f", "m")
                     )
                 },
             ),
@@ -1779,6 +1786,7 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
                     "utility": lcm.CollectiveUtility(
                         utilities=utilities,
                         objective=lcm.ParetoObjective(weights={"f": 1.0, "m": 0.0}),
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=None if forms else _read_composition_action(rule),
@@ -1792,9 +1800,10 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
                 functions={
                     "utility": lcm.CollectiveUtility(
                         utilities={
-                            "f": _end_s_mu,
                             "m": _end_zero_mu if forms else _end_s_mu,
-                        }
+                            "f": _end_s_mu,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -2211,9 +2220,10 @@ def _entry_model(
             objective=lcm.ParetoObjective(
                 weights={name: float(name == "x") for name in member_names}
             ),
+            tie_order=member_names,
         )
         end_utility: UserFunction | lcm.CollectiveUtility = lcm.CollectiveUtility(
-            utilities=dict.fromkeys(member_names, zero_utility)
+            utilities=dict.fromkeys(member_names, zero_utility), tie_order=member_names
         )
     else:
         target_utility = deciders_utility

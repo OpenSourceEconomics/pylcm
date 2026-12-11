@@ -114,14 +114,17 @@ def _build_model(
         actions={"choice": DiscreteGrid(category_class=Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": utility_f, "m": utility_m}, objective=objective
+                utilities={"m": utility_m, "f": utility_f},
+                tie_order=("f", "m"),
+                objective=objective,
             )
         },
     )
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -437,12 +440,15 @@ def _three_member_solution(order: tuple[str, ...]) -> np.ndarray:
                 objective=ParetoObjective(
                     weights={name: weights[name] for name in order}
                 ),
+                tie_order=order,
             )
         },
     )
     household_terminal = Regime(
         functions={
-            "utility": CollectiveUtility(utilities=dict.fromkeys(order, _terminal_zero))
+            "utility": CollectiveUtility(
+                utilities=dict.fromkeys(order, _terminal_zero), tie_order=order
+            )
         },
     )
     model = Model(
@@ -518,7 +524,8 @@ def _build_carried_power_model() -> Model:
         actions={"choice": DiscreteGrid(category_class=Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f, "m": _utility_m},
+                utilities={"m": _utility_m, "f": _utility_f},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(
                     weights={"f": _weight_f_by_power, "m": _weight_m_by_power}
                 ),
@@ -528,7 +535,8 @@ def _build_carried_power_model() -> Model:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -580,7 +588,8 @@ def test_a_carried_weight_preserves_ordinary_imputation_dependencies() -> None:
         functions={
             "power_signal": _power_signal,
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f, "m": _utility_m},
+                utilities={"m": _utility_m, "f": _utility_f},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(
                     weights={"f": _weight_f_by_power, "m": _weight_m_by_power}
                 ),
@@ -590,7 +599,8 @@ def test_a_carried_weight_preserves_ordinary_imputation_dependencies() -> None:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )

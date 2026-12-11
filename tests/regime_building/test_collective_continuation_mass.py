@@ -303,7 +303,8 @@ def _source_functions(
         return {"utility": per_member[member]}
     return {
         "utility": CollectiveUtility(
-            utilities={name: per_member[name] for name in household}
+            utilities={name: per_member[name] for name in household},
+            tie_order=household,
         )
     }
 
@@ -317,7 +318,8 @@ def _terminal_functions(
         return {"utility": per_member[member]}
     return {
         "utility": CollectiveUtility(
-            utilities={name: per_member[name] for name in household}
+            utilities={name: per_member[name] for name in household},
+            tie_order=household,
         )
     }
 

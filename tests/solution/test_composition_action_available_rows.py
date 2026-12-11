@@ -477,7 +477,9 @@ def _rare_pair(
             states={"wealth": wealth},
             actions={"work": work},
             functions={
-                "utility": CollectiveUtility(utilities=dict.fromkeys(members, utility))
+                "utility": CollectiveUtility(
+                    utilities=dict.fromkeys(members, utility), tie_order=members
+                )
                 if landing
                 else utility
             },
@@ -517,7 +519,9 @@ def _rare_pair(
         states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2, off_grid="raise")},
         actions={"work": work},
         functions={
-            "utility": CollectiveUtility(utilities=dict.fromkeys(members, _zero))
+            "utility": CollectiveUtility(
+                utilities=dict.fromkeys(members, _zero), tie_order=members
+            )
         },
     )
     return Model(

@@ -274,7 +274,8 @@ def _make_consent_model() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _married_utility_f, "m": _married_utility_m}
+                utilities={"m": _married_utility_m, "f": _married_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )

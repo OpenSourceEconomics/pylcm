@@ -598,7 +598,7 @@ def _phased_regime(slot: str) -> Regime:
     utility = {
         "utility": phased_utility,
         "member_utility": CollectiveUtility(
-            utilities={"f": phased_utility, "m": _log_utility}
+            utilities={"f": phased_utility, "m": _log_utility}, tie_order=("f", "m")
         ),
     }.get(slot, _log_utility)
     functions = {"utility": utility}
@@ -624,7 +624,7 @@ def _phased_regime(slot: str) -> Regime:
 
 def _phased_model(slot: str) -> Model:
     end = (
-        CollectiveUtility(utilities={"f": _zero, "m": _zero})
+        CollectiveUtility(utilities={"f": _zero, "m": _zero}, tie_order=("f", "m"))
         if slot == "member_utility"
         else _zero
     )

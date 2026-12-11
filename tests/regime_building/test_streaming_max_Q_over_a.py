@@ -974,7 +974,9 @@ def _next_wealth(
 
 def _width_regime(*, household: bool, terminal: bool) -> Regime:
     utility = (
-        CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+        CollectiveUtility(
+            utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+        )
         if household
         else _utility_f
     )

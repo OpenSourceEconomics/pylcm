@@ -558,6 +558,7 @@ def _collective(
     overrides = overrides or {}
     return CollectiveUtility(
         utilities={name: overrides.get(name, default) for name in names},
+        tie_order=names,
         objective=ParetoObjective(weights=_weights(names, weights)),
     )
 

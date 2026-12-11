@@ -165,7 +165,8 @@ def _make_shared_fallback_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -174,7 +175,8 @@ def _make_shared_fallback_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -371,14 +373,18 @@ def _make_all_collective_regimes() -> dict[str, Regime]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_couple_f, "m": _u_couple_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_couple_m, "f": _u_couple_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
         states={"wage": _WAGE_GRID_2},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_couple_f, "m": _u_couple_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_couple_m, "f": _u_couple_f}, tie_order=("f", "m")
+            )
         },
     )
     return {"couple": couple, "couple_terminal": couple_terminal}
@@ -488,7 +494,8 @@ def _make_stateless_collective_regime() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_stateless_f, "m": _u_stateless_m}
+                utilities={"m": _u_stateless_m, "f": _u_stateless_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -578,9 +585,10 @@ def test_stateless_collective_without_any_action_finalizes() -> None:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": lambda: jnp.asarray(3.0),
                             "m": lambda: jnp.asarray(7.0),
-                        }
+                            "f": lambda: jnp.asarray(3.0),
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
             )

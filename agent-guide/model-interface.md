@@ -281,14 +281,19 @@ booleans as array indices inside JIT. Use `jnp.int32(...)` to cast.
 
 Every regime has **members**: `Regime.members` is `("self",)` for a regime declared
 with a plain utility function, and the `utilities` keys of a `CollectiveUtility`, in
-insertion order, for a household; those fix the trailing axis of `V` and of every
-published array. A household may not name a member `"self"`. Everything is declared in a
+the order its `tie_order` names (required with two or more members), for a household;
+that order fixes the trailing axis of `V` and of every published array and breaks ties
+in the joint choice. The order of the `utilities` mapping means nothing. A household may not name a member `"self"`. Everything is declared in a
 slot that already exists: the regime's utility, its `composition_action`, and the `Transition` on its
 `Model(edges=...)` entry:
 
 ```python
 Regime(
-    functions={"utility": CollectiveUtility(utilities={"f": u_f, "m": u_m})},
+    functions={
+        "utility": CollectiveUtility(
+            utilities={"f": u_f, "m": u_m}, tie_order=("f", "m")
+        )
+    },
 )
 
 # The gate lives on the source's edges, beside the law, keyed by TARGET

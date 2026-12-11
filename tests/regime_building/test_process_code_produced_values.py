@@ -248,7 +248,9 @@ def _dissolution_model(*, on_node: bool, enable_jit: bool) -> Model:
         regimes={
             "source": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _zero, "m": _zero})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _zero, "f": _zero}, tie_order=("f", "m")
+                    )
                 },
                 state_transitions={"z": {"a": _entry_zero}},
             ),
@@ -257,7 +259,8 @@ def _dissolution_model(*, on_node: bool, enable_jit: bool) -> Model:
                 actions={"work": work},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _code_utility, "m": _code_utility}
+                        utilities={"m": _code_utility, "f": _code_utility},
+                        tie_order=("f", "m"),
                     )
                 },
                 constraints={"feasible": _off_middle_node},

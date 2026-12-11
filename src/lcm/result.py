@@ -74,7 +74,8 @@ class PolicyLookup:
     including the selected centered shock. This is generally not a logsum of
     `Qc`: the choice probabilities come from the objective profile.
 
-    The trailing axis is the regime's members, in member order: one entry,
+    The trailing axis is the regime's members, in member order (the
+    `CollectiveUtility.tie_order` of a regime with several members): one entry,
     `"self"`, for a regime declared with a plain utility function. In a regime
     with several members and taste shocks, the deciding member's entry is its
     smoothed maximum. Every other member's entry is its mean action value under

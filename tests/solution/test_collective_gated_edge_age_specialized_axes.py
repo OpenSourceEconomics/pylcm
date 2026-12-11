@@ -115,7 +115,7 @@ def _build_pair_model() -> Model:
         actions={"effort": DiscreteGrid(category_class=_Effort)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _no_felicity, "m": _no_felicity}
+                utilities={"m": _no_felicity, "f": _no_felicity}, tie_order=("f", "m")
             )
         },
     )
@@ -125,7 +125,8 @@ def _build_pair_model() -> Model:
         actions={"effort": DiscreteGrid(category_class=_Effort)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _pair_felicity_f, "m": _pair_felicity_m}
+                utilities={"m": _pair_felicity_m, "f": _pair_felicity_f},
+                tie_order=("f", "m"),
             )
         },
         constraints={"ir_f": _wife_participates},
@@ -135,7 +136,8 @@ def _build_pair_model() -> Model:
         actions={"effort": DiscreteGrid(category_class=_Effort)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _no_felicity_on_w, "m": _no_felicity_on_w}
+                utilities={"m": _no_felicity_on_w, "f": _no_felicity_on_w},
+                tie_order=("f", "m"),
             )
         },
     )

@@ -81,7 +81,9 @@ def _feasible(first: ContinuousState) -> BoolND:
 def _model(*, kind: str, width: int) -> Model:
     """Use two state axes and an unchanged action reducer of each supported kind."""
     utility = (
-        CollectiveUtility(utilities={"f": _utility, "m": _other_utility})
+        CollectiveUtility(
+            utilities={"m": _other_utility, "f": _utility}, tie_order=("f", "m")
+        )
         if kind == "collective"
         else _utility
     )

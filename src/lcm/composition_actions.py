@@ -14,9 +14,7 @@ from _lcm.utils.error_messages import path_segment_name_errors
 from lcm.exceptions import GridInitializationError, RegimeInitializationError
 from lcm.phased import Phased
 from lcm.shocks import MonteCarlo, QuasiMonteCarlo
-from lcm.typing import RegimeName, StateName, UserFunction
-
-type MemberName = str
+from lcm.typing import MemberName, RegimeName, StateName, UserFunction
 
 
 @beartype(conf=REGIME_CONF)
@@ -94,7 +92,13 @@ class Transfer:
     name: str
     """Argument name under which projections and utility adjustments read it."""
     candidates: Grid
-    """Ordered candidate values; increasing order favours the first member."""
+    """Ordered candidate values; increasing values favour `increasing_favours`."""
+    increasing_favours: MemberName
+    """The member whom an increasing transfer favours.
+
+    Must be a member of the regime; the other member is favoured by decreasing
+    values.
+    """
     default: UserFunction
     """The division by law: one number at the source node, before the action.
 
@@ -144,8 +148,9 @@ class PCOnWeight:
 
     Each member must consent to stay. Each member's value of staying is compared with
     the value of its outside option at the members' unconstrained optimum. With a
-    `state`, the Pareto weight moves first: increasing node order favours the first
-    member, decreasing order the second. The weight moves toward the refusing member
+    `state`, the Pareto weight moves first: increasing node order favours the member
+    named in `increasing_favours`, decreasing order the other member. The weight
+    moves toward the refusing member
     and stops at the first node where both members consent; the members separate when
     the other member refuses there or the path reaches the edge of the declared grid.
     Without a `state`, there is one weight and nothing adjusts: the members separate
@@ -157,6 +162,12 @@ class PCOnWeight:
 
     The selected node carries forward.
     """
+    increasing_favours: MemberName | None = None
+    """The member whom an increasing node of `state` favours.
+
+    Required exactly when `state` is given, and must be a member of the regime;
+    the other member is favoured by decreasing nodes.
+    """
     tie: Literal["stay", "leave"] = "stay"
     """What a member exactly indifferent between staying and leaving does.
 
@@ -167,6 +178,18 @@ class PCOnWeight:
     def __post_init__(self) -> None:
         if self.state is not None:
             _validate_names(kind="Pareto weight state", names=(self.state,))
+        if self.state is not None and self.increasing_favours is None:
+            raise RegimeInitializationError(
+                f"`PCOnWeight(state={self.state!r})` needs `increasing_favours`, the "
+                "member whom an increasing node of the Pareto weight state favours."
+            )
+        if self.state is None and self.increasing_favours is not None:
+            raise RegimeInitializationError(
+                "`PCOnWeight.increasing_favours` is "
+                f"{self.increasing_favours!r}, but no Pareto weight `state` is "
+                "given: without a state the weight does not move, so no member is "
+                "favoured. Drop `increasing_favours` or declare the `state`."
+            )
 
 
 @beartype(conf=REGIME_CONF)

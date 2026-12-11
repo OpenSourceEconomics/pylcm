@@ -1736,7 +1736,8 @@ def _collective_model(
                 actions={"action": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"alice": _pair_flow, "bob": _pair_flow}
+                        utilities={"bob": _pair_flow, "alice": _pair_flow},
+                        tie_order=("alice", "bob"),
                     )
                 },
                 state_transitions={"wealth": landing},
@@ -1747,9 +1748,10 @@ def _collective_model(
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "alice": _zero_terminal_wealth,
                             "bob": _zero_terminal_wealth,
-                        }
+                            "alice": _zero_terminal_wealth,
+                        },
+                        tie_order=("alice", "bob"),
                     )
                 },
             ),

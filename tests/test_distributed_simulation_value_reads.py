@@ -533,9 +533,10 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _query_copy_collective_terminal_wage,
                     "m": _query_copy_collective_terminal_wage,
-                }
+                    "f": _query_copy_collective_terminal_wage,
+                },
+                tie_order=("f", "m"),
             )
         }
     )

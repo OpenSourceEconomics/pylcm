@@ -535,7 +535,9 @@ def _marriage_model() -> Model:
                 states={"experience_m": knots, "experience_f": knots},
                 actions={"work": DiscreteGrid(values=jnp.arange(2))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _husband, "f": _wife}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations={

@@ -203,7 +203,8 @@ def _make_reverse_alphabetical_collective_model() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"wife": _utility_wife, "husband": _utility_husband}
+                utilities={"husband": _utility_husband, "wife": _utility_wife},
+                tie_order=("wife", "husband"),
             )
         },
     )
@@ -212,7 +213,8 @@ def _make_reverse_alphabetical_collective_model() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"wife": _utility_wife, "husband": _utility_husband}
+                utilities={"husband": _utility_husband, "wife": _utility_wife},
+                tie_order=("wife", "husband"),
             )
         },
     )
@@ -266,7 +268,8 @@ def _make_collective_model_with_colliding_state() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _colliding_utility_f, "m": _colliding_utility_m}
+                utilities={"m": _colliding_utility_m, "f": _colliding_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -275,7 +278,8 @@ def _make_collective_model_with_colliding_state() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _colliding_utility_f, "m": _colliding_utility_m}
+                utilities={"m": _colliding_utility_m, "f": _colliding_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -302,7 +306,8 @@ def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_wife, "m": _utility_husband}
+                utilities={"m": _utility_husband, "f": _utility_wife},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -311,7 +316,8 @@ def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_wife, "m": _utility_husband}
+                utilities={"m": _utility_husband, "f": _utility_wife},
+                tie_order=("f", "m"),
             )
         },
     )

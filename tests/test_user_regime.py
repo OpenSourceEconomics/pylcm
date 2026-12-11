@@ -289,7 +289,8 @@ def test_member_name_must_be_a_valid_path_segment(name: str) -> None:
         UserRegime(
             functions={
                 "utility": CollectiveUtility(
-                    utilities={name: utility, "partner": utility}
+                    utilities={name: utility, "partner": utility},
+                    tie_order=(name, "partner"),
                 )
             },
             states={"wealth": WEALTH_GRID},

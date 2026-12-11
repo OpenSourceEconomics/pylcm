@@ -119,6 +119,7 @@ def _model(
                     objective=ParetoObjective(weights={"f": 1.0, "m": 0.0})
                     if zero_weight
                     else None,
+                    tie_order=("m", "f") if reverse else ("f", "m"),
                 )
             },
             shocks=("innovation",),
@@ -289,7 +290,7 @@ def _household_model() -> Model:
             actions={"work_m": work, "work_f": work},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _couple_f, "m": _couple_m}
+                    utilities={"m": _couple_m, "f": _couple_f}, tie_order=("f", "m")
                 ),
                 "consumption": _consumption,
                 "z": _wage_value,
@@ -542,7 +543,8 @@ def test_collective_prices_hidden_target_policy_with_original_joint_law(
                         utilities=dict.fromkeys(
                             ("f", "m"),
                             _observing_source if observed else _hidden_source,
-                        )
+                        ),
+                        tie_order=("f", "m"),
                     )
                 },
                 shocks=("innovation", "joint") if observed else ("innovation",),
@@ -740,7 +742,8 @@ def test_formation_shares_both_current_offers_at_mapped_marital_history(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _female_offer, "m": _male_offer}
+                    utilities={"m": _male_offer, "f": _female_offer},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -839,7 +842,8 @@ def _iid_household(*, unavailable_composition_action: bool) -> Model:
             },
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _iid_female, "m": _iid_male},
+                    utilities={"m": _iid_male, "f": _iid_female},
+                    tie_order=("f", "m"),
                     objective=ParetoObjective(weights={"f": 0.4, "m": 0.6}),
                 ),
                 "income": _iid_income,

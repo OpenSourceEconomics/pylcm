@@ -66,7 +66,7 @@ from lcm.transition import (
     JointTransition,
     StochasticTransition,
 )
-from lcm.typing import Phase, UserFunction
+from lcm.typing import MemberName, Phase, UserFunction
 lazy from _lcm.composition_actions import composition_action_for_phase
 lazy from lcm.collective import CollectiveUtility
 lazy from lcm.regime import Regime, StateEntry, StateTransitionEntry
@@ -166,11 +166,15 @@ def validate_composition_action_targets(
             if declaration is None:
                 continue
             _validate_renegotiation(
-                declaration=declaration, regime=regime, law=laws[source], phase=phase
+                declaration=declaration,
+                source=source,
+                regime=regime,
+                law=laws[source],
+                phase=phase,
             )
             _validate_no_taste_shocks(source=source, regime=regime)
             _validate_no_separate_objective(source=source, regime=regime)
-            _validate_transfer(declaration=declaration, regime=regime)
+            _validate_transfer(declaration=declaration, source=source, regime=regime)
             for target in declaration.destinations.values():
                 context = f"Composition action of {source}"
                 if target.regime not in regimes:
@@ -300,7 +304,12 @@ def _validate_composition_action_is_common_to_both_phases(
 
 
 def _validate_renegotiation(
-    *, declaration: CompositionAction, regime: Regime, law: RegimeLaw, phase: Phase
+    *,
+    declaration: CompositionAction,
+    source: RegimeName,
+    regime: Regime,
+    law: RegimeLaw,
+    phase: Phase,
 ) -> None:
     """Require the ordered two-member domain before native queries are built."""
     if not isinstance(declaration.rule, PCOnWeight) or declaration.rule.state is None:
@@ -309,6 +318,12 @@ def _validate_renegotiation(
         raise RegimeInitializationError(
             "PCOnWeight with a Pareto weight state requires two members."
         )
+    _fail_if_favoured_is_no_member(
+        favoured=declaration.rule.increasing_favours,
+        field="PCOnWeight.increasing_favours",
+        source=source,
+        regime=regime,
+    )
     spec = normalize_regime_phases(regime, law=law)
     grid = getattr(
         spec, "solution" if phase == "solve" else "simulation"
@@ -342,6 +357,17 @@ def _validate_renegotiation(
         )
 
 
+def _fail_if_favoured_is_no_member(
+    *, favoured: MemberName | None, field: str, source: RegimeName, regime: Regime
+) -> None:
+    """Require the member a direction favours to be a member of the regime."""
+    if favoured not in regime.members:
+        raise RegimeInitializationError(
+            f"The composition action of regime {source!r} declares `{field}` "
+            f"{favoured!r}, which is not one of its members {regime.members!r}."
+        )
+
+
 def _validate_no_taste_shocks(*, source: RegimeName, regime: Regime) -> None:
     """Refuse a composition action declared on a regime with taste shocks."""
     if regime.taste_shocks is not None:
@@ -366,7 +392,9 @@ def _validate_no_separate_objective(*, source: RegimeName, regime: Regime) -> No
         )
 
 
-def _validate_transfer(*, declaration: CompositionAction, regime: Regime) -> None:
+def _validate_transfer(
+    *, declaration: CompositionAction, source: RegimeName, regime: Regime
+) -> None:
     """Require two members, a target that reads the transfer and a free name."""
     rule = declaration.rule
     if not isinstance(rule, MutualConsent):
@@ -374,6 +402,12 @@ def _validate_transfer(*, declaration: CompositionAction, regime: Regime) -> Non
     name = rule.transfer.name
     if len(regime.members) != 2:  # noqa: PLR2004 - directional two-member rule
         raise RegimeInitializationError("Transfer requires two collective members.")
+    _fail_if_favoured_is_no_member(
+        favoured=rule.transfer.increasing_favours,
+        field="Transfer.increasing_favours",
+        source=source,
+        regime=regime,
+    )
     # The author's names and the engine's: the `utility` of a regime with several
     # members is bound as `utility_<s>` per member, and a transfer may shadow neither.
     taken = {

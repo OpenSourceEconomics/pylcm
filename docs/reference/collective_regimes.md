@@ -31,13 +31,20 @@ see the [user guide on collective regimes](../user_guide/collective_regimes.md).
 
 ```python
 utilities: Mapping[str, UserFunction | Phased | None]
+tie_order: tuple[MemberName, ...] = ()
 objective: ParetoObjective | None = None
 ```
 
 Declared as `functions={"utility": CollectiveUtility(...)}`. That declaration is what
-makes a regime collective: the `utilities` keys **are** the regime's members, in
-insertion order, and that order fixes the trailing member axis of the regime's value
-function and of every published array.
+makes a regime collective: the `utilities` keys **are** the regime's members. The order
+of the `utilities` keys means nothing; `tie_order` names the order. It fixes:
+
+- the trailing member axis of the regime's value function and of every published array;
+- the tie rule of the members' joint choice: among the maximizers of the objective, the
+  actions the first member values most, then the second, and so on.
+
+`tie_order` is required with two or more members and must name each member exactly once.
+With one member it may be omitted.
 
 `objective=None` (the default) weights the members equally.
 
@@ -63,6 +70,8 @@ a^*(x) = \arg\max_{a\,:\,F(x,a)} \sum_\kappa \lambda_\kappa(x)\, Q^\kappa(x, a),
 The following are rejected:
 
 - an empty `utilities` mapping, when the `CollectiveUtility` is constructed;
+- a missing `tie_order` with two or more members, or one that does not name every member
+  exactly once, when the `CollectiveUtility` is constructed;
 - a member whose `utility_<member>` is also declared directly in `functions` as a
   different function, when the `Regime` is constructed; and
 - a delegated (`None`) member for which no `utility_<member>` body arrives after
@@ -70,9 +79,9 @@ The following are rejected:
 
 `members` and `pareto_objective` are derived, read-only fields. They are not parallel
 declaration routes and cannot be passed to `Regime(...)` or `Regime.replace`. Every
-regime has `members`: the `utilities` keys for a collective regime, and `("self",)` for
-a regime declared with a plain utility function. A collective regime may not name a
-member `"self"`.
+regime has `members`: the `tie_order` for a collective regime, and `("self",)` for a
+regime declared with a plain utility function. A collective regime may not name a member
+`"self"`.
 
 (api-pareto-objective)=
 
@@ -320,7 +329,11 @@ weigh risk differently:
 
 ```python
 couple = Regime(
-    functions={"utility": CollectiveUtility(utilities={"f": u_f, "m": u_m})},
+    functions={
+        "utility": CollectiveUtility(
+            utilities={"f": u_f, "m": u_m}, tie_order=("f", "m")
+        )
+    },
     koopmans_aggregator={"f": CESAggregator(), "m": LinearAggregator()},
     certainty_equivalent={"f": PowerMean(), "m": LinearExpectation()},
     # states, actions and the rest as for any regime

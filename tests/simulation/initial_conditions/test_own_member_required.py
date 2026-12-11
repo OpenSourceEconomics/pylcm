@@ -143,7 +143,8 @@ def _make_consent_regimes() -> dict[RegimeName, Regime]:
             actions={"work": DiscreteGrid(category_class=Work)},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _u_married_f, "m": _u_married_m}
+                    utilities={"m": _u_married_m, "f": _u_married_f},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -359,7 +360,8 @@ def _make_unreachable_role_routing_regimes() -> dict[RegimeName, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -368,7 +370,8 @@ def _make_unreachable_role_routing_regimes() -> dict[RegimeName, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -449,7 +452,8 @@ def test_a_start_that_runs_into_a_role_dependent_route_still_needs_an_own_role()
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )

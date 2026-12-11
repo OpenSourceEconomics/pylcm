@@ -166,13 +166,15 @@ def get_household_model(*, weights: Mapping[str, float]) -> Model:
             "utility": CollectiveUtility(
                 utilities={name: HOUSEHOLD_UTILITIES[name][0] for name in weights},
                 objective=ParetoObjective(weights=weights),
+                tie_order=tuple(weights),
             )
         },
     )
     done_household = done.replace(
         functions={
             "utility": CollectiveUtility(
-                utilities={name: HOUSEHOLD_UTILITIES[name][1] for name in weights}
+                utilities={name: HOUSEHOLD_UTILITIES[name][1] for name in weights},
+                tie_order=tuple(weights),
             )
         },
     )

@@ -198,9 +198,10 @@ def _model(
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _wife_with_offer if observe_offer else _wife,
                     "m": _husband,
-                }
+                    "f": _wife_with_offer if observe_offer else _wife,
+                },
+                tie_order=("f", "m"),
             ),
             **(
                 {"offer_risk": _offer_risk}

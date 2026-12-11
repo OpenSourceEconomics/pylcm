@@ -149,7 +149,9 @@ def _model(
                 states={"wealth": LinSpacedGrid(start=0, stop=2, n_points=3)},
                 actions={"consumption": LinSpacedGrid(start=1, stop=2, n_points=2)},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": utility, "m": utility})
+                    "utility": CollectiveUtility(
+                        utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+                    )
                     if collective
                     else utility
                 },
@@ -158,7 +160,9 @@ def _model(
             ),
             "dead": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _zero, "m": _zero})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _zero, "f": _zero}, tie_order=("f", "m")
+                    )
                     if collective
                     else _zero
                 }
@@ -1148,9 +1152,10 @@ def _move_model(
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _mover_formed if mover else _two_at,
                             "m": _one_at if mover else _counterparty_formed,
+                            "f": _mover_formed if mover else _two_at,
                         },
+                        tie_order=("f", "m"),
                         objective=ParetoObjective(
                             weights={"f": 0.0, "m": 1.0}
                             if mover

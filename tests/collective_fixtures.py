@@ -160,14 +160,18 @@ def make_two_member_model() -> tuple[Model, ParamsDict]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
         states={"wage": WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     model = Model(
@@ -209,7 +213,9 @@ def make_stateless_collective_target_model() -> tuple[Model, ParamsDict]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
@@ -217,7 +223,8 @@ def make_stateless_collective_target_model() -> tuple[Model, ParamsDict]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _stateless_utility_f, "m": _stateless_utility_m}
+                utilities={"m": _stateless_utility_m, "f": _stateless_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -319,7 +326,8 @@ def make_tied_shares_model(
         actions=dict.fromkeys(action_order, grid),
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _share_utility_f, "m": _share_utility_m}
+                utilities={"m": _share_utility_m, "f": _share_utility_f},
+                tie_order=("f", "m"),
             )
         },
         constraints={"shares_sum_to_one": _shares_sum_to_one},

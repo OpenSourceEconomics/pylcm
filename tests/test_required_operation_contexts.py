@@ -453,7 +453,9 @@ def _collective_regime(
         states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         state_transitions={} if terminal else {"wealth": fixed_transition("wealth")},
         functions={
-            "utility": CollectiveUtility(utilities={"f": utility, "m": utility})
+            "utility": CollectiveUtility(
+                utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+            )
         },
     )
 

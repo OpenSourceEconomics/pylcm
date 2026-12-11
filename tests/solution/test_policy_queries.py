@@ -346,7 +346,14 @@ def _native_model(
         regimes[name] = Regime(
             states={"wealth": grid},
             actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-            functions={"utility": CollectiveUtility(utilities=selected_utilities)},
+            functions={
+                "utility": CollectiveUtility(
+                    utilities=selected_utilities,
+                    tie_order=tuple(f"person_{index}" for index in range(target_roles))
+                    if name == "target" and target_roles != 2
+                    else ("f", "m"),
+                )
+            },
             solver=_CaptureGridSearch(),
         )
     model = Model(
@@ -943,7 +950,9 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
                 states={},
                 actions={},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _unit, "m": _two})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _two, "f": _unit}, tie_order=("f", "m")
+                    )
                 },
                 solver=_CaptureGridSearch(),
             )

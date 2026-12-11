@@ -367,7 +367,7 @@ class Regime:
     trailing axis over them. A regime declared with a plain utility function
     has the one member `"self"`. A regime with several members, such as a
     couple, is declared with a `CollectiveUtility`, whose `utilities` keys are
-    its members in the order they are written. The members solve one argmax of
+    its members, in the order its `tie_order` names. The members solve one argmax of
     the Pareto-weighted sum of their values and read off each member's own value
     there; the regime's composition action compares each member's value
     (consent, divorce).
@@ -600,7 +600,7 @@ class Regime:
                     f"supply {member}'s utility. Declare it once, in the "
                     "`CollectiveUtility`."
                 )
-        object.__setattr__(self, "members", tuple(declaration.utilities))
+        object.__setattr__(self, "members", declaration.tie_order)
         if declaration.objective is not None:
             object.__setattr__(self, "pareto_objective", declaration.objective)
 
@@ -921,7 +921,7 @@ def decompose_functions(
     Returns:
         The same mapping with any `CollectiveUtility` under `"utility"`
         replaced by one `utility_<s>` entry per member, emitted in the
-        order the declaration names them so that the result does not depend on
+        declaration's `tie_order` so that the result does not depend on
         the order the entries reached the regime in. A member whose body
         is delegated keeps the entry the mapping already carries. A mapping
         declaring no `CollectiveUtility` is returned unchanged, which makes the
@@ -936,8 +936,9 @@ def decompose_functions(
         for name, func in functions.items()
         if name != "utility" and name not in member_entries
     }
-    for member, utility in declaration.utilities.items():
+    for member in declaration.tie_order:
         entry = f"utility_{member}"
+        utility = declaration.utilities[member]
         if utility is None:
             # A delegated body that never arrived leaves no entry at all, so
             # completeness reports it by name when the model finalizes.

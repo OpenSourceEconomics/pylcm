@@ -1010,6 +1010,7 @@ class _QueryGraphBuilder:
                 if transfer is not None and default is not None:
                     settled, adjustments, transfer_queries = self._transfer_reads(
                         transfer=transfer,
+                        favoured=context.members.index(transfer.increasing_favours),
                         default=default,
                         targets=targets,
                         adjustments=adjustments,
@@ -1050,6 +1051,9 @@ class _QueryGraphBuilder:
                     renegotiation = RenegotiationQueries(
                         state=state,
                         n_nodes=nodes.size,
+                        favoured=context.members.index(
+                            cast("MemberName", declaration.rule.increasing_favours)
+                        ),
                         operands=tuple(names),
                         tie=declaration.rule.tie,
                     )
@@ -1263,6 +1267,7 @@ class _QueryGraphBuilder:
         self,
         *,
         transfer: Transfer,
+        favoured: int,
         default: Callable[..., PytreeValue],
         targets: Mapping[MemberName, tuple[str, int]],
         adjustments: Mapping[MemberName, Callable[..., PytreeValue]],
@@ -1353,6 +1358,7 @@ class _QueryGraphBuilder:
             },
             TransferQueries(
                 points=points,
+                favoured=favoured,
                 default=default,
                 targets=tuple(node_targets),
                 adjustments=tuple(node_adjustments),

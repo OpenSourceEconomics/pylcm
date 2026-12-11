@@ -826,7 +826,8 @@ def test_collective_utility_cannot_be_declared_output_only(level: str) -> None:
         _output_model(
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"first": _output_utility, "second": _output_utility}
+                    utilities={"second": _output_utility, "first": _output_utility},
+                    tie_order=("first", "second"),
                 )
             },
             model_output=("utility",) if level == "model" else (),

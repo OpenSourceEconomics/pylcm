@@ -135,8 +135,9 @@ def collective_readout(
     ```
 
     All members share the same argmax `a*` (the members' joint choice). Ties in
-    the objective go to the members in declared order: among its maximizers, the
-    actions the first member values most, then the second, and so on, then the
+    the objective go to the members in member order (`CollectiveUtility.tie_order`,
+    the order of `member_Q`): among its maximizers, the actions the first member
+    values most, then the second, and so on, then the
     first action in grid order. The steps before the last read no position of an
     action, and the actions left for the last step give every member the same
     value. So the order in which the actions are declared cannot change a value.
@@ -176,7 +177,7 @@ def collective_readout(
 def member_tie_keys(*, readout: FloatND, weights: FloatND) -> tuple[FloatND, ...]:
     """Return the keys by which a tie in the objective goes to the members.
 
-    Ties go to the members' values in declared order. Where exactly one member
+    Ties go to the members' values in member order. Where exactly one member
     has a positive Pareto weight, that member decides. The other members come
     first and the deciding member last. The keys are every member's value with
     the deciding member's replaced by zero, followed by the deciding member's
@@ -226,7 +227,7 @@ def decider_choice(
     values `Q` are maximized over the feasible continuous actions, conditional
     on each discrete action. Every member's `readout` is read at that
     conditional argmax. Ties in the deciding member's value go to the other
-    members' readouts in declared order, then to the deciding member's, then
+    members' readouts in member order, then to the deciding member's, then
     to the first continuous action (`member_tie_keys`). The member axis is the
     trailing axis of `Q` and is handled for any length.
 
