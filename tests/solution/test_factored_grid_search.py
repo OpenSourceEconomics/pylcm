@@ -461,44 +461,77 @@ def test_every_candidate_plan_agrees_with_grid_search(
     assert witnessed <= applied, f"never applied: {sorted(witnessed - applied)}"
 
 
-def _process_grid_from_params_models() -> dict[str, Callable[[], Model]]:
+def _process_grid_from_params_models() -> dict[str, Callable[[], ModelAndParams]]:
     from lcm_examples import precautionary_savings  # noqa: PLC0415
     from tests.test_models import processes  # noqa: PLC0415
 
-    cases: dict[str, Callable[[], Model]] = {
-        "precautionary_savings": lambda: precautionary_savings.get_model.__wrapped__(
-            n_periods=4, shock_type="rouwenhorst"
+    cases: dict[str, Callable[[], ModelAndParams]] = {
+        "precautionary_savings": lambda: (
+            precautionary_savings.get_model.__wrapped__(
+                n_periods=4, shock_type="rouwenhorst"
+            ),
+            precautionary_savings.get_params(
+                shock_type="rouwenhorst", sigma=0.2, rho=0.9
+            ),
         ),
     }
     for dist in ("uniform", "normal", "lognormal", "tauchen", "rouwenhorst"):
-        cases[f"processes_{dist}"] = lambda dist=dist: processes.get_model.__wrapped__(
-            n_periods=4, distribution_type=dist
+        cases[f"processes_{dist}"] = lambda dist=dist: (
+            processes.get_model.__wrapped__(n_periods=4, distribution_type=dist),
+            _well_conditioned(processes.get_params(dist)),
         )
         cases[f"processes_two_regimes_{dist}"] = lambda dist=dist: (
             processes.get_multi_regime_model(
                 n_periods=6, distribution_type=dist, execution_config=ExecutionConfig()
-            )
+            ),
+            _well_conditioned(processes.get_multi_regime_params(dist)),
         )
     return cases
+
+
+def _well_conditioned(params: UserParams) -> UserParams:
+    """Return `params` with an AR(1) income's `sigma` lowered to 0.1.
+
+    Next wealth adds `exp(income)` and is read with linear extrapolation on a wealth
+    grid from 1 to 5. At the models' `sigma=1` (`rho=0.975`) the income nodes reach
+    about +-13, so the reads extrapolate some 4e5 off the grid and amplify the
+    rounding of `exp` (which differs by an ULP between any two compiled programs) to
+    about 1e-5 in the values (the brute-force plan, `GridSearch`'s computation, is
+    off by 1e-13). At 0.1 the nodes stay near the grid and the solvers agree to the
+    last places.
+    """
+    out = dict(params)
+    for regime, values in params.items():
+        income = values.get("income") if isinstance(values, Mapping) else None
+        if (
+            isinstance(values, Mapping)
+            and isinstance(income, Mapping)
+            and "rho" in income
+        ):
+            out[regime] = {**values, "income": {**income, "sigma": 0.1}}
+    return out
 
 
 PROCESS_GRID_FROM_PARAMS = _process_grid_from_params_models()
 
 
 @pytest.mark.parametrize("case", sorted(PROCESS_GRID_FROM_PARAMS))
-def test_a_process_grid_from_the_parameters_read_by_the_regime_is_refused(
+def test_a_process_grid_from_the_parameters_agrees_with_grid_search(
     case: str,
 ) -> None:
-    """A target state's grid built from runtime parameters cannot be read at build.
+    """A process whose parameters arrive with `params` is solved as by `GridSearch`.
 
-    The factored plan bakes each target grid into its read coordinates when the model
-    is built; a process whose parameters arrive with `params` has no grid then.
+    Its nodes are unknown when the model is built; pylcm computes them from the
+    parameters when it solves and passes them to the program as the state's grid.
     """
-    with (
-        _factored_regimes(),
-        pytest.raises(UnsupportedModelError, match=r"reads \w+\.income, whose grid"),
-    ):
-        PROCESS_GRID_FROM_PARAMS[case]()
+    model, params = PROCESS_GRID_FROM_PARAMS[case]()
+    with _factored_regimes():
+        factored_model, _ = PROCESS_GRID_FROM_PARAMS[case]()
+    _assert_switched(factored_model)
+    _assert_agree(
+        got=_values(model=factored_model, params=params),
+        expected=_values(model=model, params=params),
+    )
 
 
 @pytest.mark.parametrize(

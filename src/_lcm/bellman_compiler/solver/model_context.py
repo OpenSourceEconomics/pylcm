@@ -27,6 +27,7 @@ from _lcm.bellman_compiler.solver.composition import (
 )
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.grids import Grid
+from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import (
     RegimeToVInterpolationInfo,
@@ -126,8 +127,8 @@ def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per constr
                 **info.discrete_states,
                 **info.continuous_states,
             }.items():
-                if _runtime_points_grid(grid):
-                    continue  # read with its points from the parameters, at run time
+                if _runtime_grid(grid):
+                    continue  # its points come from the parameters, at run time
                 values = grid_values(grid)
                 if values is None or not np.all(np.isfinite(values)):
                     return (
@@ -230,7 +231,7 @@ def grid_values(grid: Grid) -> HostArray | None:
     NaN placeholders (of the right size) when the points come from the parameters,
     None when the grid cannot be materialized at all.
     """
-    if _runtime_points_grid(grid):
+    if _runtime_grid(grid):
         return np.full(grid.n_points, np.nan)
     try:
         return np.asarray(grid.to_jax())
@@ -238,9 +239,20 @@ def grid_values(grid: Grid) -> HostArray | None:
         return None
 
 
-def _runtime_points_grid(grid: Grid) -> TypeIs[IrregSpacedGrid]:
-    """Return whether the grid is an `IrregSpacedGrid` whose points come at run time."""
-    return isinstance(grid, IrregSpacedGrid) and grid.points is None
+def _runtime_grid(
+    grid: Grid,
+) -> TypeIs[IrregSpacedGrid | _ContinuousStochasticProcess]:
+    """Return whether the grid's points come from the parameters, at run time.
+
+    An `IrregSpacedGrid` without points, or a process with a distribution parameter
+    left to the parameters: pylcm computes its nodes from them when it solves, and
+    passes them to the program as the state's grid.
+    """
+    if isinstance(grid, IrregSpacedGrid):
+        return grid.points is None
+    return isinstance(grid, _ContinuousStochasticProcess) and bool(
+        grid.params_to_pass_at_runtime
+    )
 
 
 # ------------------------------------------------------------- the front end's view
