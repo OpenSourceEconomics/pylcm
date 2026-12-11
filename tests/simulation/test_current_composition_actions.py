@@ -628,9 +628,10 @@ def test_target_only_correlated_physical_frame_uses_mapped_producer(
         shocks={
             "signals": ShockGroup(
                 shocks={
-                    "second_signal": Normal(mu=4, sigma=2),
                     "first_signal": Normal(mu=2, sigma=2),
+                    "second_signal": Normal(mu=4, sigma=2),
                 },
+                order=("second_signal", "first_signal"),
                 correlation=((1.0, 0.5), (0.5, 1.0)),
                 nodes=Product(
                     first_signal=GaussHermite(3), second_signal=GaussHermite(3)

@@ -5,6 +5,23 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A shock group names the order of its shocks
+
+- `ShockGroup` takes `order`, the tuple of its shock names. It is required with two or
+  more shocks and must name each shock exactly once; a group with one shock may omit
+  it. The base columns, the rows and columns of `correlation` and the column order of
+  the node rule follow `order`. The order in which the `shocks` keys are written no
+  longer means anything. `Product` rules stay keyed by name.
+- Migration: add `order=(...)` to every group with two or more shocks, listing the
+  shocks in the order in which the `shocks` keys were written before. That keeps the
+  joint law, its correlation rows and its fingerprint unchanged.
+
+### The regime order of the output follows the regime ids
+
+- The categories of the `regime_name` column, and the order of the regimes in the
+  simulation output, follow the ids of `regime_id_class`. They used to follow the order
+  in which the `regimes` mapping was written.
+
 ### A collective regime names its member order
 
 - `CollectiveUtility` takes `tie_order`, the tuple of its members. It is required with

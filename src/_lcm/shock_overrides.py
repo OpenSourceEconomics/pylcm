@@ -287,19 +287,17 @@ def _recover_factor(
         params=params, admitted_correlation_support=admitted_correlation_support
     )
     valid &= factor_valid
-    observed = jnp.stack(tuple(informative[name] for name in group.shocks))
+    observed = jnp.stack(tuple(informative[name] for name in group.order))
     # A physically complete frame can still be latent-incomplete. The all
     # deterministic case conditions nothing and keeps every addressed base.
     all_observed, none_observed = jnp.all(observed), ~jnp.any(observed)
     # A seedless baseline is only a private support candidate, never draw evidence.
     independent = (
-        jnp.stack(tuple(completion[name] for name in group.shocks))
+        jnp.stack(tuple(completion[name] for name in group.order))
         if completion is not None
-        else jnp.zeros_like(
-            jnp.stack(tuple(coordinates[name] for name in group.shocks))
-        )
+        else jnp.zeros_like(jnp.stack(tuple(coordinates[name] for name in group.order)))
     )
-    for index, name in enumerate(group.shocks):
+    for index, name in enumerate(group.order):
         contribution = jnp.sum(factor[index, :index] * independent[:index])
         residual = jnp.where(enabled, coordinates[name] - contribution, 0.0)
         diagonal = factor[index, index]
@@ -319,7 +317,7 @@ def _recover_factor(
     def recover_mixed() -> tuple[Float1D, ScalarBool]:
         return _recover_mixed_factor(
             factor=factor,
-            coordinates=jnp.stack(tuple(coordinates[name] for name in group.shocks)),
+            coordinates=jnp.stack(tuple(coordinates[name] for name in group.order)),
             observed=observed,
             baseline=independent,
         )
@@ -329,7 +327,7 @@ def _recover_factor(
     )
     valid &= mixed_valid
     return (
-        frozendict(zip(group.shocks, independent, strict=True)),
+        frozendict(zip(group.order, independent, strict=True)),
         valid,
         jnp.any(jnp.diag(factor) == 0) | mixed,
     )
@@ -671,7 +669,7 @@ def _finish_supplied_group(
         )
         valid &= factor_valid
     realised, _ = group._realise(  # noqa: SLF001 - same producing forward image
-        base_nodes=jnp.stack(tuple(coordinates[name] for name in group.shocks))[None],
+        base_nodes=jnp.stack(tuple(coordinates[name] for name in group.order))[None],
         nodes=None,
         params=params,
         inputs=inputs,

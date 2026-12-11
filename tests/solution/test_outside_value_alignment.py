@@ -183,9 +183,10 @@ def _eps_group() -> ShockGroup:
 def _pair_group() -> ShockGroup:
     return ShockGroup(
         shocks={
-            "second": Normal(mu=0.0, sigma=0.5),
             "first": Normal(mu=0.0, sigma=1.0),
+            "second": Normal(mu=0.0, sigma=0.5),
         },
+        order=("second", "first"),
         nodes=Product(first=GaussHermite(n=2), second=GaussHermite(n=2)),
     )
 
@@ -557,9 +558,10 @@ def _marriage_model() -> Model:
         shocks={
             "marriage": ShockGroup(
                 shocks={
-                    "offered_m": Discrete(categories=_Offered, probs=(0.5, 0.5)),
                     "offer": Discrete(categories=_Offer, probs=(0.4, 0.6)),
-                }
+                    "offered_m": Discrete(categories=_Offered, probs=(0.5, 0.5)),
+                },
+                order=("offered_m", "offer"),
             )
         },
         regime_id_class=_Marriage,

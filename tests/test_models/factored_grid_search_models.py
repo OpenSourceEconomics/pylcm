@@ -1090,9 +1090,10 @@ def _shock_groups() -> dict[
         "two": (
             lcm_shocks.ShockGroup(
                 shocks={
-                    "income": lcm_shocks.Normal(mu=0.0, sigma=0.3),
                     "gift": lcm_shocks.Uniform(start=0.0, stop=1.0),
+                    "income": lcm_shocks.Normal(mu=0.0, sigma=0.3),
                 },
+                order=("income", "gift"),
                 nodes=lcm_shocks.Product(
                     income=lcm_shocks.GaussHermite(n=4),
                     gift=lcm_shocks.EqualSpacedUniform(n=3),

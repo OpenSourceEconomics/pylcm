@@ -1,12 +1,12 @@
 """Rebuild a model with its declaration mappings written in another key order.
 
 A mapping carries names and no order, so the order in which a model's `regimes`
-and `shocks`, and each regime's `states`, `state_transitions`, `actions` and
-the `utilities` of a `CollectiveUtility`, are written must not change any
-result. `build_permuted` calls an unchanged model factory and rewrites those
-mappings in the `Model(...)` call it makes. The order of the members
-(`CollectiveUtility.tie_order`) and of the shocks inside one `ShockGroup` is
-named by the API and left alone.
+and `shocks`, the `shocks` of each `ShockGroup`, and each regime's `states`,
+`state_transitions`, `actions` and the `utilities` of a `CollectiveUtility`, are
+written must not change any result. `build_permuted` calls an unchanged model
+factory and rewrites those mappings in the `Model(...)` call it makes. The order
+of the members (`CollectiveUtility.tie_order`) and of the shocks inside one
+`ShockGroup` (`ShockGroup.order`) is named by the API and left alone.
 """
 
 from collections.abc import Callable, Mapping
@@ -17,6 +17,7 @@ import pytest
 
 from lcm import CollectiveUtility, Model
 from lcm.regime import Regime
+from lcm.shocks import ShockGroup
 
 type KeyOrder = Callable[[tuple[str, ...]], tuple[str, ...]]
 
@@ -44,6 +45,11 @@ def build_permuted(*, factory: Callable[[], Model], order: KeyOrder) -> Model:
         for key in _MODEL_MAPPINGS:
             if key in kwargs:
                 kwargs[key] = _permuted(mapping=kwargs[key], order=order)
+        if "shocks" in kwargs:
+            kwargs["shocks"] = {
+                name: _permuted_group(group=group, order=order)
+                for name, group in kwargs["shocks"].items()
+            }
         if "regimes" in kwargs:
             kwargs["regimes"] = {
                 name: _permuted_regime(regime=regime, order=order)
@@ -54,6 +60,10 @@ def build_permuted(*, factory: Callable[[], Model], order: KeyOrder) -> Model:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Model, "__init__", permuted_init)
         return factory()
+
+
+def _permuted_group(*, group: ShockGroup, order: KeyOrder) -> ShockGroup:
+    return replace(group, shocks=_permuted(mapping=group.shocks, order=order))
 
 
 def _permuted_regime(*, regime: Regime, order: KeyOrder) -> Regime:

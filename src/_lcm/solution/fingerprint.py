@@ -963,7 +963,7 @@ def fingerprint_model_structure(
                                     (
                                         group_name,
                                         nodes,
-                                        tuple(binding.group.shocks.items()),  # noqa: MOR002 - column order is part of the law's identity
+                                        binding.group.ordered_laws,
                                         binding.state_inputs,
                                         binding.state_domains,
                                         binding.functions,
@@ -1015,7 +1015,7 @@ def fingerprint_model_structure(
                 1,
                 {
                     name: (
-                        tuple(group.shocks.items()),  # noqa: MOR002 - column order is part of the law's identity
+                        group.ordered_laws,
                         group.nodes,
                         _correlation_record(group.correlation),
                         group._correlation_support,  # noqa: SLF001 - identity retains the prepared rank support

@@ -700,7 +700,7 @@ def adapt_declaration(
                     **{
                         shock: processes[shock]
                         for name in read
-                        for shock in adapted[name].shocks
+                        for shock in adapted[name].order
                     },
                 },
                 shocks=tuple(name for name in regime.shocks if name not in adapted),

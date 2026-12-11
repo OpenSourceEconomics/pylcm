@@ -985,12 +985,11 @@ def _shock_codes(
     A continuous shock's value may mix every continuous base of its group, so it
     is named by all of them.
     """
-    shocks = binding.group.shocks
-    if isinstance(shocks[shock], Discrete):
+    if isinstance(binding.group.shocks[shock], Discrete):
         return np.asarray(nodes.discrete_codes[shock])
     continuous = [
         axis
-        for axis, law in enumerate(shocks.values())  # noqa: MOR004 - `group.shocks` declares the column order
+        for axis, (_, law) in enumerate(binding.group.ordered_laws)
         if not isinstance(law, Discrete)
     ]
     base = np.asarray(nodes.base_nodes)[:, continuous]
@@ -1356,7 +1355,7 @@ class InformationQueryCell:
             return None
         indices = np.asarray(plan.indices)
         groups = tuple(
-            (int(np.unique(indices[:, column]).size), tuple(binding.group.shocks))
+            (int(np.unique(indices[:, column]).size), binding.group.order)
             for column, (_, binding, _) in enumerate(plan.bindings)
         )
         shocks = {shock for _, members in groups for shock in members}

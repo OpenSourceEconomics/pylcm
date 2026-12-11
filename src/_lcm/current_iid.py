@@ -208,7 +208,7 @@ class CurrentIIDDrawPlan:
             if active:
                 ordinary, _ = binding.group._realise(  # noqa: SLF001
                     base_nodes=jnp.stack(
-                        tuple(baseline[shock] for shock in binding.group.shocks)
+                        tuple(baseline[shock] for shock in binding.group.order)
                     )[None],
                     nodes=None,
                     params=params,
@@ -238,7 +238,7 @@ class CurrentIIDDrawPlan:
             source_params[name] = source_law_params(binding=binding, supplied=supplied)
             source_inputs[name] = frozendict(inputs)
             base = jnp.stack(
-                tuple(override.bases[shock] for shock in binding.group.shocks)
+                tuple(override.bases[shock] for shock in binding.group.order)
             )[None]
             realised, _ = binding.group._realise(  # noqa: SLF001 - shared internal law kernel
                 base_nodes=base,
@@ -644,7 +644,7 @@ class CurrentIIDPlan:
                 identity = binding.group._has_identity_correlation(params=params)  # noqa: SLF001 - shared exact current-binding proof
                 valid &= identity | jnp.all(mask) | ~jnp.any(mask)
                 valid &= observation.valid
-                for axis, (shock, law) in enumerate(binding.group.shocks.items()):  # noqa: MOR004 - `group.shocks` declares the column order
+                for axis, (shock, law) in enumerate(binding.group.ordered_laws):
                     if shock not in selected:
                         continue
                     active = observation.information_available.get(
@@ -687,7 +687,7 @@ class CurrentIIDPlan:
             physical.update({key: value[row] for key, value in realised.values.items()})
             categorical_axis = 1
             group_factors = list(group_factors)
-            for shock, law in binding.group.shocks.items():
+            for shock, law in binding.group.ordered_laws:
                 if isinstance(law, Discrete):
                     if shock in representatives:
                         active, representative = representatives[shock]
@@ -697,7 +697,7 @@ class CurrentIIDPlan:
                             group_factors[categorical_axis],
                         )
                     categorical_axis += 1
-            for axis, shock in enumerate(binding.group.shocks):
+            for axis, shock in enumerate(binding.group.order):
                 addressed[shock] = cast("FloatND", node_operands[name]["base"])[
                     row, axis
                 ]

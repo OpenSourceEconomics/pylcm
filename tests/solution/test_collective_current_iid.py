@@ -529,7 +529,8 @@ def test_collective_prices_hidden_target_policy_with_original_joint_law(
 ) -> None:
     """Caller observations preserve independent hidden rows or refuse conditioning."""
     joint = ShockGroup(
-        shocks={"y": Normal(mu=0, sigma=1), "x": Normal(mu=0, sigma=1)},
+        shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+        order=("y", "x"),
         **({"correlation": ((1.0, 0.5), (0.5, 1.0))} if correlated else {}),
         nodes=UserNodes(
             nodes=np.asarray([[-1.0, -1.0], [1.0, 1.0]]), weights=np.asarray([0.5, 0.5])
@@ -756,8 +757,9 @@ def test_formation_shares_both_current_offers_at_mapped_marital_history(
                 "offers": ShockGroup(
                     shocks={
                         name: Discrete(categories=public._Offer, probs=(0.5, 0.5))
-                        for name in ("offer_f", "offer_m")
-                    }
+                        for name in ("offer_m", "offer_f")
+                    },
+                    order=("offer_f", "offer_m"),
                 )
             },
             n_periods=1,

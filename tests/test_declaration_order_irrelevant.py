@@ -1,12 +1,12 @@
 """The order in which a model's declaration mappings are written changes nothing.
 
 A mapping carries names and no order. Writing a model's `regimes` or `shocks`,
-or a regime's `states`, `state_transitions`, `actions` or collective
-`utilities`, with the keys in another order yields the same value functions and
-the same simulated panel, once both are aligned by name: a value array may
-order its axes by declaration, but every axis keeps its name and coordinates
-and every row its labels. The `regime_name` column lists its categories in the
-order of the regime ids.
+the `shocks` of a `ShockGroup`, or a regime's `states`, `state_transitions`,
+`actions` or collective `utilities`, with the keys in another order yields the
+same value functions and the same simulated panel, once both are aligned by
+name: a value array may order its axes by declaration, but every axis keeps its
+name and coordinates and every row its labels. The `regime_name` column lists
+its categories in the order of the regime ids.
 """
 
 from collections.abc import Callable
@@ -79,10 +79,16 @@ def _next_wealth(
     wealth: ContinuousState,
     consumption: ContinuousAction,
     income: FloatND,
+    bonus: FloatND,
     excess_return: FloatND,
     windfall: IntND,
 ) -> ContinuousState:
-    return (1.03 + excess_return) * (wealth - consumption) + jnp.exp(income) + windfall
+    return (
+        (1.03 + excess_return) * (wealth - consumption)
+        + jnp.exp(income)
+        + bonus
+        + windfall
+    )
 
 
 def _affordable(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
@@ -90,7 +96,7 @@ def _affordable(*, consumption: ContinuousAction, wealth: ContinuousState) -> Bo
 
 
 def _three_shocks_model() -> Model:
-    """One deciding regime reading three independent shock groups."""
+    """One deciding regime reading three shock groups, one of them correlated."""
     wealth = LinSpacedGrid(start=1.0, stop=20.0, n_points=10, off_grid="extrapolate")
     return Model(
         regimes={
@@ -108,8 +114,13 @@ def _three_shocks_model() -> Model:
         },
         shocks={
             "income_risk": ShockGroup(
-                shocks={"income": Normal(mu=0.0, sigma=0.2)},
-                nodes=Product(income=GaussHermite(n=3)),
+                shocks={
+                    "income": Normal(mu=0.0, sigma=0.2),
+                    "bonus": Normal(mu=0.0, sigma=0.1),
+                },
+                order=("income", "bonus"),
+                correlation=((1.0, 0.4), (0.4, 1.0)),
+                nodes=Product(income=GaussHermite(n=3), bonus=GaussHermite(n=5)),
             ),
             "return_risk": ShockGroup(
                 shocks={"excess_return": Normal(mu=0.0, sigma=0.05)},
@@ -204,6 +215,7 @@ def _declared_orders(model: Model) -> tuple[tuple[str, ...], ...]:
     return (
         tuple(model.user_regimes),
         tuple(model.shocks),
+        *(tuple(group.shocks) for group in model.shocks.values()),
         *(
             (*regime.states, "|", *regime.actions)
             for regime in model.user_regimes.values()

@@ -1228,9 +1228,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         ),
         "product": ShockGroup(
             shocks={
-                "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 "hcc_scale": Uniform(start=0.8, stop=1.2),
+                "hcc_transitory": Normal(mu=0.0, sigma=1.0),
             },
+            order=("hcc_transitory", "hcc_scale"),
             nodes=Product(
                 hcc_transitory=GaussHermite(n=_N_HCC_NODES),
                 hcc_scale=EqualSpacedUniform(n=_SCALE_NODES),
@@ -1259,9 +1260,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_other": Normal(mu=0.0, sigma=1.0),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_other"),
                 nodes=Product(
                     hcc_transitory=GaussHermite(n=3), hcc_other=GaussHermite(n=3)
                 ),
@@ -1279,9 +1281,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_other": Normal(mu=0.0, sigma=1.0),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_other"),
                 nodes=UserNodes(
                     nodes=np.asarray([[-1.0, 0.0], [1.0, 0.0]]),
                     weights=np.asarray([0.5, 0.5]),
@@ -1292,9 +1295,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_state": Discrete(categories=_Health, probs=(0.5, 0.5)),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_state"),
                 nodes=Product(hcc_transitory=GaussHermite(n=3)),
             ),
             "discrete laws",

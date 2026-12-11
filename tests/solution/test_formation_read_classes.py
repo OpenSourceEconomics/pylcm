@@ -352,11 +352,12 @@ def _model(
     marriage = {
         f"marriage_from_{member}": ShockGroup(
             shocks={
-                f"offer_{member}": Discrete(categories=_Offer, probs=offer_probs),
                 f"offered_{'m' if member == 'f' else 'f'}": Discrete(
                     categories=_Offered, probs=offered_probs
                 ),
-            }
+                f"offer_{member}": Discrete(categories=_Offer, probs=offer_probs),
+            },
+            order=(f"offer_{member}", f"offered_{'m' if member == 'f' else 'f'}"),
         )
         for member in ("f", "m")
     }

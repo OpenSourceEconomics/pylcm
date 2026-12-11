@@ -738,7 +738,8 @@ def _joint_information_model(*, observes: tuple[str, ...], correlated: bool) -> 
         },
         shocks={
             "joint": ShockGroup(
-                shocks={"y": Normal(mu=0, sigma=1), "x": Normal(mu=0, sigma=1)},
+                shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+                order=("y", "x"),
                 **({"correlation": ((1.0, 0.5), (0.5, 1.0))} if correlated else {}),
                 nodes=UserNodes(
                     nodes=np.asarray([[-1.0, -1.0], [1.0, 1.0]]),

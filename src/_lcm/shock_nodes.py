@@ -47,7 +47,7 @@ def resolve_nodes(
     array_writer: CanonicalArrayWriter | None = None,
 ) -> NodeSet:
     continuous = tuple(
-        name for name, law in group.shocks.items() if not isinstance(law, Discrete)
+        name for name in group.order if not isinstance(group.shocks[name], Discrete)
     )
     uniform = tuple(isinstance(group.shocks[name], Uniform) for name in continuous)
     dimension = len(continuous)
@@ -138,7 +138,7 @@ def resolve_nodes(
             "shock-node-rule",
             1,
             group.nodes,
-            tuple(group.shocks),
+            group.order,
             group_name,
             coordinate_kind,
             (age.numerator, age.denominator),
@@ -216,7 +216,7 @@ def _enumerate_categories(
 ) -> tuple[HostArray, HostArray, dict[ShockName, HostArray]]:
     discrete = {
         name: DiscreteGrid(law.categories).codes
-        for name, law in group.shocks.items()
+        for name, law in group.ordered_laws
         if isinstance(law, Discrete)
     }
     discrete_names = tuple(discrete)
@@ -231,7 +231,7 @@ def _enumerate_categories(
         name: np.tile(np.asarray([row[column] for row in category_rows]), len(points))
         for column, name in enumerate(discrete_names)
     }
-    for column, name in enumerate(group.shocks):
+    for column, name in enumerate(group.order):
         if name in continuous:
             base[:, column] = np.repeat(points[:, continuous.index(name)], repeats)
         else:

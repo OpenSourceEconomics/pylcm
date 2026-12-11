@@ -643,9 +643,10 @@ def _correlated_model() -> Model:
         shocks={
             "joint": ShockGroup(
                 shocks={
-                    "second": Normal(mu=0, sigma=1),
                     "first": Normal(mu=0, sigma=1),
+                    "second": Normal(mu=0, sigma=1),
                 },
+                order=("second", "first"),
                 correlation=None,
                 nodes=UserNodes(
                     nodes=np.array(
@@ -816,9 +817,10 @@ def _rare_model(*, infinite: bool = False) -> Model:
         shocks={
             "joint": ShockGroup(
                 shocks={
-                    "second": Discrete(categories=_Outcome),
                     "first": Discrete(categories=_Outcome),
-                }
+                    "second": Discrete(categories=_Outcome),
+                },
+                order=("second", "first"),
             )
         },
     )
@@ -1379,6 +1381,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
                     name: Normal(mu=0, sigma=0)
                     for name in ("eps", *(f"aux{i}" for i in range(15)))
                 },
+                order=("eps", *(f"aux{i}" for i in range(15))),
                 nodes=UserNodes(nodes=np.zeros((1, 16)), weights=np.ones(1)),
             )
         },
@@ -1547,7 +1550,8 @@ def test_runtime_correlation_mask_upload_uses_entry_admission(
 def test_nonproduct_joint_rows_are_not_reconstructed_from_marginals() -> None:
     base = _correlated_model()
     group = ShockGroup(
-        shocks={"second": Normal(mu=0, sigma=1), "first": Normal(mu=0, sigma=1)},
+        shocks={"first": Normal(mu=0, sigma=1), "second": Normal(mu=0, sigma=1)},
+        order=("second", "first"),
         nodes=UserNodes(
             nodes=np.array([[-1.0, -2.0], [1.0, 2.0]]), weights=np.array([0.5, 0.5])
         ),
@@ -1692,7 +1696,8 @@ def test_exact_positive_correlation_cannot_publish_a_collapsed_active_pivot(
         [[1.0, 0.5, 0.5], [0.5, 1.0, near], [0.5, near, 1.0]], dtype=np.float32
     )
     group = ShockGroup(
-        shocks={name: Normal(mu=0, sigma=1) for name in ("first", "second", "third")},
+        shocks={name: Normal(mu=0, sigma=1) for name in ("third", "second", "first")},
+        order=("first", "second", "third"),
         correlation=None if runtime else matrix,
         nodes=UserNodes(nodes=np.eye(3), weights=np.full(3, 1 / 3)),
     )
@@ -1742,7 +1747,8 @@ def test_public_group_correlation_cannot_label_a_collapsed_pivot_valid(
     )
     names = ("first", "second", "third")
     group = ShockGroup(
-        shocks={name: Normal(mu=0, sigma=1) for name in names},
+        shocks={name: Normal(mu=0, sigma=1) for name in names[::-1]},
+        order=names,
         correlation=None if runtime else matrix,
         nodes=UserNodes(nodes=np.eye(3), weights=np.full(3, 1 / 3)),
     )

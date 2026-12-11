@@ -447,7 +447,15 @@ class ShockGroup:
     """
 
     shocks: Mapping[ShockName, Law]
-    """Nonempty names in the order of base columns and correlation rows."""
+    """Nonempty mapping from shock names to their laws; the key order means nothing."""
+    order: tuple[ShockName, ...] = ()
+    """The shocks in the order of the base columns and of the correlation rows.
+
+    Required with two or more shocks, and then each shock is named exactly once. A
+    single shock fills it. The order fixes the joint node rule's columns, which
+    shock's rule leads a `Product`, and which row of `correlation` belongs to which
+    shock; it is part of the group's identity.
+    """
     nodes: NodeRule | None = None
     """Required for continuous shocks; categoricals are enumerated exactly."""
     correlation: (
@@ -471,6 +479,11 @@ class ShockGroup:
         ):
             raise ShockDeclarationError("Every shock must declare a supported law.")
         object.__setattr__(self, "shocks", frozendict(self.shocks))
+        if not self.order and len(self.shocks) == 1:
+            object.__setattr__(self, "order", tuple(self.shocks))
+        _fail_if_order_is_no_permutation(
+            order=self.order, shocks=frozenset(self.shocks)
+        )
         continuous = {
             name for name, law in self.shocks.items() if not isinstance(law, Discrete)
         }
@@ -498,8 +511,8 @@ class ShockGroup:
                 raise ShockDeclarationError(
                     "UserNodes dimension must match the shock group."
                 )
-            for column, law in enumerate(self.shocks.values()):  # noqa: MOR004 - `shocks` declares the column order
-                if isinstance(law, Uniform) and np.any(
+            for column, name in enumerate(self.order):
+                if isinstance(self.shocks[name], Uniform) and np.any(
                     (self.nodes.nodes[:, column] < 0)
                     | (self.nodes.nodes[:, column] > 1)
                 ):
@@ -528,7 +541,7 @@ class ShockGroup:
             (
                 "shock-group",
                 1,
-                tuple(self.shocks.items()),  # noqa: MOR002 - column order is part of the law's identity
+                self.ordered_laws,
                 self.nodes,
                 _correlation_record(self.correlation),
                 self._correlation_support,
@@ -538,14 +551,18 @@ class ShockGroup:
     def has_same_laws_as(self, other: ShockGroup) -> bool:
         """Compare ordered named law semantics independently of the node rule.
 
-        Column order is conservatively part of joint-law identity, so a reordered
-        declaration cannot silently reinterpret the rows of its correlation matrix.
+        The column order, `order`, is conservatively part of joint-law identity, so a
+        reordered declaration cannot silently reinterpret the rows of its correlation
+        matrix. The order in which the `shocks` keys are written plays no part.
         """
         return self is other or _fingerprint(
-            (tuple(self.shocks.items()), _correlation_record(self.correlation))  # noqa: MOR002 - column order is part of the law's identity
-        ) == _fingerprint(
-            (tuple(other.shocks.items()), _correlation_record(other.correlation))  # noqa: MOR002 - column order is part of the law's identity
-        )
+            (self.ordered_laws, _correlation_record(self.correlation))
+        ) == _fingerprint((other.ordered_laws, _correlation_record(other.correlation)))
+
+    @property
+    def ordered_laws(self) -> tuple[tuple[ShockName, Law], ...]:
+        """The `(name, law)` pairs in `order`, the column order of the joint law."""
+        return tuple((name, self.shocks[name]) for name in self.order)
 
     def resolve_nodes(
         self,
@@ -721,7 +738,7 @@ class ShockGroup:
         weight_factors = [weights]
         values: dict[ShockName, FloatND | IntND] = {}
         cell_shape: tuple[int, ...] = ()
-        for column, (name, law) in enumerate(self.shocks.items()):  # noqa: MOR004 - `shocks` declares the column order
+        for column, (name, law) in enumerate(self.ordered_laws):
             parameters = {
                 item.name: _resolve_parameter(
                     value=getattr(law, item.name),
@@ -1092,6 +1109,30 @@ def _continuous_value(
     else:
         raise ShockDeclarationError("Unsupported continuous law.")
     return value, jnp.ones((), dtype=bool)
+
+
+def _fail_if_order_is_no_permutation(
+    *, order: tuple[ShockName, ...], shocks: frozenset[ShockName]
+) -> None:
+    """Require `order` to name every shock of the group exactly once."""
+    if not order:
+        raise ShockDeclarationError(
+            "A `ShockGroup` with several shocks needs `order`: the tuple of its "
+            "shocks in the order of the base columns and correlation rows. Write "
+            f"`order=(...)` naming each of {sorted(shocks)!r} once."
+        )
+    problems = []
+    if missing := sorted(shocks - set(order)):
+        problems.append(f"missing {missing!r}")
+    if unknown := sorted(set(order) - shocks):
+        problems.append(f"not a shock of the group: {unknown!r}")
+    if repeated := sorted({name for name in order if order.count(name) > 1}):
+        problems.append(f"named more than once: {repeated!r}")
+    if problems:
+        raise ShockDeclarationError(
+            f"`ShockGroup.order` {order!r} must name each shock of the group "
+            f"{sorted(shocks)!r} exactly once; {'; '.join(problems)}."
+        )
 
 
 def _correlation_pivots(corr: Float2D | HostArray) -> tuple[bool, ...]:

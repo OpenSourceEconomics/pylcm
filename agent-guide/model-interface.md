@@ -192,6 +192,24 @@ the state must be retained in every regime. Grids define outcome spaces only;
 planner-owned widths live in `ExecutionConfig(axis_widths=...)` and name axes the
 model's actual core programs declare.
 
+**Model-level shock groups:**
+
+`Model(shocks={group: ShockGroup(...)})` declares current IID shocks; a regime names the
+groups it reads in `Regime(shocks=(...))`. A group with two or more shocks names their
+order in `ShockGroup.order`, a tuple of shock names, in the same shape as
+`CollectiveUtility.tie_order`. That order sets the base columns, the rows of
+`correlation` and the column order of the node rule; the order of the `shocks` keys
+means nothing. A single shock fills `order` itself. `Product` rules stay keyed by name.
+
+```python
+ShockGroup(
+    shocks={"bonus": Normal(mu=0.0, sigma=0.1), "income": Normal(mu=0.0, sigma=0.2)},
+    order=("income", "bonus"),
+    correlation=((1.0, 0.4), (0.4, 1.0)),
+    nodes=Product(income=GaussHermite(5), bonus=GaussHermite(3)),
+)
+```
+
 **Model Requirements:**
 
 - `edges` is required: `{source: {target: source_age_selector}}` for a source with one

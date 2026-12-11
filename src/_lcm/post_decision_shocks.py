@@ -320,7 +320,7 @@ def _lower_group(
 ) -> dict[ShockName, PostDecisionShock]:
     """Realise each shock of an independent group on its own one-dimensional rule."""
     lowered: dict[ShockName, PostDecisionShock] = {}
-    for shock, law in group.shocks.items():
+    for shock, law in group.ordered_laws:
         single = (
             group
             if len(group.shocks) == 1

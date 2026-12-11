@@ -828,9 +828,10 @@ def _categorical_pair(*, mixed: bool) -> Model:
     group = (
         ShockGroup(
             shocks={
-                "seen": Normal(mu=0.0, sigma=_SEEN_SIGMA),
                 "luck": Discrete(categories=_Luck, probs=(0.3, 0.7)),
+                "seen": Normal(mu=0.0, sigma=_SEEN_SIGMA),
             },
+            order=("seen", "luck"),
             nodes=Product(seen=GaussHermite(n=3)),
         )
         if mixed
