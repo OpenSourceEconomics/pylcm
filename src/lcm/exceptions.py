@@ -7,6 +7,7 @@ solution-archive checks. Reach them through `lcm.exceptions`; the top-level
 package does not re-export them.
 """
 
+import functools
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -133,12 +134,25 @@ class UnsupportedModelError(PyLCMError):
         reason = reason.removeprefix(f"{regime}: ")
         self.regime = regime
         self.reason = reason
+        self.hint = hint
         hint = hint or (
             "Declare this regime with `solver=GridSearch()`, or change the model so "
             "the regime uses only supported building blocks."
         )
         super().__init__(
             f"FactoredGridSearch does not support regime {regime!r}: {reason}. {hint}"
+        )
+
+    def __reduce__(self) -> tuple[functools.partial[UnsupportedModelError], tuple[()]]:
+        """Pickle by the keyword arguments: the constructor takes no positional ones."""
+        return (
+            functools.partial(
+                UnsupportedModelError,
+                regime=self.regime,
+                reason=self.reason,
+                hint=self.hint,
+            ),
+            (),
         )
 
 

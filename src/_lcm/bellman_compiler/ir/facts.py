@@ -24,16 +24,17 @@ import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Literal
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.extend.core import ClosedJaxpr, Jaxpr, Var, jaxpr_as_fun
+from jax.extend.core import ClosedJaxpr, Jaxpr, JaxprEqn, Var, jaxpr_as_fun
 from jax.extend.core import Literal as JaxprLiteral
 from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.params import ParamAddress, ParamValue
 from _lcm.typing import ArgumentTree, ReferenceName
 from lcm.typing import ValueND
 
@@ -175,7 +176,11 @@ class Abstract:
     """The non-parameter inputs the variable depends on."""
 
     terms: tuple[Term, ...] | None = ()
-    """Its additive decomposition; `()` is a parameter-only constant."""
+    """Its additive decomposition; `()` is the constant zero.
+
+    A parameter-only value that is not known to be zero is one term with no
+    dependencies, so a sum keeps it as a summand.
+    """
 
     mono: Monotonicity | None = field(default=None, hash=False, compare=False)
     """Its monotonicity in each input."""
@@ -328,11 +333,14 @@ def analyze(
                     origin=a,
                 )
                 if a in inputs
-                else Abstract()
+                else Abstract(terms=_CONSTANT)
             )
             invars[a] = closed.jaxpr.invars[position]
         position += _n_leaves(spec)
-    in_abstract += [Abstract() for _ in param_keys]  # runtime parameters: no grid axes
+    # runtime parameters, one input per leaf: constants with no grid axes
+    in_abstract += [
+        Abstract(terms=_CONSTANT) for _ in closed.jaxpr.invars[len(in_abstract) :]
+    ]
     unsupported: set[str] = set()
     outs = _evaluate(
         jaxpr=closed.jaxpr,
@@ -419,21 +427,49 @@ def trace(
     keys, specs = [], []
     for k in dict.fromkeys(seen):
         value = params.get(regime=k[0], key=k[1])
-        if hasattr(value, "shape") and hasattr(value, "dtype"):
-            # arrays become inputs; structured leaves stay constants
+        leaves = jax.tree.leaves(value)
+        if leaves and all(_array_like(leaf) for leaf in leaves):
+            # every array leaf becomes an input, a structured parameter
+            # (`MappingLeaf`, `SequenceLeaf`) one per leaf; anything else (a
+            # string, a callable) is no number and stays a constant
             keys.append(k)
-            array = jnp.asarray(value)
-            specs.append(jax.ShapeDtypeStruct(array.shape, array.dtype))
+            specs.append(
+                jax.tree.map(
+                    lambda x: jax.ShapeDtypeStruct(jnp.shape(x), jnp.result_type(x)),
+                    value,
+                )
+            )
 
     # keyword-only-exempt: library-callback=jax.make_jaxpr
     def call_with_params(
-        values: tuple[ArgumentTree, ...], param_values: tuple[ValueND, ...]
+        values: tuple[ArgumentTree, ...], param_values: tuple[ArgumentTree, ...]
     ) -> ArgumentTree:
-        with params.overriding(dict(zip(keys, param_values, strict=True))):
+        with params.overriding(
+            cast(
+                "Mapping[ParamAddress, ParamValue]",
+                dict(zip(keys, param_values, strict=True)),
+            )
+        ):
             return call(*values)
 
     # the jaxpr's inputs: the arguments' leaves in order, then the parameters
     return jax.make_jaxpr(call_with_params)(tuple(avals), tuple(specs)), tuple(keys)
+
+
+def _array_like(leaf: object) -> bool:  # noqa: PAN001 - a parameter's leaf may be any value (a string, a callable)
+    """Whether a parameter leaf is a number or an array of them."""
+    return (hasattr(leaf, "shape") and hasattr(leaf, "dtype")) or isinstance(
+        leaf, (bool, int, float, np.number)
+    )
+
+
+def param_leaves(*, keys: Sequence[ParamKey]) -> list[ValueND]:
+    """Return the current value of each traced parameter, one entry per jaxpr input."""
+    return [
+        leaf
+        for k in keys
+        for leaf in jax.tree.leaves(params.get(regime=k[0], key=k[1]))
+    ]
 
 
 def example_input(spec: InputSpec | None) -> ArgumentTree:
@@ -469,8 +505,10 @@ def piece_function(
         outs = fun(
             # a structured node enters the jaxpr as its leaves
             *[leaf for a in signature for leaf in jax.tree.leaves(kwargs[a])],
-            *[params.get(regime=k[0], key=k[1]) for k in param_keys],
+            *param_leaves(keys=param_keys),
         )
+        # an output that is a literal (a constant summand) comes back as a host value
+        outs = [jnp.asarray(o) for o in outs]
         value = outs[0]
         for divide, c in zip(divides, outs[1:], strict=True):
             value = value / c if divide else value * c
@@ -512,11 +550,21 @@ def _literal(x: JaxprLiteral) -> Abstract:
     if value.size != 1:
         return Abstract()
     s = float(value.reshape(()))
-    return Abstract(zero=(s == 0), sign=(1 if s > 0 else -1 if s < 0 else 0), ref=x)
+    return Abstract(
+        terms=() if s == 0 else _single(deps=frozenset(), ref=x),
+        zero=(s == 0),
+        sign=(1 if s > 0 else -1 if s < 0 else 0),
+        ref=x,
+    )
 
 
 def _single(*, deps: frozenset[ReferenceName], ref: Atom | None) -> tuple[Term, ...]:
-    return (Term(frozenset(deps), ref),) if deps else ()
+    """Return the value as one term; a parameter-only one is a constant term."""
+    return (Term(frozenset(deps), ref),)
+
+
+# a parameter-only input or constant: one constant term, its variable set at the top
+_CONSTANT = (Term(frozenset()),)
 
 
 def _combine_mono(
@@ -616,7 +664,9 @@ def _transfer(  # noqa: C901, PLR0911, PLR0912 - one transfer rule per primitive
     if p == "not":
         a = ins[0]
         pred = (FLIP[a.pred[0]], *a.pred[1:]) if a.pred and a.pred[0] in FLIP else None
-        return Abstract(deps=a.deps, terms=a.terms, pred=pred, ref=ref)
+        return Abstract(
+            deps=a.deps, terms=_single(deps=a.deps, ref=ref), pred=pred, ref=ref
+        )
     if p in ("and", "or"):
         a, b = ins
         deps = a.deps | b.deps
@@ -651,6 +701,32 @@ def _transfer(  # noqa: C901, PLR0911, PLR0912 - one transfer rule per primitive
     return _merged(*ins, ref=ref)
 
 
+# Primitives that call a nested jaxpr once, so its facts are the call's. Every other
+# primitive with a nested jaxpr (`scan`, `while`, `cond`) keeps dependence only.
+_CALLS = frozenset(
+    {"jit", "pjit", "closed_call", "core_call", "custom_jvp_call", "custom_vjp_call"}
+)
+
+
+def _lossy_cast(eqn: JaxprEqn) -> bool:
+    """Whether a cast can change a value: to an integer or Boolean, or to fewer bits.
+
+    Widening casts (Boolean to number, integer to float, float to a wider float) keep
+    every value, so the cast is shape-only.
+    """
+    if eqn.primitive.name != "convert_element_type":
+        return False
+    src = np.dtype(getattr(eqn.invars[0].aval, "dtype", np.float64))
+    dst = np.dtype(eqn.params["new_dtype"])
+    if src in (dst, np.dtype(np.bool_)):
+        return False
+    if np.issubdtype(dst, np.floating):
+        return np.issubdtype(src, np.floating) and dst.itemsize < src.itemsize
+    if np.issubdtype(dst, np.integer):
+        return not (np.issubdtype(src, np.integer) and dst.itemsize >= src.itemsize)
+    return True
+
+
 def _predicate_side(value: Abstract) -> PredicateSide:
     return value.origin or tuple(sorted(value.deps))
 
@@ -663,7 +739,7 @@ def _lift(*, value: Abstract, ref: Atom | None) -> Abstract:
     """
     terms = value.terms
     if terms is not None and any(t.ref is None for t in terms):
-        terms = (Term(value.deps, ref),) if value.deps else ()
+        terms = _single(deps=value.deps, ref=ref)
     select = (
         value.select if (value.select is None or value.select[1] is not None) else None
     )
@@ -694,11 +770,16 @@ def _evaluate(
             value = replace(value, ref=var, terms=terms)  # noqa: PLW2901
         env[var] = value
     for var in jaxpr.constvars:
-        env[var] = Abstract(ref=var if top else None)
+        held = var if top else None
+        env[var] = Abstract(terms=_single(deps=frozenset(), ref=held), ref=held)
     for eqn in jaxpr.eqns:
         p = eqn.primitive.name
         ins = [read(x) for x in eqn.invars]
-        sub = eqn.params.get("jaxpr") or eqn.params.get("call_jaxpr")
+        sub = (
+            eqn.params.get("jaxpr") or eqn.params.get("call_jaxpr")
+            if p in _CALLS
+            else None
+        )
         if sub is not None:
             sub = getattr(sub, "jaxpr", sub)
             nested = _evaluate(
@@ -708,8 +789,9 @@ def _evaluate(
                 _lift(value=value, ref=outvar if top else None)
                 for outvar, value in zip(eqn.outvars, nested, strict=True)
             ]
-        elif p not in WHITELIST or len(eqn.outvars) != 1:
-            # dependence only: every output depends on every input
+        elif p not in WHITELIST or len(eqn.outvars) != 1 or _lossy_cast(eqn):
+            # dependence only: every output depends on every input (a loop's body
+            # runs many times, a lossy cast is no identity)
             if p not in WHITELIST:
                 unsupported.add(p)
             outs = [

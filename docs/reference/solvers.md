@@ -285,8 +285,12 @@ after its headroom; when it budgets nothing, as by default on CPU, the plan is
 unbounded) is compiled, checked against XLA's own memory report at the first solve.
 The plan, and with it the order of the sums, depends on the budget and the device, so
 values can differ by rounding between machines and budgets, as `GridSearch`'s do
-between action-block widths. `verbose=True` logs each regime's planning and admission
-to the `lcm` logger at INFO.
+between action-block widths. Up to five actions every legal order of their
+maximizations is planned; above five, one greedy order per first action (each next
+action the one whose maximization merges the smallest table), so planning time grows
+polynomially with the number of actions. Fixed parameters are read as pylcm binds them,
+like supplied ones. `verbose=True` logs each regime's planning and admission to the `lcm`
+logger at INFO.
 
 Simulation recomputes each agent's choice from the stored values, as for `GridSearch`:
 per agent and action, the current utility and the expected next-period value at the
@@ -294,6 +298,7 @@ agent's next states. Its memory grows with the agents' actions and next-period
 outcomes, not with the regime's state grid. At a near-tie, where two actions' values
 agree to rounding, the simulated choice can differ from the solve's argmax, because the
 solve sums in another order. A saved solution simulates the same way under any budget.
+Policy lookup reads a regime solved here, taste shocks included, as under `GridSearch`.
 
 A regime with several members ([`CollectiveUtility`](collective_regimes.md#api-collective-utility)) is solved
 with every table carrying the member axis: each maximization picks the members' common
@@ -307,14 +312,18 @@ program over the source grid, and applying the composition rule to those values:
 `PCOnActions`, `PCOnWeight` without a Pareto-weight state, and `Consent` with an
 `available` predicate. The value is the current-shock expectation of the Full answer,
 as under `GridSearch`. Refused by name: `MutualConsent` (a transfer), `PCOnWeight` with
-a Pareto-weight state, sampled outside options (`nodes`), `Phased` projections, and
+a Pareto-weight state, sampled outside options (`nodes`), `Phased` projections, a
+destination that shares a shock group with the source or whose edges are gated, and
 destination grids that clip or raise on the projected state.
 
 A regime using a construct the compiler does not support raises
-`lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved by
-another solver. Among these are the source regime of a gated edge and a regime whose
-action product is shared between devices (`ExecutionConfig.action_partitions`). A regime
-no plan fits the budget for raises it at its first solve.
+`lcm.exceptions.UnsupportedModelError`; it is never solved by another solver.
+Constructs visible in the declaration are refused when the model is built: the source
+regime of a gated edge, a regime whose action product is shared between devices
+(`ExecutionConfig.action_partitions`), sharded states, and the composition refusals
+above. The functions are lowered from the parameters' shapes, so a refusal that depends
+on what a function computes, and a regime no plan fits the budget for, arrive at the
+first solve.
 
 (api-egm)=
 ### `EGM`

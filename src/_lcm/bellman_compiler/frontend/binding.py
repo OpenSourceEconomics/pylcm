@@ -151,11 +151,24 @@ def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
     signature = list(inspect.signature(fn).parameters)
     edges = ctx.flat.get("edges", {}).get(ctx.regime, {})
     consts = {a: ctx.fixed[a] for a in signature if a in ctx.fixed}
-    runtime = {
-        a: (f"edges/{ctx.regime}", a)
-        for a in signature
-        if a not in ctx.fixed and a in edges
-    }
+    variables = set(ctx.state_names) | set(ctx.action_names) | {"period", "age"}
+    runtime: dict[ParameterName, ParamAddress] = {}
+    for a in signature:
+        if a in ctx.fixed or a in variables:
+            continue
+        if a in edges:
+            runtime[a] = (f"edges/{ctx.regime}", a)
+        elif a in ctx.runtime_keys:
+            # a parameter of a regime function pylcm composed into the law
+            runtime[a] = (ctx.regime, a)
+        else:
+            # another regime's runtime parameter; anything else (a DAG node, a
+            # shock) is computed where the law is composed
+            found = next(
+                (r for r, flat in ctx.flat.items() if r != "edges" and a in flat), None
+            )
+            if found is not None:
+                runtime[a] = (found, a)
     free = tuple(a for a in signature if a not in consts and a not in runtime)
     bound = Bound(fn=fn, name="P", consts=consts, runtime=runtime, free=free)
     probe = cast(
@@ -185,7 +198,7 @@ def regime_functions(
     - weights as `weight_<target>__next_<state>` (pylcm's own weight functions);
     - regime transition probabilities as `P[<target>]`.
     """
-    raw = {n: f for n, f in ctx.functions.items() if not n.startswith("weight_")}
+    raw = {n: f for n, f in ctx.functions.items() if not is_transition_weight(n)}
     dag_names = set(raw) | set(fed)
     raw.update({f"constraint:{k}": v for k, v in ctx.constraints.items()})
     for target in targets:
@@ -210,6 +223,14 @@ def regime_functions(
         if target in targets:
             out[f"P[{target}]"] = p
     return out
+
+
+def is_transition_weight(name: FunctionName) -> bool:
+    """Whether a function is pylcm's weight of a law: `weight_<target>__next_<state>`.
+
+    A user's own function may start with `weight_` too; it stays a DAG function.
+    """
+    return name.startswith("weight_") and "__next_" in name
 
 
 def is_discrete(grid: HostArray) -> bool:

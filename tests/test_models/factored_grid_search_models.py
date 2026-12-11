@@ -31,7 +31,9 @@ from lcm import (
     categorical,
 )
 from lcm import shocks as lcm_shocks
-from lcm.transition import ModelEdges
+from lcm.params import UserMappingLeaf, as_leaf
+from lcm.regime import StateEntry
+from lcm.transition import ModelEdges, StochasticTransition
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -421,14 +423,17 @@ def two_target_model() -> ModelAndParams:
 
 
 def couple_model(
-    *, weights: Mapping[str, float | Callable[..., FloatND]] | None = None
+    *,
+    weights: Mapping[str, float | Callable[..., FloatND]] | None = None,
+    effort: bool = False,
 ) -> ModelAndParams:
     """Two members, her and him, who choose consumption and work together.
 
     Each member has an own utility; they maximize the Pareto-weighted sum of their
     action values and each member's value is the own one at that common choice. The
     income process puts the member values through an expectation, and the retired
-    regime, with the same members, is the terminal continuation.
+    regime, with the same members, is the terminal continuation. With `effort`, the
+    couple also chooses an effort that only a constraint reads.
     """
     objective = None if weights is None else lcm.ParetoObjective(weights=weights)
     couple = Regime(
@@ -449,6 +454,12 @@ def couple_model(
         },
         constraints={"affordable": _affordable},
     )
+    if effort:
+        couple = dataclasses.replace(
+            couple,
+            actions={**couple.actions, "effort": DiscreteGrid(category_class=Work)},
+            constraints={**couple.constraints, "capped": _capped_by_effort},
+        )
     retired = Regime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
         functions={
@@ -528,14 +539,22 @@ def divorce_variant_model(variant: str) -> ModelAndParams:
       differs between the couple's periods while the couple's own functions do not
     - `"free_divorce"` ⇒ divorce costs nothing, so in some cells a member's
       participation decides between the couple's actions
+    - `"runtime_points"` ⇒ the couple's wealth grid takes its points from the
+      parameters
+    - `"discrete_state"` ⇒ the couple carries a discrete health state, which the
+      projection onto her and his wealth reads
     """
     if variant == "free_divorce":
         return _divorce_model(rule="actions_stay", single_her="plain", divorce_cost=0.0)
+    if variant in ("runtime_points", "discrete_state"):
+        return _divorce_model(
+            rule="actions_stay", single_her="plain", divorce_cost=0.1, couple=variant
+        )
     return _divorce_model(rule="actions_stay", single_her=variant, divorce_cost=0.1)
 
 
 def _divorce_model(
-    *, rule: str, single_her: str, divorce_cost: float
+    *, rule: str, single_her: str, divorce_cost: float, couple: str = "plain"
 ) -> ModelAndParams:
     declared = {
         "actions_stay": lcm.PCOnActions(tie="stay"),
@@ -543,12 +562,23 @@ def _divorce_model(
         "weight_stay": lcm.PCOnWeight(tie="stay"),
         "weight_leave": lcm.PCOnWeight(tie="leave"),
     }[rule]
-    couple = Regime(
-        states={
-            "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
-            "income": lcm.RouwenhorstAR1Process(n_points=3, rho=0.8, sigma=0.2, mu=0.0),
-        },
-        state_transitions={"wealth": _next_wealth_couple},
+    couple_states: dict[str, StateEntry] = {
+        "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+        "income": lcm.RouwenhorstAR1Process(n_points=3, rho=0.8, sigma=0.2, mu=0.0),
+    }
+    couple_laws: dict[str, Callable[..., ContinuousState | DiscreteState]] = {
+        "wealth": _next_wealth_couple
+    }
+    projection: Callable[..., ContinuousState] = _share_of_wealth
+    if couple == "runtime_points":
+        couple_states["wealth"] = IrregSpacedGrid(n_points=8)
+    if couple == "discrete_state":
+        couple_states["health"] = DiscreteGrid(category_class=Health)
+        couple_laws["health"] = _same_health
+        projection = _share_of_wealth_by_health
+    couple_regime = Regime(
+        states=couple_states,
+        state_transitions=couple_laws,
         actions={
             "consumption": CONSUMPTION,
             "work": DiscreteGrid(category_class=Work),
@@ -564,7 +594,7 @@ def _divorce_model(
             destinations={
                 member: lcm.Destination(
                     regime=f"single_{member}",
-                    projection={"wealth": _share_of_wealth},
+                    projection={"wealth": projection},
                     utility_adjustment=_divorce_cost,
                 )
                 for member in ("her", "him")
@@ -594,7 +624,7 @@ def _divorce_model(
         )
     model = Model(
         regimes={
-            "couple": couple,
+            "couple": couple_regime,
             "retired": Regime(
                 states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
                 functions={
@@ -625,6 +655,11 @@ def _divorce_model(
         "discount_factor": 0.95,
         "couple": {
             "next_wealth": {"interest_rate": 0.03},
+            **(
+                {"wealth": {"points": jnp.linspace(1.0, 10.0, 8)}}
+                if couple == "runtime_points"
+                else {}
+            ),
             "utility_her": married,
             "utility_him": married,
             "composition_action": {
@@ -641,6 +676,111 @@ def _divorce_model(
         ),
         "single_him": {"next_wealth": {"interest_rate": 0.03}},
     }
+
+
+def utility_variant_model(variant: str) -> ModelAndParams:
+    """`alive` with a work choice, and a utility that tests one fact of the split.
+
+    `variant` picks the utility:
+    - `"constant_summand"` ⇒ a parameter added to it, a summand on no grid axis
+    - `"leisure_product"` ⇒ `leisure * (1 - work)`, a constant times a sum
+    - `"negated"` ⇒ a Boolean `~(work == 1)`, a new value, not its operand
+    - `"integer_cast"` ⇒ wealth cast to an integer, no identity
+    - `"loop"` ⇒ a `fori_loop` swapping two values, its body run more than once
+    - `"mapping_leaf"` ⇒ a `MappingLeaf` parameter read inside a split term
+    - `"age"` ⇒ the age, an integer on whole-year ages
+    - `"array_function"` ⇒ a regime function returning an array, indexed by work
+    - `"weight_named"` ⇒ a function whose name starts with `weight_`
+    """
+    utility, params, functions = _UTILITY_VARIANTS[variant]
+    alive = dataclasses.replace(
+        _alive(),
+        actions={"consumption": CONSUMPTION, "work": DiscreteGrid(category_class=Work)},
+        functions={"utility": utility, **functions},
+    )
+    return _model(alive=alive), _interest_params(alive=params)
+
+
+def fixed_params_model(variant: str) -> ModelAndParams:
+    """Fixed params, which pylcm binds into the functions at `Model(...)`.
+
+    `variant` is `"discount_factor"`, `"interest_rate"`, `"grid_points"` or
+    `"taste_shock_scale"`.
+    """
+    if variant == "taste_shock_scale":
+        from tests.test_models import taste_shocks_toy as toy  # noqa: PLC0415
+
+        params = toy.get_params(scale=0.5)
+        alive_params = dict(cast("Mapping[str, UserParamsNode]", params["alive"]))
+        fixed_scale = {"alive": {"taste_shocks": alive_params.pop("taste_shocks")}}
+        model = Model(
+            edges={"alive": {"done": 40}},
+            regimes={"alive": toy.alive, "done": toy.done},
+            ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
+            regime_id_class=toy.ToyRegimeId,
+            initial_nodes={40: "alive"},
+            fixed_params=fixed_scale,
+        )
+        return model, {**params, "alive": alive_params}
+    if variant == "grid_points":
+        alive = _alive(wealth=IrregSpacedGrid(n_points=6))
+        fixed: UserParams = {
+            "alive": {"wealth": {"points": jnp.asarray([1.0, 1.5, 2.5, 3.5, 5.0, 7.0])}}
+        }
+        return _model(alive=alive, fixed_params=fixed), _interest_params()
+    params = dict(_interest_params())
+    if variant == "discount_factor":
+        fixed = {"discount_factor": params.pop("discount_factor")}
+    else:
+        fixed = {"alive": params.pop("alive")}
+    return _model(alive=_alive(), fixed_params=fixed), params
+
+
+def eight_actions_model() -> ModelAndParams:
+    """Consumption and eight binary choices, each with its own cost.
+
+    Above five actions the planner offers greedy elimination orders instead of every
+    permutation, which would take factorially long to plan.
+    """
+    alive = dataclasses.replace(
+        _alive(),
+        actions={
+            "consumption": CONSUMPTION,
+            **{f"a{i}": DiscreteGrid(category_class=Work) for i in range(8)},
+        },
+        functions={"utility": _u_eight_actions},
+    )
+    return _model(alive=alive), _interest_params()
+
+
+def shock_term_model() -> ModelAndParams:
+    """A current-period shock read inside one summand of a split utility."""
+    group, law = _shock_groups()["lognormal"]
+    alive = Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+        state_transitions={"wealth": law},
+        actions={"consumption": CONSUMPTION, "work": DiscreteGrid(category_class=Work)},
+        functions={"utility": _utility_shock_term},
+        constraints={"affordable": _affordable},
+        shocks=("risk",),
+    )
+    return _model(alive=alive, shocks={"risk": group}), {"discount_factor": 0.95}
+
+
+def law_reads_function_model() -> ModelAndParams:
+    """A regime transition law reading a regime function with a parameter of its own."""
+    alive = dataclasses.replace(
+        _alive(), functions={"utility": _utility, "hazard": _hazard}
+    )
+    edges = {
+        "alive": Transition(
+            targets={"alive": (0, 1), "dead": (0, 1, 2)},
+            law=StochasticTransition(func=_next_regime_by_hazard),
+        )
+    }
+    return _model(alive=alive, edges=edges), _interest_params(
+        alive={"hazard": {"slope": 0.5}}
+    )
 
 
 def shock_model(variant: str) -> ModelAndParams:
@@ -781,6 +921,7 @@ def _model(
     alive: Regime,
     edges: ModelEdges | None = None,
     shocks: Mapping[str, lcm_shocks.ShockGroup] | None = None,
+    fixed_params: UserParams | None = None,
 ) -> Model:
     return Model(
         regimes={"alive": alive, "dead": _dead()},
@@ -789,6 +930,7 @@ def _model(
         initial_nodes={AGES.exact_values[0]: "alive"},
         edges=edges if edges is not None else ALIVE_EDGES,
         shocks=shocks or {},
+        fixed_params=fixed_params or {},
     )
 
 
@@ -968,6 +1110,16 @@ def _single_her_with_bonus(*, consumption: ContinuousAction, bonus: FloatND) -> 
 
 def _share_of_wealth(*, wealth: ContinuousState) -> ContinuousState:
     return 0.4 * wealth
+
+
+def _share_of_wealth_by_health(
+    *, wealth: ContinuousState, health: DiscreteState
+) -> ContinuousState:
+    return (0.35 + 0.1 * health) * wealth
+
+
+def _same_health(*, health: DiscreteState) -> DiscreteState:
+    return health
 
 
 def half() -> FloatND:
@@ -1261,3 +1413,130 @@ def _next_wealth_couple_windfall(
         )
         + windfall["gift"]
     )
+
+
+def _capped_by_effort(
+    *, consumption: ContinuousAction, effort: DiscreteAction, wealth: ContinuousState
+) -> BoolND:
+    return consumption <= wealth + 0.5 * effort
+
+
+def _utility_shock_term(
+    *, consumption: ContinuousAction, work: DiscreteAction, income: FloatND
+) -> FloatND:
+    return jnp.log(consumption) - 0.4 * work + 2.0 * income * work
+
+
+def _hazard(*, wealth: ContinuousState, age: FloatND, slope: float) -> FloatND:
+    return jnp.clip(0.05 + slope * 0.01 * age + 0.0 * wealth, 0.0, 1.0)
+
+
+def _next_regime_by_hazard(*, hazard: FloatND, age: FloatND) -> FloatND:
+    # certain death at the last age, where `alive` is no target
+    h = jnp.where(age >= 2, 1.0, hazard)
+    return jnp.array([1.0 - h, h])
+
+
+def _u_constant_summand(
+    *, consumption: ContinuousAction, work: DiscreteAction, bonus: float
+) -> FloatND:
+    return jnp.log(consumption) - 0.4 * work + bonus
+
+
+def _u_leisure_product(
+    *, consumption: ContinuousAction, work: DiscreteAction, leisure: float
+) -> FloatND:
+    return jnp.log(consumption) + leisure * (1 - work)
+
+
+def _u_negated(
+    *, consumption: ContinuousAction, work: DiscreteAction, leisure: float
+) -> FloatND:
+    return jnp.log(consumption) - 0.1 * work + leisure * ~(work == 1)
+
+
+def _u_integer_cast(
+    *, consumption: ContinuousAction, work: DiscreteAction, wealth: ContinuousState
+) -> FloatND:
+    return jnp.log(consumption) - 0.4 * work + 0.1 * wealth.astype(jnp.int32)
+
+
+def _u_loop(
+    *, consumption: ContinuousAction, work: DiscreteAction, wealth: ContinuousState
+) -> FloatND:
+    a, b = jax.lax.fori_loop(0, 2, lambda _, ab: (ab[1], ab[0]), (consumption, wealth))
+    return jnp.log(a) - 0.4 * work + 0.1 * b
+
+
+def _u_mapping_leaf(
+    *, consumption: ContinuousAction, work: DiscreteAction, w: UserMappingLeaf
+) -> FloatND:
+    return jnp.log(consumption) - jnp.asarray(w.data["a"])[work]
+
+
+def _u_age(
+    *, consumption: ContinuousAction, work: DiscreteAction, age: FloatND
+) -> FloatND:
+    return jnp.log(consumption) - 0.01 * age * work
+
+
+def _by_wealth(*, wealth: ContinuousState) -> FloatND:
+    return jnp.stack([0.1 * wealth, 0.2 * wealth])
+
+
+def _u_array_function(
+    *, consumption: ContinuousAction, work: DiscreteAction, by_wealth: FloatND
+) -> FloatND:
+    return jnp.log(consumption) - 0.1 * by_wealth[work]
+
+
+def _weight_bonus(*, wealth: ContinuousState) -> FloatND:
+    return 0.01 * wealth
+
+
+def _u_weight_named(
+    *, consumption: ContinuousAction, work: DiscreteAction, weight_bonus: FloatND
+) -> FloatND:
+    return jnp.log(consumption) - 0.1 * work + weight_bonus
+
+
+def _u_eight_actions(
+    *,
+    consumption: ContinuousAction,
+    a0: DiscreteAction,
+    a1: DiscreteAction,
+    a2: DiscreteAction,
+    a3: DiscreteAction,
+    a4: DiscreteAction,
+    a5: DiscreteAction,
+    a6: DiscreteAction,
+    a7: DiscreteAction,
+) -> FloatND:
+    costs = (a0, a1 * 2, a2 * 3, a3 * 4, a4 * 5, a5 * 6, a6 * 7, a7 * 8)
+    return jnp.log(consumption) - 0.05 * sum(costs) + 0.1 * a0 * a1
+
+
+# Per variant of `utility_variant_model`: the utility, `alive`'s extra params and its
+# extra functions.
+_UTILITY_VARIANTS: dict[
+    str,
+    tuple[
+        Callable[..., FloatND],
+        Mapping[str, UserParamsNode],
+        Mapping[str, Callable[..., FloatND]],
+    ],
+] = {
+    "constant_summand": (_u_constant_summand, {"utility": {"bonus": 0.7}}, {}),
+    "leisure_product": (_u_leisure_product, {"utility": {"leisure": 0.3}}, {}),
+    "negated": (_u_negated, {"utility": {"leisure": 0.3}}, {}),
+    "integer_cast": (_u_integer_cast, {}, {}),
+    "loop": (_u_loop, {}, {}),
+    "mapping_leaf": (
+        _u_mapping_leaf,
+        {"utility": {"w": as_leaf({"a": jnp.asarray([0.0, 0.7])})}},
+        {},
+    ),
+    "age": (_u_age, {}, {}),
+    "array_function": (_u_array_function, {}, {"by_wealth": _by_wealth}),
+    "weight_named": (_u_weight_named, {}, {"weight_bonus": _weight_bonus}),
+}

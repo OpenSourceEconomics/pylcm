@@ -8,10 +8,13 @@ regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are sol
 import contextlib
 import dataclasses
 import functools
+import pickle
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Concatenate, Literal, cast
 
+import cloudpickle
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -23,17 +26,26 @@ from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.context import ModelContext
+from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.primitives import tables
-from _lcm.bellman_compiler.solver import admission, composition, program
+from _lcm.bellman_compiler.solver import (
+    adapter,
+    admission,
+    composition,
+    model_context,
+    program,
+)
 from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
     PlanOptions,
 )
 from _lcm.grids import Grid
+from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
 from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
+from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
     CompositionAction,
     MutualConsent,
@@ -42,6 +54,7 @@ from lcm.composition_actions import (
 )
 from lcm.exceptions import (
     InvalidRegimeTransitionProbabilitiesError,
+    ShockDeclarationError,
     UnsupportedModelError,
 )
 from lcm.persistence import load_solution, save_solution
@@ -180,8 +193,43 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         cases
         | _joint_transition_models()
         | _divorce_variant_models()
+        | _review_models()
         | {"term_indexed": fm.indexed_term_model}
     )
+
+
+def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Models whose values once differed from `GridSearch`, or that failed to solve."""
+    cases: dict[str, Callable[[], ModelAndParams]] = {
+        "shock_in_a_split_term": fm.shock_term_model,
+        "regime_law_reads_a_function": fm.law_reads_function_model,
+        "eight_actions": fm.eight_actions_model,
+        "couple_action_only_a_constraint_reads": lambda: fm.couple_model(effort=True),
+    }
+    for variant in (
+        "constant_summand",
+        "leisure_product",
+        "negated",
+        "integer_cast",
+        "loop",
+        "mapping_leaf",
+        "age",
+        "array_function",
+        "weight_named",
+    ):
+        cases[f"utility_{variant}"] = lambda variant=variant: fm.utility_variant_model(
+            variant
+        )
+    for variant in (
+        "discount_factor",
+        "interest_rate",
+        "grid_points",
+        "taste_shock_scale",
+    ):
+        cases[f"fixed_{variant}"] = lambda variant=variant: fm.fixed_params_model(
+            variant
+        )
+    return cases
 
 
 def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
@@ -189,7 +237,7 @@ def _divorce_variant_models() -> dict[str, Callable[[], ModelAndParams]]:
         f"divorce_into_{variant}": lambda variant=variant: fm.divorce_variant_model(
             variant
         )
-        for variant in ("fixed_rate", "age_bonus")
+        for variant in ("fixed_rate", "age_bonus", "runtime_points", "discrete_state")
     }
 
 
@@ -667,6 +715,216 @@ def test_action_partitions_are_refused_when_the_model_is_built() -> None:
         many_actions.get_model()
 
 
+def _captured_builds(
+    build: Callable[[], ModelAndParams],
+) -> dict[RegimeName, SolverBuildContext]:
+    """Return the build context pylcm hands each factored regime of a model.
+
+    A regime refused by its declaration is captured too.
+    """
+    seen: dict[RegimeName, SolverBuildContext] = {}
+    reason_of = adapter.unsupported_reason
+
+    def recording(build: SolverBuildContext) -> str | None:
+        seen.setdefault(build.regime_name, build)
+        return reason_of(build)
+
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        _factored_regimes(),
+        contextlib.suppress(UnsupportedModelError),
+    ):
+        patch.setattr(adapter, "unsupported_reason", recording)
+        build()
+    return seen
+
+
+def _shared_shock(build: SolverBuildContext) -> SolverBuildContext:
+    regimes = dict(build.user_regimes)
+    for name in ("couple", "single_her"):
+        regimes[name] = dataclasses.replace(regimes[name], shocks=("risk",))
+    return dataclasses.replace(build, user_regimes=MappingProxyType(regimes))
+
+
+def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
+    gated = _captured_builds(fm.gated_edge_model)["alive"].laws["alive"]
+    assert gated.gated_edges
+    laws = {**build.laws, "single_her": gated}
+    return dataclasses.replace(build, laws=MappingProxyType(laws))
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (
+            lambda b: dataclasses.replace(b, sharded_state_names=frozenset({"wealth"})),
+            "sharded states",
+        ),
+        (lambda b: dataclasses.replace(b, action_partitions=2), "action partitions"),
+        (_shared_shock, "shares the shock group"),
+        (_gated_destination, "edges are gated"),
+    ],
+    ids=["sharded_states", "action_partitions", "shared_shock", "gated_destination"],
+)
+def test_declaration_refusals_need_no_second_device(
+    *, change: Callable[[SolverBuildContext], SolverBuildContext], match: str
+) -> None:
+    """Each refusal read off the declaration names its construct when `Model` builds.
+
+    The build context of the divorce model's couple is changed in one field: sharded
+    states and action partitions need two devices to declare, so the context stands in.
+    """
+    builds = _captured_builds(lambda: fm.divorce_model("actions_stay"))
+    assert model_context.unsupported_reason(builds["couple"]) is None
+    reason = model_context.unsupported_reason(change(builds["couple"]))
+    assert reason is not None
+    assert match in reason
+
+
+def test_invalid_current_shock_params_are_refused_as_under_grid_search() -> None:
+    """A negative standard deviation raises `ShockDeclarationError` under both."""
+
+    def build() -> ModelAndParams:
+        group = lcm_shocks.ShockGroup(
+            shocks={"income": lcm_shocks.Normal(mu=0.0, sigma=None)},
+            nodes=lcm_shocks.Product(income=lcm_shocks.GaussHermite(n=4)),
+        )
+        alive = Regime(
+            states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+            state_transitions={"wealth": fm._next_wealth_shock},
+            actions={"consumption": fm.CONSUMPTION},
+            functions={"utility": fm._utility},
+            constraints={"affordable": fm._affordable},
+            shocks=("risk",),
+        )
+        return fm._model(alive=alive, shocks={"risk": group}), {
+            "discount_factor": 0.95,
+            "risk": {"income__sigma": -1.0},
+        }
+
+    model, params = build()
+    with pytest.raises(ShockDeclarationError, match="invalid or unresolved"):
+        _values(model=model, params=params)
+    with _factored_regimes():
+        factored_model, _ = build()
+    with pytest.raises(ShockDeclarationError, match="invalid or unresolved"):
+        _values(model=factored_model, params=params)
+
+
+def test_a_debug_log_saves_the_solve(*, tmp_path: Path) -> None:
+    """The debug snapshot pickles the model: its lowered programs are rebuilt."""
+    with _factored_regimes():
+        model, params = fm.divorce_model("actions_stay")
+    model.solve(params=params, log_level="debug", log_path=tmp_path)
+    reloaded = cloudpickle.loads(cloudpickle.dumps(model))
+    _assert_agree(
+        got=_values(model=reloaded, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
+def test_the_refusal_pickles() -> None:
+    """`UnsupportedModelError` survives pickling with its regime and reason."""
+    error = UnsupportedModelError(regime="alive", reason="a construct")
+    restored = pickle.loads(pickle.dumps(error))
+    assert str(restored) == str(error)
+    assert (restored.regime, restored.reason) == ("alive", "a construct")
+
+
+def test_policy_lookup_reads_a_taste_shock_regime_solved_here() -> None:
+    """A taste-shock regime solved here is looked up as under `GridSearch`."""
+    from tests.test_models import taste_shocks_toy  # noqa: PLC0415
+
+    params = taste_shocks_toy.get_params(scale=0.5)
+    lookups = []
+    for factored in (False, True):
+        with _factored_regimes() if factored else contextlib.nullcontext():
+            model = taste_shocks_toy.get_model()
+        lookups.append(
+            model.lookup_policy(
+                params=params,
+                solution=model.solve(params=params, log_level="off"),
+                period=0,
+                regime_name="alive",
+                states={"wealth": jnp.asarray([2.0, 5.0])},
+            )
+        )
+    assert_agrees_to_ulp(
+        got=np.asarray(lookups[1].choice_probabilities),
+        expected=np.asarray(lookups[0].choice_probabilities),
+        n_ulp=_N_ULP,
+        operand_magnitude=1.0,
+    )
+
+
+def test_regimes_solved_by_both_solvers_agree() -> None:
+    """The couple solved here, its destinations by `GridSearch`, agrees with all GS."""
+    model, params = fm.divorce_model("actions_stay")
+    with _factored_regimes(only=frozenset({"couple"})):
+        mixed, _ = fm.divorce_model("actions_stay")
+    assert type(mixed.user_regimes["couple"].solver) is FactoredGridSearch
+    assert type(mixed.user_regimes["single_her"].solver) is GridSearch
+    _assert_agree(
+        got=_values(model=mixed, params=params),
+        expected=_values(model=model, params=params),
+    )
+
+
+def _swapped_twice(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:
+    a, b = jax.lax.fori_loop(0, 2, lambda _, ab: (ab[1], ab[0]), (c, x))
+    return jnp.log(a) - 0.4 * w + 0.1 * b
+
+
+# Utility bodies of `c`, `w` and `x`; some read only two of them.
+_SPLIT_BODIES: dict[str, Callable[..., ValueND]] = {
+    "constant_summand": lambda *, c, w, x: jnp.log(c) - 0.4 * w + 0.7,  # noqa: ARG005
+    "crra": lambda *, c, w, x: (c ** (1 - 2.0) - 1) / (1 - 2.0) - 0.4 * w,  # noqa: ARG005
+    "leisure_product": lambda *, c, w, x: jnp.log(c) + 0.3 * (1 - w),  # noqa: ARG005
+    "negated": lambda *, c, w, x: jnp.log(c) - 0.1 * w + 0.3 * ~(w == 1),  # noqa: ARG005
+    "integer_cast": lambda *, c, w, x: jnp.log(c) - 0.4 * w + 0.1 * x.astype(int),
+    "loop": _swapped_twice,
+    "select": lambda *, c, w, x: jnp.where(w > 0, 1.0, -x) + jnp.log(c) - 3.0,
+    "quadratic": lambda *, c, w, x: -((c - x) ** 2) + w * x - 3.0,
+}
+
+
+@pytest.mark.parametrize("body", sorted(_SPLIT_BODIES))
+def test_split_terms_sum_to_the_utility(body: str) -> None:
+    """The additive split's signed terms sum to the unsplit body at random points."""
+    fn = _SPLIT_BODIES[body]
+    f = facts.analyze(
+        name=body,
+        fn=fn,
+        inputs={"c", "w", "x"},
+        dtypes={
+            "c": jnp.result_type(float),
+            "w": jnp.int32,
+            "x": jnp.result_type(float),
+        },
+    )
+    assert f.terms is not None
+    pieces = [
+        (t.sign, facts.piece_function(facts=f, out_ref=t.ref, coefs=t.coefs))
+        for t in f.terms
+        if t.ref is not None
+    ]
+    assert len(pieces) == len(f.terms)
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        point = {
+            "c": jnp.asarray(rng.uniform(0.5, 5.0)),
+            "w": jnp.asarray(rng.integers(0, 2), dtype=jnp.int32),
+            "x": jnp.asarray(rng.uniform(0.0, 10.0)),
+        }
+        values = [sign * jnp.asarray(p(**point)) for sign, p in pieces]
+        assert_agrees_to_ulp(
+            got=np.asarray(sum(values)),
+            expected=np.asarray(fn(**point)),
+            n_ulp=_N_ULP,
+            operand_magnitude=float(max(np.max(np.abs(np.asarray(v))) for v in values)),
+        )
+
+
 def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -818,17 +1076,19 @@ def _factored_regimes(
     *,
     execution_config: ExecutionConfig | None = None,
     enable_jit: bool = True,
+    only: frozenset[RegimeName] | None = None,
 ) -> Generator[None]:
     """Give every regime declaring plain `GridSearch` the factored solver instead.
 
     With `execution_config`, every model is built with it; with `enable_jit=False`,
-    every model is built without JIT.
+    every model is built without JIT; with `only`, only those regimes switch.
     """
     switched = _switching_init(
         init=Model.__init__,
         solver=FactoredGridSearch(),
         execution_config=execution_config,
         enable_jit=enable_jit,
+        only=only,
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Model, "__init__", switched)
@@ -841,6 +1101,7 @@ def _switching_init[**P](
     solver: FactoredGridSearch,
     execution_config: ExecutionConfig | None,
     enable_jit: bool,
+    only: frozenset[RegimeName] | None = None,
 ) -> Callable[Concatenate[Model, P], None]:
     """Wrap `Model.__init__` to replace plain `GridSearch` regimes' solver."""
 
@@ -849,7 +1110,7 @@ def _switching_init[**P](
         regimes = cast("Mapping[RegimeName, Regime]", kwargs["regimes"])
         kwargs["regimes"] = {  # ty: ignore[invalid-assignment] - same key, same type
             name: dataclasses.replace(regime, solver=solver)
-            if type(regime.solver) is GridSearch
+            if type(regime.solver) is GridSearch and (only is None or name in only)
             else regime
             for name, regime in regimes.items()
         }

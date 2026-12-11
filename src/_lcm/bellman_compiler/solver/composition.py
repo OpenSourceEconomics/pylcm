@@ -21,9 +21,11 @@ The value the solve publishes is the current-shock expectation of the rule's ans
 Simulation keeps pylcm's own composition queries, which read only those values.
 """
 
+import contextlib
+import contextvars
 import dataclasses
 import inspect
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -65,10 +67,28 @@ from lcm.composition_actions import (
 )
 from lcm.phased import Phased
 from lcm.regime import Regime
-from lcm.typing import BoolND, FloatND, RegimeName, StateName
+from lcm.typing import BoolND, FloatND, RegimeName, StateName, ValueND
 
 # the prefix of the source's states inside a destination's sub-problem
 SOURCE = "source__"
+
+# The solve's grids of the root regime, while its composition is answered: a grid
+# whose points are runtime parameters is known only then.
+_SOLVE_GRIDS: contextvars.ContextVar[
+    tuple[RegimeName, Mapping[VarName, ValueND]] | None
+] = contextvars.ContextVar("composition_solve_grids", default=None)
+
+
+@contextlib.contextmanager
+def solving_on(
+    *, regime: RegimeName, grids: Mapping[VarName, ValueND]
+) -> Generator[None]:
+    """Answer the composition of `regime` on the grids the solve hands its program."""
+    token = _SOLVE_GRIDS.set((regime, grids))
+    try:
+        yield
+    finally:
+        _SOLVE_GRIDS.reset(token)
 
 
 def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
@@ -160,7 +180,7 @@ class _Source:
             ),
         )
 
-    def __call__(self, **kwargs: FloatND) -> FloatND:
+    def __call__(self, **kwargs: ValueND) -> ValueND:
         return kwargs[self.name]
 
 
@@ -259,8 +279,26 @@ class _Sub:
     def ir(self) -> BellmanIR:
         return self.program.ir
 
-    def grids(self) -> dict[VarName, FloatND]:
-        return self.program._grids({k: jnp.asarray(v) for k, v in self.inputs.items()})  # noqa: SLF001
+    def current_inputs(self) -> dict[VarName, ValueND]:
+        """The grids the program reads: the root's own as the solve hands them.
+
+        The root regime's grids, and the source states every destination reads
+        through a projection, come from the solve; the rest are fixed at build.
+        """
+        out = {k: jnp.asarray(v) for k, v in self.inputs.items()}
+        solve = _SOLVE_GRIDS.get()
+        if solve is None:
+            return out
+        root, grids = solve
+        for k in out:
+            if self.regime == root and k in grids:
+                out[k] = jnp.asarray(grids[k])
+            elif k.startswith(SOURCE) and k.removeprefix(SOURCE) in grids:
+                out[k] = jnp.asarray(grids[k.removeprefix(SOURCE)])
+        return out
+
+    def grids(self) -> dict[VarName, ValueND]:
+        return self.program._grids(self.current_inputs())  # noqa: SLF001
 
     def run(
         self,
@@ -278,7 +316,7 @@ class _Sub:
                 for t in self.targets
             },
             flat_params=flat_params,
-            grids={k: jnp.asarray(v) for k, v in self.inputs.items()},
+            grids=self.current_inputs(),
         )
 
     def evaluate(

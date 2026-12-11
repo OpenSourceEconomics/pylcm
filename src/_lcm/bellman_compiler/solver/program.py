@@ -24,7 +24,7 @@ from _lcm.bellman_compiler.frontend.context import (
     NotRepresentable,
 )
 from _lcm.bellman_compiler.ir import params
-from _lcm.bellman_compiler.ir.graph import Period, carries_member_axis
+from _lcm.bellman_compiler.ir.graph import Period, VarName, carries_member_axis
 from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
 from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
@@ -36,6 +36,7 @@ from _lcm.bellman_compiler.solver.composition import (
     Built,
     reached_regimes,
     root_weights,
+    solving_on,
 )
 from _lcm.bellman_compiler.solver.composition import build as build_composition
 from _lcm.bellman_compiler.solver.composition import (
@@ -47,6 +48,7 @@ from _lcm.bellman_compiler.solver.model_context import (
     target_grid_values,
     targets_of_period,
 )
+from _lcm.current_iid import AdmittedGroupParams
 from _lcm.solution.contract import (
     SolverBuildContext,
 )
@@ -91,7 +93,7 @@ def _shapes(flat_params: FlatParamsView) -> FlatParamsShapes:
     return jax.tree.map(
         lambda x: (
             jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype)
-            if hasattr(x, "dtype") or np.isscalar(x)
+            if hasattr(x, "dtype") or isinstance(x, (bool, int, float, np.number))
             else x
         ),
         dict(flat_params),
@@ -128,6 +130,8 @@ class LazyGroupProgram:
         # the targets' grids as this group reads them, at build (outside any trace)
         self.target_grids = target_grid_values(build=build, period=periods[0])
         self.group: CompiledGroup | None = None
+        self.ctx: ModelContext | None = None
+        """The front end's view of the group, once compiled."""
         self.program: codegen.Program | None = None
         self.v_rank: dict[RegimeName, int] = {}
         self.contexts: Mapping[RegimeName, SolverBuildContext] | None = None
@@ -159,6 +163,48 @@ class LazyGroupProgram:
         return cast(
             "Mapping[QualifiedName, ParamsLeaf]", {**own, **edges.get(regime, {})}
         )
+
+    def __getstate__(self) -> dict[str, object]:  # noqa: PAN001 - the instance's own attributes, of every type
+        """Pickle the group's declaration; its lowered program is rebuilt on demand.
+
+        A solve snapshot pickles the model. The lowered program holds traced jaxprs,
+        which do not pickle, and is a cache the first call rebuilds from shapes.
+        """
+        state = dict(self.__dict__)
+        state.update(group=None, ctx=None, program=None, composition=None, v_rank={})
+        return state
+
+    def with_fixed(self, flat_params: FlatParamsView) -> FlatParamsView:
+        """Return the parameters the program reads: the model's fixed ones included.
+
+        pylcm binds a fixed parameter into the functions, so a function reads it as it
+        reads a supplied one. The program reads every parameter from one mapping, so a
+        fixed one is laid under the supplied ones, regime by regime and edge by edge.
+        """
+        fixed = self.fixed_flat_params
+        if not fixed:
+            return flat_params
+        out: dict[RegimeName, FlatParamsLevel] = {}
+        for r in {*fixed, *flat_params} - {"edges"}:
+            out[r] = {
+                **cast("FlatParamsLevel", fixed.get(r, {})),
+                **flat_params.get(r, {}),
+            }
+        fixed_edges = cast(
+            "Mapping[RegimeName, FlatParamsLevel]", fixed.get("edges", {})
+        )
+        edges = cast(
+            "Mapping[RegimeName, FlatParamsLevel]", flat_params.get("edges", {})
+        )
+        if fixed_edges or edges:
+            out["edges"] = cast(
+                "FlatParamsLevel",
+                {
+                    r: {**fixed_edges.get(r, {}), **edges.get(r, {})}
+                    for r in {*fixed_edges, *edges}
+                },
+            )
+        return out
 
     def for_period(
         self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
@@ -254,9 +300,51 @@ class LazyGroupProgram:
             for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
         }
 
+    def current_law_valid(
+        self,
+        *,
+        period: Period,
+        age: ValueND,
+        flat_params: FlatParamsView,
+        states: Mapping[VarName, ValueND],
+    ) -> bool:
+        """Whether the current shocks' law is valid at every state, as GridSearch asks.
+
+        pylcm's current-IID law reports a law it cannot realise (a negative standard
+        deviation, probabilities off the simplex) as invalid; `GridSearch` refuses the
+        solve then, and so does this kernel.
+        """
+        ctx = self.ctx
+        plan = ctx.current_plan if ctx is not None else None
+        if ctx is None or plan is None:
+            return True
+        flat_params = self.with_fixed(flat_params)
+        names = tuple(sorted(n for n in plan.state_inputs if n in states))
+        with params.runtime(flat_params):
+            group_params = {
+                g: {k: params.get(regime=g, key=k) for k in ctx.flat.get(g, {})}
+                for g, _, _ in plan.bindings
+            }
+
+        def valid_at(point: Mapping[VarName, ValueND]) -> ValueND:
+            _, _, valid = plan.realise_nodes(
+                arguments={**point, "period": period, "age": age},
+                group_params=cast("AdmittedGroupParams", group_params),
+                node_operands=plan.node_operands,
+                indices=plan.indices,
+            )
+            return jnp.all(valid)
+
+        if not names:
+            return bool(valid_at({}))
+        mesh = jnp.meshgrid(*(jnp.asarray(states[n]) for n in names), indexing="ij")
+        points = {n: m.reshape(-1) for n, m in zip(names, mesh, strict=True)}
+        return bool(jnp.all(jax.vmap(valid_at)(points)))
+
     def compile(self, flat_params: FlatParamsShapes) -> None:
         """Lower, plan and admit the group from the parameters' shapes."""
         ctx = self._context(flat_params)
+        self.ctx = ctx
         log = log_progress if self.verbose else None
         regime = self.build.regime_name
         if log:
@@ -317,9 +405,18 @@ class LazyGroupProgram:
         is per thread. Only shapes cross over.
         """
         if self.program is None:
-            _run_outside_trace(
-                functools.partial(self.compile, flat_params=_shapes(flat_params))
-            )
+            try:
+                _run_outside_trace(
+                    functools.partial(
+                        self.compile, flat_params=_shapes(self.with_fixed(flat_params))
+                    )
+                )
+            except (KeyError, IndexError, ValueError) as e:
+                # a construct the lowering does not know: refused, as any other
+                raise UnsupportedModelError(
+                    regime=self.build.regime_name,
+                    reason=f"lowering failed ({type(e).__name__}: {e})",
+                ) from e
 
     def _composed(
         self,
@@ -327,13 +424,15 @@ class LazyGroupProgram:
         period: Period,
         next_regime_to_V_arr: Mapping[RegimeName, FloatND],
         flat_params: FlatParamsView,
+        grids: Mapping[VarName, ValueND],
     ) -> FloatND:
-        return _composed_value(
-            built=cast("Built", self.composition),
-            period=period,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            flat_params=flat_params,
-        )
+        with solving_on(regime=self.build.regime_name, grids=grids):
+            return _composed_value(
+                built=cast("Built", self.composition),
+                period=period,
+                next_regime_to_V_arr=next_regime_to_V_arr,
+                flat_params=flat_params,
+            )
 
     def __call__(
         self,
@@ -345,6 +444,7 @@ class LazyGroupProgram:
         **grids: ValueND,
     ) -> FloatND:
         self.ensure_compiled(flat_params)
+        flat_params = self.with_fixed(flat_params)
         if self.program is None:
             msg = f"{self.__name__}: no admitted program"
             raise RuntimeError(msg)
@@ -353,6 +453,7 @@ class LazyGroupProgram:
                 period=period,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 flat_params=flat_params,
+                grids=grids,
             )
             return value if self.collective else value[..., None]
         v_next = {

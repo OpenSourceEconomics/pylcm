@@ -8,11 +8,13 @@
 
 Max-plus distributes over the sum, so each max only carries the terms that read its
 action. Which legal order is cheapest depends on the scopes, so the rule offers every
-legal order to the search; disabled, the actions are reduced jointly, one run of
+legal order to the search (above `MAX_EXHAUSTIVE_ACTIONS` actions, the min-size greedy
+orders); disabled, the actions are reduced jointly, one run of
 commuting reductions at a time. An override names one order, checked by `check_order`.
 """
 
 import itertools
+import math
 
 from _lcm.bellman_compiler.ir import algebra
 from _lcm.bellman_compiler.ir.algebra import Semiring
@@ -20,6 +22,10 @@ from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
 from _lcm.bellman_compiler.rules.base import Decision, IllegalOverrideError, RuleName
 
 NAME: RuleName = "elimination_order"
+
+# Up to this many actions every legal order is offered (5! = 120 plans); above, the
+# min-size greedy orders, one per first action.
+MAX_EXHAUSTIVE_ACTIONS = 5
 
 # One reduction over actions: a single action, or several reduced jointly.
 type ActionGroup = VarName | tuple[VarName, ...]
@@ -87,11 +93,61 @@ def legal_action_orders(ir: BellmanIR) -> list[tuple[VarName, ...]]:
     the continuous actions before the smoothed max over the discrete ones.
     """
     acts = _action_nesting(ir)
+    if len(ir.actions) > MAX_EXHAUSTIVE_ACTIONS:
+        return _greedy_orders(ir=ir, nesting=acts) or [()]
     return [
         o
         for o in itertools.permutations(ir.actions)
         if algebra.order_conflict(nesting=acts, order=o) is None
     ] or [()]
+
+
+def _greedy_orders(
+    *, ir: BellmanIR, nesting: tuple[tuple[VarName, Semiring], ...]
+) -> list[tuple[VarName, ...]]:
+    """Return the declared order and one min-size greedy order per first action.
+
+    Each next action is the legal one whose max merges the smallest table: the
+    product of the sizes of the variables the factors reading it read. Polynomial in
+    the number of actions, where every legal order is factorial.
+    """
+
+    def legal(prefix: tuple[VarName, ...]) -> bool:
+        rest = tuple(a for a in ir.actions if a not in prefix)
+        return algebra.order_conflict(nesting=nesting, order=(*prefix, *rest)) is None
+
+    def merged_size(*, scopes: list[frozenset[VarName]], a: VarName) -> int:
+        union = frozenset().union(*(sc for sc in scopes if a in sc))
+        return math.prod(ir.vars[v].size for v in union if v in ir.vars)
+
+    def complete(first: VarName) -> tuple[VarName, ...] | None:
+        scopes = [frozenset(f.scope) for f in ir.factors]
+        order: tuple[VarName, ...] = ()
+        nxt: VarName | None = first
+        while nxt is not None:
+            if not legal((*order, nxt)):
+                return None
+            order = (*order, nxt)
+            merged = frozenset().union(*(sc for sc in scopes if nxt in sc)) - {nxt}
+            scopes = [sc for sc in scopes if nxt not in sc] + [merged]
+            left = [a for a in ir.actions if a not in order]
+            choices = [a for a in left if legal((*order, a))]
+            nxt = (
+                min(
+                    choices,
+                    key=lambda a: (merged_size(scopes=scopes, a=a), left.index(a)),
+                )
+                if choices
+                else None
+            )
+        return order if len(order) == len(ir.actions) else None
+
+    orders = [tuple(ir.actions)] + [complete(a) for a in ir.actions]
+    return [
+        o
+        for o in dict.fromkeys(o for o in orders if o is not None)
+        if algebra.order_conflict(nesting=nesting, order=o) is None
+    ]
 
 
 def joint_action_groups(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:

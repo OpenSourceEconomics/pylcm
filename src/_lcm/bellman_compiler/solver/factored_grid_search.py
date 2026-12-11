@@ -21,11 +21,13 @@ class FactoredGridSearch(GridSearch):
     agent's choice from the stored values, as for `GridSearch`; at a near-tie the
     simulated choice can differ from the solve's argmax.
 
-    A regime using a construct the compiler does not support, the source of a gated
-    edge and a regime with action partitions among them, raises
-    `lcm.exceptions.UnsupportedModelError` when the model is built; it is never solved
-    by another solver. A regime no plan fits the memory budget for raises it at its
-    first solve.
+    A regime using a construct the compiler does not support raises
+    `lcm.exceptions.UnsupportedModelError`; it is never solved by another solver.
+    Constructs visible in the declaration (the source of a gated edge, action
+    partitions, sharded states, the composition refusals) are refused when the model
+    is built. The functions are lowered from the parameters' shapes, so a refusal
+    that depends on what a function computes, and a regime no plan fits the memory
+    budget for, arrive at the first solve.
     """
 
     verbose: bool = False

@@ -22,6 +22,7 @@ from _lcm.bellman_compiler.frontend.support import unsupported
 from _lcm.bellman_compiler.ir.graph import VarName
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.solver.composition import (
+    reached_regimes,
     unsupported_composition,
 )
 from _lcm.certainty_equivalent import CertaintyEquivalent
@@ -52,6 +53,33 @@ type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
 # ------------------------------------------------------------------------- deciding
 
 
+def _unsupported_destination(build: SolverBuildContext) -> str | None:
+    """Return why a destination of the regime's composition action is not lowered.
+
+    The composition answers each destination's problem on its own: a current shock it
+    shares with the source would be integrated out instead of read at the source's
+    draw, and a gate on its edges would be ignored.
+    """
+    regime = build.regime_name
+    own = set(build.user_regimes[regime].shocks)
+    for destination in reached_regimes(regime=regime, user_regimes=build.user_regimes):
+        if destination == regime:
+            continue  # the root's own shocks are the composition's draw
+        shared = own & set(build.user_regimes[destination].shocks)
+        if shared:
+            return (
+                f"a composition action into {destination}, which shares the shock "
+                f"group(s) {sorted(shared)} with {regime}"
+            )
+        law = build.laws.get(destination)
+        if law is not None and law.gated_edges:
+            return (
+                f"a composition action into {destination}, whose edges are gated (a "
+                "`Transition` with `gates`)"
+            )
+    return None
+
+
 def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
     build: SolverBuildContext,
 ) -> str | None:
@@ -65,6 +93,10 @@ def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per constr
     )
     if reason:
         return reason
+    if user.composition_action is not None:
+        reason = _unsupported_destination(build)
+        if reason:
+            return reason
     if any(build.current_iid_plans.values()) and _post_decision_lotteries(build):
         # the IR lowers current-period shocks and post-decision shocks, not both in one
         # regime (pylcm's shock timing is not in the build context, so a lottery that is
@@ -74,6 +106,11 @@ def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per constr
         return "publishes a continuation payload"
     if build.edge_target_regimes:
         return "gated regime edges (a `Transition` with `gates`)"
+    if build.sharded_state_names:
+        return (
+            f"sharded states {sorted(build.sharded_state_names)} "
+            "(`ExecutionConfig.sharded_states`)"
+        )
     if build.action_partitions > 1:
         return (
             f"action partitions ({build.action_partitions} devices share the action "

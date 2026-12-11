@@ -33,6 +33,8 @@ from typing import Self, cast
 
 import jax.numpy as jnp
 
+from _lcm.bellman_compiler.ir.graph import Period
+from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.solver.model_context import (
     period_signature,
     targets_of_period,
@@ -63,14 +65,14 @@ from _lcm.solution.contract import (
     SolutionKernels,
     SolverBuildContext,
 )
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     FlatParams,
     PytreeValue,
     ReferenceName,
     ShapeDtypePytree,
 )
-from lcm.exceptions import UnsupportedModelError
+from lcm.exceptions import ShockDeclarationError, UnsupportedModelError
 from lcm.solver_api import (
     DeclaredReplay,
     KernelOutput,
@@ -78,6 +80,7 @@ from lcm.solver_api import (
 from lcm.typing import (
     FloatND,
     RegimeName,
+    ValueND,
 )
 
 
@@ -191,7 +194,20 @@ class _Kernel:
             ages=ages,
         )
         arguments = self.programs[CORE].argument_builder(context)
-        return KernelOutput(value=cast("FloatND", compiled_cores[CORE](**arguments)))
+        value = cast("FloatND", compiled_cores[CORE](**arguments))
+        if not self.lazy.current_law_valid(
+            period=cast("Period", arguments["period"]),
+            age=cast("ValueND", arguments["age"]),
+            flat_params=cast("FlatParamsView", arguments["flat_params"]),
+            states=state_action_space.states,
+        ):
+            msg = (
+                "Current-IID law is invalid or unresolved in "
+                f"{self.lazy.build.regime_name!r}, period "
+                f"{period_of_step(ages=ages, step=period)}."
+            )
+            raise ShockDeclarationError(msg)
+        return KernelOutput(value=value)
 
 
 def build_factored_kernels(

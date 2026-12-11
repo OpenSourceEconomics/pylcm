@@ -16,6 +16,7 @@ import jax.numpy as jnp
 
 from _lcm.bellman_compiler.frontend.binding import (
     is_discrete,
+    is_transition_weight,
 )
 from _lcm.bellman_compiler.frontend.context import (
     CURRENT_DRAW,
@@ -83,7 +84,9 @@ class Composed:
         fns: dict[FunctionName, Function] = {
             k: v
             for k, v in funcs.items()
-            if not k.startswith(("constraint:", "P[", "weight_")) and "@" not in k
+            if not k.startswith(("constraint:", "P["))
+            and not is_transition_weight(k)
+            and "@" not in k
         }
         fns.update(extra or {})
         if target in funcs and target not in fns:

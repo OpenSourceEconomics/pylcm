@@ -260,6 +260,9 @@ class LoweringHooks:
     variables: frozenset[VarName]
     """The regime's states and actions."""
 
+    inputs_scope: ScopeFunction | None = None
+    """The variables a set of a body's inputs reads: states, actions, shock rows."""
+
     utility: FunctionName = "utility"
     """The name of the regime's utility function."""
 

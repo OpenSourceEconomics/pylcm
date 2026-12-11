@@ -6,6 +6,8 @@
 - stream: the max in blocks of the schedule's width, folded as it runs.
 """
 
+import math
+
 import jax
 import jax.numpy as jnp
 
@@ -34,17 +36,31 @@ def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     semiring = ctx.ir.semiring_of(step.reduces[0])
-    return tb.reduce(
-        t=_added(ctx=ctx, step=step, env=env), axes_out=step.axes, semiring=semiring
-    )
+    added = _added(ctx=ctx, step=step, env=env)
+    out = tb.reduce(t=added, axes_out=step.axes, semiring=semiring)
+    unread = [a for a in step.reduces if a not in added.axes]
+    if semiring.name != "max" and unread:
+        # the smoothed max over n equal options is the value plus scale * log(n): an
+        # action no input reads still widens the choice set, as under GridSearch
+        n = math.prod(ctx.ir.vars[a].size for a in unread)
+        lift = semiring.scale_value() * jnp.log(jnp.asarray(n, value_of(out).dtype))
+        out = tb.Table(value_of(out) + lift, out.axes, out.feas)
+    return out
 
 
 def _members(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if ctx.schedule.stream and ctx.schedule.stream[0] == step.id:
         msg = "a streamed max over a regime with several members"
         raise NotImplementedError(msg)
+    added = _added(ctx=ctx, step=step, env=env)
+    if MEMBER not in added.axes:
+        # no member's value reads the reduced axes (an action only a constraint
+        # reads): the common choice over them is the plain max of the feasibility
+        return tb.reduce(
+            t=added, axes_out=step.axes, semiring=ctx.ir.semiring_of(step.reduces[0])
+        )
     table, _ = tb.collective_max(
-        t=_added(ctx=ctx, step=step, env=env),
+        t=added,
         axes_out=step.axes,
         member=MEMBER,
         weights=ctx.ir.pareto,

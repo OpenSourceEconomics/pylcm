@@ -202,8 +202,16 @@ def _piece_scope(*, ir: BellmanIR, piece: _Piece) -> frozenset[VarName]:
         return frozenset(declared)
     if piece.term is None:
         return frozenset(hooks.scope(name=piece.function))
+    return _inputs_scope(ir=ir, deps=piece.term.deps)
+
+
+def _inputs_scope(*, ir: BellmanIR, deps: frozenset[str]) -> frozenset[VarName]:
+    """Return the variables a body's inputs read: a shock's value reads its row."""
+    hooks = hooks_of(ir)
+    if hooks.inputs_scope is not None:
+        return frozenset(hooks.inputs_scope(deps=deps))
     out: set[VarName] = set()
-    for d in piece.term.deps:
+    for d in deps:
         out |= set(hooks.scope(name=d)) if d in hooks.funcs else ({d} & hooks.variables)
     return frozenset(out)
 
@@ -220,11 +228,7 @@ def _select_candidate(
     if value_ref is None:
         return None
     hooks = hooks_of(ir)
-    value_scope: set[VarName] = set()
-    for d in value_deps:
-        value_scope |= (
-            set(hooks.scope(name=d)) if d in hooks.funcs else ({d} & hooks.variables)
-        )
+    value_scope = _inputs_scope(ir=ir, deps=value_deps)
     label = f"{piece.function}.value"
     value = hooks.compose(
         target=label, extra={label: piece_function(facts=facts, out_ref=value_ref)}

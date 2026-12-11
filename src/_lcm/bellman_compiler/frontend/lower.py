@@ -11,11 +11,12 @@ scopes and split the terms (see `rules/`).
 """
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.core import ShapedArray
 from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler.frontend.binding import (
@@ -168,6 +169,9 @@ class _Lowering:
     def _dtype(self, name: ParameterName) -> DTypeLike:
         if name == "period":
             return jnp.int32
+        if name == "age":
+            # the age the functions read, as pylcm hands it (whole years are integers)
+            return jnp.asarray(self.ctx.ages[0]).dtype
         g = self.ctx.grids.get(name)
         if g is not None and is_discrete(g):
             return jnp.int32
@@ -219,7 +223,7 @@ class _Lowering:
                 )
                 outs = bodies[name].closed.out_avals
                 if outs:
-                    out_dtypes[name] = outs[0].dtype
+                    out_dtypes[name] = _output_spec(outs[0])
                 if name in supports:
                     node = _support_node(name=name, fn=f, dtypes=dtypes)
                     law = supports[name]
@@ -251,9 +255,30 @@ class _Lowering:
         self, *, name: FunctionName, block: RegimeName | None, declared: bool
     ) -> tuple[VarName, ...]:
         body = self.bodies[name]
+        return self._inputs_scope(
+            deps=body.signature if declared else body.scope,
+            name=name,
+            block=block,
+            declared=declared,
+        )
+
+    def inputs_scope(
+        self, *, deps: Iterable[ReferenceName], block: RegimeName | None = None
+    ) -> tuple[VarName, ...]:
+        """Return the variables a set of a body's inputs reads, shocks included."""
+        return self._inputs_scope(deps=deps, name=None, block=block, declared=False)
+
+    def _inputs_scope(
+        self,
+        *,
+        deps: Iterable[ReferenceName],
+        name: FunctionName | None,
+        block: RegimeName | None,
+        declared: bool,
+    ) -> tuple[VarName, ...]:
         feeds = self.feeds.get(block, {}) if block is not None else {}
         out: set[VarName] = set()
-        for d in body.signature if declared else body.scope:
+        for d in deps:
             if d in self.fed:
                 # a shock's value: its row and the states its law reads
                 out |= self.shock_scope
@@ -326,6 +351,7 @@ class _Lowering:
             declared=self.declared,
             funcs=self.funcs,
             variables=frozenset(self.variables),
+            inputs_scope=self.inputs_scope,
             utility=util,
         )
         if ctx.user.taste_shocks is not None:
@@ -902,6 +928,20 @@ def _support_node(
             jax.ShapeDtypeStruct(leaf.shape[1:], leaf.dtype) for leaf in leaves
         ),
     )
+
+
+def _output_spec(aval: ShapedArray) -> InputSpec:
+    """Return how a function's readers trace its output.
+
+    A scalar at each point is a dtype; an array at each point is a node, which its
+    readers see whole.
+    """
+    if aval.shape:
+        return NodeShape(
+            treedef=jax.tree.structure(0),
+            leaves=(jax.ShapeDtypeStruct(aval.shape, aval.dtype),),
+        )
+    return aval.dtype
 
 
 def _runtime_points(
