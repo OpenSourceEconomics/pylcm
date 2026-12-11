@@ -1,0 +1,294 @@
+"""The order in which a model's declaration mappings are written changes nothing.
+
+A mapping carries names and no order. Writing a model's `regimes` or `shocks`,
+or a regime's `states`, `state_transitions`, `actions` or collective
+`utilities`, with the keys in another order yields the same value functions and
+the same simulated panel, once both are aligned by name: a value array may
+order its axes by declaration, and the `regime_name` column lists its
+categories in `regimes` declaration order, but every axis keeps its name and
+coordinates and every row its labels.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import jax.numpy as jnp
+import numpy as np
+import pandas as pd
+import pytest
+
+from lcm import (
+    AgeGrid,
+    LinSpacedGrid,
+    Model,
+    Regime,
+    categorical,
+)
+from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
+from lcm.solver_api import SolutionResult
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    IntND,
+    ScalarInt,
+    UserParams,
+)
+from tests.collective_fixtures import (
+    make_couple_initial_conditions,
+    make_two_member_model,
+)
+from tests.conftest import assert_agrees_to_ulp
+from tests.test_models import many_actions, stochastic
+from tests.test_models.permuted_declarations import (
+    KeyOrder,
+    build_permuted,
+    reversed_order,
+    rotated_order,
+)
+
+type _InitialConditions = dict[str, FloatND | IntND]
+
+_N_ULP = 10
+_SEED = 11
+
+
+@categorical(ordered=False)
+class _ShockRegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+@categorical(ordered=True)
+class _Windfall:
+    none: ScalarInt
+    some: ScalarInt
+
+
+def _log_utility(consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _bequest(wealth: ContinuousState) -> FloatND:
+    return jnp.sqrt(wealth)
+
+
+def _next_wealth(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    income: FloatND,
+    excess_return: FloatND,
+    windfall: IntND,
+) -> ContinuousState:
+    return (1.03 + excess_return) * (wealth - consumption) + jnp.exp(income) + windfall
+
+
+def _affordable(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
+    return consumption <= wealth
+
+
+def _three_shocks_model() -> Model:
+    """One deciding regime reading three independent shock groups."""
+    wealth = LinSpacedGrid(start=1.0, stop=20.0, n_points=10, off_grid="extrapolate")
+    return Model(
+        regimes={
+            "alive": Regime(
+                states={"wealth": wealth},
+                state_transitions={"wealth": _next_wealth},
+                actions={
+                    "consumption": LinSpacedGrid(start=0.5, stop=10.0, n_points=15)
+                },
+                functions={"utility": _log_utility},
+                constraints={"affordable": _affordable},
+                shocks=("income_risk", "return_risk", "windfall_risk"),
+            ),
+            "dead": Regime(states={"wealth": wealth}, functions={"utility": _bequest}),
+        },
+        shocks={
+            "income_risk": ShockGroup(
+                shocks={"income": Normal(mu=0.0, sigma=0.2)},
+                nodes=Product(income=GaussHermite(n=3)),
+            ),
+            "return_risk": ShockGroup(
+                shocks={"excess_return": Normal(mu=0.0, sigma=0.05)},
+                nodes=Product(excess_return=GaussHermite(n=3)),
+            ),
+            "windfall_risk": ShockGroup(
+                shocks={"windfall": Discrete(categories=_Windfall, probs=(0.8, 0.2))}
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+        regime_id_class=_ShockRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": (0, 1), "dead": 2}},
+    )
+
+
+def _many_actions_model() -> Model:
+    return many_actions.get_model(typed=True, type_at_model_level=True)
+
+
+def _stochastic_model() -> Model:
+    return stochastic.build_model(n_periods=3)
+
+
+def _collective_model() -> Model:
+    return make_two_member_model()[0]
+
+
+def _many_actions_start(model: Model) -> _InitialConditions:
+    return {
+        "wealth": jnp.asarray([2.0, 5.0, 8.0]),
+        "pref_type": jnp.asarray([0, 1, 2], dtype=jnp.int32),
+        "age": jnp.zeros(3),
+        "regime_id": jnp.full(3, model.regime_names_to_ids["working"], jnp.int32),
+    }
+
+
+def _stochastic_start(model: Model) -> _InitialConditions:
+    return {
+        "health": jnp.asarray([1, 1, 0, 0], dtype=jnp.int32),
+        "partner": jnp.asarray([0, 1, 0, 1], dtype=jnp.int32),
+        "wealth": jnp.asarray([10.0, 50.0, 30.0, 80.0]),
+        "age": jnp.full(4, 40.0),
+        "regime_id": jnp.full(4, model.regime_names_to_ids["working_life"], jnp.int32),
+    }
+
+
+def _three_shocks_start(model: Model) -> _InitialConditions:
+    return {
+        "wealth": jnp.asarray([2.0, 6.0, 12.0, 18.0]),
+        "age": jnp.zeros(4),
+        "regime_id": jnp.full(4, model.regime_names_to_ids["alive"], jnp.int32),
+    }
+
+
+def _collective_start(model: Model) -> _InitialConditions:  # noqa: ARG001
+    return make_couple_initial_conditions(n_agents=4)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Case:
+    factory: Callable[[], Model]
+    params: UserParams
+    initial_conditions: Callable[[Model], _InitialConditions]
+
+
+_CASES = {
+    "two_states_two_actions": _Case(
+        factory=_many_actions_model,
+        params=many_actions.get_params(typed=True),
+        initial_conditions=_many_actions_start,
+    ),
+    "three_regimes": _Case(
+        factory=_stochastic_model,
+        params=stochastic.get_params(n_periods=3),
+        initial_conditions=_stochastic_start,
+    ),
+    "three_shock_groups": _Case(
+        factory=_three_shocks_model,
+        params={"discount_factor": 0.95},
+        initial_conditions=_three_shocks_start,
+    ),
+    "collective": _Case(
+        factory=_collective_model,
+        params=make_two_member_model()[1],
+        initial_conditions=_collective_start,
+    ),
+}
+
+
+def _declared_orders(model: Model) -> tuple[tuple[str, ...], ...]:
+    return (
+        tuple(model.user_regimes),
+        tuple(model.shocks),
+        *(
+            (*regime.states, "|", *regime.actions)
+            for regime in model.user_regimes.values()
+        ),
+    )
+
+
+@pytest.mark.parametrize("order", [reversed_order, rotated_order])
+@pytest.mark.parametrize("case_name", list(_CASES))
+def test_declaration_order_changes_no_value_and_no_simulated_path(
+    *, case_name: str, order: KeyOrder
+) -> None:
+    """Values and the simulated panel agree by name under reordered declarations."""
+    case = _CASES[case_name]
+    declared = case.factory()
+    reordered = build_permuted(factory=case.factory, order=order)
+    assert _declared_orders(reordered) != _declared_orders(declared)
+
+    expected = declared.solve(params=case.params, log_level="off")
+    got = reordered.solve(params=case.params, log_level="off")
+    assert {step: set(regimes) for step, regimes in got.values.items()} == {
+        step: set(regimes) for step, regimes in expected.values.items()
+    }
+    for step, regimes in expected.values.items():
+        for regime in regimes:
+            want = expected.value_array(step=step, regime=regime)
+            have = got.value_array(step=step, regime=regime)
+            assert set(have.dims) == set(want.dims)
+            have = have.transpose(*want.dims)
+            for dim in want.dims:
+                np.testing.assert_array_equal(
+                    have.coords[dim].to_numpy(), want.coords[dim].to_numpy()
+                )
+            _assert_agrees(
+                got=have.to_numpy(),
+                expected=want.to_numpy(),
+                context=f"V at step {step}, regime {regime}",
+            )
+
+    expected_panel = _panel(model=declared, case=case, solution=expected)
+    got_panel = _panel(model=reordered, case=case, solution=got)
+    assert set(got_panel.columns) == set(expected_panel.columns)
+    got_panel = got_panel.loc[expected_panel.index, expected_panel.columns]
+    for column in expected_panel.columns:
+        if pd.api.types.is_float_dtype(expected_panel[column]):
+            _assert_agrees(
+                got=got_panel[column].to_numpy(),
+                expected=expected_panel[column].to_numpy(),
+                context=column,
+            )
+        else:
+            # The regime labels are categories in `regimes` declaration order, an
+            # output-boundary choice; the labels themselves must agree.
+            pd.testing.assert_series_equal(
+                got_panel[column],
+                expected_panel[column],
+                check_categorical=column != "regime_name",
+            )
+
+
+def _panel(
+    *,
+    model: Model,
+    case: _Case,
+    solution: SolutionResult,
+) -> pd.DataFrame:
+    return (
+        model.simulate(
+            params=case.params,
+            initial_conditions=case.initial_conditions(model),
+            solution=solution,
+            seed=_SEED,
+            log_level="off",
+        )
+        .to_dataframe()
+        .set_index(["agent_id", "period"])
+    )
+
+
+def _assert_agrees(*, got: np.ndarray, expected: np.ndarray, context: str) -> None:
+    finite = np.abs(expected[np.isfinite(expected)])
+    assert_agrees_to_ulp(
+        got=got,
+        expected=expected,
+        n_ulp=_N_ULP,
+        err_msg=context,
+        operand_magnitude=float(finite.max()) if finite.size else None,
+    )

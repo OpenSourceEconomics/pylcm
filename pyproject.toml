@@ -417,10 +417,11 @@ per-file-ignores."tests/test_Q_and_F.py" = [
 per-file-ignores."tests/test_temporal_aggregation.py" = [
   "ARG001", # Unused function argument (x64_enabled fixture)
 ]
-# `tests/ci/precise_annotations.py` and `tests/ci/mapping_order.py` read
-# `# noqa: PANxxx - <reason>` and `# noqa: MORxxx - <reason>`; ruff keeps those
+# `tests/ci/precise_annotations.py`, `tests/ci/mapping_order.py` and
+# `tests/ci/engine_mapping_annotations.py` read `# noqa: PANxxx - <reason>`,
+# `# noqa: MORxxx - <reason>` and `# noqa: EMA001 - <reason>`; ruff keeps those
 # codes when it rewrites a `noqa` comment.
-external = [ "MOR", "PAN" ]  # codespell:ignore
+external = [ "EMA", "MOR", "PAN" ]  # codespell:ignore
 pydocstyle.convention = "google"
 
 # codespell passes most econ/numerics jargon, but not all of it: `statics`

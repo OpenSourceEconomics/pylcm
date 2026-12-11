@@ -221,6 +221,14 @@ repos:
         files: ^src/.*\.py$
         exclude: ^src/_lcm_regime_finder/
         require_serial: true
+      # Whole-engine ratchet: it reads every file under `src/_lcm` and the baseline.
+      - id: engine-mapping-annotations
+        name: engine annotations ratchet from Mapping to frozendict
+        entry: pixi run -e type-checking python -m tests.ci.engine_mapping_annotations
+        language: system
+        files: ^(src/_lcm/.*\.py|tests/ci/engine-mapping-baseline\.json)$
+        pass_filenames: false
+        require_serial: true
       # Whole-repository analysis: a change in one file can orphan code in another.
       - id: dead-code
         name: no internal or test code without a caller
@@ -309,6 +317,7 @@ ci:
     - keyword-only-convention
     - precise-annotations
     - mapping-order
+    - engine-mapping-annotations
     - dead-code
     - ty
     - pixi-lock-check
