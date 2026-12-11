@@ -886,7 +886,7 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     )
     _validate_archive_structure(
         path=path,
-        entries=tuple(value_entries.values())
+        entries=tuple(value_entries.values())  # noqa: MOR002 - validated as a set of addresses
         + tuple(entry for store in stores.values() for entry in store.values()),
     )
     if verify_checksums:

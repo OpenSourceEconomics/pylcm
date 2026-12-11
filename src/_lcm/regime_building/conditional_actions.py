@@ -8,7 +8,7 @@ action a condition names is known.
 """
 
 import inspect
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 import jax.numpy as jnp
@@ -302,7 +302,7 @@ def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _Signe
 
 def _resolved[A: (int, float)](
     *,
-    readers: tuple[_Reader, ...],
+    readers: Iterable[_Reader],
     coordinate: A,
     simulated_coordinate: A,
 ) -> Iterator[_Reader]:
@@ -328,7 +328,7 @@ def _resolved[A: (int, float)](
             )
         elif isinstance(reader, Mapping):
             yield from _resolved(
-                readers=tuple(reader.values()),
+                readers=reader.values(),
                 coordinate=coordinate,
                 simulated_coordinate=simulated_coordinate,
             )
@@ -417,7 +417,7 @@ def _find_annotation(
     return None
 
 
-def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
+def _callables(readers: Iterable[_Reader]) -> Iterator[UserFunction]:
     """Yield the plain callables in `readers`, through phased and per-target entries.
 
     Callables built per age or period are left to `_specialized`.
@@ -426,16 +426,16 @@ def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
         if isinstance(reader, Phased):
             yield from _callables((reader.solve, reader.simulate))
         elif isinstance(reader, Mapping):
-            yield from _callables(tuple(reader.values()))
+            yield from _callables(reader.values())
         elif isinstance(reader, CollectiveUtility):
-            yield from _callables(tuple(reader.utilities.values()))
+            yield from _callables(reader.utilities.values())
         elif callable(reader) and not isinstance(
             reader, AgeSpecializedFunction | _SignedPin
         ):
             yield reader
 
 
-def _specialized(readers: tuple[_Reader, ...]) -> Iterator[AgeSpecializedFunction]:
+def _specialized(readers: Iterable[_Reader]) -> Iterator[AgeSpecializedFunction]:
     """Yield the callables in `readers` built per age or period, through entries."""
     for reader in readers:
         if isinstance(reader, AgeSpecializedFunction):
@@ -443,6 +443,6 @@ def _specialized(readers: tuple[_Reader, ...]) -> Iterator[AgeSpecializedFunctio
         elif isinstance(reader, Phased):
             yield from _specialized((reader.solve, reader.simulate))
         elif isinstance(reader, Mapping):
-            yield from _specialized(tuple(reader.values()))
+            yield from _specialized(reader.values())
         elif isinstance(reader, CollectiveUtility):
-            yield from _specialized(tuple(reader.utilities.values()))
+            yield from _specialized(reader.utilities.values())

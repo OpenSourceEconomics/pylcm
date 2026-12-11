@@ -492,7 +492,7 @@ def lazy_entries_of_view(
 ) -> tuple[ArtifactPayload | _LazyEntry, ...] | None:
     """The stored entries behind a lazy read view, by the view's id; else `None`."""
     lazy = _LAZY_VIEWS.get(view_id)
-    return None if lazy is None else tuple(lazy.entries.values())
+    return None if lazy is None else tuple(lazy.entries.values())  # noqa: MOR002 - stored entries for buffer accounting
 
 
 # The mapping behind every live lazy read view, by the view's id.

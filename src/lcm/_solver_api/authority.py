@@ -4,7 +4,7 @@ canonicalization, and lazy canonical entries."""
 import dataclasses
 import functools
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from threading import RLock
@@ -289,7 +289,7 @@ class ArtifactAuthority:
             raise ValueError(
                 "Artifact descriptive requiredness differs from authority."
             )
-        _validate_axes_and_leaves(axes=axes, leaves=tuple(leaves.values()))
+        _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
 
         template = self.template
         template_snapshot: _CanonicalArtifactTemplate | None = None
@@ -702,7 +702,7 @@ def _check_approved_artifact_containers(
 
 
 def _validate_axes_and_leaves(
-    *, axes: tuple[AxisAuthority, ...], leaves: tuple[LeafAuthority, ...]
+    *, axes: tuple[AxisAuthority, ...], leaves: Iterable[LeafAuthority]
 ) -> None:
     """Bind every leaf dimension to one exact named authoritative axis."""
     axes_by_name = {axis.name: axis for axis in axes}
@@ -2001,7 +2001,7 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
     if descriptor.required is not required:
         raise ValueError("Artifact descriptive requiredness differs from authority.")
-    _validate_axes_and_leaves(axes=axes, leaves=tuple(leaves.values()))
+    _validate_axes_and_leaves(axes=axes, leaves=leaves.values())
 
 
 def _artifact_authority_from_template_snapshot(

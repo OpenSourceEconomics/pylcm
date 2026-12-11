@@ -49,6 +49,7 @@ from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
 from _lcm.typing import PytreeValue, QualifiedName
+from _lcm.utils.containers import values_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -265,7 +266,7 @@ class _CompositionReducer:
         """Route weak dissolution or strict consent, preserving common tuple/ID."""
         stay = cast("PolicyAnswer", operands["answer"])
         payoffs, active, resolved = self._payoffs(operands=operands)
-        valid = jnp.all(jnp.stack((*resolved.values(), stay[3])))
+        valid = jnp.all(jnp.stack((*resolved.values(), stay[3])))  # noqa: MOR003 - reduced by `jnp.all`, order-free
         if self.renegotiation is not None:
             return self._renegotiated(
                 operands=operands, payoffs=payoffs, active=active, valid=valid
@@ -398,7 +399,7 @@ class _CompositionReducer:
                                 jnp.stack(
                                     tuple(
                                         cast("PolicyAnswer", operands[key])[2]
-                                        for key, _ in targets.values()
+                                        for key, _ in targets.values()  # noqa: MOR003 - reduced by `jnp.all`, order-free
                                     )
                                 )
                             )
@@ -469,7 +470,7 @@ class _CompositionReducer:
             jnp.stack(
                 tuple(
                     cast("PolicyAnswer", operands[operand])[2]
-                    for operand, _ in self.targets.values()
+                    for operand, _ in self.targets.values()  # noqa: MOR003 - reduced by `jnp.all`, order-free
                 )
                 or (jnp.asarray(a=False),)
             )
@@ -1744,7 +1745,7 @@ def _bind_observation_sources(
     declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> None:
     """Locate declared target-only observations at their producing query context."""
-    for key, node in tuple(nodes.items()):
+    for key, node in tuple(nodes.items()):  # noqa: MOR002 - snapshot so entries can be rebound; each key is handled alone
         plan = node.context.current_iid_plans.get(period)
         supplied = frozenset() if plan is None else plan.physical_names
         missing = node.read.policy_information - supplied
@@ -1815,7 +1816,7 @@ def _bind_observation_sources(
             observation_aliases=frozendict(
                 {group: tuple(producers) for group, producers in aliases.items()}
             ),
-            observation_counts=tuple(counts.values()),
+            observation_counts=values_in_order(mapping=counts, names=tuple(sources)),
         )
 
 

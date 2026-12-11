@@ -747,7 +747,7 @@ def _simulation_lowering_key(
         arguments=jax.tree.map(_abstract_operand, program.arguments),
         specialization_key=(
             n_agents,
-            tuple(widths.items()),
+            tuple(widths.items()),  # noqa: MOR002 - compiler cache key
             runtime.enable_jit,
             runtime.execution.simulation_sharding,
             tuple((device.platform, device.id) for device in runtime.agent_devices),

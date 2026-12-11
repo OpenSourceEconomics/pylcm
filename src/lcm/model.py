@@ -221,8 +221,6 @@ from _lcm.simulation.simulate import (
     _reads_egm_policy_first,
     _referenced_value_kwargs,
     _require_next_period_values,
-    lookup_arguments,
-    name_lookup_values,
     simulate,
 )
 from _lcm.simulation.time_inputs import lower_initial_time
@@ -340,6 +338,7 @@ from _lcm.user_regime_validation import (
 )
 from _lcm.utils.containers import (
     ensure_containers_are_immutable,
+    key_by_names,
 )
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import (
@@ -1086,7 +1085,7 @@ class Model:
     def _current_shock_names(self) -> frozenset[ShockName]:
         """Name the shocks realised before a choice; post-decision draws are not."""
         return frozenset(self._shock_registry.innovations).difference(
-            *self._post_decision_shocks.values()
+            name for names in self._post_decision_shocks.values() for name in names
         )
 
     _shock_registry: ShockRegistry
@@ -5471,7 +5470,7 @@ class Model:
                 )
                 processed_params = flat_params
                 first_state = (
-                    np.asarray(next(iter(states.values()))) if states else None
+                    np.asarray(next(iter(states.values()))) if states else None  # noqa: MOR003 - any one state serves the rank check
                 )
                 if first_state is not None and first_state.ndim != 1:
                     raise InvalidInitialConditionsError(
@@ -5808,10 +5807,10 @@ class Model:
         by_role = dict(zip(roles, outputs, strict=True))
         # A taste-shock regime draws its discrete action, so the lookup decodes
         # the continuous action attaining each combination's `Qc` instead.
-        indices, decoded = (
-            (by_role[CONDITIONAL_ACTION_INDEX], space.continuous_actions)
+        indices, decoded_names = (
+            (by_role[CONDITIONAL_ACTION_INDEX], tuple(space.continuous_actions))
             if regime.has_taste_shocks
-            else (by_role[ACTION_INDEX], space.actions)
+            else (by_role[ACTION_INDEX], space.action_names)
         )
         if policy_first is not None:
             # A row the policy read decided is never an empty grid row.
@@ -5831,19 +5830,17 @@ class Model:
             regime_name=regime_name,
             period=period,
         )
-        lookup_grids = frozendict({n: grids[n] for n in decoded})
+        lookup_grids = tuple(grids[name] for name in decoded_names)
         if unit is None or allocations is None:
             decoded_values = _lookup_values_from_indices(
-                flat_indices=indices, grids=tuple(lookup_grids.values())
+                flat_indices=indices, grids=lookup_grids
             )
         else:
             decoded_values = cast(
                 "tuple[FloatND | IntND, ...]",
                 allocations.operations.dispatch(
                     function=_lookup_values_from_indices,
-                    arguments=lookup_arguments(
-                        flat_indices=indices, grids=lookup_grids
-                    ),
+                    arguments={"flat_indices": indices, "grids": lookup_grids},
                     # The one row of a stateless query is not divisible across
                     # agent devices, so it is decoded replicated.
                     agent_arg_names=("flat_indices",) if space.states else (),
@@ -5860,7 +5857,7 @@ class Model:
             jax.block_until_ready(decoded_values)
             unit.close()
         value = by_role[DECISION_VALUE]
-        actions = name_lookup_values(grids=lookup_grids, values=decoded_values)
+        actions = key_by_names(names=decoded_names, values=decoded_values)
         if policy_first is not None:
             policy_actions, policy_value, accepted = policy_first
             actions = frozendict(

@@ -963,7 +963,7 @@ def fingerprint_model_structure(
                                     (
                                         group_name,
                                         nodes,
-                                        tuple(binding.group.shocks.items()),
+                                        tuple(binding.group.shocks.items()),  # noqa: MOR002 - column order is part of the law's identity
                                         binding.state_inputs,
                                         binding.state_domains,
                                         binding.functions,
@@ -1015,7 +1015,7 @@ def fingerprint_model_structure(
                 1,
                 {
                     name: (
-                        tuple(group.shocks.items()),
+                        tuple(group.shocks.items()),  # noqa: MOR002 - column order is part of the law's identity
                         group.nodes,
                         _correlation_record(group.correlation),
                         group._correlation_support,  # noqa: SLF001 - identity retains the prepared rank support
@@ -2169,7 +2169,7 @@ class _SemanticHasher:
             len(positional_names) - len(positional_defaults) :
         ]
         defaults = (*zip(positional_default_names, positional_defaults, strict=True),)
-        defaults += tuple((function.__kwdefaults__ or {}).items())
+        defaults += tuple((function.__kwdefaults__ or {}).items())  # noqa: MOR002 - defaults enter the fingerprint in this order
         for parameter_name, default in defaults:
             if _is_closed_terminal_reference(value=default):
                 continue
@@ -2608,7 +2608,7 @@ def _capture_shipped_beartype_wrappers() -> tuple[  # noqa: C901, PLR0912
     )
     loaded_roots = tuple(
         module
-        for name, module in tuple(sys.modules.items())
+        for name, module in tuple(sys.modules.items())  # noqa: MOR002 - reachability walk of the code fingerprint
         if isinstance(module, types.ModuleType) and _is_shipped_pylcm_module_name(name)
     )
     queue: list[_Reachable] = [*explicit_roots, *loaded_roots]
@@ -2624,7 +2624,7 @@ def _capture_shipped_beartype_wrappers() -> tuple[  # noqa: C901, PLR0912
 
         if isinstance(value, types.ModuleType):
             if _is_shipped_pylcm_module_name(value.__name__):
-                queue.extend(tuple(vars(value).values()))
+                queue.extend(tuple(vars(value).values()))  # noqa: MOR002 - reachability walk of the code fingerprint
             continue
 
         if type(value) is _JAX_CUSTOM_JVP_TYPE:
@@ -2661,7 +2661,7 @@ def _capture_shipped_beartype_wrappers() -> tuple[  # noqa: C901, PLR0912
             continue
 
         if isinstance(value, type) and _is_shipped_pylcm_module_name(value.__module__):
-            for member in tuple(vars(value).values()):
+            for member in tuple(vars(value).values()):  # noqa: MOR002 - reachability walk of the code fingerprint
                 if isinstance(member, staticmethod | classmethod):
                     queue.append(member.__func__)
                 elif isinstance(member, property):

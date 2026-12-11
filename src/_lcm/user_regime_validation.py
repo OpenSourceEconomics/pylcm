@@ -1445,9 +1445,7 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
     declared = regime.certainty_equivalent
     if declared is None:
         return ()
-    each_member = (
-        tuple(declared.values()) if isinstance(declared, Mapping) else (declared,)
-    )
+    each_member = declared.values() if isinstance(declared, Mapping) else (declared,)
     # Which class owns which reduction is a separate question from linearity, so
     # it is asked before the linear default is waved through: a subclass of
     # `LinearExpectation` that restates `aggregate` is an instance of it, and

@@ -644,7 +644,7 @@ class CurrentIIDPlan:
                 identity = binding.group._has_identity_correlation(params=params)  # noqa: SLF001 - shared exact current-binding proof
                 valid &= identity | jnp.all(mask) | ~jnp.any(mask)
                 valid &= observation.valid
-                for axis, (shock, law) in enumerate(binding.group.shocks.items()):
+                for axis, (shock, law) in enumerate(binding.group.shocks.items()):  # noqa: MOR004 - `group.shocks` declares the column order
                     if shock not in selected:
                         continue
                     active = observation.information_available.get(

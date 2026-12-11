@@ -778,7 +778,7 @@ class RetainedComponentValues:
             device_to_host_bytes=self._device_to_host_bytes,
             host_to_device_bytes=self._host_to_device_bytes,
             full_value_bytes_by_device=_bytes_by_device(
-                layouts=tuple(self._layouts.values()),
+                layouts=tuple(self._layouts.values()),  # noqa: MOR002 - summed per device
                 item_bytes=self._item_bytes(),
             ),
         )

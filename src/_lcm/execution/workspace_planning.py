@@ -22,6 +22,7 @@ from _lcm.execution.compiler_memory import (
     is_device_out_of_memory,
 )
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import WidthSearchPolicy
 
@@ -1055,8 +1056,8 @@ def _workspace_width_candidates(
     # product again.
     return _budgeted_frontier(
         axes=axes,
-        fixed_widths=tuple(fixed_widths.items()),
-        width_ceilings=tuple(width_ceilings.items()),
+        fixed_widths=frozenset(fixed_widths.items()),
+        width_ceilings=frozenset(width_ceilings.items()),
     )
 
 
@@ -1064,8 +1065,8 @@ def _workspace_width_candidates(
 def _budgeted_frontier(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: tuple[tuple[str, int], ...],
-    width_ceilings: tuple[tuple[str, int], ...],
+    fixed_widths: frozenset[tuple[str, int]],
+    width_ceilings: frozenset[tuple[str, int]],
 ) -> tuple[frozendict[str, int], ...]:
     """Enumerate the budgeted frontier of one axis declaration, widest first."""
     frontiers = tuple(
@@ -1080,12 +1081,21 @@ def _budgeted_frontier(
         _width_mapping(axes=axes, values=values)
         for values in itertools.product(*frontiers)
     )
-    return tuple(sorted(candidates, key=_candidate_rank, reverse=True))
+    names = tuple(axis.name for axis in axes)
+    return tuple(
+        sorted(
+            candidates,
+            key=lambda widths: _candidate_rank(widths=widths, names=names),
+            reverse=True,
+        )
+    )
 
 
-def _candidate_rank(widths: Mapping[str, int]) -> tuple[int, tuple[int, ...]]:
+def _candidate_rank(
+    *, widths: Mapping[str, int], names: tuple[str, ...]
+) -> tuple[int, tuple[int, ...]]:
     """Rank a candidate by width product, then by its width tuple in axis order."""
-    values = tuple(widths.values())
+    values = values_in_order(mapping=widths, names=names)
     return (math.prod(values), values)
 
 

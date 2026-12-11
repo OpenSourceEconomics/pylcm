@@ -1152,9 +1152,11 @@ def _combined_law(
                 simulate=_lottery_if_paired(law=simulate_law, other=solve_law),
             )
         combined[period] = pairs[key]
-    laws = list(combined.values())
-    first = laws[0]
-    if all(law is first or (isinstance(first, str) and law == first) for law in laws):
+    first = next(iter(combined.values()))
+    if all(
+        law is first or (isinstance(first, str) and law == first)
+        for law in combined.values()
+    ):
         return first
     schedule_type = ByPeriod if coordinate_kind(ages) == "period" else ByAge
     return schedule_type(

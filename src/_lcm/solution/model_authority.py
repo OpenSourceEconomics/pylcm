@@ -2313,7 +2313,7 @@ def _authority_from_observed_template(
             dtype=dtype,
             axis_names=names,
         )
-    authority_axes = tuple(generated_axes.values()) if axes is None else tuple(axes)
+    authority_axes = tuple(generated_axes.values()) if axes is None else tuple(axes)  # noqa: MOR002 - artifact authority keeps the generated axis order
     descriptor = ArtifactDescriptor(
         key=key,
         channel=channel,

@@ -236,6 +236,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import key_by_names, values_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
@@ -7319,8 +7320,9 @@ def _cliff_targets_for_pool(
     axes = {**node_axes, **local_draws}
     if not axes:
         return targets_at({})
-    mesh = jnp.meshgrid(*axes.values(), indexing="ij")
-    flat = {name: grid.ravel() for name, grid in zip(axes, mesh, strict=True)}
+    names = tuple(axes)
+    mesh = jnp.meshgrid(*values_in_order(mapping=axes, names=names), indexing="ij")
+    flat = key_by_names(names=names, values=(grid.ravel() for grid in mesh))
     return jax.vmap(targets_at)(flat).reshape(-1)
 
 

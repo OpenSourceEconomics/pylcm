@@ -159,7 +159,9 @@ def prune_fixed_regime_support(
                 variable: tuple(
                     sorted(target for target, read in reads.items() if variable in read)
                 )
-                for variable in sorted(variables & set().union(*reads.values()))
+                for variable in sorted(
+                    variables & {name for read in reads.values() for name in read}
+                )
             }
         )
         result[name] = regime.replace(

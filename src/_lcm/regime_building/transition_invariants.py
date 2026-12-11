@@ -111,7 +111,7 @@ def _functions_feeding(
 
     """
     found: dict[str, UserFunction] = {}
-    frontier = list(roots.values())
+    frontier = list(roots.values())  # noqa: MOR002 - worklist of a closure collected by name
     while frontier:
         func = frontier.pop()
         for arg in get_annotations(func):

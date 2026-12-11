@@ -169,7 +169,7 @@ def get_next_state_function_for_simulation(
 
     return concatenate_functions(
         functions=per_target_funcs,
-        targets=list(per_target_funcs.keys()),
+        targets=list(per_target_funcs.keys()),  # noqa: MOR002 - dags returns the outputs keyed by target
         return_type="dict",
         enforce_signature=False,
         set_annotations=True,

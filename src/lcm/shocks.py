@@ -498,7 +498,7 @@ class ShockGroup:
                 raise ShockDeclarationError(
                     "UserNodes dimension must match the shock group."
                 )
-            for column, law in enumerate(self.shocks.values()):
+            for column, law in enumerate(self.shocks.values()):  # noqa: MOR004 - `shocks` declares the column order
                 if isinstance(law, Uniform) and np.any(
                     (self.nodes.nodes[:, column] < 0)
                     | (self.nodes.nodes[:, column] > 1)
@@ -528,7 +528,7 @@ class ShockGroup:
             (
                 "shock-group",
                 1,
-                tuple(self.shocks.items()),
+                tuple(self.shocks.items()),  # noqa: MOR002 - column order is part of the law's identity
                 self.nodes,
                 _correlation_record(self.correlation),
                 self._correlation_support,
@@ -542,9 +542,9 @@ class ShockGroup:
         declaration cannot silently reinterpret the rows of its correlation matrix.
         """
         return self is other or _fingerprint(
-            (tuple(self.shocks.items()), _correlation_record(self.correlation))
+            (tuple(self.shocks.items()), _correlation_record(self.correlation))  # noqa: MOR002 - column order is part of the law's identity
         ) == _fingerprint(
-            (tuple(other.shocks.items()), _correlation_record(other.correlation))
+            (tuple(other.shocks.items()), _correlation_record(other.correlation))  # noqa: MOR002 - column order is part of the law's identity
         )
 
     def resolve_nodes(
@@ -721,7 +721,7 @@ class ShockGroup:
         weight_factors = [weights]
         values: dict[ShockName, FloatND | IntND] = {}
         cell_shape: tuple[int, ...] = ()
-        for column, (name, law) in enumerate(self.shocks.items()):
+        for column, (name, law) in enumerate(self.shocks.items()):  # noqa: MOR004 - `shocks` declares the column order
             parameters = {
                 item.name: _resolve_parameter(
                     value=getattr(law, item.name),

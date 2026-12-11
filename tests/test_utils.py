@@ -1,6 +1,10 @@
+import pytest
+
 from _lcm.utils.containers import (
     ensure_containers_are_immutable,
     find_duplicates,
+    key_by_names,
+    values_in_order,
 )
 
 
@@ -86,3 +90,37 @@ def test_find_duplicates_multiple_containers_no_duplicates() -> None:
 
 def test_find_duplicates_multiple_containers_with_duplicates() -> None:
     assert find_duplicates([1, 2, 3, 4, 5, 5], [6, 7, 8, 9, 10, 5]) == {5}
+
+
+def test_values_in_order_follows_the_names_not_the_mapping() -> None:
+    mapping = frozendict(a=1, b=2, c=3)
+
+    assert values_in_order(mapping=mapping, names=("c", "a", "b")) == (3, 1, 2)
+
+
+def test_values_in_order_rejects_a_missing_name() -> None:
+    with pytest.raises(KeyError, match="d"):
+        values_in_order(mapping=frozendict(a=1, b=2), names=("a", "d"))
+
+
+@pytest.mark.parametrize(
+    "names",
+    [pytest.param(("a",), id="key-outside-names"), pytest.param(("a", "a"), id="dup")],
+)
+def test_values_in_order_requires_names_to_be_exactly_the_keys(
+    names: tuple[str, ...],
+) -> None:
+    with pytest.raises(ValueError, match="exactly"):
+        values_in_order(mapping=frozendict(a=1, b=2), names=names)
+
+
+def test_key_by_names_pairs_values_with_names_in_order() -> None:
+    result = key_by_names(names=("z", "a"), values=iter((1, 2)))
+
+    assert result == frozendict(z=1, a=2)
+    assert isinstance(result, frozendict)
+
+
+def test_key_by_names_rejects_a_length_mismatch() -> None:
+    with pytest.raises(ValueError, match="zip"):
+        key_by_names(names=("a", "b"), values=(1,))

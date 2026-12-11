@@ -140,7 +140,7 @@ def retained_solution_buffers(*, solution: _SolutionInput) -> tuple[jax.Array, .
     collector.collect(solution._artifact_authority)  # noqa: SLF001
     collector.collect(solution._engine_view)  # noqa: SLF001
     collector.collect(solution._consumed_views)  # noqa: SLF001
-    return tuple(collector.arrays.values())
+    return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
 
 
 def retained_artifact_authority_buffers(
@@ -149,7 +149,7 @@ def retained_artifact_authority_buffers(
     """Borrow both original identity-bound template banks without copying."""
     collector = _RetainedBuffers()
     collector.collect_authority(authority)
-    return tuple(collector.arrays.values())
+    return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
 
 
 @dataclass(kw_only=True)

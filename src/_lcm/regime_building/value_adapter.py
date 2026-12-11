@@ -450,7 +450,7 @@ def _declared_discrete_grids(
     derived_categoricals: Mapping[FunctionName, DiscreteGrid],
 ) -> list[tuple[StateOrActionName, DiscreteGrid]]:
     """Return every declared discrete grid with its name, both sides of `Phased`."""
-    found = list(derived_categoricals.items())
+    found = list(derived_categoricals.items())  # noqa: MOR002 - pairs carry their names and are checked one by one
     for regime in regimes.values():
         for name, entry in {
             **dict(regime.states),
@@ -1112,7 +1112,7 @@ class ValueAdapter:
             self,
             "__signature__",
             signature.replace(
-                parameters=list(published.values()),
+                parameters=list(published.values()),  # noqa: MOR002 - signature parameter order is the function's declaration
                 return_annotation=annotations.get(
                     "return", signature.return_annotation
                 ),

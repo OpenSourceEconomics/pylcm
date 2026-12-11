@@ -19,6 +19,7 @@ from dags import concatenate_functions
 from _lcm.grids import Grid
 from _lcm.shock_registry import ShockBinding
 from _lcm.typing import PytreeValue, QualifiedName
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
@@ -229,7 +230,7 @@ def finite_outputs(
         return None
 
     def outputs() -> Iterator[tuple[Mapping[str, np.ndarray], np.ndarray]]:
-        for values in product(*domains.values()):
+        for values in product(*values_in_order(mapping=domains, names=names)):
             inputs = {
                 name: np.asarray(value, dtype=domains[name].dtype)
                 for name, value in zip(names, values, strict=True)

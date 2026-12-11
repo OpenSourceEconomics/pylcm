@@ -242,7 +242,7 @@ class SimulationProcessGrids:
     ]:
         """Expose every support and identity-binding owner to memory accounting."""
         return (
-            tuple(self.grids.values()),
+            tuple(self.grids.values()),  # noqa: MOR002 - buffer roots for memory accounting
             tuple(binding.parameters for binding in self.bindings.values()),
             tuple(self.temporary_roots),
         )

@@ -48,6 +48,11 @@ jobs:
         # Every annotation under `src/`, `tests/`, `benchmarks/` and the docs names a
         # precise type, or carries a `# noqa: PANxxx - <reason>`.
         run: pixi run -e type-checking prek run precise-annotations --all-files
+      - name: Take positions from names, not a mapping's order
+        shell: bash {0}
+        # No mapping view under `src/` feeds a splat, a tuple or list, an array
+        # constructor or `enumerate`, or it carries a `# noqa: MORxxx - <reason>`.
+        run: pixi run -e type-checking prek run mapping-order --all-files
       - name: Refuse dead internal and test code
         shell: bash {0}
         # Internal code that only tests call counts as dead; see tests/ci/dead_code.py.

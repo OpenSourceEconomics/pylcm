@@ -64,7 +64,7 @@ def _binding_children(value: _Reachable) -> tuple[_Reachable, ...]:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return tuple(getattr(value, item.name) for item in dataclasses.fields(value))
     if isinstance(value, Mapping):
-        return tuple(value.values())
+        return tuple(value.values())  # noqa: MOR002 - buffer roots for memory accounting
     if isinstance(value, tuple | list):
         return tuple(value)
     if isinstance(value, functools.partial):
@@ -217,5 +217,5 @@ class CanonicalGenerationCache:
     def roots(self) -> tuple[PytreeValue, ...]:
         """Return actual owners, leaving alias deduplication to buffer accounting."""
         with self._lock:
-            generations = tuple(self._live.values())
+            generations = tuple(self._live.values())  # noqa: MOR002 - buffer roots for memory accounting
         return tuple(generation.live_roots() for generation in generations)

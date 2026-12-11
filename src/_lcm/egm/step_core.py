@@ -517,7 +517,7 @@ class _SolveOneCombo:
         pieces = bind_cell_floor(pieces=pieces, pool=combo_pool)
         # Validation pins the default Bellman aggregator, whose single
         # non-(utility, CE) parameter is the discount factor.
-        (discount_factor_arg,) = tuple(pieces.build_W_kwargs(combo_pool).values())
+        (discount_factor_arg,) = pieces.build_W_kwargs(combo_pool).values()
         discount_factor = cast("ScalarFloat", discount_factor_arg)
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,

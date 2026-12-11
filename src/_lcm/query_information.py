@@ -10,7 +10,7 @@ import hashlib
 import inspect
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import NoReturn, cast
 
@@ -647,11 +647,11 @@ def _callable_reads(
     """
     target = inspect.unwrap(function)
     if isinstance(target, _Available):
-        helpers: tuple[Callable[..., PytreeValue], ...] = target.predicates
+        helpers: Iterable[Callable[..., PytreeValue]] = target.predicates
         cells: frozenset[_FrameCell] = frozenset()
     elif isinstance(target, ComposedProjection):
         frame = _frame_shocks(key=target.source, definitions=definitions)
-        helpers = tuple(target.projection.values())
+        helpers = target.projection.values()
         cells = frozenset(
             (target.source, name)
             for name in inspect.signature(target.function).parameters
@@ -990,7 +990,7 @@ def _shock_codes(
         return np.asarray(nodes.discrete_codes[shock])
     continuous = [
         axis
-        for axis, law in enumerate(shocks.values())
+        for axis, law in enumerate(shocks.values())  # noqa: MOR004 - `group.shocks` declares the column order
         if not isinstance(law, Discrete)
     ]
     base = np.asarray(nodes.base_nodes)[:, continuous]
@@ -1017,9 +1017,8 @@ def _support_codes(
                 codes = _shock_codes(binding=binding, nodes=nodes, shock=shock)
                 column = (0, codes[np.asarray(indices)[:, position]])
                 break
-        for axis, (group, producer) in enumerate(
-            node.observation_sources.items(), start=1
-        ):
+        for axis, group in enumerate(node.observation_groups, start=1):
+            producer = node.observation_sources[group]
             if column is None and shock in bindings[group].group.shocks:
                 nodes = next(
                     support
@@ -1803,9 +1802,8 @@ class InformationQueryCell:
             frame = _row(frame=primary, row=rows[0])
             terms = [factors[:, rows[0]]]
             named = {group: code[rows[0]] for group, code in codes.items()}
-            for axis, (group, producer) in enumerate(
-                node.observation_sources.items(), start=1
-            ):
+            for axis, group in enumerate(node.observation_groups, start=1):
+                producer = node.observation_sources[group]
                 target = self.definitions[producer]
                 fixed = self.information_arguments[producer]
                 chosen, weights, named[group] = self._observer_row(

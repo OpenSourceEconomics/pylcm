@@ -37,7 +37,7 @@ def write_period_archive(
         with h5py.File(temporary, "w") as archive:
             payloads = archive.create_group("payloads")
             entries = {}
-            for index, (name, array) in enumerate(arrays.items()):
+            for index, (name, array) in enumerate(arrays.items()):  # noqa: MOR004 - payload addresses enter the archive manifest
                 entries[name] = _write_payload_entry(
                     payloads=payloads,
                     address=f"{index:08d}",
@@ -112,7 +112,7 @@ def read_period_archive(
         name: _lazy_entry(path=path, entry=entry, label=name, identity={"name": name})
         for name, entry in manifest["arrays"].items()
     }
-    _validate_archive_structure(path=path, entries=tuple(entries.values()))
+    _validate_archive_structure(path=path, entries=tuple(entries.values()))  # noqa: MOR002 - validated as a set of addresses
     arrays = {
         name: _read_and_verify_leaves(
             path=path,

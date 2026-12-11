@@ -862,7 +862,7 @@ def stochastic_node_axes(
                     "stochastic-node axis admits one node count per state."
                 )
                 raise ExecutionPlanningError(msg)
-    return tuple(counts.items())
+    return tuple(counts.items())  # noqa: MOR002 - pairs keep their names; first-seen order across targets enumerates the node mesh
 
 
 def _with_co_map_states(

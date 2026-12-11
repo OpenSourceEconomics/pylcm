@@ -5,6 +5,7 @@ user-facing `Regime`, the regime validators and the regime-building code can
 all import it without an import cycle.
 """
 
+import itertools
 from collections.abc import Mapping
 from typing import Final, Literal
 
@@ -136,11 +137,11 @@ def koopmans_aggregator_variants(
         value, objective = resolve_koopmans_aggregator(
             declaration=declaration, phase=current
         )
-        values = tuple(value.values()) if isinstance(value, Mapping) else (value,)
-        for func in (*values, objective):
+        values = value.values() if isinstance(value, Mapping) else (value,)
+        for func in itertools.chain(values, (objective,)):
             if func is not None:
                 found.setdefault(id(func), func)
-    return tuple(found.values())
+    return tuple(found.values())  # noqa: MOR002 - identity-deduplicated in first-seen order
 
 
 def _phase_variant(

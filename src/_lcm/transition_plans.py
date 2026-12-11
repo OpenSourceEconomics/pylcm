@@ -163,7 +163,7 @@ def signature_with_state(
     signature = inspect.signature(func)
     if state_name in signature.parameters:
         return signature, True
-    parameters = list(signature.parameters.values())
+    parameters = list(signature.parameters.values())  # noqa: MOR002 - signature parameter order is the function's declaration
     position = next(
         (
             i

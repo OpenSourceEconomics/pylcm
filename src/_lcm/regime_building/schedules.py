@@ -1028,7 +1028,7 @@ def _initial_node_entries(
             raise ModelInitializationError(
                 f"This model requires InitialNodes(by_{kind}=...)."
             )
-        return tuple(selected.items())
+        return tuple(selected.items())  # noqa: MOR002 - the user's declaration of initial nodes
     if kind == "period":
         raise ModelInitializationError(
             "Period models require InitialNodes(by_period=...)."
@@ -1042,7 +1042,7 @@ def _initial_node_entries(
             )
         entries = tuple(_initial_node_pair(pair) for pair in initial_nodes)
     elif isinstance(initial_nodes, Mapping) and initial_nodes:
-        entries = tuple(initial_nodes.items())
+        entries = tuple(initial_nodes.items())  # noqa: MOR002 - the user's declaration of initial nodes
         if any(isinstance(selector, PeriodRange | Periods) for selector, _ in entries):
             raise ModelInitializationError(
                 "Age initial-node mappings cannot use period selectors."
@@ -1746,4 +1746,4 @@ def _code(*, name: str, code_by_name: Mapping[str, int]) -> int:
 
 def _distinct[T](values: Iterable[T]) -> tuple[T, ...]:
     """Distinct objects by identity, in first-seen order."""
-    return tuple({id(value): value for value in values}.values())
+    return tuple({id(value): value for value in values}.values())  # noqa: MOR002 - identity-deduplicated in first-seen order

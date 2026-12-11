@@ -231,7 +231,7 @@ class PeriodSimulationReads:
             *self._pending_outputs,
         )
         return tuple(
-            {
+            {  # noqa: MOR002 - identity-deduplicated live arrays for accounting
                 id(value): value
                 for value in values
                 if isinstance(value, jax.Array) and not value.is_deleted()

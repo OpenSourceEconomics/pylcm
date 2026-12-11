@@ -54,12 +54,12 @@ from _lcm.typing import (
     ShapeDtypePytree,
     SimulationPolicy,
 )
+from _lcm.utils.containers import key_by_names, values_in_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ActionName, ReferenceName, RegimeName
 lazy from _lcm.simulation.simulate import (
     _lookup_values_from_indices,
     _reads_egm_policy_first,
-    name_lookup_values,
     policy_first_operation,
 )
 
@@ -275,7 +275,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         indices, _, current_shocks, _ = prepared_decision
         decoder_arguments = {
             "flat_indices": indices,
-            "grids": tuple(_shared_tree(tree=base.actions, devices=devices).values()),
+            "grids": values_in_order(
+                mapping=_shared_tree(tree=base.actions, devices=devices),
+                names=base.action_names,
+            ),
         }
         decoded = runtime.operations.prepare_abstract(
             function=_lookup_values_from_indices,
@@ -288,8 +291,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             memory=decoded.memory,
             arguments=frozendict(decoder_arguments),
         )
-        actions = name_lookup_values(
-            grids=base.actions, values=decoded.executable.out_info
+        actions = key_by_names(
+            names=base.action_names, values=decoded.executable.out_info
         )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
         actions, _, _ = cast(
@@ -449,8 +452,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 "flat_indices": _placed_abstract(
                     leaf=indices, sharding=agent if indices.ndim else shared
                 ),
-                "grids": tuple(
-                    _shared_tree(tree=base.actions, devices=devices).values()
+                "grids": values_in_order(
+                    mapping=_shared_tree(tree=base.actions, devices=devices),
+                    names=base.action_names,
                 ),
             }
         )
@@ -480,8 +484,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 wave=wave,
                 label=f"{name} action decoder (period {period})",
             )
-        actions = name_lookup_values(
-            grids=base.actions,
+        actions = key_by_names(
+            names=base.action_names,
             values=cast("tuple[ShapeDtypePytree, ...]", decoded_info),
         )
     for family in ("transition", "route"):

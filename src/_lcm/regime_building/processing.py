@@ -298,7 +298,7 @@ from _lcm.typing import (
     TransitionFunctionsMapping,
     VmappedRegimeTransitionFunction,
 )
-from _lcm.utils.containers import ensure_containers_are_immutable
+from _lcm.utils.containers import ensure_containers_are_immutable, values_in_order
 from _lcm.utils.dispatchers import simulation_spacemap, vmap_1d
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import get_union_of_args, is_user_function, publish_signature
@@ -6259,7 +6259,14 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             }
         )
         branch_code_rows = (
-            tuple(product(*discrete_action_code_domains.values()))
+            tuple(
+                product(
+                    *values_in_order(
+                        mapping=discrete_action_code_domains,
+                        names=discrete_action_names,
+                    )
+                )
+            )
             if discrete_action_names
             else ((),)
         )
@@ -7528,7 +7535,7 @@ def _joint_node_annotation(
     """
     annotations: set[str] = set()
     walked: set[str] = set()
-    frontier: list[UserFunction] = list(kernel.outputs.values())
+    frontier: list[UserFunction] = list(kernel.outputs.values())  # noqa: MOR002 - worklist of a closure collected as sets
     while frontier:
         func = frontier.pop()
         func_annotations = ensure_annotations_are_strings(get_annotations(func))
@@ -7858,13 +7865,12 @@ def _process_next_regime_cells(
     """
     if not next_regime_cells_by_target:
         return None, None
-    cells = tuple(next_regime_cells_by_target.values())
-    first_cell = cells[0]
+    first_cell = next(iter(next_regime_cells_by_target.values()))
     if isinstance(first_cell, _CoarseTransitionCell):
         assert all(  # noqa: S101
             isinstance(cell, _CoarseTransitionCell)
             and cell.underlying is first_cell.underlying
-            for cell in cells
+            for cell in next_regime_cells_by_target.values()
         ), "Coarse regime-transition cells must share one underlying object."
         return cast("TransitionFunction", first_cell.underlying), None
     next_regime_cells = frozendict(

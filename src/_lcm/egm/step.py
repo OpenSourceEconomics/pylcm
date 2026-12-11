@@ -1426,4 +1426,4 @@ class _ComboFeasibility:
 
     def __call__(self, **combo_pool: EconFunctionArg) -> ScalarBool:
         outputs = self.constraints_func(**combo_pool)
-        return jnp.all(jnp.stack([jnp.asarray(out) for out in outputs.values()]))
+        return jnp.all(jnp.stack([jnp.asarray(out) for out in outputs.values()]))  # noqa: MOR003 - reduced by `jnp.all`, order-free

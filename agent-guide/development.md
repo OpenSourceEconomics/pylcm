@@ -8,6 +8,13 @@
   from this project
 - Functions are JIT-compiled during Model initialization for performance
 - `frozendict` is a JAX pytree; JAX flattens it in sorted key order, like a `dict`
+- A mapping carries names and no order. Wherever positions are needed (a stacked
+  axis, a splatted call, a tuple handed to a compiled program), take them from an
+  explicit tuple of names the owning object holds, with `values_in_order` and
+  `key_by_names` from `_lcm.utils.containers`. The `mapping-order` hook
+  (`tests/ci/mapping_order.py`) reports a mapping view feeding a splat, `tuple`,
+  `list`, an array constructor or `enumerate` under `src/`; a deliberate one
+  carries `# noqa: MORxxx - <reason>`
 
 ### Immutability
 

@@ -76,7 +76,7 @@ def _traverse_public_mapping_items[K, V](
     if not isinstance(mapping, Mapping):
         raise TypeError(f"{label} must be a mapping.")
     try:
-        items = tuple(mapping.items())
+        items = tuple(mapping.items())  # noqa: MOR002 - items are hashed into a store
     except Exception as error:
         raise TypeError(f"{label} cannot be traversed as mapping items.") from error
     for item in items:

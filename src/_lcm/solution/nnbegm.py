@@ -152,6 +152,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     SimulationPolicy,
 )
+from _lcm.utils.containers import values_in_order
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
     ModelInitializationError,
@@ -1525,7 +1526,9 @@ class _NNBEGMPeriodKernel:
         return certify_declared_outer_inverse(
             func=self.outer_target_function,
             arg_names=tuple(bound),
-            abstract_args=abstract_like(tuple(bound.values())),
+            abstract_args=abstract_like(
+                values_in_order(mapping=bound, names=tuple(bound))
+            ),
             outer_action_name=self.outer_action,
             outer_post_decision_name=self.outer_post_decision,
             outer_state_domain=self.outer_state_domain,

@@ -45,6 +45,7 @@ from _lcm.typing import (
     QueryArguments,
     QueryKey,
 )
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError, UnsupportedOperationError
 from lcm.shocks import (
     BaseInnovations,
@@ -525,7 +526,11 @@ def _entry_overrides(
     indices: list[int],
     periods: np.ndarray,
 ) -> tuple[dict[ShockName, HostArray], tuple[str, ...]]:
-    """Reuse dated gathering on admitted original rows, never cohort row numbers."""
+    """Reuse dated gathering on admitted original rows, never cohort row numbers.
+
+    The kinds follow the supplied names in the order of `names`, which is also
+    the key order of the returned values.
+    """
     if bank is None:
         return {}, ()
     values = {}
@@ -547,7 +552,8 @@ def _entry_overrides(
                 values[name] = np.empty(len(indices), dtype=item.values.dtype)
                 kinds[name] = item.kind
             values[name][positions] = item.values
-    return values, tuple(kinds.values())
+    supplied = tuple(name for name in names if name in kinds)
+    return values, values_in_order(mapping=kinds, names=supplied)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

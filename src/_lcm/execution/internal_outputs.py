@@ -184,11 +184,10 @@ def assert_width_invariant_internal_outputs(
     if not candidates:
         msg = "A consumed producer must have at least one width candidate."
         raise ExecutionPlanningError(msg)
-    records = tuple(candidates.values())
-    reference = records[0]
+    reference = next(iter(candidates.values()))
     for spec in reference.internal_outputs:
         expected = _published_signature(record=reference, spec=spec)
-        for record in records[1:]:
+        for record in candidates.values():
             actual = _published_signature(record=record, spec=spec)
             if actual == expected:
                 continue

@@ -173,7 +173,7 @@ class SimulationEntryAllocations:
                     tree=(
                         self.model_roots,
                         self._retained_generation_roots(),
-                        tuple(self._stages.values()),
+                        tuple(self._stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
                         tuple(self._pending),
                         self._resolved_inputs,
                         tuple(self._foreign_copies),
@@ -208,7 +208,7 @@ class SimulationEntryAllocations:
             self.original_inputs.arrays,
             self.model_roots,
             self._retained_generation_roots(),
-            tuple(self._stages.values()),
+            tuple(self._stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
             tuple(self._pending),
             self._resolved_inputs,
             tuple(self._foreign_copies),

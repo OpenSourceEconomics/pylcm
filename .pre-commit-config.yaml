@@ -213,6 +213,14 @@ repos:
         files: ^((src|tests|benchmarks)/.*\.py|docs/.*\.ipynb)$
         exclude: ^src/_lcm_regime_finder/
         require_serial: true
+      # One invocation sees every file, so its closing summary counts the whole run.
+      - id: mapping-order
+        name: positions come from names, not a mapping's order
+        entry: pixi run -e type-checking python -m tests.ci.mapping_order
+        language: system
+        files: ^src/.*\.py$
+        exclude: ^src/_lcm_regime_finder/
+        require_serial: true
       # Whole-repository analysis: a change in one file can orphan code in another.
       - id: dead-code
         name: no internal or test code without a caller
@@ -283,9 +291,9 @@ repos:
 ci:
   autoupdate_schedule: monthly
   # pre-commit.ci has no pixi environments and blocks network at hook runtime;
-  # the GitHub Actions run-ty job covers type checking and the keyword-only and
-  # precise-annotation conventions, while pixi-lock-check needs a pixi binary
-  # that pre-commit.ci does not provide.
+  # the GitHub Actions run-ty job covers type checking and the keyword-only,
+  # precise-annotation and mapping-order conventions, while pixi-lock-check
+  # needs a pixi binary that pre-commit.ci does not provide.
   # CPU manifest contract tests also check canonical bytes; the local fixing
   # hook requires Pixi and therefore runs only in developer clones.
   #
@@ -300,6 +308,7 @@ ci:
     - candidate-certificate-anchors
     - keyword-only-convention
     - precise-annotations
+    - mapping-order
     - dead-code
     - ty
     - pixi-lock-check

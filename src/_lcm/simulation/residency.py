@@ -334,7 +334,8 @@ class OwnerLedger:
         cached = self._unions.get(devices)
         if cached is None:
             cached = union_buffer_footprints(
-                footprints=tuple(self._bindings.values()), devices=devices
+                footprints=tuple(self._bindings.values()),  # noqa: MOR002 - a union of footprints
+                devices=devices,
             )
             self._unions[devices] = cached
         return cached

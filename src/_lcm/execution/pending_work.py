@@ -57,7 +57,7 @@ class PendingSolveWork:
     def record(self, *, outputs: PytreeValue, devices: AbstractSet[jax.Device]) -> None:
         """Own every returned array before a later output contract can raise."""
         arrays = tuple(
-            {
+            {  # noqa: MOR002 - identity-deduplicated owned arrays, a set in effect
                 id(leaf): leaf
                 for leaf in jax.tree.leaves(outputs)
                 if isinstance(leaf, jax.Array)

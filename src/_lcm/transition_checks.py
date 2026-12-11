@@ -137,6 +137,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
+from _lcm.utils.containers import values_in_order
 from _lcm.utils.counts import COUNT_CAPACITY, add_counts, sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.logging import raise_or_warn, validation_enabled
@@ -681,7 +682,8 @@ def validate_off_grid_transitions(
                         period=step,
                         ages=ages,
                     )
-                    for index, (state, grid) in enumerate(grids.items()):
+                    for index, state in enumerate(tuple(points)):
+                        grid = grids[state]
                         if grid.off_grid == "raise" and int(counts[index, 1]):
                             raise OffGridStateError(
                                 off_grid_message(
@@ -1949,7 +1951,7 @@ def _validate_regime_transition_probs(
     """
     names = tuple(regime_transition_probs)
     flag_arguments: dict[str, ArrayTree] = {
-        "probabilities": tuple(regime_transition_probs.values())
+        "probabilities": values_in_order(mapping=regime_transition_probs, names=names)
     }
     if rows is not None:
         flag_arguments["rows"] = rows
@@ -2002,7 +2004,7 @@ def _validate_regime_transition_probs(
         )
 
     if invalid_mass:
-        sum_all = jnp.sum(jnp.stack(list(regime_transition_probs.values())), axis=0)
+        sum_all = jnp.sum(jnp.stack(list(regime_transition_probs.values())), axis=0)  # noqa: MOR002 - summed for an error message
         detail = _format_sum_violation(
             sum_all=sum_all,
             state_action_values=state_action_values,

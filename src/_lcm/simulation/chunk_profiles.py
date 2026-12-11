@@ -123,6 +123,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     SimulationPolicy,
 )
+from _lcm.utils.containers import values_in_order
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
@@ -733,13 +734,17 @@ def _profile_next_agents(
         _record_core(inventory=inventory, profile=cores["route"], family="route"),
     )
     targets = regime.simulation.reachability.targets(step=period, source=name)
+    route_names = tuple(route)
     if runtime_checks:
         inventory.operation(
             function=regime_probability_flags,
-            arguments={"probabilities": tuple(route.values()), "rows": mask},
+            arguments={
+                "probabilities": values_in_order(mapping=route, names=route_names),
+                "rows": mask,
+            },
             static_arguments={
                 "inactive_indices": regime_probability_inactive_indices(
-                    names=tuple(route), active_regimes_next_period=targets
+                    names=route_names, active_regimes_next_period=targets
                 )
             },
         )

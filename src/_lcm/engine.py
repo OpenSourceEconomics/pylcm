@@ -173,7 +173,7 @@ class Variables(Mapping[StateOrActionName, VariableInfo]):
     """Names of variables with `is_process=True`."""
 
     def __post_init__(self) -> None:
-        items = tuple(self.info.items())
+        items = tuple(self.info.items())  # noqa: MOR002 - the variable info table declares the order
         object.__setattr__(
             self,
             "state_names",
@@ -1696,17 +1696,15 @@ def _build_regime_sharding(
         actions are not partitioned.
 
     """
-    distributed_grids = {
-        name: grid for name, grid in grids.items() if name in sharded_state_names
-    }
-    if not distributed_grids and action_partitions == 1:
+    state_names = tuple(name for name in grids if name in sharded_state_names)
+    if not state_names and action_partitions == 1:
         return None
     if len(devices) % action_partitions != 0:
         raise PyLCMError(
             f"An action group of {action_partitions} devices does not divide the "
             f"{len(devices)} devices placed for the regime."
         )
-    if not distributed_grids:
+    if not state_names:
         mesh = jax.make_mesh(
             (action_partitions,),
             (ACTION_PARTITION_AXIS,),
@@ -1718,10 +1716,9 @@ def _build_regime_sharding(
         )
     n_devices = len(devices) // action_partitions
 
-    state_names = tuple(distributed_grids.keys())
-    grid_sizes = tuple(grid.to_jax().shape[0] for grid in distributed_grids.values())
+    grid_sizes = tuple(grids[name].to_jax().shape[0] for name in state_names)
 
-    if len(distributed_grids) == 1:
+    if len(state_names) == 1:
         n_points = grid_sizes[0]
         if n_points % n_devices != 0:
             raise PyLCMError(

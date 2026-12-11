@@ -14,6 +14,7 @@ from scipy.special import ndtr, ndtri
 from scipy.stats import qmc
 
 from _lcm.dtypes import CanonicalArrayWriter, canonical_float_dtype
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.shocks import (
@@ -218,14 +219,17 @@ def _enumerate_categories(
         for name, law in group.shocks.items()
         if isinstance(law, Discrete)
     }
-    category_rows = tuple(itertools.product(*discrete.values()))
+    discrete_names = tuple(discrete)
+    category_rows = tuple(
+        itertools.product(*values_in_order(mapping=discrete, names=discrete_names))
+    )
     if not category_rows:
         category_rows = ((),)
     repeats = len(category_rows)
     base = np.zeros((len(points) * repeats, len(group.shocks)))
     codes = {
         name: np.tile(np.asarray([row[column] for row in category_rows]), len(points))
-        for column, name in enumerate(discrete)
+        for column, name in enumerate(discrete_names)
     }
     for column, name in enumerate(group.shocks):
         if name in continuous:

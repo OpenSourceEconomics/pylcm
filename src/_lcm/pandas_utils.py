@@ -3,7 +3,7 @@
 import functools
 import inspect
 import warnings
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -779,10 +779,10 @@ def _edge_param_periods(
     """Read scheduled laws at their source, and gate functions at their target."""
     required: set[int] = set()
     period_by_age = _period_by_age(ages)
-    variants: tuple[tuple[Phase | None, Transition], ...] = (
+    variants: Iterable[tuple[Phase | None, Transition]] = (
         tuple((None, declaration) for declaration in declarations)
         if declarations_by_phase is None
-        else tuple(declarations_by_phase.items())
+        else declarations_by_phase.items()
     )
     for phase, declaration in variants:
         steps = source_periods

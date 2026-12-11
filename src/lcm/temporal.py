@@ -104,7 +104,8 @@ class TimeVarying:
         if missing:
             raise ValueError(f"Profile is missing mapped labels {list(missing)[:8]}.")
         indices = np.asarray(
-            [positions[label] for label in mapping.values()], dtype=np.intp
+            [positions[label] for label in mapping.values()],  # noqa: MOR003 - the user's mapping declares the rows, in the order of `keys`
+            dtype=np.intp,
         )
         # A NumPy profile keeps its dtype, so model validation sees the exact values.
         gathered = (

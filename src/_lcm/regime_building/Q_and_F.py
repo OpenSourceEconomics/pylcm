@@ -2906,7 +2906,7 @@ def _get_compute_CE_with_process_edges(
                     neighbour=rows.neighbour,
                     shift=len(edges) - axis - 1,
                 )
-                for axis, (name, rows) in enumerate(edges.items())
+                for axis, (name, rows) in enumerate(edges.items())  # noqa: MOR004 - each edge takes its own bit of a fully enumerated corner index
             }
         ),
         period_targets=period_targets,
@@ -5164,7 +5164,7 @@ class _OuterJointWeights:
             # program, and the CPU compiler crashes on a zero-size operand of
             # the `shard_map` that splits agents over devices.
             return jnp.ones(()), jnp.zeros((), dtype=jnp.int32)
-        return scaled_joint_weight(jnp.array(list(kwargs.values())))
+        return scaled_joint_weight(jnp.array(list(kwargs.values())))  # noqa: MOR002 - factors of one product
 
 
 def _get_U_and_F(

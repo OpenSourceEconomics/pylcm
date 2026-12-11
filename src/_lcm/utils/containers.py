@@ -1,9 +1,11 @@
 """Container helpers the engine uses to keep its own data immutable.
 
 `ensure_containers_are_immutable` converts nested mappings and sequences into
-their frozen forms. The remaining helpers —
-`find_duplicates`, `invert_regime_ids`, `first_non_none` — are the small
-lookups several build stages share.
+their frozen forms. `values_in_order` and `key_by_names` move between a
+mapping and positions, taking the order from an explicit tuple of names: a
+mapping carries names and no order, and JAX returns one sorted by key. The
+remaining helpers — `find_duplicates`, `invert_regime_ids`, `first_non_none` —
+are the small lookups several build stages share.
 """
 
 from collections import Counter
@@ -43,6 +45,45 @@ def ensure_containers_are_immutable[K, V](
 
     """
     return cast("frozendict[K, V]", _make_immutable(value))
+
+
+def values_in_order[K, V](
+    *, mapping: Mapping[K, V], names: tuple[K, ...]
+) -> tuple[V, ...]:
+    """Return the values of `mapping` in the order of `names`.
+
+    Args:
+        mapping: Mapping whose values are wanted.
+        names: Tuple of names that fixes the positions; exactly the keys of
+            `mapping`, each once.
+
+    Returns:
+        Tuple of the values, one per name.
+
+    Raises:
+        KeyError: If a name is not a key of `mapping`.
+        ValueError: If `mapping` has a key outside `names` or a name repeats.
+
+    """
+    values = tuple(mapping[name] for name in names)
+    if len(mapping) != len(names) or len(set(names)) != len(names):
+        raise ValueError(
+            f"names {names} must be exactly the mapping's keys {tuple(mapping)}, "
+            "each once"
+        )
+    return values
+
+
+def key_by_names[K, V](
+    *, names: tuple[K, ...], values: Iterable[V]
+) -> frozendict[K, V]:
+    """Key positional `values` by the name at the same position of `names`.
+
+    Raises:
+        ValueError: If `values` and `names` differ in length.
+
+    """
+    return frozendict(zip(names, values, strict=True))
 
 
 def find_duplicates(*containers: Iterable[T]) -> set[T]:

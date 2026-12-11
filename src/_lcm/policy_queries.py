@@ -222,7 +222,7 @@ class QueryRead:
             self.period,
             self.role,
             tuple((name, id(helper)) for name, helper in self.projection.items()),
-            tuple(self.operand_paths.items()),
+            tuple(self.operand_paths.items()),  # noqa: MOR002 - part of the query identity
             self.state_inputs,
             self.physical_inputs,
             self.policy_information,
@@ -336,7 +336,8 @@ class QueryNode:
     observation_aliases: Mapping[ShockGroupName, tuple[str, ...]] = frozendict({})
     """Equivalent producing contexts whose guarded availability is combined."""
     observation_counts: tuple[int, ...] = ()
-    """Declared original row count of each target-only observation group."""
+    """Declared original row count of each target-only observation group, in the
+    order of `observation_groups`."""
     own_raw: str | None = None
     """Explicit own-outside producer of a singleton Consent comparison."""
     sample: tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]] | None = None
@@ -443,6 +444,11 @@ class QueryNode:
             f"QueryNode(kind={self.read.kind.value!r}, target={self.read.target!r}, "
             f"period={self.read.period}, role={self.read.role!r})"
         )
+
+    @property
+    def observation_groups(self) -> tuple[ShockGroupName, ...]:
+        """Return the target-only observed groups in the order of their row axes."""
+        return tuple(self.observation_sources)
 
     @property
     def value_shape(self) -> tuple[int, ...]:
@@ -851,7 +857,7 @@ class ScalarPolicyQueries:
         order = demanded_query_order(
             reads={name: node.read for name, node in self.definitions.items()},
             dependencies={
-                name: tuple(node.inputs.values())
+                name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
                 for name, node in self.definitions.items()
             },
             roots=(self.root,),
@@ -921,7 +927,7 @@ class ScalarPolicyQueries:
         order = demanded_query_order(
             reads={name: node.read for name, node in self.definitions.items()},
             dependencies={
-                name: tuple(node.inputs.values())
+                name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
                 for name, node in self.definitions.items()
             },
             roots=(self.root,),
@@ -1078,7 +1084,8 @@ def build_policy_query_kernel(
     order = demanded_query_order(
         reads={name: node.read for name, node in definitions.items()},
         dependencies={
-            name: tuple(node.inputs.values()) for name, node in definitions.items()
+            name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
+            for name, node in definitions.items()
         },
         roots=(root,),
     )
@@ -1745,7 +1752,7 @@ def query_parameter_namespaces(*, builder: CoreArgumentBuilder) -> frozenset[str
         )
     # The chunk loop runs every query of the period with its own arguments.
     queries = (
-        tuple(builder.builders.values())
+        builder.builders.values()
         if isinstance(builder, _ChunkArguments)
         else (builder,)
         if isinstance(builder, _QueryArguments)
@@ -2620,14 +2627,14 @@ def _mapped_query_valid(
         jnp.stack(
             tuple(
                 jnp.any(mapped[name] == context.state_action_space.states[name])
-                for name, grid in context.grids.items()
+                for name, grid in context.grids.items()  # noqa: MOR003 - reduced by `jnp.all`, order-free
                 if name in mapped and isinstance(grid, DiscreteGrid)
             )
             or (jnp.asarray(a=True),)
         )
     ) & jnp.all(
         jnp.stack(
-            tuple(jnp.all(jnp.isfinite(value)) for value in mapped.values())
+            tuple(jnp.all(jnp.isfinite(value)) for value in mapped.values())  # noqa: MOR003 - reduced by `jnp.all`, order-free
             or (jnp.asarray(a=True),)
         )
     )

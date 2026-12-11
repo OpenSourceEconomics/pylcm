@@ -235,7 +235,7 @@ from _lcm.typing import (
     StateOrActionName,
     StatesPerRegime,
 )
-from _lcm.utils.containers import invert_regime_ids
+from _lcm.utils.containers import invert_regime_ids, key_by_names, values_in_order
 from _lcm.utils.logging import (
     format_duration,
     log_non_finite_values,
@@ -2288,15 +2288,18 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         # final actor advances below; it must never make another Full decision here.
         current_shocks = prepared_decision.physical
         V_arr = prepared_decision.value
-        optimal_actions = name_lookup_values(
-            grids=state_action_space.actions,
+        optimal_actions = key_by_names(
+            names=state_action_space.action_names,
             values=run_simulation_operation(
                 memory=memory,
                 function=_lookup_values_from_indices,
-                arguments=lookup_arguments(
-                    flat_indices=prepared_decision.indices,
-                    grids=state_action_space.actions,
-                ),
+                arguments={
+                    "flat_indices": prepared_decision.indices,
+                    "grids": values_in_order(
+                        mapping=state_action_space.actions,
+                        names=state_action_space.action_names,
+                    ),
+                },
                 agent_arg_names=("flat_indices",),
             ),
         )
@@ -2643,15 +2646,18 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     f"Regime '{regime_name}', period {reported_period}, state "
                     f"{state} has no feasible action."
                 )
-            optimal_actions = name_lookup_values(
-                grids=state_action_space.actions,
+            optimal_actions = key_by_names(
+                names=state_action_space.action_names,
                 values=run_simulation_operation(
                     memory=memory,
                     function=_lookup_values_from_indices,
-                    arguments=lookup_arguments(
-                        flat_indices=indices_optimal_actions,
-                        grids=state_action_space.actions,
-                    ),
+                    arguments={
+                        "flat_indices": indices_optimal_actions,
+                        "grids": values_in_order(
+                            mapping=state_action_space.actions,
+                            names=state_action_space.action_names,
+                        ),
+                    },
                     agent_arg_names=("flat_indices",)
                     if indices_optimal_actions.ndim
                     else (),
@@ -5601,20 +5607,6 @@ def _lookup_values_from_indices(
 
     nd_indices = vmapped_unravel_index(flat_indices, grids_shapes)
     return tuple(grid[index] for grid, index in zip(grids, nd_indices, strict=True))
-
-
-def lookup_arguments(
-    *, flat_indices: IntND, grids: Mapping[StateOrActionName, FloatND | IntND]
-) -> dict[str, IntND | tuple[FloatND | IntND, ...]]:
-    """The arguments of `_lookup_values_from_indices` for grids keyed by name."""
-    return {"flat_indices": flat_indices, "grids": tuple(grids.values())}
-
-
-def name_lookup_values[T](
-    *, grids: Mapping[StateOrActionName, FloatND | IntND], values: Iterable[T]
-) -> frozendict[StateOrActionName, T]:
-    """Key the values `_lookup_values_from_indices` returned by their grids' names."""
-    return frozendict(zip(grids, values, strict=True))
 
 
 # vmap jnp.unravel_index over the first axis of the `indices` argument, while holding

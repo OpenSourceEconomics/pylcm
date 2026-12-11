@@ -36,6 +36,7 @@ from _lcm.regime_building.argmax import (
     max_lexicographic_and_smallest_id,
 )
 from _lcm.typing import FunctionName, ParamsLeaf, QualifiedName, RegimeName, StateName
+from _lcm.utils.containers import values_in_order
 from _lcm.utils.functools import get_union_of_args, is_user_function
 from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
 from lcm.collective import ParetoObjective
@@ -625,7 +626,7 @@ def build_pareto_weights(
         )
         per_member[name] = (
             rename_arguments(func=weight, mapper=renamed),
-            tuple(renamed.values()),
+            values_in_order(mapping=renamed, names=own_args),
         )
 
     arg_names = tuple(sorted({arg for _, args in per_member.values() for arg in args}))
@@ -642,7 +643,11 @@ def build_pareto_weights(
     def compute(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
         raw = declared_weights(**kwargs)
         if normalization == "pointwise" and len(raw) > 1:
-            stacked = jnp.stack(jnp.broadcast_arrays(*raw.values()), axis=0)
+            names = tuple(raw)
+            stacked = jnp.stack(
+                jnp.broadcast_arrays(*values_in_order(mapping=raw, names=names)),
+                axis=0,
+            )
             # Bring the weights down to (0, 1] before summing. Nothing in the
             # admissibility contract bounds how large a finite weight may be,
             # and a raw total that leaves the working format sends every share
@@ -664,7 +669,7 @@ def build_pareto_weights(
             # scale is itself order-invariant, so it does not reintroduce one.
             total = sum_in_value_order(values=scaled)
             return {
-                name: share / total for name, share in zip(raw, scaled, strict=True)
+                name: share / total for name, share in zip(names, scaled, strict=True)
             }
         return raw
 

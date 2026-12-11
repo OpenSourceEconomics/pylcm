@@ -92,6 +92,7 @@ from _lcm.solution.component_fragments import (
 )
 from _lcm.transition_checks import validate_transitions
 from _lcm.typing import FlatParams, InitialConditions, JSONValue
+from _lcm.utils.containers import values_in_order
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.model import _VALUES_RETAINED_ON_THE_HOST, Model
@@ -1024,7 +1025,8 @@ def _simulate_job(
     }
     devices = _selected_devices(model=model)
     # One transfer for every leaf; a tuple keeps the addresses in their order.
-    host_leaves = jax.device_get(tuple(leaves.values()))
+    addresses = tuple(leaves)
+    host_leaves = jax.device_get(values_in_order(mapping=leaves, names=addresses))
     return selection.retained, FragmentPanel(
         n_agents=cast("int", plan.n_agents),
         agent_batch_size=int(cast("int", result._agent_batch_size)),  # noqa: SLF001
@@ -1036,7 +1038,7 @@ def _simulate_job(
         leaves=frozendict(
             {
                 address: np.asarray(leaf)
-                for address, leaf in zip(leaves, host_leaves, strict=True)
+                for address, leaf in zip(addresses, host_leaves, strict=True)
             }
         ),
         layouts=frozendict(

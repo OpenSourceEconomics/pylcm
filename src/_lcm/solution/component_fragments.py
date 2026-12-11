@@ -356,7 +356,7 @@ def _write_fragment_file(
                         ),
                     }
                     for index, ((regime, period, field_name, key), array) in enumerate(
-                        panel.leaves.items()
+                        panel.leaves.items()  # noqa: MOR004 - payload addresses enter the fragment manifest
                     )
                 ],
             }

@@ -219,7 +219,7 @@ class NodeAxisInputs:
                 function=_cell_program(
                     group_name=group_name,
                     group=group,
-                    kinds=tuple(kinds.items()),
+                    kinds=tuple(kinds.items()),  # noqa: MOR002 - cache key of the compiled cell; the pairs carry their names
                     flattened=True,
                 ),
                 arguments={

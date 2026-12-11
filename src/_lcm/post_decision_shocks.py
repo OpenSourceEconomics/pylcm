@@ -279,7 +279,7 @@ def _fail_if_groups_are_unusable(
 
 def _unlowerable(group: ShockGroup) -> str | None:
     """Explain why a group has no single fixed node set per shock, else `None`."""
-    laws = tuple(group.shocks.values())
+    laws = group.shocks.values()
     problems = (
         (
             any(isinstance(law, Discrete) for law in laws),

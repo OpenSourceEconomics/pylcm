@@ -106,7 +106,7 @@ class StructuralBlueprintCache[Blueprint]:
     def values(self) -> tuple[Blueprint, ...]:
         """Return the stored blueprints, least recently used first."""
         with self._lock:
-            return tuple(self._entries.values())
+            return tuple(self._entries.values())  # noqa: MOR002 - least-recently-used order is the cache's own order
 
     def __len__(self) -> int:
         """Return the number of stored blueprints."""

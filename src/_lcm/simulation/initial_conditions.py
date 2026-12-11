@@ -92,7 +92,7 @@ from _lcm.typing import (
     StateName,
     StatesPerRegime,
 )
-from _lcm.utils.containers import invert_regime_ids
+from _lcm.utils.containers import invert_regime_ids, values_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import get_union_of_args
@@ -522,7 +522,7 @@ def _read_initial_cohorts(
         arguments={
             "regime_ids": regime_ids,
             "age_values": age_values,
-            "canonical_ids": tuple(regime_names_to_ids.values()),
+            "canonical_ids": values_in_order(mapping=regime_names_to_ids, names=names),
             "discrete_values": tuple(initial_conditions[name] for name, _, _ in specs),
         },
         static_arguments={"discrete_specs": specs},
@@ -1181,7 +1181,7 @@ def _admitted_initial_states(
         )
 
     # Vectorized regime ID validity check
-    valid_ids_arr = jnp.array(sorted(regime_ids_to_names.keys()))
+    valid_ids_arr = jnp.array(sorted(regime_ids_to_names))
     invalid_mask = ~jnp.isin(regime_arr, valid_ids_arr)
     if jnp.any(invalid_mask):
         invalid_ids = sorted({int(i) for i in jnp.unique(regime_arr[invalid_mask])})
@@ -1388,7 +1388,7 @@ def _initial_own_member(
     own_member, roles_known = run_simulation_operation(
         memory=memory,
         function=population_operations.canonical_roles,
-        arguments={"declared": declared, "known_role_ids": tuple(role_ids.values())},
+        arguments={"declared": declared, "known_role_ids": tuple(role_ids.values())},  # noqa: MOR002 - known ids, compared by membership
         agent_arg_names=("declared",),
     )
     if not bool(roles_known):

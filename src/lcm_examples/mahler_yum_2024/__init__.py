@@ -907,9 +907,10 @@ def _age_keys_to_periods(
     """Convert {"27": val, "41": val, ...} to period-indexed arrays."""
     start_age = int(ages.values[0])
     step = int(ages.values[1] - ages.values[0])
-    knot_ages = np.array([int(k) for k in age_keyed_dict])
+    keys = tuple(age_keyed_dict)
+    knot_ages = np.array([int(key) for key in keys])
     knot_periods = (knot_ages - start_age) // step
-    values = np.array(list(age_keyed_dict.values()))
+    values = np.array([age_keyed_dict[key] for key in keys])
     return knot_periods, values
 
 

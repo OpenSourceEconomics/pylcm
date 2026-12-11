@@ -1200,7 +1200,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                                 result.continuation_read_counts,
                                 _diagnostic_arrays(
                                     diagnostics=tuple(
-                                        period_solver_diagnostics.values()
+                                        period_solver_diagnostics.values()  # noqa: MOR002 - retained buffers for the release invariant
                                     )
                                 ),
                             )
@@ -3012,7 +3012,7 @@ def _build_planned_input_liveness(
             for artifact in retained
             if artifact.kind is not ValueArtifactKind.REGIME_VALUE
         )
-        for dispatch, reads in tuple(dispatch_accesses.items()):
+        for dispatch, reads in tuple(dispatch_accesses.items()):  # noqa: MOR002 - snapshot so entries can be rebound; each key is handled alone
             period = dispatch[0]
             dispatch_accesses[dispatch] = tuple(
                 dict.fromkeys(
@@ -6548,7 +6548,7 @@ def _lower_and_compile_wave(
             compiled=compiled,
             refusable=refusable,
         ) as wave:
-            for i, (lowering_key, candidate) in enumerate(batch.items(), 1):
+            for i, (lowering_key, candidate) in enumerate(batch.items(), 1):  # noqa: MOR004 - a progress counter for the log
                 triple, _ = candidate
                 regime_name, period, core_key = triple
                 resolved = resolved_programs[candidate]
@@ -7604,7 +7604,7 @@ def _build_structural_blueprint(
     # the resident-bytes walk, so the two read the same declaration facts.
     representative_metadata = _execution_metadata(programs=representatives)
     return _StructuralBlueprint(
-        programs=tuple(all_programs.values()),
+        programs=tuple(all_programs.values()),  # noqa: MOR002 - blueprint identity compares programs in this order
         layouts=frozendict(layouts),
         resolved_programs=frozendict(resolved_programs),
         internal_templates=frozendict(internal_templates),
@@ -8029,7 +8029,7 @@ def _programs_in_producer_order(
 
 def _width_key(*, widths: Mapping[str, int]) -> _WidthKey:
     """Freeze a width map while preserving axis declaration order."""
-    return tuple(widths.items())
+    return tuple(widths.items())  # noqa: MOR002 - width key of lowering and cache identity
 
 
 def _continuous_value_replica_required(

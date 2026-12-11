@@ -116,7 +116,7 @@ class _DiscreteGrid(Grid):
     @property
     def materialized_array_roots(self) -> tuple[_Nodes, ...]:
         """Expose only already materialized dtype-specific numerical cache roots."""
-        return tuple(self.__nodes_by_dtype.values())
+        return tuple(self.__nodes_by_dtype.values())  # noqa: MOR002 - buffer roots for memory accounting
 
     @property
     def ordered(self) -> bool:

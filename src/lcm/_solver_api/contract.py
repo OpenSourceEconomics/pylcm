@@ -644,12 +644,12 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
     try:
         if actual_is_mapping:
             actual_items = tuple(
-                cast(
+                cast(  # noqa: MOR002 - pairs are matched regardless of order
                     "Mapping[ArtifactContractValue, ArtifactContractValue]", actual
                 ).items()
             )
             unmatched = list(
-                cast(
+                cast(  # noqa: MOR002 - pairs are matched regardless of order
                     "Mapping[ArtifactContractValue, ArtifactContractValue]", expected
                 ).items()
             )

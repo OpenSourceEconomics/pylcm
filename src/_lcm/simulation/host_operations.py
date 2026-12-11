@@ -18,6 +18,7 @@ are supplied.
 
 import dataclasses
 import inspect
+import itertools
 import struct
 import threading
 from collections.abc import Callable, Hashable, Mapping
@@ -557,9 +558,8 @@ def _validated_operation_function(
         raise ExecutionPlanningError(
             "Profiled simulation operations require module-level pure functions."
         )
-    for default in (
-        *tuple(original.__defaults__ or ()),
-        *tuple((original.__kwdefaults__ or {}).values()),
+    for default in itertools.chain(
+        original.__defaults__ or (), (original.__kwdefaults__ or {}).values()
     ):
         _static_identity(default)
     return function
