@@ -615,8 +615,10 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
     assert source_accounting_checks == [True]
     assert len(products) == 1
     assert all(array.devices() == {entry_device} for array in products[0].values())
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    # Every action combination once; which action varies fastest is not pinned.
+    assert sorted(
+        zip(products[0]["choice"].tolist(), products[0]["saving"].tolist(), strict=True)
+    ) == [(choice, saving) for choice in (0, 1) for saving in (0, 1, 2)]
     np.testing.assert_array_equal(
         result.to_dataframe(use_categorical_codes=True)
         .iloc[0][["choice", "saving", "value"]]

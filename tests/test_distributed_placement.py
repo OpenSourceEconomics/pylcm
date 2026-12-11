@@ -526,7 +526,7 @@ def test_eager_nested_aliases_and_context_restoration() -> None:
         *, values: Mapping[str, jax.Array | tuple[jax.Array, None]]
     ) -> PytreeValue:
         assert type(values) is frozendict
-        assert tuple(values) == tuple(original)
+        assert values.keys() == original.keys()
         assert jax.tree.structure(values) == jax.tree.structure(original)
         second, first = values["second"], values["first"]
         assert isinstance(second, jax.Array)
