@@ -62,6 +62,7 @@ from lcm.exceptions import UnsupportedModelError
 from lcm.typing import (
     FloatND,
     RegimeName,
+    ScalarBool,
     ValueND,
 )
 
@@ -300,25 +301,25 @@ class LazyGroupProgram:
             for t, spec in codegen.v_specs(ctx=ctx, targets=self.targets).items()
         }
 
-    def current_law_valid(
+    def _law_invalid(
         self,
         *,
         period: Period,
         age: ValueND,
         flat_params: FlatParamsView,
         states: Mapping[VarName, ValueND],
-    ) -> bool:
-        """Whether the current shocks' law is valid at every state, as GridSearch asks.
+    ) -> ScalarBool:
+        """Whether the current shocks' law is invalid at some state, as GridSearch asks.
 
         pylcm's current-IID law reports a law it cannot realise (a negative standard
         deviation, probabilities off the simplex) as invalid; `GridSearch` refuses the
-        solve then, and so does this kernel.
+        solve then, and so does this kernel. Traced inside the group's program, so the
+        flag leaves the device with the value.
         """
         ctx = self.ctx
         plan = ctx.current_plan if ctx is not None else None
         if ctx is None or plan is None:
-            return True
-        flat_params = self.with_fixed(flat_params)
+            return jnp.zeros((), dtype=bool)
         names = tuple(sorted(n for n in plan.state_inputs if n in states))
         with params.runtime(flat_params):
             group_params = {
@@ -336,10 +337,10 @@ class LazyGroupProgram:
             return jnp.all(valid)
 
         if not names:
-            return bool(valid_at({}))
+            return ~valid_at({})
         mesh = jnp.meshgrid(*(jnp.asarray(states[n]) for n in names), indexing="ij")
         points = {n: m.reshape(-1) for n, m in zip(names, mesh, strict=True)}
-        return bool(jnp.all(jax.vmap(valid_at)(points)))
+        return ~jnp.all(jax.vmap(valid_at)(points))
 
     def compile(self, flat_params: FlatParamsShapes) -> None:
         """Lower, plan and admit the group from the parameters' shapes."""
@@ -438,12 +439,16 @@ class LazyGroupProgram:
         next_regime_to_V_arr: Mapping[RegimeName, FloatND],
         flat_params: FlatParamsView,
         **grids: ValueND,
-    ) -> FloatND:
+    ) -> tuple[FloatND, ScalarBool]:
+        """Return the group's value and whether the current shocks' law is invalid."""
         self.ensure_compiled(flat_params)
         flat_params = self.with_fixed(flat_params)
         if self.program is None:
             msg = f"{self.__name__}: no admitted program"
             raise RuntimeError(msg)
+        invalid = self._law_invalid(
+            period=period, age=age, flat_params=flat_params, states=grids
+        )
         if self.composition is not None:
             value = self._composed(
                 period=period,
@@ -451,7 +456,7 @@ class LazyGroupProgram:
                 flat_params=flat_params,
                 grids=grids,
             )
-            return value if self.collective else value[..., None]
+            return (value if self.collective else value[..., None]), invalid
         v_next = {
             t: codegen.without_members_axis(v=v, rank=self.v_rank[t], target=t)
             for t, v in next_regime_to_V_arr.items()
@@ -465,7 +470,7 @@ class LazyGroupProgram:
         )
         # a regime's value carries a trailing axis of its members: the program's
         # own with several, added for one
-        return value if self.collective else value[..., None]
+        return (value if self.collective else value[..., None]), invalid
 
 
 def _composed_value(

@@ -33,8 +33,6 @@ from typing import Self, cast
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir.graph import Period
-from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.solver.model_context import (
     period_signature,
     targets_of_period,
@@ -54,7 +52,7 @@ from _lcm.execution.core_program import (
     ProgramScope,
     ValueRead,
 )
-from _lcm.execution.output_layout import OutputRole
+from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 from _lcm.execution.value_transfer import (
     ValueArtifactAddress,
     ValueArtifactKind,
@@ -80,7 +78,7 @@ from lcm.solver_api import (
 from lcm.typing import (
     FloatND,
     RegimeName,
-    ValueND,
+    ScalarBool,
 )
 
 
@@ -194,13 +192,12 @@ class _Kernel:
             ages=ages,
         )
         arguments = self.programs[CORE].argument_builder(context)
-        value = cast("FloatND", compiled_cores[CORE](**arguments))
-        if not self.lazy.current_law_valid(
-            period=cast("Period", arguments["period"]),
-            age=cast("ValueND", arguments["age"]),
-            flat_params=cast("FlatParamsView", arguments["flat_params"]),
-            states=state_action_space.states,
-        ):
+        value, invalid = cast(
+            "tuple[FloatND, ScalarBool]", compiled_cores[CORE](**arguments)
+        )
+        # the program returns the law's flag with the value, so reading it waits for
+        # the period's work once, as `GridSearch`'s flag does
+        if bool(invalid):
             msg = (
                 "Current-IID law is invalid or unresolved in "
                 f"{self.lazy.build.regime_name!r}, period "
@@ -249,7 +246,11 @@ def build_factored_kernels(
                         regime=regime, period=period, targets=targets
                     )
                 ),
-                output_roles=OutputRole.VALUE,
+                # the value, then whether the current shocks' law is invalid
+                output_roles=(
+                    OutputRole.VALUE,
+                    StateAxesLeading(state_names=(), dtype=jnp.bool_, shape=()),
+                ),
                 disposition=CoreExecutionDisposition.DENSE,
                 disposition_reason="factored_plan_owns_its_loops",
                 scope=ProgramScope.VALUES_ONLY,
