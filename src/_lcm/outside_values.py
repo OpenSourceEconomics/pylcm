@@ -80,7 +80,7 @@ from _lcm.shock_projection import (
     returned_input,
 )
 from _lcm.time import describe_step
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue, QueryArguments, QueryKey, ShapeDtypePytree
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import (
     DiscreteGrid,
@@ -369,7 +369,7 @@ class OutsideValueTable:
         self,
         *,
         states: Mapping[StateName, FloatND | IntND],
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: Mapping[QueryKey, QueryArguments],
     ) -> tuple[FloatND, BoolND, IntND]:
         """Return the values, the support and the reached-landing totals.
 

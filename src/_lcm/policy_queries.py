@@ -88,6 +88,8 @@ from _lcm.typing import (
     FlatRegimeParams,
     PytreeValue,
     QAndFKwargs,
+    QueryArguments,
+    QueryKey,
     QueryLandingCheck,
     ShapeDtypePytree,
 )
@@ -672,7 +674,7 @@ class ScalarPolicyQueries:
         *,
         query: str,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        arguments: Mapping[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> Mapping[str, FloatND | IntND]:
         """Use the same canonical transfer at the immutable original source."""
@@ -695,7 +697,7 @@ class ScalarPolicyQueries:
         *,
         query: str,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        arguments: Mapping[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Test the producing-context guard before its projection or physical law."""
@@ -719,7 +721,7 @@ class ScalarPolicyQueries:
         query: str,
         group: ShockGroupName,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        arguments: Mapping[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Reveal one signal when any proved-equivalent producing alias is active."""
@@ -742,7 +744,7 @@ class ScalarPolicyQueries:
         query: str,
         group: ShockGroupName,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        arguments: Mapping[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> Mapping[str, FloatND | IntND]:
         """Map only the proved producing law inputs after its guard is admitted."""
@@ -811,7 +813,7 @@ class ScalarPolicyQueries:
         flat_params: FlatParams,
         ages: TimeAxis,
         fixed_flat_params: FlatParams = frozendict({}),
-    ) -> Mapping[str, Mapping[str, PytreeValue]]:
+    ) -> Mapping[QueryKey, QueryArguments]:
         """Bind only clock and transfer operands, without policy value inputs."""
         params = _query_flat_params(
             flat_params=flat_params, fixed_flat_params=fixed_flat_params
@@ -889,7 +891,7 @@ class ScalarPolicyQueries:
         self,
         *,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        arguments: Mapping[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> PolicyAnswer:
         """Return the same canonical answer without retaining current coordinates."""
@@ -900,7 +902,7 @@ class ScalarPolicyQueries:
         self,
         *,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[str, Mapping[str, PytreeValue]],
+        arguments: Mapping[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> tuple[PolicyAnswer, Mapping[StateName, FloatND | IntND]]:
         """Resolve only demanded typed reads and invoke their shared scalar rule."""
@@ -1515,7 +1517,7 @@ class _QueryChunks:
         *,
         states: Mapping[str, FloatND | IntND],
         bank: FloatND,
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: Mapping[QueryKey, QueryArguments],
         **tables: FloatND | BoolND,
     ) -> _ChunkOutput:
         """Run every chunk; `tables` holds the tables the stored reads take."""
@@ -1875,7 +1877,7 @@ class _QueryCore:
                 fixed=fixed,
                 projection_operands=projection_operands,
                 information_arguments=cast(
-                    "Mapping[str, Mapping[str, PytreeValue]]",
+                    "Mapping[QueryKey, QueryArguments]",
                     arguments.get(_INFORMATION, {}),
                 ),
                 row_batch=self.row_batch,
@@ -2038,7 +2040,7 @@ def map_lanes[T: PytreeValue, R: PytreeValue](
 def _query_cell(
     live: BoolND,
     source: Mapping[str, FloatND | IntND],
-    dependencies: Mapping[str, PolicyAnswer],
+    dependencies: Mapping[QueryKey, PolicyAnswer],
     *,
     node: QueryNode,
     period: int,
@@ -2109,7 +2111,7 @@ def _stored_cell(
     *,
     live: BoolND,
     source: Mapping[str, FloatND | IntND],
-    dependencies: Mapping[str, PolicyAnswer],
+    dependencies: Mapping[QueryKey, PolicyAnswer],
     node: QueryNode,
     table: OutsideTable,
     fixed: Mapping[str, PytreeValue],
@@ -2159,7 +2161,7 @@ def _observation_available(
     node: QueryNode,
     group: ShockGroupName,
     definitions: Mapping[str, QueryNode],
-    arguments: Mapping[str, Mapping[str, PytreeValue]],
+    arguments: Mapping[QueryKey, QueryArguments],
     available: Mapping[str, PytreeValue],
 ) -> BoolND:
     """Short-circuit equivalent aliases without evaluating their transfers."""
@@ -2192,7 +2194,7 @@ def _observation_inputs(
     node: QueryNode,
     group: ShockGroupName,
     definitions: Mapping[str, QueryNode],
-    arguments: Mapping[str, Mapping[str, PytreeValue]],
+    arguments: Mapping[QueryKey, QueryArguments],
     period: int,
     available: Mapping[str, PytreeValue],
     guard: BoolND | None = None,
@@ -2260,7 +2262,7 @@ def stay_table(
     node: QueryNode,
     period: int,
     arguments: Mapping[str, PytreeValue],
-    dependencies: Mapping[str, PolicyAnswer],
+    dependencies: Mapping[QueryKey, PolicyAnswer],
     participate: bool = True,
     evaluated: EvaluatedQAndF | None = None,
 ) -> StayTable:
@@ -2299,7 +2301,7 @@ def kept_table(
     *,
     node: QueryNode,
     arguments: Mapping[str, PytreeValue],
-    dependencies: Mapping[str, PolicyAnswer],
+    dependencies: Mapping[QueryKey, PolicyAnswer],
     table: StayTable,
 ) -> StayTable:
     """Apply the declared participation to a table evaluated without it."""
@@ -2345,7 +2347,7 @@ def _active_query_cell(
     live: BoolND,
     guard: BoolND,
     source: Mapping[str, FloatND | IntND],
-    dependencies: Mapping[str, PolicyAnswer],
+    dependencies: Mapping[QueryKey, PolicyAnswer],
     node: QueryNode,
     period: int,
     fixed: Mapping[str, PytreeValue],
@@ -2826,7 +2828,7 @@ def _query_action(
     node: QueryNode,
     period: int,
     arguments: Mapping[str, PytreeValue],
-    dependencies: Mapping[str, PolicyAnswer],
+    dependencies: Mapping[QueryKey, PolicyAnswer],
     participate: bool = True,
     **actions: PytreeValue,
 ) -> StayTable:

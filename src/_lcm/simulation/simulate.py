@@ -224,6 +224,7 @@ from _lcm.typing import (
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     PRNGKeyND,
+    PytreeValue,
     QAndFArg,
     QAndFFunction,
     QAndFKwargs,
@@ -2485,7 +2486,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     )
                 decision_outputs = (indices, values, *bound_records)
             indices, values = consume_runtime_bound_outputs(
-                outputs=cast("tuple[QAndFArg, ...]", decision_outputs),
+                outputs=cast("tuple[PytreeValue, ...]", decision_outputs),
                 bound_specs=regime.simulation.post_decision_bounds,
                 regime_name=regime_name,
                 period=period,
@@ -3275,7 +3276,7 @@ def _execute_finite_replay(
     return cast(
         "tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]",
         consume_runtime_bound_outputs(
-            outputs=cast("tuple[QAndFArg, ...]", ranked),
+            outputs=cast("tuple[PytreeValue, ...]", ranked),
             bound_specs=regime.simulation.post_decision_bounds,
             regime_name=regime.name,
             period=period,

@@ -139,11 +139,17 @@ type StaticWidth = int
 # of a user function, a per-regime mapping of value arrays or of flat params, the
 # engine's own tree of query arguments by query key, or the static width of a
 # tiled program.
+# The key the engine gives one policy query, such as `query_0`.
+type QueryKey = str
+# One query's arguments by name: user-function arguments next to the engine's own
+# entries, such as the projection operands.
+type QueryArguments = Mapping[str, PytreeValue]
+
 type QAndFArg = (
     EconFunctionArg
     | Mapping[RegimeName, FloatND]
     | Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]]
-    | Mapping[str, PytreeValue]
+    | Mapping[QueryKey, QueryArguments]
     | StaticWidth
 )
 type QAndFKwargs = Mapping[ReferenceName, QAndFArg]

@@ -45,7 +45,7 @@ from _lcm.probability import (
 )
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.random_address import inverse_cdf_index
-from _lcm.typing import PytreeValue, QAndFKwargs
+from _lcm.typing import PytreeValue, QAndFKwargs, QueryArguments, QueryKey
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import vary_carry_like_body
 from _lcm.utils.functools import call_with_declared_arguments
@@ -80,12 +80,11 @@ lazy from _lcm.utils.functools import ComposedProjection
 
 type SourceStates = Mapping[str, FloatND | IntND]
 type Frames = Mapping[str, CurrentIIDDrawFrame]
-type QueryArguments = Mapping[str, PytreeValue]
-type Dependencies = Mapping[str, PolicyAnswer]
+type Dependencies = Mapping[QueryKey, PolicyAnswer]
 # The node of each shock group a frame enumerates, per row of the frame.
 type Codes = Mapping[ShockGroupName, IntND]
 # Each ancestor's codes at the row its descendants are evaluated for, by query key.
-type FrameCodes = Mapping[str, Codes]
+type FrameCodes = Mapping[QueryKey, Codes]
 
 
 def support_size(*, node: QueryNode, period: int) -> int:
@@ -1191,7 +1190,7 @@ class InformationQueryCell:
     period: int
     fixed: QueryArguments
     projection_operands: QueryArguments
-    information_arguments: Mapping[str, QueryArguments]
+    information_arguments: Mapping[QueryKey, QueryArguments]
     realised_root: str | None = None
     root_frame: CurrentIIDDrawFrame | None = None
     row_batch: int = _ROW_BATCH

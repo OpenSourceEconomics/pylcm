@@ -27,7 +27,7 @@ from _lcm.execution.workspace_planning import BOOTSTRAP_TILE_WIDTH_CAP
 from _lcm.shock_overrides import CurrentIIDOverride, supplied_group_values
 from _lcm.shock_registry import ShockBinding, law_input_validity
 from _lcm.simulation.program_types import agent_axis
-from _lcm.typing import FlatParams, PytreeValue
+from _lcm.typing import FlatParams, PytreeValue, QueryArguments, QueryKey
 from _lcm.utils.dispatchers import vary_carry_like_body
 from lcm.shocks import (
     BaseInnovations,
@@ -370,7 +370,7 @@ class OriginalCompositionDecision:
         states: Mapping[str, FloatND | IntND],
         keys: Mapping[str, jax.Array],
         group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: Mapping[QueryKey, QueryArguments],
         _holders: BoolND,
         overrides: Mapping[ShockName, CurrentIIDOverride] = frozendict({}),
     ) -> OriginalCompositionOutput:
@@ -496,7 +496,7 @@ class RevealedCompositionDecision:
         keys: Mapping[str, jax.Array],
         held_bases: Mapping[str, FloatND],
         group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: Mapping[QueryKey, QueryArguments],
         _holders: BoolND,
         taste_keys: Mapping[str, jax.Array],
         overrides: Mapping[ShockName, CurrentIIDOverride],
@@ -552,7 +552,7 @@ def _observe_query_frame(
     *,
     queries: ScalarPolicyQueries,
     states: Mapping[str, FloatND | IntND],
-    query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+    query_arguments: Mapping[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
     keys: Mapping[str, jax.Array],
     group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
@@ -626,7 +626,7 @@ def _produce_observed_group(
     *,
     queries: ScalarPolicyQueries,
     states: Mapping[str, FloatND | IntND],
-    query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+    query_arguments: Mapping[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
     keys: Mapping[str, jax.Array],
     group_params: Mapping[str, Mapping[str, LawInput | BoolND]],

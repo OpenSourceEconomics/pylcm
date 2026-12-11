@@ -37,7 +37,14 @@ from _lcm.simulation.memory import (
 from _lcm.simulation.random import create_simulation_key
 from _lcm.simulation.random_address import RandomAddress, draw_row_keys
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, PRNGKeyND, PytreeValue, QAndFArg
+from _lcm.typing import (
+    FlatParams,
+    PRNGKeyND,
+    PytreeValue,
+    QAndFArg,
+    QueryArguments,
+    QueryKey,
+)
 from lcm.exceptions import ShockDeclarationError, UnsupportedOperationError
 from lcm.shocks import (
     BaseInnovations,
@@ -650,7 +657,7 @@ class _MappedEntryFrames:
         source_physical: Mapping[ShockName, FloatND | IntND],
         values: Mapping[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
-        query_arguments: Mapping[str, Mapping[str, PytreeValue]],
+        query_arguments: Mapping[QueryKey, QueryArguments],
         key: PRNGKeyND | None,
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:

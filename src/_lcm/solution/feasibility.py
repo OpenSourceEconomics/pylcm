@@ -557,11 +557,11 @@ def validate_query_input_status(
 
 def consume_runtime_bound_outputs(
     *,
-    outputs: tuple[QAndFArg, ...],
+    outputs: tuple[PytreeValue, ...],
     bound_specs: tuple[PostDecisionBoundSpec, ...],
     regime_name: RegimeName,
     period: int,
-) -> tuple[QAndFArg, ...]:
+) -> tuple[PytreeValue, ...]:
     """Accept declared agent summaries before ordinary decision interpretation."""
     runtime_bounds = tuple(bound for bound in bound_specs if bound.kind == "dag")
     n_flags = 2 * len(runtime_bounds)
