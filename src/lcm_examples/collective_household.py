@@ -62,6 +62,7 @@ from lcm import (
 )
 from lcm.composition_actions import CompositionAction, Destination, PCOnActions
 from lcm.shocks import Discrete, ShockGroup
+from lcm.solvers import Solver
 from lcm.transition import StochasticTransition, Transition
 from lcm.typing import (
     BoolND,
@@ -73,7 +74,7 @@ from lcm.typing import (
     StateName,
     UserParamsNode,
 )
-from lcm_examples import with_lottery_contraction
+from lcm_examples import with_lottery_contraction, with_solver
 
 # Lowest wealth node, kept strictly positive so log utility stays finite.
 WEALTH_MIN = 1.0
@@ -120,6 +121,7 @@ def get_model(
     consumption_n_points: int = 20,
     execution_config: ExecutionConfig | None = None,
     lottery_contraction: bool = False,
+    solver: Solver | None = None,
 ) -> Model:
     """Build the marriage-market model.
 
@@ -129,6 +131,8 @@ def get_model(
         consumption_n_points: Nodes on every regime's consumption-share grid.
         execution_config: Optional hardware-local execution controls.
         lottery_contraction: Passed to every regime's `GridSearch` solver.
+        solver: If given, the solver of every regime instead (say
+            `FactoredGridSearch()`).
 
     Returns:
         The model, ready to `solve()` with `get_params()`.
@@ -209,24 +213,27 @@ def get_model(
             )
             for regime in ("couple", "single_f", "single_m")
         },
-        regimes=with_lottery_contraction(
-            regimes={
-                "couple": couple,
-                "couple_terminal": couple_terminal,
-                "single_f": _single(
-                    member="f", wealth=wealth, consumption_share=consumption_share
-                ),
-                "single_m": _single(
-                    member="m", wealth=wealth, consumption_share=consumption_share
-                ),
-                "single_f_terminal": _single_terminal(
-                    wealth=wealth, consumption_share=consumption_share
-                ),
-                "single_m_terminal": _single_terminal(
-                    wealth=wealth, consumption_share=consumption_share
-                ),
-            },
-            lottery_contraction=lottery_contraction,
+        regimes=with_solver(
+            solver=solver,
+            regimes=with_lottery_contraction(
+                regimes={
+                    "couple": couple,
+                    "couple_terminal": couple_terminal,
+                    "single_f": _single(
+                        member="f", wealth=wealth, consumption_share=consumption_share
+                    ),
+                    "single_m": _single(
+                        member="m", wealth=wealth, consumption_share=consumption_share
+                    ),
+                    "single_f_terminal": _single_terminal(
+                        wealth=wealth, consumption_share=consumption_share
+                    ),
+                    "single_m_terminal": _single_terminal(
+                        wealth=wealth, consumption_share=consumption_share
+                    ),
+                },
+                lottery_contraction=lottery_contraction,
+            ),
         ),
         shocks={
             f"meeting_{member}": ShockGroup(

@@ -498,8 +498,9 @@ class JointTransition:
     joint-transition mapping key declared on :class:`lcm.Regime`.
 
     Transition-local joint lotteries are currently supported only by
-    `GridSearch`. A terminal regime may not declare one. Each output owns one
-    target-state producer cell. A bare ordinary state law may coexist and
+    `GridSearch` and `FactoredGridSearch`. A terminal regime may not declare one.
+    Each output owns one target-state producer cell. A bare ordinary state law may
+    coexist and
     broadcasts only to other unclaimed targets; an explicit law or another
     joint kernel on the same target-state cell is rejected.
 

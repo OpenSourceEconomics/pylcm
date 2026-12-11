@@ -252,9 +252,9 @@ key names the sampled joint node that output functions may read. Each output own
 broadcasts only to other, unclaimed reachable targets. An explicit ordinary law on the
 same target-state cell, or a second joint kernel claiming that cell, is rejected.
 
-Transition-local joint lotteries are currently implemented only by `GridSearch`.
-Selecting an EGM-family solver for a regime that declares one is rejected when the model
-is built.
+Transition-local joint lotteries are currently implemented by `GridSearch` and
+`FactoredGridSearch`. Selecting an EGM-family solver for a regime that declares one is
+rejected when the model is built.
 
 Use `Phased` around the entire `JointTransition` for perceived and actual variants; both
 variants keep the same output names and support size. When both supports are literal,

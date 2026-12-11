@@ -193,7 +193,7 @@ class Regime:
     sampled transition node supplied to every output law of that kernel. A
     `JointTransition` shares one probability draw across all of its output
     states. Terminal regimes declare none, and the current implementation is
-    limited to `GridSearch` source regimes.
+    limited to `GridSearch` and `FactoredGridSearch` source regimes.
 
     `Phased` may wrap the whole joint transition. Its solve and simulation
     declarations must have identical output-state keys and `support_size`; two

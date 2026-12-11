@@ -28,13 +28,14 @@ from lcm import (
 )
 from lcm.composition_actions import CompositionAction, Destination, PCOnActions
 from lcm.execution import ExecutionConfig
+from lcm.solvers import Solver
 from lcm.typing import (
     ContinuousState,
     DiscreteAction,
     FloatND,
     ScalarInt,
 )
-from lcm_examples import with_lottery_contraction
+from lcm_examples import with_lottery_contraction, with_solver
 
 
 @categorical(ordered=True)
@@ -188,13 +189,14 @@ def get_dissolution_model(
     *,
     execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
     lottery_contraction: bool = False,
+    solver: Solver | None = None,
 ) -> Model:
     """Build a three-period collective model with participation and dissolution.
 
     At wage two, no action of the couple satisfies both participation constraints, so
     the couple's composition action sends each member to her or his own single regime
     in period 1, paying the divorce cost. `lottery_contraction` is passed to every
-    regime's `GridSearch` solver.
+    regime's `GridSearch` solver; `solver`, if given, solves every regime instead.
     """
     single_f = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
@@ -259,15 +261,18 @@ def get_dissolution_model(
             "married": {"married_with_participation": 0},
             "married_with_participation": {"married_terminal": 1},
         },
-        regimes=with_lottery_contraction(
-            regimes={
-                "married": married,
-                "married_with_participation": married_with_participation,
-                "married_terminal": married_terminal,
-                "single_f": single_f,
-                "single_m": single_m,
-            },
-            lottery_contraction=lottery_contraction,
+        regimes=with_solver(
+            solver=solver,
+            regimes=with_lottery_contraction(
+                regimes={
+                    "married": married,
+                    "married_with_participation": married_with_participation,
+                    "married_terminal": married_terminal,
+                    "single_f": single_f,
+                    "single_m": single_m,
+                },
+                lottery_contraction=lottery_contraction,
+            ),
         ),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=DissolutionRegimeId,

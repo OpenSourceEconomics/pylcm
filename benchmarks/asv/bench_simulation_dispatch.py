@@ -61,7 +61,9 @@ def _measure_combination(*, witness: str, log_level: str) -> dict[str, float]:
     from ._simulation_witnesses import WITNESSES
 
     model, model_params, initial_conditions = WITNESSES[witness](
-        **_gpu_mem.default_budget_execution_kwargs(), lottery_contraction=True
+        **_gpu_mem.default_budget_execution_kwargs(),
+        lottery_contraction=True,
+        factored_grid_search=True,
     )
     solution = model.solve(params=model_params, log_level="off", runtime_checks=False)
 

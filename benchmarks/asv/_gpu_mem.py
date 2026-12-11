@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, TypedDict
 if TYPE_CHECKING:
     from _lcm.typing import JSONValue
     from lcm import ExecutionConfig, Model, Regime
+    from lcm.solvers import Solver
     from lcm.typing import RegimeName
 
 
@@ -171,6 +172,50 @@ def lottery_contraction_kwargs(
     ):
         return {"lottery_contraction": True}
     return {}
+
+
+def has_factored_grid_search() -> bool:
+    """Return whether the revision under measurement has `FactoredGridSearch`."""
+    import lcm.solvers
+
+    return hasattr(lcm.solvers, "FactoredGridSearch")
+
+
+def factored_solver_kwargs(factory: Callable[..., Model] | None) -> dict[str, Solver]:
+    """Return `solver=FactoredGridSearch()` if `factory` accepts a solver, else nothing.
+
+    The benchmarks solve with `FactoredGridSearch`; a historical revision without it
+    (or whose example factory predates the keyword) keeps its `GridSearch` regimes, so
+    the series continues and a PR's table compares the two.
+    """
+    import inspect
+
+    if factory is None or not has_factored_grid_search():
+        return {}
+    if "solver" not in inspect.signature(factory).parameters:
+        return {}
+    from lcm.solvers import FactoredGridSearch
+
+    return {"solver": FactoredGridSearch()}
+
+
+def with_factored_grid_search(
+    regimes: Mapping[RegimeName, Regime],
+) -> Mapping[RegimeName, Regime]:
+    """Solve every grid-search regime with `FactoredGridSearch`, where the revision can.
+
+    Regimes of another solver (DC-EGM, say) keep it.
+    """
+    if not has_factored_grid_search():
+        return regimes
+    from lcm.solvers import FactoredGridSearch, GridSearch
+
+    return {
+        name: regime.replace(solver=FactoredGridSearch())
+        if isinstance(regime.solver, GridSearch)
+        else regime
+        for name, regime in regimes.items()
+    }
 
 
 def with_lottery_contraction(

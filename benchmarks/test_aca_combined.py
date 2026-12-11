@@ -115,7 +115,9 @@ def test_aca_build_uses_the_default_execution_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The ACA benchmark passes no execution policy, so the model factory's own
-    default, which production runs under, derives the device-memory budget."""
+    default, which production runs under, derives the device-memory budget.
+
+    It passes only the spec's regimes, solved by `FactoredGridSearch`."""
     import types
 
     import lcm
@@ -123,16 +125,24 @@ def test_aca_build_uses_the_default_execution_config(
 
     captured: dict[str, str] = {}
 
-    def _create_benchmark_model(**kwargs: str) -> Never:
+    def _create_model(**kwargs: str) -> Never:
         captured.update(kwargs)
         raise _BuildStoppedError
 
     preferences = types.ModuleType("aca_model.agent.preferences")
     preferences.BenchmarkPrefType = object  # ty: ignore[unresolved-attribute]
     benchmark_module = types.ModuleType("aca_model.benchmark")
-    benchmark_module.create_benchmark_model = _create_benchmark_model  # ty: ignore[unresolved-attribute]
+    benchmark_module.create_benchmark_model = lambda **_: None  # ty: ignore[unresolved-attribute]
+    benchmark_module.create_model = _create_model  # ty: ignore[unresolved-attribute]
+    benchmark_module.build_model_spec = lambda **_: {"regimes": {}}  # ty: ignore[unresolved-attribute]
+    benchmark_module.get_benchmark_params = lambda **_: (  # ty: ignore[unresolved-attribute]
+        {"pia_aime_grid": "pia"},
+        "wage_params",
+        None,
+    )
     benchmark_module.get_benchmark_initial_conditions = None  # ty: ignore[unresolved-attribute]
-    benchmark_module.get_benchmark_params = None  # ty: ignore[unresolved-attribute]
+    benchmark_module.MODEL_CONFIG = types.SimpleNamespace(end_age=96)  # ty: ignore[unresolved-attribute]
+    benchmark_module.BENCHMARK_GRID_CONFIG = "grid_config"  # ty: ignore[unresolved-attribute]
     for name, module in (
         ("aca_model", types.ModuleType("aca_model")),
         ("aca_model.agent", types.ModuleType("aca_model.agent")),
@@ -149,7 +159,11 @@ def test_aca_build_uses_the_default_execution_config(
     with pytest.raises(_BuildStoppedError):
         bench_aca_baseline._build()
 
-    assert captured == {"pref_type_grid": "pref_type_grid"}
+    assert captured == {
+        "spec": {"regimes": {}},
+        "fixed_params": {"pia_aime_grid": "pia"},
+        "regimes": {},
+    }
 
 
 class _AcaFoldPreflightModel:

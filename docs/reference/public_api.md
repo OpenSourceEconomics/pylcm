@@ -237,6 +237,7 @@ surfaces remain outside that top-level namespace:
 | Public name                                                                                | Canonical documentation         |
 | ------------------------------------------------------------------------------------------ | ------------------------------- |
 | [`lcm.solvers.GridSearch`](solvers.md#api-grid-search)                                     | General grid search             |
+| [`lcm.solvers.FactoredGridSearch`](solvers.md#api-factored-grid-search)                    | Grid search in factored steps   |
 | [`lcm.solvers.EGM`](solvers.md#api-egm)                                                    | Plain endogenous-grid method    |
 | [`lcm.solvers.DCEGM`](solvers.md#api-dcegm)                                                | General-resources EGM           |
 | [`lcm.solvers.NEGM`](solvers.md#api-negm)                                                  | Nested DCEGM                    |

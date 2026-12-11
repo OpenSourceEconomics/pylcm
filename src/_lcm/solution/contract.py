@@ -337,6 +337,14 @@ class SolverBuildContext:
     driver's own default in place.
     """
 
+    device_memory_bytes: int | None = None
+    """Per-device workspace budget from `ExecutionConfig.device_memory_bytes`.
+
+    The effective budget, after the device headroom; `None` when the configuration
+    budgets nothing. A solver that chooses its own computation by memory (rather
+    than leaving widths to the engine) reads it here.
+    """
+
     submesh_device_ids: tuple[int, ...] = ()
     """Ascending device ids this regime's nodes run on; empty means every device.
 
