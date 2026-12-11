@@ -80,7 +80,14 @@ from _lcm.shock_projection import (
     returned_input,
 )
 from _lcm.time import describe_step
-from _lcm.typing import PytreeValue, QueryArguments, QueryKey, ShapeDtypePytree
+from _lcm.typing import (
+    AvailableOperands,
+    ProjectionOperands,
+    PytreeValue,
+    QueryArguments,
+    QueryKey,
+    ShapeDtypePytree,
+)
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import (
     DiscreteGrid,
@@ -260,7 +267,7 @@ def read_outside_value(
     node: QueryNode,
     table: OutsideTable,
     live: BoolND,
-    available: Mapping[str, PytreeValue],
+    available: AvailableOperands,
     codes: FrameCodes,
 ) -> PolicyAnswer:
     """Gather an aligned read's value and support from its destination's table.
@@ -369,7 +376,7 @@ class OutsideValueTable:
         self,
         *,
         states: Mapping[StateName, FloatND | IntND],
-        query_arguments: Mapping[QueryKey, QueryArguments],
+        query_arguments: frozendict[QueryKey, QueryArguments],
     ) -> tuple[FloatND, BoolND, IntND]:
         """Return the values, the support and the reached-landing totals.
 
@@ -386,11 +393,15 @@ class OutsideValueTable:
         arguments = query_arguments[self.key]
         fixed = with_contracted_tables(
             node=node,
-            arguments={
-                name: value for name, value in arguments.items() if name != _PROJECTION
-            },
+            arguments=frozendict(
+                {
+                    name: value
+                    for name, value in arguments.items()
+                    if name != _PROJECTION
+                }
+            ),
         )
-        projection = cast("Mapping[str, PytreeValue]", arguments[_PROJECTION])
+        projection = cast("ProjectionOperands", arguments[_PROJECTION])
         live = jnp.asarray(a=True)
         information = has_information(
             node=node, definitions=self.definitions, period=node.read.period

@@ -30,7 +30,7 @@ from _lcm import composition_queries, policy_queries, query_information
 from _lcm.policy_queries import QueryKind, QueryNode
 from _lcm.regime_building import Q_and_F
 from _lcm.solution.contract import SolverBuildContext
-from _lcm.typing import PytreeValue, QAndFKwargs
+from _lcm.typing import PytreeValue, QAndFKwargs, QueryArguments
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -679,7 +679,7 @@ def _root_stay_maps(
         *,
         node: QueryNode,
         period: int,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
         dependencies: Mapping[str, policy_queries.PolicyAnswer],
         participate: bool = True,
         **actions: PytreeValue,

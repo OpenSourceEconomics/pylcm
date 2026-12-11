@@ -27,7 +27,13 @@ from _lcm.execution.workspace_planning import BOOTSTRAP_TILE_WIDTH_CAP
 from _lcm.shock_overrides import CurrentIIDOverride, supplied_group_values
 from _lcm.shock_registry import ShockBinding, law_input_validity
 from _lcm.simulation.program_types import agent_axis
-from _lcm.typing import FlatParams, PytreeValue, QueryArguments, QueryKey
+from _lcm.typing import (
+    FlatParams,
+    ProjectionOperands,
+    PytreeValue,
+    QueryArguments,
+    QueryKey,
+)
 from _lcm.utils.dispatchers import vary_carry_like_body
 from lcm.shocks import (
     BaseInnovations,
@@ -370,7 +376,7 @@ class OriginalCompositionDecision:
         states: Mapping[str, FloatND | IntND],
         keys: Mapping[str, jax.Array],
         group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
-        query_arguments: Mapping[QueryKey, QueryArguments],
+        query_arguments: frozendict[QueryKey, QueryArguments],
         _holders: BoolND,
         overrides: Mapping[ShockName, CurrentIIDOverride] = frozendict({}),
     ) -> OriginalCompositionOutput:
@@ -428,7 +434,7 @@ class OriginalCompositionDecision:
                 )
                 operands = {
                     **fixed,
-                    **cast("Mapping[str, PytreeValue]", fixed["_lcm_query_projection"]),
+                    **cast("ProjectionOperands", fixed["_lcm_query_projection"]),
                     **states,
                     **frame.physical,
                 }
@@ -496,20 +502,28 @@ class RevealedCompositionDecision:
         keys: Mapping[str, jax.Array],
         held_bases: Mapping[str, FloatND],
         group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
-        query_arguments: Mapping[QueryKey, QueryArguments],
+        query_arguments: frozendict[QueryKey, QueryArguments],
         _holders: BoolND,
         taste_keys: Mapping[str, jax.Array],
         overrides: Mapping[ShockName, CurrentIIDOverride],
         produced: Mapping[ShockName, BoolND],
     ) -> ParticipatingCompositionOutput:
         """Reveal target physical values, then run Participating exactly once."""
-        query_arguments = {
-            name: {
-                **row,
-                **({"taste_shock_key": taste_keys[name]} if name in taste_keys else {}),
+        query_arguments = frozendict(
+            {
+                name: frozendict(
+                    {
+                        **row,
+                        **(
+                            {"taste_shock_key": taste_keys[name]}
+                            if name in taste_keys
+                            else {}
+                        ),
+                    }
+                )
+                for name, row in query_arguments.items()
             }
-            for name, row in query_arguments.items()
-        }
+        )
         fixed = query_arguments[self.queries.root]
         frame = _realise_frame(
             draw=self.draw,
@@ -552,7 +566,7 @@ def _observe_query_frame(
     *,
     queries: ScalarPolicyQueries,
     states: Mapping[str, FloatND | IntND],
-    query_arguments: Mapping[QueryKey, QueryArguments],
+    query_arguments: frozendict[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
     keys: Mapping[str, jax.Array],
     group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
@@ -626,7 +640,7 @@ def _produce_observed_group(
     *,
     queries: ScalarPolicyQueries,
     states: Mapping[str, FloatND | IntND],
-    query_arguments: Mapping[QueryKey, QueryArguments],
+    query_arguments: frozendict[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
     keys: Mapping[str, jax.Array],
     group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
@@ -763,12 +777,12 @@ class _BatchedCompositionDecision:
         decision.def_vmap(
             partial(_evaluate_composition_decision_blocks, body=self.body)
         )
-        return decision(arguments)
+        return decision(frozendict(arguments))
 
 
 # keyword-only-exempt: library-callback=jax.custom_batching.custom_vmap
 def _evaluate_composition_decision(
-    arguments: Mapping[str, PytreeValue],
+    arguments: frozendict[str, PytreeValue],
     *,
     body: Callable[..., OriginalCompositionOutput | ParticipatingCompositionOutput],
 ) -> OriginalCompositionOutput | ParticipatingCompositionOutput:
@@ -780,7 +794,7 @@ def _evaluate_composition_decision(
 def _evaluate_composition_decision_blocks(
     axis_size: int,
     in_batched: list[PytreeValue],
-    arguments: Mapping[str, PytreeValue],
+    arguments: frozendict[str, PytreeValue],
     *,
     body: Callable[..., OriginalCompositionOutput | ParticipatingCompositionOutput],
 ) -> tuple[OriginalCompositionOutput | ParticipatingCompositionOutput, PytreeValue]:

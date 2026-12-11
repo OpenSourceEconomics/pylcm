@@ -44,6 +44,7 @@ from _lcm.typing import (
     PytreeValue,
     QAndFFunction,
     QAndFKwargs,
+    QueryArguments,
     TransitionFunction,
 )
 from lcm import (
@@ -617,9 +618,9 @@ def test_a_query_reader_without_its_table_refuses_to_build_it(
     def without_couple_tables(
         *,
         function: QAndFFunction | None,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
         skip: frozenset[str] = frozenset(),
-    ) -> Mapping[str, PytreeValue]:
+    ) -> QueryArguments:
         return original(function=function, arguments=arguments, skip=skip | {"couple"})
 
     monkeypatch.setattr(
@@ -665,11 +666,13 @@ def test_every_corner_of_a_query_reads_a_table_its_continuation_prepares() -> No
 
 def test_with_the_option_off_queries_receive_their_arguments_untouched() -> None:
     """Preparation hands back the very mapping it was given, so no program changes."""
-    arguments = {
-        "next_regime_to_V_arr": frozendict(
-            {name: jnp.zeros(()) for name in _Marriage.__annotations__}
-        )
-    }
+    arguments = frozendict(
+        {
+            "next_regime_to_V_arr": frozendict(
+                {name: jnp.zeros(()) for name in _Marriage.__annotations__}
+            )
+        }
+    )
     assert all(
         q_and_f_module.prepare_contracted_values(function=function, arguments=arguments)
         is arguments
@@ -692,9 +695,9 @@ def test_prepared_tables_are_built_inside_the_admitted_programs(
     def recording(
         *,
         function: QAndFFunction | None,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
         skip: frozenset[str] = frozenset(),
-    ) -> Mapping[str, PytreeValue]:
+    ) -> QueryArguments:
         prepared = original(function=function, arguments=arguments, skip=skip)
         traced.extend(
             isinstance(table, Tracer)

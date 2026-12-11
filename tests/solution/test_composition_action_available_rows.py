@@ -819,8 +819,8 @@ def test_a_query_with_a_collapsed_group_refuses_to_keep_groups(
             node=node,
             definitions=kernel.definitions,
             period=node.read.period,
-            fixed={},
-            projection_operands={},
-            information_arguments={},
+            fixed=frozendict({}),
+            projection_operands=frozendict({}),
+            information_arguments=frozendict({}),
             kept=(0,),
         )

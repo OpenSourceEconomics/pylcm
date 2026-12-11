@@ -45,7 +45,13 @@ from _lcm.probability import (
 )
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.random_address import inverse_cdf_index
-from _lcm.typing import PytreeValue, QAndFKwargs, QueryArguments, QueryKey
+from _lcm.typing import (
+    ProjectionOperands,
+    PytreeValue,
+    QAndFKwargs,
+    QueryArguments,
+    QueryKey,
+)
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import vary_carry_like_body
 from _lcm.utils.functools import call_with_declared_arguments
@@ -1189,8 +1195,8 @@ class InformationQueryCell:
     definitions: Mapping[str, QueryNode]
     period: int
     fixed: QueryArguments
-    projection_operands: QueryArguments
-    information_arguments: Mapping[QueryKey, QueryArguments]
+    projection_operands: ProjectionOperands
+    information_arguments: frozendict[QueryKey, QueryArguments]
     realised_root: str | None = None
     root_frame: CurrentIIDDrawFrame | None = None
     row_batch: int = _ROW_BATCH
@@ -1465,19 +1471,21 @@ class InformationQueryCell:
     ) -> BoolND:
         if node.available is None:
             return jnp.asarray(a=True)
-        available = {
-            **(
-                self.projection_operands
-                if node is self.node
-                else cast("QueryArguments", fixed[_PROJECTION])
-            ),
-            **source,
-            "period": fixed["period"],
-            "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: {
-                name: frame.physical for name, frame in frames.items()
-            },
-        }
+        available = frozendict(
+            {
+                **(
+                    self.projection_operands
+                    if node is self.node
+                    else cast("ProjectionOperands", fixed[_PROJECTION])
+                ),
+                **source,
+                "period": fixed["period"],
+                "age": fixed["age"],
+                _PHYSICAL_CONTEXTS: {
+                    name: frame.physical for name, frame in frames.items()
+                },
+            }
+        )
         return _query_availability(node=node, available=available)
 
     def _law_arguments(
@@ -1490,19 +1498,21 @@ class InformationQueryCell:
         guard: BoolND,
     ) -> QAndFKwargs:
         """The operands a query's shock laws read: its arguments and mapped states."""
-        available = {
-            **(
-                self.projection_operands
-                if node is self.node
-                else cast("QueryArguments", fixed[_PROJECTION])
-            ),
-            **source,
-            "period": fixed["period"],
-            "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: {
-                name: frame.physical for name, frame in frames.items()
-            },
-        }
+        available = frozendict(
+            {
+                **(
+                    self.projection_operands
+                    if node is self.node
+                    else cast("ProjectionOperands", fixed[_PROJECTION])
+                ),
+                **source,
+                "period": fixed["period"],
+                "age": fixed["age"],
+                _PHYSICAL_CONTEXTS: {
+                    name: frame.physical for name, frame in frames.items()
+                },
+            }
+        )
         mapped = _mapped_query_states(node=node, available=available, guard=guard)
         return cast("QAndFKwargs", {**fixed, **mapped})
 
@@ -1878,12 +1888,14 @@ class InformationQueryCell:
         binding, nodes = next(
             (binding, nodes) for name, binding, nodes in plan.bindings if name == group
         )
-        available = {
-            **source,
-            _PHYSICAL_CONTEXTS: {
-                name: frame.physical for name, frame in frames.items()
-            },
-        }
+        available = frozendict(
+            {
+                **source,
+                _PHYSICAL_CONTEXTS: {
+                    name: frame.physical for name, frame in frames.items()
+                },
+            }
+        )
 
         drawn = jnp.issubdtype(row.dtype, jnp.floating)
         active = _observation_available(
@@ -2138,14 +2150,16 @@ class InformationQueryCell:
                 guard=live,
                 source=source,
                 node=self.node,
-                fixed={
-                    **self.fixed,
-                    **physical,
-                    _PHYSICAL_CONTEXTS: {
-                        **{name: frame.physical for name, frame in frames.items()},
-                        self.name: physical,
-                    },
-                },
+                fixed=frozendict(
+                    {
+                        **self.fixed,
+                        **physical,
+                        _PHYSICAL_CONTEXTS: {
+                            **{name: frame.physical for name, frame in frames.items()},
+                            self.name: physical,
+                        },
+                    }
+                ),
                 projection_operands=self.projection_operands,
             )
             return stay_table(
@@ -2184,15 +2198,17 @@ class InformationQueryCell:
                 node=self.node,
                 table=self.outside,
                 live=live,
-                available={
-                    **self.projection_operands,
-                    **source,
-                    "period": self.fixed["period"],
-                    "age": self.fixed["age"],
-                    _PHYSICAL_CONTEXTS: {
-                        name: frame.physical for name, frame in frames.items()
-                    },
-                },
+                available=frozendict(
+                    {
+                        **self.projection_operands,
+                        **source,
+                        "period": self.fixed["period"],
+                        "age": self.fixed["age"],
+                        _PHYSICAL_CONTEXTS: {
+                            name: frame.physical for name, frame in frames.items()
+                        },
+                    }
+                ),
                 codes=codes,
             )
             return (
@@ -2253,14 +2269,19 @@ class InformationQueryCell:
                     projected,
                     node=self.node,
                     period=self.node.read.period,
-                    fixed={
-                        **self.fixed,
-                        **physical,
-                        _PHYSICAL_CONTEXTS: {
-                            **{name: frame.physical for name, frame in frames.items()},
-                            self.name: physical,
-                        },
-                    },
+                    fixed=frozendict(
+                        {
+                            **self.fixed,
+                            **physical,
+                            _PHYSICAL_CONTEXTS: {
+                                **{
+                                    name: frame.physical
+                                    for name, frame in frames.items()
+                                },
+                                self.name: physical,
+                            },
+                        }
+                    ),
                     projection_operands=self.projection_operands,
                     stay=None
                     if stay is None

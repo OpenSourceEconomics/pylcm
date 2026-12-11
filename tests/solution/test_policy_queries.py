@@ -37,7 +37,7 @@ from _lcm.policy_queries import (
 from _lcm.query_information import InformationQueryCell
 from _lcm.solution import backward_induction as backward
 from _lcm.solution.contract import SolutionKernels, SolverBuildContext
-from _lcm.typing import PytreeValue
+from _lcm.typing import PytreeValue, QueryArguments, QueryKey
 from lcm import (
     CollectiveUtility,
     ConsumptionSavingsRegime,
@@ -463,7 +463,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     for wealth in (0, 1):
         answer = scalar(
             states={"wealth": jnp.asarray(float(wealth))},
-            arguments=cast("Mapping[str, Mapping[str, PytreeValue]]", arguments),
+            arguments=cast("frozendict[QueryKey, QueryArguments]", arguments),
         )
         np.testing.assert_array_equal(answer[0], native[0][wealth])
         assert int(answer[1]) == wealth
@@ -1033,7 +1033,7 @@ def test_tied_household_query_follows_the_members_not_the_grid(
 
     answer = scalar(
         states={},
-        arguments=cast("Mapping[str, Mapping[str, PytreeValue]]", arguments),
+        arguments=cast("frozendict[QueryKey, QueryArguments]", arguments),
     )
 
     shares = np.asarray(SHARE_GRID_POINTS)
@@ -1353,7 +1353,7 @@ def test_mapped_query_accepts_a_python_scalar_constant() -> None:
 
 def _information_mesh_inputs(
     *, guarded: bool, events: dict[str, list[float]]
-) -> tuple[Model, QueryNode, Mapping[str, PytreeValue]]:
+) -> tuple[Model, QueryNode, QueryArguments]:
     """Bind a real terminal GridSearch reader and a state-dependent Normal law."""
     _CONTEXTS.clear()
 
@@ -1439,7 +1439,7 @@ def _information_mesh_inputs(
             ages=model._time,
         )
     )
-    return model, node, cast("Mapping[str, PytreeValue]", arguments["target"])
+    return model, node, cast("QueryArguments", arguments["target"])
 
 
 def _information_native_keep(*, q: FloatND, outside: PolicyAnswer) -> BoolND:
@@ -1491,14 +1491,14 @@ def test_information_native_output_omits_hidden_policy_axes(
     wealth = jnp.asarray([1.0, 4.0] if gate == "plain" else [-1.0, 1.0])
     live = jnp.asarray([gate != "live", True])
     source = {"wealth": wealth}
-    information = {"parent": fixed}
+    information = frozendict({"parent": fixed})
     cell = InformationQueryCell(
         name="child",
         node=child,
         definitions=definitions,
         period=0,
         fixed=fixed,
-        projection_operands={},
+        projection_operands=frozendict({}),
         information_arguments=information,
     )
 
@@ -1531,8 +1531,8 @@ def test_information_native_output_omits_hidden_policy_axes(
         definitions=definitions,
         period=0,
         fixed=fixed,
-        projection_operands={},
-        information_arguments={},
+        projection_operands=frozendict({}),
+        information_arguments=frozendict({}),
     )
 
     def scalar_parent(index: IntND) -> PolicyAnswer:
@@ -1588,8 +1588,10 @@ def test_information_mesh_neutral_branch_keeps_axes_and_runtime_guard(
         definitions=definitions,
         period=0,
         fixed=fixed,
-        projection_operands={},
-        information_arguments={"parent": fixed} if ancestor else {},
+        projection_operands=frozendict({}),
+        information_arguments=(
+            frozendict({"parent": fixed}) if ancestor else frozendict({})
+        ),
     )
 
     def local(arguments: Mapping[str, FloatND | BoolND]) -> PolicyAnswer:
@@ -1702,8 +1704,8 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
         definitions={"observer": observer, "producer": producer},
         period=0,
         fixed=fixed,
-        projection_operands={},
-        information_arguments={"producer": fixed},
+        projection_operands=frozendict({}),
+        information_arguments=frozendict({"producer": fixed}),
     )
 
     def local(wealth: FloatND) -> tuple[FloatND, BoolND, FloatND]:

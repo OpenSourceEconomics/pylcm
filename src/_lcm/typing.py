@@ -143,13 +143,19 @@ type StaticWidth = int
 type QueryKey = str
 # One query's arguments by name: user-function arguments next to the engine's own
 # entries, such as the projection operands.
-type QueryArguments = Mapping[str, PytreeValue]
+type QueryArguments = frozendict[str, PytreeValue]
+# The transfer parameters a query's projection reads, by operand name, stored in
+# its arguments under the projection entry.
+type ProjectionOperands = frozendict[str, PytreeValue]
+# The values a query's projection, guard and observation helpers may read, by name:
+# projection operands, source states, period, age and physical frames.
+type AvailableOperands = frozendict[str, PytreeValue]
 
 type QAndFArg = (
     EconFunctionArg
     | Mapping[RegimeName, FloatND]
     | Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]]
-    | Mapping[QueryKey, QueryArguments]
+    | frozendict[QueryKey, QueryArguments]
     | StaticWidth
 )
 type QAndFKwargs = Mapping[ReferenceName, QAndFArg]

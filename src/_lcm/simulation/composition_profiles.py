@@ -198,13 +198,17 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     "taste_keys": {queries.root: tastes[name]} if name in tastes else {}
                 }
             ),
-            "query_arguments": {
-                query: {
-                    key: abstract_tree(tree=value, sharding=shared)
-                    for key, value in row.items()
+            "query_arguments": frozendict(
+                {
+                    query: frozendict(
+                        {
+                            key: abstract_tree(tree=value, sharding=shared)
+                            for key, value in row.items()
+                        }
+                    )
+                    for query, row in arguments.items()
                 }
-                for query, row in arguments.items()
-            },
+            ),
             "group_params": abstract_tree(tree=params, sharding=shared),
             **({"held_bases": bases} if bases is not None else {}),
             **({"produced": produced} if produced is not None else {}),

@@ -83,9 +83,11 @@ from _lcm.solution.landing_counts import (
 )
 from _lcm.time import TimeAxis
 from _lcm.typing import (
+    AvailableOperands,
     FlatEdgeParams,
     FlatParams,
     FlatRegimeParams,
+    ProjectionOperands,
     PytreeValue,
     QAndFKwargs,
     QueryArguments,
@@ -674,7 +676,7 @@ class ScalarPolicyQueries:
         *,
         query: str,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[QueryKey, QueryArguments],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> Mapping[str, FloatND | IntND]:
         """Use the same canonical transfer at the immutable original source."""
@@ -682,14 +684,16 @@ class ScalarPolicyQueries:
         physical = {} if frame is None else frame.physical
         return _mapped_query_states(
             node=self.definitions[query],
-            available={
-                **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-                **states,
-                **physical,
-                "period": fixed["period"],
-                "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **cast("ProjectionOperands", fixed[_PROJECTION]),
+                    **states,
+                    **physical,
+                    "period": fixed["period"],
+                    "age": fixed["age"],
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def available(
@@ -697,7 +701,7 @@ class ScalarPolicyQueries:
         *,
         query: str,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[QueryKey, QueryArguments],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Test the producing-context guard before its projection or physical law."""
@@ -705,14 +709,16 @@ class ScalarPolicyQueries:
         physical = {} if frame is None else frame.physical
         return _query_availability(
             node=self.definitions[query],
-            available={
-                **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-                **states,
-                **physical,
-                "period": fixed["period"],
-                "age": fixed["age"],
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **cast("ProjectionOperands", fixed[_PROJECTION]),
+                    **states,
+                    **physical,
+                    "period": fixed["period"],
+                    "age": fixed["age"],
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def observation_available(
@@ -721,7 +727,7 @@ class ScalarPolicyQueries:
         query: str,
         group: ShockGroupName,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[QueryKey, QueryArguments],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
         """Reveal one signal when any proved-equivalent producing alias is active."""
@@ -731,11 +737,13 @@ class ScalarPolicyQueries:
             group=group,
             definitions=self.definitions,
             arguments=arguments,
-            available={
-                **states,
-                **physical,
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **states,
+                    **physical,
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def observation_inputs(
@@ -744,7 +752,7 @@ class ScalarPolicyQueries:
         query: str,
         group: ShockGroupName,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[QueryKey, QueryArguments],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> Mapping[str, FloatND | IntND]:
         """Map only the proved producing law inputs after its guard is admitted."""
@@ -755,11 +763,13 @@ class ScalarPolicyQueries:
             definitions=self.definitions,
             arguments=arguments,
             period=self.period,
-            available={
-                **states,
-                **physical,
-                _PHYSICAL_CONTEXTS: {self.root: physical},
-            },
+            available=frozendict(
+                {
+                    **states,
+                    **physical,
+                    _PHYSICAL_CONTEXTS: {self.root: physical},
+                }
+            ),
         )
 
     def arguments(
@@ -813,22 +823,24 @@ class ScalarPolicyQueries:
         flat_params: FlatParams,
         ages: TimeAxis,
         fixed_flat_params: FlatParams = frozendict({}),
-    ) -> Mapping[QueryKey, QueryArguments]:
+    ) -> frozendict[QueryKey, QueryArguments]:
         """Bind only clock and transfer operands, without policy value inputs."""
         params = _query_flat_params(
             flat_params=flat_params, fixed_flat_params=fixed_flat_params
         )
         return frozendict(
             {
-                name: {
-                    "period": jnp.int32(node.read.period),
-                    "age": ages.values[node.read.period],
-                    _PROJECTION: _projection_operands(
-                        node=node,
-                        source_state_names=source_state_names,
-                        flat_params=params,
-                    ),
-                }
+                name: frozendict(
+                    {
+                        "period": jnp.int32(node.read.period),
+                        "age": ages.values[node.read.period],
+                        _PROJECTION: _projection_operands(
+                            node=node,
+                            source_state_names=source_state_names,
+                            flat_params=params,
+                        ),
+                    }
+                )
                 for name, node in self.definitions.items()
             }
         )
@@ -891,7 +903,7 @@ class ScalarPolicyQueries:
         self,
         *,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[QueryKey, QueryArguments],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> PolicyAnswer:
         """Return the same canonical answer without retaining current coordinates."""
@@ -902,7 +914,7 @@ class ScalarPolicyQueries:
         self,
         *,
         states: Mapping[str, FloatND | IntND],
-        arguments: Mapping[QueryKey, QueryArguments],
+        arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> tuple[PolicyAnswer, Mapping[StateName, FloatND | IntND]]:
         """Resolve only demanded typed reads and invoke their shared scalar rule."""
@@ -914,24 +926,30 @@ class ScalarPolicyQueries:
             },
             roots=(self.root,),
         )
-        prepared = {
-            name: with_contracted_tables(node=self.definitions[name], arguments=fixed)
-            for name, fixed in arguments.items()
-        }
+        prepared = frozendict(
+            {
+                name: with_contracted_tables(
+                    node=self.definitions[name], arguments=fixed
+                )
+                for name, fixed in arguments.items()
+            }
+        )
         if any(prepared[name] is not fixed for name, fixed in arguments.items()):
             arguments = prepared
         answers = {}
         for name in order:
             node = self.definitions[name]
-            fixed = {
-                **{
-                    key: value
-                    for key, value in arguments[name].items()
-                    if name == self.root or key != "taste_shock_key"
-                },
-                _ACTING: name == self.root
-                and node.read.kind in {QueryKind.RAW, QueryKind.PARTICIPATING},
-            }
+            fixed = frozendict(
+                {
+                    **{
+                        key: value
+                        for key, value in arguments[name].items()
+                        if name == self.root or key != "taste_shock_key"
+                    },
+                    _ACTING: name == self.root
+                    and node.read.kind in {QueryKind.RAW, QueryKind.PARTICIPATING},
+                }
+            )
             if has_information(
                 node=node, definitions=self.definitions, period=node.read.period
             ):
@@ -940,12 +958,14 @@ class ScalarPolicyQueries:
                     node=node,
                     definitions=self.definitions,
                     period=node.read.period,
-                    fixed={
-                        key: value for key, value in fixed.items() if key != _PROJECTION
-                    },
-                    projection_operands=cast(
-                        "Mapping[str, PytreeValue]", fixed[_PROJECTION]
+                    fixed=frozendict(
+                        {
+                            key: value
+                            for key, value in fixed.items()
+                            if key != _PROJECTION
+                        }
                     ),
+                    projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
                     information_arguments=arguments,
                     realised_root=self.root if frame is not None else None,
                     root_frame=frame,
@@ -973,12 +993,10 @@ class ScalarPolicyQueries:
                 },
                 node=node,
                 period=node.read.period,
-                fixed={
-                    key: value for key, value in fixed.items() if key != _PROJECTION
-                },
-                projection_operands=cast(
-                    "Mapping[str, PytreeValue]", fixed[_PROJECTION]
+                fixed=frozendict(
+                    {key: value for key, value in fixed.items() if key != _PROJECTION}
                 ),
+                projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
         answer = answers[self.root]
         root = self.definitions[self.root]
@@ -990,14 +1008,15 @@ class ScalarPolicyQueries:
                 guard=jnp.asarray(a=True),
                 source=states,
                 node=root,
-                fixed={**fixed, **physical, _PHYSICAL_CONTEXTS: {self.root: physical}},
-                projection_operands=cast(
-                    "Mapping[str, PytreeValue]", fixed[_PROJECTION]
+                fixed=frozendict(
+                    {**fixed, **physical, _PHYSICAL_CONTEXTS: {self.root: physical}}
                 ),
+                projection_operands=cast("ProjectionOperands", fixed[_PROJECTION]),
             )
-            operands.update(
-                {name: answers[producer] for name, producer in root.inputs.items()}
-            )
+            operands = {
+                **operands,
+                **{name: answers[producer] for name, producer in root.inputs.items()},
+            }
             updates = {
                 name: helper(
                     **{
@@ -1517,18 +1536,20 @@ class _QueryChunks:
         *,
         states: Mapping[str, FloatND | IntND],
         bank: FloatND,
-        query_arguments: Mapping[QueryKey, QueryArguments],
+        query_arguments: frozendict[QueryKey, QueryArguments],
         **tables: FloatND | BoolND,
     ) -> _ChunkOutput:
         """Run every chunk; `tables` holds the tables the stored reads take."""
-        query_arguments = {
-            name: (
-                with_contracted_tables(node=core.node, arguments=arguments)
-                if (core := self.cores.get(name)) is not None
-                else arguments
-            )
-            for name, arguments in query_arguments.items()
-        }
+        query_arguments = frozendict(
+            {
+                name: (
+                    with_contracted_tables(node=core.node, arguments=arguments)
+                    if (core := self.cores.get(name)) is not None
+                    else arguments
+                )
+                for name, arguments in query_arguments.items()
+            }
+        )
         source_size = math.prod(value.size for value in states.values())
         full_chunks = (
             0 < source_size <= jnp.iinfo(jnp.int32).max
@@ -1760,7 +1781,7 @@ def _query_node_parameter_namespaces(
 
 def _query_projection_operands(
     *, node: QueryNode, context: CoreBuildContext
-) -> Mapping[str, PytreeValue]:
+) -> ProjectionOperands:
     """Bind each producing context's exact current-call transfer parameters."""
     return _projection_operands(
         node=node,
@@ -1794,7 +1815,7 @@ def _projection_operands(
     node: QueryNode,
     source_state_names: frozenset[StateName],
     flat_params: FlatParams,
-) -> Mapping[str, PytreeValue]:
+) -> ProjectionOperands:
     """Read the same canonical transfer paths for policies and entry frames."""
     operands = {}
     for name, path in node.read.operand_paths.items():
@@ -1828,14 +1849,14 @@ class _QueryCore:
             function=_RawQueryEvaluation(
                 node=self.node,
                 period=self.period,
-                fixed={
-                    name: value
-                    for name, value in arguments.items()
-                    if name not in {*self.node.inputs, _SOURCE, _LIVE, _PROJECTION}
-                },
-                projection_operands=cast(
-                    "Mapping[str, PytreeValue]", arguments[_PROJECTION]
+                fixed=frozendict(
+                    {
+                        name: value
+                        for name, value in arguments.items()
+                        if name not in {*self.node.inputs, _SOURCE, _LIVE, _PROJECTION}
+                    }
                 ),
+                projection_operands=cast("ProjectionOperands", arguments[_PROJECTION]),
             ),
             operands=(
                 cast("BoolND", arguments[_LIVE]),
@@ -1850,20 +1871,22 @@ class _QueryCore:
         dependencies = {
             name: cast("PolicyAnswer", arguments[name]) for name in self.node.inputs
         }
-        fixed = {
-            name: value
-            for name, value in arguments.items()
-            if name
-            not in {
-                *self.node.inputs,
-                _SOURCE,
-                _LIVE,
-                _PROJECTION,
-                _EVALUATED,
-                _OUTSIDE,
+        fixed = frozendict(
+            {
+                name: value
+                for name, value in arguments.items()
+                if name
+                not in {
+                    *self.node.inputs,
+                    _SOURCE,
+                    _LIVE,
+                    _PROJECTION,
+                    _EVALUATED,
+                    _OUTSIDE,
+                }
             }
-        }
-        projection_operands = cast("Mapping[str, PytreeValue]", arguments[_PROJECTION])
+        )
+        projection_operands = cast("ProjectionOperands", arguments[_PROJECTION])
         table = cast("OutsideTable | None", arguments.get(_OUTSIDE))
         information = has_information(
             node=self.node, definitions=self.definitions, period=self.period
@@ -1877,8 +1900,8 @@ class _QueryCore:
                 fixed=fixed,
                 projection_operands=projection_operands,
                 information_arguments=cast(
-                    "Mapping[QueryKey, QueryArguments]",
-                    arguments.get(_INFORMATION, {}),
+                    "frozendict[QueryKey, QueryArguments]",
+                    arguments.get(_INFORMATION, frozendict({})),
                 ),
                 row_batch=self.row_batch,
                 outside=table,
@@ -1957,8 +1980,8 @@ class _RawQueryEvaluation:
 
     node: QueryNode
     period: int
-    fixed: Mapping[str, PytreeValue]
-    projection_operands: Mapping[str, PytreeValue]
+    fixed: QueryArguments
+    projection_operands: ProjectionOperands
 
     def __call__(
         self, item: tuple[BoolND, Mapping[str, FloatND | IntND]]
@@ -1977,8 +2000,8 @@ class _RawQueryEvaluation:
 
 
 def with_contracted_tables(
-    *, node: QueryNode, arguments: Mapping[str, PytreeValue]
-) -> Mapping[str, PytreeValue]:
+    *, node: QueryNode, arguments: QueryArguments
+) -> QueryArguments:
     """Return `arguments` with the contracted tables `node`'s problem reads.
 
     Called before a query's lanes are mapped, so each table is built once per
@@ -2044,8 +2067,8 @@ def _query_cell(
     *,
     node: QueryNode,
     period: int,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
     stay: StayTable | None = None,
     evaluated: EvaluatedQAndF | None = None,
 ) -> PolicyAnswer:
@@ -2054,14 +2077,18 @@ def _query_cell(
     A given `stay` is this cell's action table evaluated without participation
     at a row its action problem cannot tell apart from this one.
     """
-    available = {
-        **projection_operands,
-        **source,
-        "period": fixed["period"],
-        "age": fixed["age"],
-        _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
-        **{name: fixed[name] for name in node.read.physical_inputs if name in fixed},
-    }
+    available = frozendict(
+        {
+            **projection_operands,
+            **source,
+            "period": fixed["period"],
+            "age": fixed["age"],
+            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            **{
+                name: fixed[name] for name in node.read.physical_inputs if name in fixed
+            },
+        }
+    )
     if node.available is not None or node.decision is not None:
         active = _query_availability(node=node, available=available)
 
@@ -2114,8 +2141,8 @@ def _stored_cell(
     dependencies: Mapping[QueryKey, PolicyAnswer],
     node: QueryNode,
     table: OutsideTable,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
 ) -> PolicyAnswer:
     """Gather a stored outside read whose callers realise no shocks.
 
@@ -2126,20 +2153,20 @@ def _stored_cell(
         node=node,
         table=table,
         live=live,
-        available={
-            **projection_operands,
-            **source,
-            "period": fixed["period"],
-            "age": fixed["age"],
-            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
-        },
+        available=frozendict(
+            {
+                **projection_operands,
+                **source,
+                "period": fixed["period"],
+                "age": fixed["age"],
+                _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            }
+        ),
         codes=frozendict({}),
     )
 
 
-def _query_availability(
-    *, node: QueryNode, available: Mapping[str, PytreeValue]
-) -> BoolND:
+def _query_availability(*, node: QueryNode, available: AvailableOperands) -> BoolND:
     """One scalar guard binder for native solve and original-row replay."""
     if node.available is None:
         return jnp.asarray(a=True)
@@ -2161,8 +2188,8 @@ def _observation_available(
     node: QueryNode,
     group: ShockGroupName,
     definitions: Mapping[str, QueryNode],
-    arguments: Mapping[QueryKey, QueryArguments],
-    available: Mapping[str, PytreeValue],
+    arguments: frozendict[QueryKey, QueryArguments],
+    available: AvailableOperands,
 ) -> BoolND:
     """Short-circuit equivalent aliases without evaluating their transfers."""
     active = jnp.asarray(a=False)
@@ -2170,16 +2197,18 @@ def _observation_available(
         fixed = arguments[producer]
 
         def read_available(
-            *, producer: str = producer, fixed: Mapping[str, PytreeValue] = fixed
+            *, producer: str = producer, fixed: QueryArguments = fixed
         ) -> BoolND:
             return _query_availability(
                 node=definitions[producer],
-                available={
-                    **available,
-                    **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-                    "period": fixed["period"],
-                    "age": fixed["age"],
-                },
+                available=frozendict(
+                    {
+                        **available,
+                        **cast("ProjectionOperands", fixed[_PROJECTION]),
+                        "period": fixed["period"],
+                        "age": fixed["age"],
+                    }
+                ),
             )
 
         present = vary_carry_like_body(
@@ -2194,9 +2223,9 @@ def _observation_inputs(
     node: QueryNode,
     group: ShockGroupName,
     definitions: Mapping[str, QueryNode],
-    arguments: Mapping[QueryKey, QueryArguments],
+    arguments: frozendict[QueryKey, QueryArguments],
     period: int,
-    available: Mapping[str, PytreeValue],
+    available: AvailableOperands,
     guard: BoolND | None = None,
 ) -> Mapping[str, FloatND | IntND]:
     """Use proved equal law-input maps, excluding unrelated target transfers."""
@@ -2210,12 +2239,14 @@ def _observation_inputs(
     return _mapped_query_states(
         node=target,
         names=binding.state_inputs,
-        available={
-            **available,
-            **cast("Mapping[str, PytreeValue]", fixed[_PROJECTION]),
-            "period": fixed["period"],
-            "age": fixed["age"],
-        },
+        available=frozendict(
+            {
+                **available,
+                **cast("ProjectionOperands", fixed[_PROJECTION]),
+                "period": fixed["period"],
+                "age": fixed["age"],
+            }
+        ),
         guard=guard,
     )
 
@@ -2225,22 +2256,24 @@ def query_arguments(
     guard: BoolND,
     source: Mapping[str, FloatND | IntND],
     node: QueryNode,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
-) -> tuple[dict[str, PytreeValue], Mapping[str, FloatND | IntND]]:
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
+) -> tuple[QueryArguments, Mapping[str, FloatND | IntND]]:
     """The action problem's operands at one cell, and its mapped states."""
-    available = {
-        **projection_operands,
-        **source,
-        "period": fixed["period"],
-        "age": fixed["age"],
-        _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
-        **{
-            name: value
-            for name, value in fixed.items()
-            if name == _PHYSICAL_CONTEXTS or name in node.read.physical_inputs
-        },
-    }
+    available = frozendict(
+        {
+            **projection_operands,
+            **source,
+            "period": fixed["period"],
+            "age": fixed["age"],
+            _PHYSICAL_CONTEXTS: fixed.get(_PHYSICAL_CONTEXTS, {}),
+            **{
+                name: value
+                for name, value in fixed.items()
+                if name == _PHYSICAL_CONTEXTS or name in node.read.physical_inputs
+            },
+        }
+    )
     mapped = _mapped_query_states(node=node, available=available, guard=guard)
     arguments = {**fixed, **projection_operands, **mapped}
     if node.gated_channels:
@@ -2254,14 +2287,14 @@ def query_arguments(
             )
         arguments["next_regime_to_V_arr"] = frozendict(values)
     arguments.setdefault(_PHYSICAL_CONTEXTS, {})
-    return arguments, mapped
+    return frozendict(arguments), mapped
 
 
 def stay_table(
     *,
     node: QueryNode,
     period: int,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
     dependencies: Mapping[QueryKey, PolicyAnswer],
     participate: bool = True,
     evaluated: EvaluatedQAndF | None = None,
@@ -2278,7 +2311,9 @@ def stay_table(
             node=node,
             period=period,
             arguments=(
-                arguments if evaluated is None else {**arguments, _EVALUATED: evaluated}
+                arguments
+                if evaluated is None
+                else frozendict({**arguments, _EVALUATED: evaluated})
             ),
             dependencies=dependencies,
             participate=participate,
@@ -2300,7 +2335,7 @@ def stay_table(
 def kept_table(
     *,
     node: QueryNode,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
     dependencies: Mapping[QueryKey, PolicyAnswer],
     table: StayTable,
 ) -> StayTable:
@@ -2350,8 +2385,8 @@ def _active_query_cell(
     dependencies: Mapping[QueryKey, PolicyAnswer],
     node: QueryNode,
     period: int,
-    fixed: Mapping[str, PytreeValue],
-    projection_operands: Mapping[str, PytreeValue],
+    fixed: QueryArguments,
+    projection_operands: ProjectionOperands,
     stay: StayTable | None = None,
     evaluated: EvaluatedQAndF | None = None,
 ) -> PolicyAnswer:
@@ -2461,7 +2496,7 @@ def _landing_answer(
     node: QueryNode,
     live: BoolND,
     guard: BoolND,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
     mapped: Mapping[str, FloatND | IntND],
 ) -> PolicyAnswer:
     """Read a later stage's target at its occurrence, at the mapped states.
@@ -2514,7 +2549,7 @@ def _landing_answer(
 
 
 def _landing_support(
-    *, node: QueryNode, arguments: Mapping[str, PytreeValue]
+    *, node: QueryNode, arguments: QueryArguments
 ) -> tuple[BoolND, BoolND]:
     """Return feasibility at every positive-mass draw and the law's validity.
 
@@ -2538,7 +2573,7 @@ def _landing_support(
                     functools.partial(
                         _feasible_at,
                         flow=flow.utilities_and_F,
-                        operands={**operands, **shocks},
+                        operands=frozendict({**operands, **shocks}),
                     ),
                     args=list(action_names),
                     enforce=False,
@@ -2566,7 +2601,7 @@ def _landing_support(
 def _feasible_at(
     *,
     flow: Callable[..., tuple[PytreeValue, ...]],
-    operands: Mapping[str, PytreeValue],
+    operands: QueryArguments,
     **actions: PytreeValue,
 ) -> BoolND:
     """The feasibility a canonical flow returns last, at one action."""
@@ -2621,7 +2656,7 @@ def _taste_query_choice(
     q: FloatND,
     objective: FloatND | None,
     feasible: BoolND,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
 ) -> tuple[IntND, FloatND, BoolND]:
     """Price hidden target taste at its logsum; draw only in the acting pass.
 
@@ -2693,7 +2728,7 @@ def _scale_is_valid(scale: FloatND) -> BoolND:
     return jnp.all(jnp.isfinite(scale) & (scale > 0))
 
 
-def _taste_weights(*, node: QueryNode, arguments: Mapping[str, PytreeValue]) -> FloatND:
+def _taste_weights(*, node: QueryNode, arguments: QueryArguments) -> FloatND:
     """The members' Pareto weights in member order."""
     context = node.context
     return _stacked_pareto_weights(
@@ -2774,7 +2809,7 @@ def _taste_stay_roster(
 def _mapped_query_states(
     *,
     node: QueryNode,
-    available: Mapping[str, PytreeValue],
+    available: AvailableOperands,
     names: frozenset[str] | None = None,
     guard: BoolND | None = None,
 ) -> Mapping[str, FloatND | IntND]:
@@ -2827,13 +2862,13 @@ def _query_action(
     *,
     node: QueryNode,
     period: int,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
     dependencies: Mapping[QueryKey, PolicyAnswer],
     participate: bool = True,
     **actions: PytreeValue,
 ) -> StayTable:
     """Preserve the canonical Q/F arrays and add only declared participation."""
-    inputs = {**arguments, **actions}
+    inputs = frozendict({**arguments, **actions})
     evaluated = cast("EvaluatedQAndF | None", arguments.get(_EVALUATED))
     if evaluated is None:
         evaluated = _evaluate_query_action(node=node, period=period, arguments=inputs)
@@ -2871,15 +2906,15 @@ def _query_action(
 
 
 def _evaluate_query_action(
-    *, node: QueryNode, period: int, arguments: Mapping[str, PytreeValue]
+    *, node: QueryNode, period: int, arguments: QueryArguments
 ) -> EvaluatedQAndF:
     """Evaluate only the canonical signature's current-call operands."""
     function = cast("CanonicalActionKernel", node.context.Q_and_F_functions[period])
     return _shared_evaluation(
         function=function,
-        arguments={
-            name: arguments[name] for name in inspect.signature(function).parameters
-        },
+        arguments=frozendict(
+            {name: arguments[name] for name in inspect.signature(function).parameters}
+        ),
     )
 
 
@@ -2889,7 +2924,7 @@ _SHARED_EVALUATIONS: weakref.WeakKeyDictionary[
 
 
 def _shared_evaluation(
-    *, function: CanonicalActionKernel, arguments: Mapping[str, PytreeValue]
+    *, function: CanonicalActionKernel, arguments: QueryArguments
 ) -> EvaluatedQAndF:
     """Trace one action problem once per abstract signature, however often read.
 

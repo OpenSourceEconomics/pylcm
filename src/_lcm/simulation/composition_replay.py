@@ -42,6 +42,8 @@ from _lcm.typing import (
     FlatParams,
     PRNGKeyND,
     PytreeValue,
+    QueryArguments,
+    QueryKey,
     RegimeNamesToIds,
     StatesPerRegime,
 )
@@ -56,7 +58,6 @@ from lcm.typing import BoolND, FloatND, IntND, RegimeName
 lazy from _lcm.policy_queries import PolicyAnswer, ScalarPolicyQueries
 
 type _OriginalAnswers = Mapping[RegimeName, tuple[PolicyAnswer, CurrentIIDDrawFrame]]
-type _QueryArguments = dict[str, dict[str, PytreeValue]]
 type _FinalDecisionOutput = tuple[
     IntND, FloatND, Mapping[str, FloatND | IntND], Mapping[str, FloatND | IntND]
 ]
@@ -506,29 +507,31 @@ def _query_arguments(
     unit: RegimeName,
     family: str,
     regime: Regime,
-) -> _QueryArguments:
+) -> frozendict[QueryKey, QueryArguments]:
     context = queries.definitions[queries.root].context
     arguments = cast(
-        "_QueryArguments",
-        {
-            name: dict(row)
-            for name, row in queries.arguments(
-                context=CoreBuildContext(
-                    state_action_space=replace(
-                        context.state_action_space,
-                        states=frozendict(states),
+        "frozendict[QueryKey, QueryArguments]",
+        frozendict(
+            {
+                name: frozendict(row)
+                for name, row in queries.arguments(
+                    context=CoreBuildContext(
+                        state_action_space=replace(
+                            context.state_action_space,
+                            states=frozendict(states),
+                        ),
+                        next_regime_to_V_arr=values.get(period + 1, {}),
+                        next_regime_to_continuation={},
+                        flat_params=flat_params,
+                        period=period,
+                        ages=ages,
+                        same_period_regime_to_V_arr=values.get(period, {}),
+                        edge_regime_to_V_arr=values.get(period + 1, {}),
                     ),
-                    next_regime_to_V_arr=values.get(period + 1, {}),
-                    next_regime_to_continuation={},
-                    flat_params=flat_params,
-                    period=period,
-                    ages=ages,
-                    same_period_regime_to_V_arr=values.get(period, {}),
-                    edge_regime_to_V_arr=values.get(period + 1, {}),
-                ),
-                fixed_flat_params=plan.fixed_flat_params,
-            ).items()
-        },
+                    fixed_flat_params=plan.fixed_flat_params,
+                ).items()
+            }
+        ),
     )
     program = getattr(regime.simulation.programs, family)[period]
     for read in program.requirements.value_reads:
@@ -539,32 +542,31 @@ def _query_arguments(
                 "Composition action replay needs canonical regime-value query operands."
             )
         array = owner.read(unit=unit, read=read, value=stored)
-        _set_read(arguments=arguments, path=read.source.path, array=array)
+        arguments = cast(
+            "frozendict[QueryKey, QueryArguments]",
+            _replace_query_read(node=arguments, path=read.source.path, array=array),
+        )
     return arguments
-
-
-def _set_read(
-    *, arguments: _QueryArguments, path: tuple[str | int, ...], array: jax.Array
-) -> None:
-    """Replace the exact leaf, without flattening or dropping nested query paths."""
-    replaced = _replace_query_read(node=arguments, path=path, array=array)
-    arguments.clear()
-    arguments.update(cast("_QueryArguments", replaced))
 
 
 def _replace_query_read(
     *, node: PytreeValue, path: tuple[str | int, ...], array: jax.Array
 ) -> PytreeValue:
+    """Replace the exact leaf, without flattening or dropping nested query paths."""
     if not path:
         return array
     step, *remaining = path
     if isinstance(node, Mapping) and isinstance(step, str) and step in node:
-        return {
-            **node,
-            step: _replace_query_read(
-                node=node[step], path=tuple(remaining), array=array
-            ),
-        }
+        # Each level keeps its own mapping class.
+        rebuild = frozendict if isinstance(node, frozendict) else dict
+        return rebuild(
+            {
+                **node,
+                step: _replace_query_read(
+                    node=node[step], path=tuple(remaining), array=array
+                ),
+            }
+        )
     raise ExecutionPlanningError(
         "A GridSearch query value read needs its declared mapping field path."
     )

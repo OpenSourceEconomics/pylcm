@@ -657,7 +657,7 @@ class _MappedEntryFrames:
         source_physical: Mapping[ShockName, FloatND | IntND],
         values: Mapping[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
-        query_arguments: Mapping[QueryKey, QueryArguments],
+        query_arguments: frozendict[QueryKey, QueryArguments],
         key: PRNGKeyND | None,
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:

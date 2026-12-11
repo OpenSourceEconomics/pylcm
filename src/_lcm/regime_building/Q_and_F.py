@@ -88,6 +88,7 @@ from _lcm.typing import (
     QAndFFunction,
     QAndFKwargs,
     QualifiedName,
+    QueryArguments,
     RegimeName,
     RegimeTransitionFunction,
     StateName,
@@ -3348,9 +3349,9 @@ class _ComputeCE:
 def prepare_contracted_values(
     *,
     function: QAndFFunction | None,
-    arguments: Mapping[str, PytreeValue],
+    arguments: QueryArguments,
     skip: frozenset[RegimeName] = frozenset(),
-) -> Mapping[str, PytreeValue]:
+) -> QueryArguments:
     """Return `arguments` with each contracted target of `function` prepared once.
 
     Every query program, solved, outside-table or simulated, calls it before its
@@ -3376,10 +3377,9 @@ def prepare_contracted_values(
     }
     if not prepared:
         return arguments
-    return {
-        **arguments,
-        "next_regime_to_V_arr": frozendict({**values, **prepared}),
-    }
+    return frozendict(
+        {**arguments, "next_regime_to_V_arr": frozendict({**values, **prepared})}
+    )
 
 
 def _prepared_table(

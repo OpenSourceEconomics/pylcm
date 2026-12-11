@@ -41,7 +41,12 @@ from _lcm.query_information import InformationQueryCell, QueryArguments
 from _lcm.regime_building.Q_and_F import EvaluatedQAndF
 from _lcm.solution.contract import ContinuationPayload
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, PytreeValue, QAndFKwargs
+from _lcm.typing import (
+    AvailableOperands,
+    FlatParams,
+    PytreeValue,
+    QAndFKwargs,
+)
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -687,7 +692,7 @@ def _solve_arm(
         node: policy_queries.QueryNode,
         table: tuple[FloatND, BoolND],
         live: BoolND,
-        available: Mapping[str, PytreeValue],
+        available: AvailableOperands,
         codes: query_information.FrameCodes,
     ) -> PolicyAnswer:
         arm.gathers.append(node.read.target)
@@ -703,7 +708,7 @@ def _solve_arm(
         *,
         node: policy_queries.QueryNode,
         period: int,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
     ) -> EvaluatedQAndF:
         arm.evaluated.add(node.read.target)
         if node.outside_value is not None:

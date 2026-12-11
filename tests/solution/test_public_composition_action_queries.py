@@ -35,7 +35,7 @@ from _lcm.policy_queries import (
 )
 from _lcm.regime_building.Q_and_F import CanonicalActionKernel, EvaluatedQAndF
 from _lcm.solution.fingerprint import _semantic_fingerprint
-from _lcm.typing import FlatParams, PytreeValue
+from _lcm.typing import FlatParams, PytreeValue, QueryArguments, QueryKey
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -669,7 +669,8 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
         kind=QueryKind.PARTICIPATING,
     )
     scalar = ScalarPolicyQueries(definitions=definitions, root=root, period=0)
-    arguments = dict(
+    built = cast(
+        "frozendict[QueryKey, QueryArguments]",
         scalar.arguments(
             context=CoreBuildContext(
                 state_action_space=definitions[root].context.state_action_space,
@@ -680,10 +681,12 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
                 ages=kernel.root_context.ages,
             ),
             fixed_flat_params=kernel.fixed_flat_params,
-        )
+        ),
     )
     key = jax.random.key(3)
-    arguments[root] = {**arguments[root], "taste_shock_key": key}
+    arguments = frozendict(
+        {**built, root: frozendict({**built[root], "taste_shock_key": key})}
+    )
     value, action, support, valid, landings = jax.jit(scalar)(
         states={"wealth": jnp.asarray(0.0)}, arguments=arguments
     )
@@ -1495,7 +1498,7 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
         numerical_calls.append(float(value[0]))
 
     def observed_evaluation(
-        *, function: CanonicalActionKernel, arguments: Mapping[str, PytreeValue]
+        *, function: CanonicalActionKernel, arguments: QueryArguments
     ) -> EvaluatedQAndF:
         evaluated = evaluate(function=function, arguments=arguments)
         if function is canonical:
@@ -1700,7 +1703,7 @@ def test_static_single_sharing_preserves_uninstrumented_chunks(
                 bank=jnp.zeros((padded, 1)),
                 states=cast("Mapping[str, FloatND | IntND]", arguments["states"]),
                 query_arguments=cast(
-                    "Mapping[str, Mapping[str, PytreeValue]]",
+                    "frozendict[QueryKey, QueryArguments]",
                     arguments["query_arguments"],
                 ),
             )
