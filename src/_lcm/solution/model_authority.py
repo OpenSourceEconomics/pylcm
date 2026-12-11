@@ -108,6 +108,9 @@ from lcm.solver_api import (
     _snapshot_artifact_template_once,
 )
 from lcm.typing import ActionName, FloatND, IntND
+lazy from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME
+lazy from _lcm.params.processing import get_flat_param_names
+lazy from _lcm.post_decision_bound import PostDecisionBoundSpec
 
 _EGM_CONTINUATION_ROUTE = ReplayRouteIdentity(
     route_id="pylcm.egm_continuation",
@@ -1719,10 +1722,6 @@ def _validate_nnbegm_policy_floor_authority(
     the outer post-decision. Its dependency identity must match the canonical
     evaluator in every simulated period.
     """
-    from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME  # noqa: PLC0415
-    from _lcm.params.processing import get_flat_param_names  # noqa: PLC0415
-    from _lcm.post_decision_bound import PostDecisionBoundSpec  # noqa: PLC0415
-
     bound = expected.bound
     simulation_bounds = tuple(
         item
@@ -1796,9 +1795,6 @@ def _validate_query_policy_budget_authority(
     *, regime: Regime, state_action_space: StateActionSpace, expected: EGMQuerySpec
 ) -> None:
     """Authenticate a query against its canonical policy and intrinsic budget."""
-    # Budget construction imports solver modules that also import authority helpers.
-    from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME  # noqa: PLC0415
-
     policy_read = regime.simulation.egm_policy_read
     with_adapter = _validate_finite_nnbegm_policy_query_authority(
         regime=regime,
@@ -1817,8 +1813,6 @@ def _validate_query_policy_budget_authority(
         expected.bound.kind == "dag"
         and DCEGM_BUDGET_CONSTRAINT_NAME in regime.simulation.constraints
     ):
-        from _lcm.post_decision_bound import PostDecisionBoundSpec  # noqa: PLC0415
-
         intrinsic = regime.simulation.constraints[DCEGM_BUDGET_CONSTRAINT_NAME]
         installed = getattr(intrinsic, "_lcm_intrinsic_budget_bound", None)
         if type(installed) is not PostDecisionBoundSpec:

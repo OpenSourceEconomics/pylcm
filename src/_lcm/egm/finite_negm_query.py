@@ -42,6 +42,7 @@ from lcm.typing import (
     ScalarInt,
     StateName,
 )
+lazy from _lcm.egm.continuation import _blend_passive_axes
 
 
 class _FiniteRowRead(NamedTuple):
@@ -145,10 +146,6 @@ def read_finite_outer_choices(
     collect_continuation_read_counts: bool,
 ) -> FiniteNEGMQueryResult | tuple[FiniteNEGMQueryResult, ContinuationReadCounts]:
     """Read each real O tuple and corner before the existing nodewise O fold."""
-    from _lcm.egm.continuation import (  # noqa: PLC0415
-        _blend_passive_axes,
-    )
-
     authority = query.model.authority
     outer, topology = _validate_finite_outer_query_rows(
         query=query,

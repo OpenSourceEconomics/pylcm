@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from inspect import signature
-from typing import TYPE_CHECKING, NamedTuple, Self, cast
+from typing import NamedTuple, Self, cast
 
 import jax
 import jax.numpy as jnp
@@ -39,16 +39,14 @@ from lcm.shocks import (
     Uniform,
 )
 from lcm.typing import BoolND, FloatND, IntND, ReferenceName, RegimeName, StateName
-
-if TYPE_CHECKING:
-    from _lcm.engine import Regime
-    from _lcm.policy_queries import ScalarPolicyQueries
-    from _lcm.solution.contract import SolverBuildContext
-else:
-    # Policy queries import engine, which owns this forward declaration slot.
-    type ScalarPolicyQueries = object
-    type Regime = object
-    type SolverBuildContext = object
+lazy from _lcm.composition_queries import acting_kinds, bind_composition_query_graph
+lazy from _lcm.current_iid import CurrentIIDPlan
+lazy from _lcm.engine import Regime
+lazy from _lcm.policy_queries import QueryKind, ScalarPolicyQueries
+lazy from _lcm.simulation.programs import _AgentTiled, _ArgumentsBoundAtDispatch
+lazy from _lcm.solution.contract import SolverBuildContext
+lazy from _lcm.time import coordinate_kind
+lazy from lcm.exceptions import UnsupportedOperationError
 
 type CompositionFramePayload = tuple[
     Mapping[str, FloatND | IntND],
@@ -131,14 +129,6 @@ def install_composition_simulation_queries(
     This builds genuine forward programs beside the ordinary actor programs. A
     query-only counterparty remains a transient reader, not a simulated occupant.
     """
-    from _lcm.composition_queries import (  # noqa: PLC0415
-        acting_kinds,
-        bind_composition_query_graph,
-    )
-    from _lcm.current_iid import CurrentIIDPlan  # noqa: PLC0415
-    from _lcm.policy_queries import QueryKind, ScalarPolicyQueries  # noqa: PLC0415
-    from _lcm.time import coordinate_kind  # noqa: PLC0415
-
     contexts = {
         owner: replace(
             context,
@@ -684,8 +674,6 @@ def _produce_observed_group(
         ):
             identity = binding.group._has_identity_correlation(params=params)  # noqa: SLF001 - seedless completeness proof only
             if not isinstance(identity, bool) or not identity:
-                from lcm.exceptions import UnsupportedOperationError  # noqa: PLC0415
-
                 raise UnsupportedOperationError(
                     f"Seedless mapped group {group!r} requires a complete base frame."
                 )
@@ -851,14 +839,6 @@ def composition_policy_program(
     original: bool,
 ) -> CoreProgram:
     """Declare the native agent program and every retained draw-frame leaf."""
-    # Imports stay below engine construction: programs imports the engine's
-    # forward declarations, while this builder runs only after contexts exist.
-    from _lcm.current_iid import CORRELATION_SUPPORT_ARGUMENT  # noqa: PLC0415
-    from _lcm.simulation.programs import (  # noqa: PLC0415
-        _AgentTiled,
-        _ArgumentsBoundAtDispatch,
-    )
-
     name = "simulate_exit_full" if original else "simulate_exit_participating"
     draw = _query_draw(queries=queries, draw=draw)
     body = (

@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import _lcm.simulation.entry_allocations as entry_allocations_consumer
 from _lcm.execution.execution_plan import (
     resolve_execution_config,
 )
@@ -35,6 +36,9 @@ def test_passive_canonical_jit_does_not_admit_executable_validator_early_stage(
         raise AssertionError("Canonical EARLY validator traced before refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     value = jnp.asarray(0.25)
     owner = _owner(roots=(value,))
     try:

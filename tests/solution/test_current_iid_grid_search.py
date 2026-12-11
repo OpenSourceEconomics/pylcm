@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal
 
+import lcm.shocks as shocks_consumer
 from _lcm import shock_nodes
 from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.execution.core_program import (
@@ -765,6 +766,7 @@ def test_resolved_rule_algorithm_is_part_of_native_model_identity(
         return replace(resolve(**kwargs), fingerprint="different-resolved-algorithm")
 
     monkeypatch.setattr(shock_nodes, "resolve_nodes", changed_algorithm)
+    monkeypatch.setattr(shocks_consumer, "resolve_nodes", changed_algorithm)
     second = _runtime_scale_model()
     assert first._model_structure_fingerprint != second._model_structure_fingerprint
 

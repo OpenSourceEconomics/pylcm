@@ -19,7 +19,7 @@ import dataclasses
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, make_dataclass
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -64,12 +64,7 @@ from lcm.typing import (
     UserInitialConditions,
     UserParams,
 )
-
-if TYPE_CHECKING:
-    from lcm.model import Model
-else:
-    # The model imports this module, so the claw sees a wide fallback.
-    type Model = object
+lazy from lcm.model import Model
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from jax.typing import DTypeLike
 
+import _lcm.solution.nbegm as nbegm_consumer
 from _lcm.egm import continuation as continuation_module
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import ContinuationPlan, _BoundContinuation
@@ -176,6 +177,7 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
     monkeypatch.setattr(
         continuation_module, "bind_continuation", bind_fixed_continuation
     )
+    monkeypatch.setattr(nbegm_consumer, "bind_continuation", bind_fixed_continuation)
     cell = _cell(continuation=continuation)
 
     def read_rows() -> _NBEGMContinuationRows:

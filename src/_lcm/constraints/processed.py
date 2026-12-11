@@ -22,6 +22,7 @@ from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.typing import ConstraintFunction, FunctionName
 from lcm.condition import Condition, Ref
 from lcm.typing import BoolND, UserFunction, ValueND
+lazy from _lcm.constraints.materialize import as_constraint_function
 
 # What a regime's `constraints` slot accepts, before normalization.
 type ConstraintLike = Condition | UserFunction
@@ -90,10 +91,6 @@ class ProcessedConstraint:
             A callable whose signature names the constraint's dependencies.
 
         """
-        from _lcm.constraints.materialize import (  # noqa: PLC0415
-            as_constraint_function,
-        )
-
         return as_constraint_function(constraint=self, pool=pool or {})
 
     @property

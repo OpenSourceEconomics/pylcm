@@ -13,10 +13,9 @@ import numpy as np
 
 from lcm.typing import JSONScalar
 from lcm.version import __version__
+lazy from _lcm.typing import ArtifactPayload, DataclassInstance, HostArray
 
 if TYPE_CHECKING:
-    from _lcm.typing import ArtifactPayload, DataclassInstance, HostArray
-
     # A frozen dataclass record inside an artifact payload.
     type ArtifactRecord = DataclassInstance
     # One numerical leaf of an artifact payload, as a solver supplies it.
@@ -46,7 +45,6 @@ else:
     # Artifact payloads and everything inside them come from solver plugins. The
     # authority checks them by exact type identity without running plugin code, so
     # the claw checks nothing here rather than run `isinstance` on plugin objects.
-    type ArtifactPayload = object
     type ArtifactRecord = object
     type ArtifactLeafValue = object
     type ArtifactLeafArray = object

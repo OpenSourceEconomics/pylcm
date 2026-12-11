@@ -74,6 +74,7 @@ from lcm.typing import (
     UserFunction,
     ValueND,
 )
+lazy from _lcm.egm.nbegm import collect_nbegm_metadata
 
 # A user `Regime` after model-build finalization. Runtime-equivalent to
 # `lcm.regime.Regime`; internal signatures use this alias to mark values
@@ -541,8 +542,6 @@ def _compose_case_piece_outputs(
     *, functions: dict[FunctionName, UserFunction | Phased | None]
 ) -> None:
     """Build each split output declared by a complete pair of case pieces."""
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     registry = collect_nbegm_metadata(functions=functions)
     producer_names = dict.fromkeys(
         name

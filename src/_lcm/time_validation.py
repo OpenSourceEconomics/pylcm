@@ -36,6 +36,7 @@ from lcm.transition import (
     PeriodSpecializedGrid,
 )
 from lcm.typing import RegimeName, UserAge, UserFunction
+lazy from lcm.transition import ByPeriod
 
 # A declaration the walk visits: a regime slot value or a regime law, or a
 # mapping of them.
@@ -69,8 +70,6 @@ def validate_time_declarations(
     *, regimes: Mapping[str, Regime], laws: RegimeLaws, ages: TimeAxis
 ) -> None:
     """Keep period and age markers distinct, and temporal slots as parameters."""
-    from lcm.transition import ByPeriod  # noqa: PLC0415
-
     for name, regime in regimes.items():
         functions = {**regime.decomposed_functions, **regime.decomposed_constraints}
         wired = (

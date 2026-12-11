@@ -18,6 +18,7 @@ from typing import NoReturn, TypedDict
 import numpy as np
 import pytest
 
+import _lcm.solution.nbegm as nbegm_consumer
 import tests.test_models as test_models_package
 from _lcm.egm import continuation as continuation_module
 from _lcm.egm.carry import EGMCarry
@@ -612,6 +613,7 @@ def test_direct_oracle_is_independent_of_the_production_expectation(
     )
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     monkeypatch.setattr(continuation_module, "bind_continuation", refuse)
+    monkeypatch.setattr(nbegm_consumer, "bind_continuation", refuse)
     monkeypatch.setattr(query_module, "envelope_at_query", refuse)
     oracle = direct_oracle_period(
         kernel=kernel,

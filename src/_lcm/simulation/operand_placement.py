@@ -24,6 +24,7 @@ from _lcm.typing import (
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, ValueND
+lazy from _lcm.simulation.policy_programs import ReplayPayload, _unflatten_payload
 
 # One process-grid parameter: a runtime or fixed numerical value, which may be a
 # Python complex.
@@ -288,12 +289,6 @@ def _place_operand_tree(
         ]
         return tuple(values) if isinstance(tree, tuple) else values
     if dataclasses.is_dataclass(tree) and not isinstance(tree, type):
-        # Replay programs import the argument-name protocol from this module.
-        from _lcm.simulation.policy_programs import (  # noqa: PLC0415
-            ReplayPayload,
-            _unflatten_payload,
-        )
-
         if isinstance(tree, ReplayPayload):
             placed_tree = _unflatten_payload(
                 structure=tree.structure,

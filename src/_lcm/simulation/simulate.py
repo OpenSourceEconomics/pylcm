@@ -268,6 +268,7 @@ from lcm.typing import (
     ScalarFloat,
     ScalarInt,
 )
+lazy from _lcm.regime_building.processing import _AgentPointwiseQAndF
 
 type _PeriodToRegimeToReplayReader = Mapping[
     int, Mapping[RegimeName, PreparedReplayReader | ReplayReader]
@@ -4266,8 +4267,6 @@ def _resolve_function_kwargs(
     n_agents: int,
 ) -> dict[str, FloatND | IntND] | None:
     """Bind a simulate-phase function's parameters, or `None` if any is unmet."""
-    import inspect  # noqa: PLC0415
-
     kwargs: dict[str, FloatND | IntND] = {}
     for name in inspect.signature(func).parameters:
         if name in bindings:
@@ -5453,10 +5452,6 @@ def _evaluate_canonical_Q_at_actions(
     `Q_and_F` is the period's `regime.simulation.Q_and_F` entry, looked up by the
     caller with the host period; `period` is the `int32` value it receives.
     """
-    from _lcm.regime_building.processing import (  # noqa: PLC0415 - completed model's pointwise owner
-        _AgentPointwiseQAndF,
-    )
-
     function = Q_and_F
     owner = function
     while isinstance(owner, functools.partial):

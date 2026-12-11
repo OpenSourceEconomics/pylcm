@@ -21,18 +21,15 @@ from _lcm.persistence.io import (
 )
 from _lcm.typing import InitialConditions, PeriodToRegimeToVArr
 from lcm.typing import UserParams
+lazy from lcm.model import Model
+lazy from lcm.result import SimulationResult
 
 if TYPE_CHECKING:
-    from lcm.model import Model
-    from lcm.result import SimulationResult
-
     type _ModelClass = type[Model]
     type _SimulationResultClass = type[SimulationResult]
 else:
     # Runtime view used by the beartype claw's annotation evaluator until
     # `_bind_forward_refs` rebinds these names to the real classes.
-    type Model = object
-    type SimulationResult = object
     type _ModelClass = type[object]
     type _SimulationResultClass = type[object]
 

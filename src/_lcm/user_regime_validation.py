@@ -17,7 +17,7 @@ import textwrap
 from collections import Counter
 from collections.abc import Iterator, Mapping
 from types import UnionType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from beartype import beartype
 
@@ -67,16 +67,9 @@ from lcm.transition import (
     StochasticTransition,
 )
 from lcm.typing import Phase, UserFunction
-
-if TYPE_CHECKING:
-    from lcm.regime import Regime, StateEntry, StateTransitionEntry
-else:
-    # `lcm.regime` imports this module, so neither `Regime` nor its field aliases
-    # are importable here at runtime; a regime's own constructor checks its fields,
-    # and the validators below report every malformed entry with their own message.
-    type Regime = object
-    type StateEntry = object
-    type StateTransitionEntry = object
+lazy from _lcm.composition_actions import composition_action_for_phase
+lazy from lcm.collective import CollectiveUtility
+lazy from lcm.regime import Regime, StateEntry, StateTransitionEntry
 
 # A declared law or slot entry the walkers below unwrap: a regime law, a state
 # law as declared, or a function or constraint. State laws reach the walkers
@@ -162,8 +155,6 @@ def validate_composition_action_targets(
     *, regimes: Mapping[RegimeName, Regime], laws: RegimeLaws
 ) -> None:
     """Bind declared destinations to real policy roles and complete phase states."""
-    from _lcm.composition_actions import composition_action_for_phase  # noqa: PLC0415 - phase validator cycle
-
     for source, regime in regimes.items():
         _validate_composition_action_is_common_to_both_phases(
             source=source, regime=regime
@@ -641,8 +632,6 @@ def fail_if_a_joint_target_is_unreachable(
 
 def _declares_a_household(regime: Regime) -> bool:
     """Whether `regime` names its members with a `CollectiveUtility`."""
-    from lcm.collective import CollectiveUtility  # noqa: PLC0415 - import cycle
-
     return isinstance(regime.functions.get("utility"), CollectiveUtility)
 
 

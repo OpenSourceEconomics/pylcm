@@ -717,6 +717,8 @@ def _solve_arm(
     with monkeypatch.context() as patch:
         patch.setattr(composition_queries, "_READ_STORED_OUTSIDE_VALUES", stored)
         patch.setattr(outside_values, "read_outside_value", gathered)
+        patch.setattr(policy_queries, "read_outside_value", gathered)
+        patch.setattr(query_information, "read_outside_value", gathered)
         patch.setattr(policy_queries, "_evaluate_query_action", evaluated)
         if chunk is not None:
             patch.setattr(composition_queries, "default_chunk_size", chunk_size)

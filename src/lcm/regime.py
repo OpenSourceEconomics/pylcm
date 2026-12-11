@@ -25,7 +25,6 @@ from _lcm.processes.joint_normal_lowering import lower_joint_normal_processes
 from _lcm.regime_building.transitions import collect_state_transitions
 from _lcm.regime_law import RegimeLaw
 from _lcm.typing import ActionName, FunctionName, RegimeName, StateName
-from _lcm.user_regime_validation import validate_regime
 from _lcm.utils.containers import ensure_containers_are_immutable
 from _lcm.utils.error_messages import path_segment_name_errors
 from lcm.certainty_equivalent import CertaintyEquivalent
@@ -48,6 +47,10 @@ from lcm.transition import (
     StochasticTransition,
 )
 from lcm.typing import UserFunction
+lazy from _lcm.constraints.dynamic_bound import get_floor_node, get_floor_source
+lazy from _lcm.constraints.processed import normalize_constraints
+lazy from _lcm.user_regime_validation import validate_regime
+lazy from lcm.condition import Ref
 
 # One `Regime.states` value; `None` masks a model-level state of the same name.
 type StateEntry = (
@@ -491,10 +494,6 @@ class Regime:
         `CollectiveUtility` is returned unchanged, and reading the view never
         changes the regime.
         """
-        from _lcm.constraints.dynamic_bound import get_floor_node  # noqa: PLC0415
-        from _lcm.constraints.processed import normalize_constraints  # noqa: PLC0415
-        from lcm.condition import Ref  # noqa: PLC0415
-
         functions = dict(decompose_functions(self.functions))
         for name, constraint in self.constraints.items():
             if isinstance(constraint, _PostDecisionLowerBound) and callable(
@@ -740,8 +739,6 @@ class Regime:
                     )
             elif transition is not None:
                 result["next_regime"] = cast("UserFunction", transition)
-        from _lcm.constraints.processed import normalize_constraints  # noqa: PLC0415
-
         normalized = normalize_constraints(
             constraints=cast(
                 "Mapping[FunctionName, ConstraintLike]", self.decomposed_constraints
@@ -765,8 +762,6 @@ class Regime:
         engine_functions: Mapping[FunctionName, UserFunction | Phased | None],
     ) -> Mapping[FunctionName, UserFunction | Phased | None]:
         """Keep original declarations behind the engine's scalar checked views."""
-        from _lcm.constraints.dynamic_bound import get_floor_source  # noqa: PLC0415
-
         restored = dict(engine_functions)
         for name, producer in engine_functions.items():
             raw = self.functions.get(name)

@@ -21,6 +21,8 @@ from lcm.regime_analysis import (
 )
 from lcm.regime_analysis import result_from_report as _result_from_report
 from lcm.typing import Phase
+lazy from _lcm_regime_finder import find_regimes as analyze
+lazy from _lcm_regime_finder.production_render import write_production_report
 
 __all__ = [
     "LinearRegimeCostModel",
@@ -65,8 +67,6 @@ def analyze_regime_structure(
         The typed analysis result.
 
     """
-    from _lcm_regime_finder import find_regimes as analyze  # noqa: PLC0415
-
     selected_cost = LinearRegimeCostModel() if cost_model is None else cost_model
     report = analyze(
         model,
@@ -190,15 +190,8 @@ def find_regimes(
         FileExistsError: If the requested report directory already exists.
 
     """
-    # Import the analysis engine only when explicitly requested.
-    from _lcm_regime_finder import find_regimes as analyze  # noqa: PLC0415
-
     report = analyze(model, facts_backend=facts_backend)
     if output is not None:
-        from _lcm_regime_finder.production_render import (  # noqa: PLC0415
-            write_production_report,
-        )
-
         output.mkdir(parents=True)
         write_production_report(report, output)
     return report

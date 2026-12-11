@@ -11,6 +11,7 @@ from typing import Never, TypedDict, Unpack
 
 import pytest
 
+import _lcm.egm.dcegm_query as dcegm_query_consumer
 from _lcm.egm import finite_negm_query
 from _lcm.egm.dcegm_query import DCEGMQuery
 from _lcm.egm.finite_negm_query import _FiniteRowRead
@@ -75,6 +76,9 @@ def test_read_finite_outer_choices_traces_native_row_reader_once(
     monkeypatch.setattr(finite_negm_query, "_read_finite_native_row", counted_reader)
     monkeypatch.setattr(
         finite_negm_query, "read_finite_outer_choices", stop_after_query
+    )
+    monkeypatch.setattr(
+        dcegm_query_consumer, "read_finite_outer_choices", stop_after_query
     )
     model = build_model(
         variant="negm", n_grid=4, n_periods=3, n_consumption=10, n_outer_grid=4

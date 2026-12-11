@@ -60,6 +60,23 @@ from lcm.shocks import (
     ShockName,
 )
 from lcm.typing import BoolND, FloatND, IntND
+lazy from _lcm.composition_queries import _Available
+lazy from _lcm.current_iid import law_informativeness, law_parameters
+lazy from _lcm.outside_values import read_outside_value
+lazy from _lcm.policy_queries import (
+    _PHYSICAL_CONTEXTS,
+    _PROJECTION,
+    _mapped_query_states,
+    _observation_available,
+    _observation_inputs,
+    _query_availability,
+    _query_cell,
+    _query_landing_checks,
+    map_lanes,
+    query_arguments,
+    stay_table,
+)
+lazy from _lcm.utils.functools import ComposedProjection
 
 type SourceStates = Mapping[str, FloatND | IntND]
 type Frames = Mapping[str, CurrentIIDDrawFrame]
@@ -289,8 +306,6 @@ def _map_product(
     fastest. A group's shock is read off its own axis of that product, so it varies
     only in its group's map. The answers come back flattened in row order.
     """
-    from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
     counts = tuple(count for count, _ in groups)
     strides = tuple(math.prod(counts[axis + 1 :]) for axis in range(len(counts)))
     owner = {
@@ -625,10 +640,6 @@ def _callable_reads(
     and through the parent projection helpers it applies first. Any other
     callable that takes the physical frames could read anything.
     """
-    from _lcm.composition_queries import _Available  # noqa: PLC0415
-    from _lcm.policy_queries import _PHYSICAL_CONTEXTS  # noqa: PLC0415
-    from _lcm.utils.functools import ComposedProjection  # noqa: PLC0415
-
     target = inspect.unwrap(function)
     if isinstance(target, _Available):
         helpers: tuple[Callable[..., PytreeValue], ...] = target.predicates
@@ -1135,8 +1146,6 @@ def stay_read_shocks(
     The action problem reads shocks by name: through its Q/F function and through
     projection helpers that take the query's own physical inputs.
     """
-    from _lcm.policy_queries import _PHYSICAL_CONTEXTS  # noqa: PLC0415
-
     node = definitions[name]
     frame = _frame_shocks(key=name, definitions=definitions)
     function = node.context.Q_and_F_functions[node.read.period]
@@ -1298,8 +1307,6 @@ class InformationQueryCell:
         own lane map, so a term reading only some groups is computed over those
         groups' nodes alone.
         """
-        from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
         pinned = self._pinned(name=self.name)
         size = self._axis(name=self.name, node=self.node)
         positions = jnp.arange(size, dtype=jnp.int32)
@@ -1379,8 +1386,6 @@ class InformationQueryCell:
         shocks from its first entry (`_hold`). Nothing that follows from them
         alone then varies across the group, so the group computes it once.
         """
-        from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
         pinned = self._pinned(name=name)
         classes = self._classes(name=self.name, ancestor=name)
         rows = (
@@ -1459,12 +1464,6 @@ class InformationQueryCell:
         source: SourceStates,
         frames: Frames,
     ) -> BoolND:
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            _PROJECTION,
-            _query_availability,
-        )
-
         if node.available is None:
             return jnp.asarray(a=True)
         available = {
@@ -1492,12 +1491,6 @@ class InformationQueryCell:
         guard: BoolND,
     ) -> QAndFKwargs:
         """The operands a query's shock laws read: its arguments and mapped states."""
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            _PROJECTION,
-            _mapped_query_states,
-        )
-
         available = {
             **(
                 self.projection_operands
@@ -1848,8 +1841,6 @@ class InformationQueryCell:
                 terms.append(weights)
             return frame, jnp.concatenate(terms), named
 
-        from _lcm.policy_queries import map_lanes  # noqa: PLC0415
-
         frame, weights, named = map_lanes(
             function=point,
             operands=jnp.arange(
@@ -1882,16 +1873,6 @@ class InformationQueryCell:
         the weights gain the factor that scales the node's mass to the group
         total.
         """
-        from _lcm.current_iid import (  # noqa: PLC0415
-            law_informativeness,
-            law_parameters,
-        )
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            _observation_available,
-            _observation_inputs,
-        )
-
         plan = target.context.current_iid_plans[target.read.period]
         if plan is None:
             raise ValueError("An observation needs an actual producing law.")
@@ -2106,8 +2087,6 @@ class InformationQueryCell:
                 node=self.definitions[name], period=self.definitions[name].read.period
             )
         )
-        from _lcm.policy_queries import _query_landing_checks  # noqa: PLC0415
-
         members = self.node.value_shape
         kept = self._kept_shape()
         return (
@@ -2138,13 +2117,6 @@ class InformationQueryCell:
         The table holds no participation, which reads the row's composition action
         payoffs; the cell adds it at each row.
         """
-        from _lcm.policy_queries import (  # noqa: PLC0415
-            _PHYSICAL_CONTEXTS,
-            map_lanes,
-            query_arguments,
-            stay_table,
-        )
-
         if self.name == self.realised_root:
             return None
         classes = own_stay_classes(name=self.name, definitions=self.definitions)
@@ -2208,11 +2180,7 @@ class InformationQueryCell:
         row realises. A stored outside read gathers its value from its table at
         those nodes and realises no rows of its own.
         """
-        from _lcm.policy_queries import _PHYSICAL_CONTEXTS, _query_cell  # noqa: PLC0415
-
         if self.outside is not None:
-            from _lcm.outside_values import read_outside_value  # noqa: PLC0415
-
             answer = read_outside_value(
                 node=self.node,
                 table=self.outside,

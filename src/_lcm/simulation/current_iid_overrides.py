@@ -23,6 +23,8 @@ from lcm.typing import (
     UserInitialConditions,
     UserInitialConditionsInput,
 )
+lazy from _lcm.simulation.initial_conditions import resolve_initial_periods
+lazy from _lcm.simulation.shock_paths import _agent_occupancy
 
 type SimulationInitialConditionsInput = Mapping[
     StateName,
@@ -129,12 +131,6 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
     """Validate dated shapes and demanded coverage without uploading full banks."""
     if not entries and not paths:
         return None
-
-    # Entry frames import this module while the shared validator is initializing.
-    from _lcm.simulation.initial_conditions import (  # noqa: PLC0415
-        resolve_initial_periods,
-    )
-    from _lcm.simulation.shock_paths import _agent_occupancy  # noqa: PLC0415
 
     readers = {}
     for regime_name, regime in regimes.items():

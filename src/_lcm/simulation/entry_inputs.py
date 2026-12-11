@@ -31,10 +31,9 @@ from lcm.typing import (
     UserParams,
     UserParamsNode,
 )
+lazy from lcm._solver_api.result import SolutionResult
 
 if TYPE_CHECKING:
-    from lcm._solver_api.result import SolutionResult
-
     type SolutionResultBoundary = SolutionResult
 else:
     # The caller's result reaches this module unvalidated; `retained_solution_buffers`

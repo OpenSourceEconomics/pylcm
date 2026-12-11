@@ -52,14 +52,20 @@ from lcm._solver_api.entries import (
 from lcm._solver_api.result import SolutionResult
 from lcm._solver_api.stores import ArtifactStore, ValueStore
 from lcm.exceptions import ExecutionPlanningError
+lazy from _lcm.egm.upper_envelope.segment_envelope import OwnedEnvelope
+lazy from _lcm.persistence import solution as persistence
+lazy from _lcm.simulation.replay_inputs import PreparedReplayReader
+lazy from _lcm.solution.feasibility import (
+    BoundInputStatus,
+    ContinuationReadCounts,
+    QueryInputStatus,
+)
+lazy from _lcm.typing import ArtifactPayload
+lazy from lcm._solver_api.identity import ArtifactKey
+lazy from lcm.solver_api import ArtifactRef
+lazy from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
-    from _lcm.simulation.replay_inputs import PreparedReplayReader
-    from _lcm.typing import ArtifactPayload
-    from lcm._solver_api.identity import ArtifactKey
-    from lcm.solver_api import ArtifactRef
-    from lcm.typing import RegimeName
-
     type _SolutionInput = SolutionResult
     # A value the budget walk reaches: a store, entry, authority, owned view or
     # prepared reader, a payload or inert metadata, or a container of those.
@@ -225,9 +231,6 @@ class _RetainedBuffers:
         """
         if type(entry) in (_ComponentValueEntry, HostValueEntry):
             return
-        # The archive imports solution ownership; resolve this type only at call time.
-        from _lcm.persistence import solution as persistence  # noqa: PLC0415
-
         if type(entry) in (persistence.DiskValueEntry, persistence.DiskPolicyEntry):
             return
         if type(entry) is not persistence._LazyHdf5Entry:  # noqa: SLF001
@@ -268,17 +271,6 @@ class _RetainedBuffers:
 
     def collect_reader(self, value: _RetainedValue) -> None:
         """Read built-in future carries and prepared roots without building readers."""
-        # Model imports the ownership boundary before simulation readers are complete.
-        from _lcm.egm.upper_envelope.segment_envelope import (  # noqa: PLC0415
-            OwnedEnvelope,
-        )
-        from _lcm.simulation.replay_inputs import PreparedReplayReader  # noqa: PLC0415
-        from _lcm.solution.feasibility import (  # noqa: PLC0415
-            BoundInputStatus,
-            ContinuationReadCounts,
-            QueryInputStatus,
-        )
-
         if type(value) in (
             OwnedEnvelope,
             BoundInputStatus,

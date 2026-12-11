@@ -101,6 +101,7 @@ from lcm.solver_api import (
     SolverIdentity,
 )
 from lcm.typing import Float1D, FloatND, UserFunction
+lazy from _lcm.regime_building.age_normalization import resolve_periodized_nodes
 
 # The continuation channel is defined once in `_lcm.continuation`. Backward
 # induction treats `ContinuationPayload` opaquely; EGM solvers additionally
@@ -889,10 +890,6 @@ def simulation_route(
         The route.
 
     """
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        resolve_periodized_nodes,
-    )
-
     functions = cast(
         "EconFunctionsMapping",
         (

@@ -75,6 +75,7 @@ import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 from typing_extensions import TypedDict
 
+import _lcm.policy_queries as policy_queries_consumer
 from _lcm.regime_building import max_Q_over_a as max_Q_over_a_module
 from _lcm.simulation import programs as simulation_programs_module
 from _lcm.simulation import runtime as simulation_runtime_module
@@ -2123,6 +2124,9 @@ def _simulate_taste_mask_case(
             max_Q_over_a_module,
             "draw_taste_shock_noise",
             _controlled_taste_noise,
+        )
+        patch.setattr(
+            policy_queries_consumer, "draw_taste_shock_noise", _controlled_taste_noise
         )
         result = model.simulate(
             params=_supplied_params(params=params),

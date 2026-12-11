@@ -127,6 +127,11 @@ from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
 from lcm.solver_api import SIMULATION_POLICY
+lazy from _lcm.simulation.simulate import (
+    _active_agents,
+    _current_iid_invalid,
+    _first_empty_action_row,
+)
 
 type _FiniteRankOutput = tuple[
     Mapping[str, jax.ShapeDtypeStruct], jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
@@ -182,13 +187,6 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
     the state through one code's block, and the outputs are gathered back into
     original order.
     """
-    # `simulate` reaches this module through chunk admission, so import lazily.
-    from _lcm.simulation.simulate import (  # noqa: PLC0415
-        _active_agents,
-        _current_iid_invalid,
-        _first_empty_action_row,
-    )
-
     if population < original_population or original_population <= 0 or n_agents <= 0:
         raise ExecutionPlanningError("Chunk profiles need a valid positive population.")
     padded = (

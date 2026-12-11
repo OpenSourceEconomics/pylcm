@@ -46,6 +46,9 @@ from lcm.typing import (
     ReferenceName,
     StateName,
 )
+lazy from _lcm.shock_nodes import resolve_nodes
+lazy from _lcm.shock_quantile import mixture_quantile
+lazy from _lcm.solution.fingerprint import _semantic_fingerprint
 
 type ShockName = str
 type ShockGroupName = str
@@ -553,10 +556,6 @@ class ShockGroup:
         array_writer: CanonicalArrayWriter | None = None,
     ) -> NodeSet:
         """Resolve a rule for an exact age or an explicitly labelled period."""
-        from _lcm.shock_nodes import (  # noqa: PLC0415 - rules import declarations
-            resolve_nodes,
-        )
-
         if isinstance(age, bool) or coordinate_kind not in {"age", "period"}:
             raise ShockDeclarationError(
                 "Node coordinates must be exact ages or explicit periods."
@@ -1081,10 +1080,6 @@ def _continuous_value(
             value = jnp.exp(value)
             return value, jnp.all(~is_represented_zero(value))
     elif isinstance(law, NormalMixture):
-        from _lcm.shock_quantile import (  # noqa: PLC0415 - isolate derivative kernel
-            mixture_quantile,
-        )
-
         value, resolved = mixture_quantile(
             z=coordinate,
             p=parameters["p1"],
@@ -1120,10 +1115,6 @@ def _validate_correlation(
 
 
 def _fingerprint(value: tuple[object, ...]) -> str:  # noqa: PAN001 - semantic fingerprints classify arbitrary nested declarations
-    from _lcm.solution.fingerprint import (  # noqa: PLC0415 - hasher imports model
-        _semantic_fingerprint,
-    )
-
     return _semantic_fingerprint(value)
 
 

@@ -23,6 +23,7 @@ from lcm._solver_api.identity import (
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import CanonicalArrayWriter, FloatND
+lazy from _lcm.persistence.solution import _LazyHdf5Entry
 
 # One numerical solution value: a device or host array, a NumPy scalar, or a real
 # Python number.
@@ -121,8 +122,6 @@ def _materialize_entry(
                 return entry.materialize_from_template_snapshot(
                     template_snapshot=template_snapshot
                 )
-            from _lcm.persistence.solution import _LazyHdf5Entry  # noqa: PLC0415
-
             if type(entry) not in {_CanonicalArtifactEntry, _LazyHdf5Entry}:
                 raise ExecutionPlanningError(
                     "Owned artifact loading requires an exact built-in entry."

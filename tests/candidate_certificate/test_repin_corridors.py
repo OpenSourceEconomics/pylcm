@@ -117,7 +117,7 @@ def test_repin_floor_source_digest_authenticates_exact_overloads(
     ]
     assert functions[-1].decorator_list == []
     assert module._relevant_imports(tree=tree, names={"overload"}) == [
-        "from typing import TYPE_CHECKING, Literal, cast, no_type_check, overload"
+        "from typing import Literal, cast, no_type_check, overload"
     ]
     bindings = module._scope_binding_counts(tree.body)
     assert bindings["overload"] == 1

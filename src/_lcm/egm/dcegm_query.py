@@ -46,6 +46,7 @@ from lcm.typing import (
     ScalarFloat,
     ScalarInt,
 )
+lazy from _lcm.egm.finite_negm_query import read_finite_outer_choices
 
 
 class DCEGMQueryResult(NamedTuple):
@@ -247,10 +248,6 @@ class DCEGMQuery:
         if action_names != self.model.authority.action_names:
             raise TypeError("DC query actions differ from canonical target authority.")
         if self.model.authority.finite_outer is not None:
-            from _lcm.egm.finite_negm_query import (  # noqa: PLC0415
-                read_finite_outer_choices,
-            )
-
             return read_finite_outer_choices(
                 query=self,
                 grid=grid,

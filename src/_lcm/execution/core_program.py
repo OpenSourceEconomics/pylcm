@@ -45,6 +45,7 @@ from _lcm.typing import (
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey
 from lcm.typing import ReferenceName, RegimeName
+lazy from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 
 _CORE_PROGRAM_VERSION = 8
 _INT32_MAX = 2_147_483_647
@@ -569,11 +570,6 @@ class _CheckedCoreVariant:
 
     def __post_init__(self) -> None:
         """Require a callable, a role tree and typed internal-output locators."""
-        from _lcm.execution.output_layout import (  # noqa: PLC0415
-            OutputRole,
-            StateAxesLeading,
-        )
-
         if not callable(self.function):
             raise TypeError("A checked core variant function must be callable.")
         roles = jax.tree.leaves(self.output_roles)

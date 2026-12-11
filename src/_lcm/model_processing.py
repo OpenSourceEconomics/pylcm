@@ -94,6 +94,17 @@ from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
 from lcm.transition import AgeSpecializedFunction, JointTransition, Transition
 from lcm.typing import Phase, UserFunction, UserParams
+lazy from _lcm.constraints.bounds import matches_installed_literal_bound
+lazy from _lcm.constraints.dynamic_bound import (
+    get_floor_source,
+    validate_declared_bounds,
+)
+lazy from _lcm.egm.outer_search import AdaptiveOuterMesh, FiniteOuterGrid
+lazy from _lcm.solution.dcegm import _BoundDCEGM
+lazy from _lcm.solution.egm import _BoundEGM
+lazy from _lcm.solution.nbegm import _BoundNBEGM
+lazy from _lcm.solution.negm import _BoundNEGM
+lazy from _lcm.solution.nnbegm import _BoundNNBEGM
 
 
 def build_regimes_and_template(
@@ -334,8 +345,6 @@ def _validate_borrowing_bound_routes(
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
 ) -> None:
     """Validate floor identities before admitting a numerical solver route."""
-    from _lcm.constraints.dynamic_bound import validate_declared_bounds  # noqa: PLC0415
-
     for regime_name, user_regime in user_regimes.items():
         specs = validate_declared_bounds(
             user_regime=user_regime,
@@ -384,16 +393,6 @@ def _validate_callable_borrowing_solver(
             f"Regime '{regime_name}' declares a callable borrowing "
             f"bound but its savings grid supplies points only at runtime."
         )
-    from _lcm.egm.outer_search import (  # noqa: PLC0415
-        AdaptiveOuterMesh,
-        FiniteOuterGrid,
-    )
-    from _lcm.solution.dcegm import _BoundDCEGM  # noqa: PLC0415
-    from _lcm.solution.egm import _BoundEGM  # noqa: PLC0415
-    from _lcm.solution.nbegm import _BoundNBEGM  # noqa: PLC0415
-    from _lcm.solution.negm import _BoundNEGM  # noqa: PLC0415
-    from _lcm.solution.nnbegm import _BoundNNBEGM  # noqa: PLC0415
-
     if isinstance(
         user_regime.solver, _BoundEGM | _BoundDCEGM | _BoundNBEGM | _BoundNEGM
     ):
@@ -1080,8 +1079,6 @@ def _law_phase_varies(*, solve_obj: UserFunction, sim_obj: UserFunction | None) 
     """
     if solve_obj is sim_obj:
         return False
-    from _lcm.constraints.dynamic_bound import get_floor_source  # noqa: PLC0415
-
     if get_floor_source(function=solve_obj) is get_floor_source(function=sim_obj):
         return False
     if getattr(solve_obj, "_is_auto_identity", False) and getattr(
@@ -1123,8 +1120,6 @@ def _is_solve_proved_post_decision_lower_bound(
     processed = normalize_constraints(
         constraints={constraint_name: cast("ConstraintLike", declaration)}
     )[constraint_name]
-    from _lcm.constraints.bounds import matches_installed_literal_bound  # noqa: PLC0415
-
     solver = user_regime.solver
     while (inner := getattr(solver, "inner", None)) is not None:
         solver = inner

@@ -18,7 +18,6 @@ from dataclasses import replace as dataclass_replace
 from itertools import product
 from math import prod as math_prod
 from typing import (
-    TYPE_CHECKING,
     Literal,
     Protocol,
     cast,
@@ -33,12 +32,30 @@ from dags.annotations import ensure_annotations_are_strings
 from dags.signature import rename_arguments
 from dags.tree import qname_from_tree_path, tree_path_from_qname
 from jax import numpy as jnp
+lazy from dags import get_ancestors
 
 from _lcm.additive_shock_transition import AdditiveShockTransition
 from _lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
 from _lcm.coarse_transition import _CoarseTransitionCell
 from _lcm.composition_actions import CompositionActionFunctionDemand
+from _lcm.constraints.dispositions import (
+    CompileBoundary,
+    ConstraintContext,
+    Evaluate,
+    Reject,
+)
 from _lcm.constraints.dynamic_bound import validate_declared_bounds
+from _lcm.constraints.materialize import as_constraint_function
+from _lcm.constraints.processed import (
+    ProcessedConstraintsMapping,
+    normalize_constraints,
+)
+from _lcm.constraints.routes import (
+    BoundConstraint,
+    ConstraintPlan,
+    ConstraintSite,
+    plan_constraints,
+)
 from _lcm.continuation import (
     ContinuationSpec,
     EGMContinuationSpec,
@@ -96,6 +113,7 @@ from _lcm.execution.placement import (
     SubmeshPlacement,
     plan_submesh_placement,
 )
+from _lcm.gated_edge import GatedEdge
 from _lcm.grids import ContinuousGrid, Grid
 from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.identity_transition import _IdentityTransition
@@ -184,56 +202,6 @@ from _lcm.regime_building.phases import (
     normalize_all_regime_phases,
     phase_variation_paths,
 )
-from _lcm.regime_law import RegimeLaw, RegimeLaws
-from _lcm.shock_registry import ShockBinding
-from _lcm.simulation.program_types import (
-    _PerAgentFunction,
-    route_output_roles,
-    transition_output_roles,
-)
-from _lcm.simulation.programs import (
-    attach_gated_simulation_programs,
-    build_simulation_programs,
-)
-from lcm.grids import DiscreteGrid, IrregSpacedGrid
-from lcm.processes import (
-    NormalIIDProcess,
-    RouwenhorstAR1Process,
-    TauchenAR1Process,
-    TauchenNormalMixtureAR1Process,
-)
-from lcm.shocks import ShockGroupName
-from lcm.state_conditioned import StateConditioned
-from lcm.typing import Phase
-
-if TYPE_CHECKING:
-    from _lcm.solution.dcegm import _BoundDCEGM
-    from _lcm.solution.nbegm import _BoundNBEGM
-    from _lcm.solution.nnbegm import _BoundNNBEGM
-else:
-    # Importing the private bound solver here would close the solution/processing
-    # cycle. Static analysis sees the precise type above; runtime validation only
-    # needs a decoratable broad alias.
-    type _BoundNNBEGM = object
-
-from _lcm.constraints.dispositions import (
-    CompileBoundary,
-    ConstraintContext,
-    Evaluate,
-    Reject,
-)
-from _lcm.constraints.materialize import as_constraint_function
-from _lcm.constraints.processed import (
-    ProcessedConstraintsMapping,
-    normalize_constraints,
-)
-from _lcm.constraints.routes import (
-    BoundConstraint,
-    ConstraintPlan,
-    ConstraintSite,
-    plan_constraints,
-)
-from _lcm.gated_edge import GatedEdge
 from _lcm.regime_building.Q_and_F import (
     EDGE_REF_V_ARG,
     EdgeRows,
@@ -254,6 +222,17 @@ from _lcm.regime_building.transition_invariants import (
     fail_if_transition_namespaces_are_mixed,
 )
 from _lcm.regime_building.V import VInterpolationInfo, create_v_interpolation_info
+from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.shock_registry import ShockBinding
+from _lcm.simulation.program_types import (
+    _PerAgentFunction,
+    route_output_roles,
+    transition_output_roles,
+)
+from _lcm.simulation.programs import (
+    attach_gated_simulation_programs,
+    build_simulation_programs,
+)
 from _lcm.solution.contract import (
     ConstraintRouteContext,
     ContinuationPayload,
@@ -337,9 +316,17 @@ from lcm.exceptions import (
     RegimeInitializationError,
     UnsupportedOperationError,
 )
+from lcm.grids import DiscreteGrid, IrregSpacedGrid
 from lcm.phased import Phased
+from lcm.processes import (
+    NormalIIDProcess,
+    RouwenhorstAR1Process,
+    TauchenAR1Process,
+    TauchenNormalMixtureAR1Process,
+)
 from lcm.regime import Regime as UserRegime
 from lcm.regime import StateTransitionEntry
+from lcm.shocks import ShockGroupName
 from lcm.solver_api import (
     EGM_CONTINUATION,
     ArtifactKey,
@@ -359,6 +346,7 @@ from lcm.solvers import (
     Solver,
     UniformObservedFixedCost,
 )
+from lcm.state_conditioned import StateConditioned
 from lcm.transition import (
     AgeSpecializedGrid,
     JointTransition,
@@ -373,9 +361,43 @@ from lcm.typing import (
     Int1D,
     IntND,
     ParameterName,
+    Phase,
     ReferenceName,
     UserFunction,
 )
+lazy from _lcm.composition_queries import install_composition_policy_queries
+lazy from _lcm.continuation import (
+    EGMRowTopologySpec,
+    _query_evaluator_contract,
+    build_query_model_authority,
+)
+lazy from _lcm.egm.nbegm import collect_nbegm_metadata
+lazy from _lcm.egm.nbegm_constraint_boundaries import (
+    build_nbegm_feasibility_boundary_compiler,
+)
+lazy from _lcm.egm.nbegm_query_model import derive_finite_inner_models
+lazy from _lcm.regime_building.broadcast import root_functions
+lazy from _lcm.regime_building.Q_and_F import BoundedQAndF, has_action_integrity
+lazy from _lcm.simulation.composition_actions import (
+    install_composition_simulation_queries,
+)
+lazy from _lcm.simulation.program_arguments import ACTIVE_AGENTS_ARGUMENT
+lazy from _lcm.solution.dcegm import ExactEnvelope, _BoundDCEGM
+lazy from _lcm.solution.egm import _BoundEGM
+lazy from _lcm.solution.feasibility import (
+    BoundedResult,
+    reduce_bound_input_status,
+    reduce_continuation_read_counts,
+    reduce_query_input_status,
+)
+lazy from _lcm.solution.nbegm import (
+    _BoundNBEGM,
+    _normalize_case_boundary,
+    build_nbegm_interval_recipe,
+)
+lazy from _lcm.solution.negm import _BoundNEGM
+lazy from _lcm.solution.nnbegm import _BoundNNBEGM, _fail_if_nnbegm_phase_variation
+lazy from lcm.condition import Ref
 
 type _TransitionBundles = frozendict[
     RegimeName,
@@ -1150,10 +1172,6 @@ def _ordinary_query_helper_roots(
     *, regime_name: RegimeName, user_regime: FinalizedUserRegime, laws: RegimeLaws
 ) -> Mapping[Phase, tuple[UserFunction, ...]]:
     """Protect helpers read by valuation, reports, laws and incoming edge callbacks."""
-    from _lcm.regime_building.broadcast import (  # noqa: PLC0415 - canonical phase root walk
-        root_functions,
-    )
-
     return frozendict(
         {
             phase: tuple(
@@ -1750,17 +1768,11 @@ class _CanonicalRegimeBuilder:
             for regime in self.representative_user_regimes.values()
         ):
             return declared
-        from _lcm.composition_queries import install_composition_policy_queries  # noqa: PLC0415
-
         declared = install_composition_policy_queries(
             canonical_regimes=declared,
             contexts=solution_contexts,
             value_periods_by_regime=self.value_periods_by_regime,
         )
-        from _lcm.simulation.composition_actions import (  # noqa: PLC0415
-            install_composition_simulation_queries,
-        )
-
         simulation_contexts = {
             name: build.context for name, build in simulation_builds.items()
         }
@@ -1776,9 +1788,6 @@ def _prepare_scalar_egm_query_models(
     processor: _CanonicalRegimeBuilder,
 ) -> frozendict[RegimeName, ScalarEGMQueryModel] | None:
     """Prepare trusted scalar pools once, independently of produced carry metadata."""
-    from _lcm.continuation import build_query_model_authority  # noqa: PLC0415
-    from _lcm.solution.egm import _BoundEGM  # noqa: PLC0415
-
     models = {}
     for name, user_regime in processor.representative_user_regimes.items():
         solver = user_regime.solver
@@ -1854,17 +1863,6 @@ def _prepare_dcegm_query_models(
     processor: _CanonicalRegimeBuilder,
 ) -> frozendict[RegimeName, DCEGMQueryModel] | None:
     """Prepare canonical DC pools from declarations before numerical builders."""
-    from _lcm.continuation import (  # noqa: PLC0415
-        EGMRowTopologySpec,
-        FiniteOuterQuerySpec,
-        build_query_model_authority,
-    )
-    from _lcm.solution.dcegm import (  # noqa: PLC0415
-        ExactEnvelope,
-        _BoundDCEGM,
-    )
-    from _lcm.solution.negm import _BoundNEGM  # noqa: PLC0415
-
     models = {}
     for name, user_regime in processor.representative_user_regimes.items():
         outer_solver = user_regime.solver
@@ -2037,17 +2035,6 @@ def _prepare_nbegm_query_models(
     processor: _CanonicalRegimeBuilder,
 ) -> frozendict[RegimeName, NBEGMQueryModel] | None:
     """Prepare independent NB liquid authority before any numerical core exists."""
-    from _lcm.continuation import (  # noqa: PLC0415
-        EGMRowTopologySpec,
-        build_query_model_authority,
-    )
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-    from _lcm.egm.outer_search import FiniteOuterGrid  # noqa: PLC0415
-    from _lcm.solution.nbegm import (  # noqa: PLC0415
-        _BoundNBEGM,
-        build_nbegm_interval_recipe,
-    )
-    from _lcm.solution.nnbegm import _BoundNNBEGM  # noqa: PLC0415
 
     models = {}
     for name, user_regime in processor.representative_user_regimes.items():
@@ -2233,7 +2220,6 @@ def _nbegm_finite_query_spec(
     cost_target: FunctionName,
 ) -> FiniteOuterQuerySpec | None:
     """Bind a declared finite nested search to its canonical query descriptor."""
-    from _lcm.egm.outer_search import FiniteOuterGrid  # noqa: PLC0415
 
     if finite_solver is None:
         return None
@@ -2257,8 +2243,6 @@ def _with_nbegm_nested_role_models(
     declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
 ) -> NBEGMQueryModel:
     """Attach only the actual nested role models selected by canonical authority."""
-    from _lcm.egm.nbegm_query_model import derive_finite_inner_models  # noqa: PLC0415
-
     if model.authority.finite_outer is not None:
         return dataclass_replace(
             model,
@@ -2346,9 +2330,6 @@ def _nbegm_query_evaluator_targets(
     jump_read: str,
 ) -> tuple[tuple[FunctionName, ...], tuple[FunctionName, ...], list[FunctionName], int]:
     """Resolve source, case and threshold targets from the original declarations."""
-    from _lcm.solution.nbegm import _normalize_case_boundary  # noqa: PLC0415
-    from lcm.condition import Ref  # noqa: PLC0415
-
     source_variables = tuple(
         dict.fromkeys(
             schedule.variable
@@ -2395,13 +2376,7 @@ def _nbegm_evaluated_query_predicates(
     liquid_name: StateName,
 ) -> list[FunctionName]:
     """Separate current-query predicates from supported compiled boundaries."""
-    from _lcm.continuation import _query_evaluator_contract  # noqa: PLC0415
-
     evaluated_predicates = []
-    from _lcm.egm.nbegm_constraint_boundaries import (  # noqa: PLC0415
-        build_nbegm_feasibility_boundary_compiler,
-    )
-
     allowed = (
         frozenset(info.state_names)
         | frozenset(action_names)
@@ -4312,11 +4287,6 @@ def _solver_with_query_authority(
     query_model: ScalarEGMQueryModel | DCEGMQueryModel | NBEGMQueryModel,
 ) -> Solver:
     """Install the same canonical bound and private flags on the owning solver."""
-    from _lcm.solution.egm import _BoundEGM  # noqa: PLC0415
-    from _lcm.solution.nbegm import _BoundNBEGM  # noqa: PLC0415
-    from _lcm.solution.negm import _BoundNEGM  # noqa: PLC0415
-    from _lcm.solution.nnbegm import _BoundNNBEGM  # noqa: PLC0415
-
     if isinstance(solver, _BoundNEGM):
         solver = dataclass_replace(
             solver,
@@ -5601,10 +5571,6 @@ def _validated_bound_nnbegm(
     if not isinstance(solver, NNBEGM):
         return None
 
-    from _lcm.solution.nnbegm import (  # noqa: PLC0415
-        _fail_if_nnbegm_phase_variation,
-    )
-
     _fail_if_nnbegm_phase_variation(
         regime_name=regime_name,
         variations=phase_variation_paths(user_regime=user_regime, law=law),
@@ -5691,8 +5657,6 @@ def _share_finite_nbegm_policy_floor(
     phase_variations: tuple[str, ...],
 ) -> EconFunctionsMapping:
     """Share only the verified invariant floor DAG's qualified canonical nodes."""
-    from dags import get_ancestors  # noqa: PLC0415
-
     bound = model.authority.bound
     pools = model.functions_by_period
     if (
@@ -10142,11 +10106,6 @@ def _build_pointwise_Q_and_F_per_period(
 
     Periods sharing the same Q_and_F object reuse a single compiled function.
     """
-    from _lcm.regime_building.Q_and_F import (  # noqa: PLC0415
-        BoundedQAndF,
-        has_action_integrity,
-    )
-
     agent_mapped_names = (
         *state_action_space.state_names,
         *state_action_space.action_names,
@@ -10186,10 +10145,6 @@ class _AgentPointwiseQAndF:
     function: Callable[..., PytreeValue]
 
     def __post_init__(self) -> None:
-        from _lcm.simulation.program_arguments import (  # noqa: PLC0415 - forward operand namespace
-            ACTIVE_AGENTS_ARGUMENT,
-        )
-
         signature = inspect.signature(self.function)
         publish_signature(
             target=self,
@@ -10206,16 +10161,6 @@ class _AgentPointwiseQAndF:
         )
 
     def __call__(self, **kwargs: PytreeValue) -> PytreeValue:
-        from _lcm.simulation.program_arguments import (  # noqa: PLC0415 - forward operand namespace
-            ACTIVE_AGENTS_ARGUMENT,
-        )
-        from _lcm.solution.feasibility import (  # noqa: PLC0415 - pointwise status owner
-            BoundedResult,
-            reduce_bound_input_status,
-            reduce_continuation_read_counts,
-            reduce_query_input_status,
-        )
-
         active = cast("BoolND | None", kwargs.pop(ACTIVE_AGENTS_ARGUMENT, None))
         result = self.function(**kwargs)
         if type(result) is not BoundedResult:

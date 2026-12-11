@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import _lcm.solution.dcegm as dcegm_consumer
 from _lcm.egm import step
 from _lcm.execution.core_program import core_program_graph
 from _lcm.solution.dcegm import EGMStepBuild
@@ -227,6 +228,7 @@ def test_period_groups_keep_their_actual_child_health_extents(
         return build
 
     monkeypatch.setattr(step, "build_egm_step_functions", observe)
+    monkeypatch.setattr(dcegm_consumer, "build_egm_step_functions", observe)
     model = _model(short_old_health=short_old_health)
     assert recorded["parent"] == {
         0: (("health", 3),),

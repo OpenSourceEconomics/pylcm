@@ -4,7 +4,7 @@ import functools
 from collections.abc import Iterable
 from dataclasses import dataclass, fields, replace
 from enum import IntEnum
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -13,12 +13,7 @@ import numpy as np
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids.discrete import read_at_codes
 from lcm.typing import BoolND, FloatND, IntND, ScalarInt
-
-if TYPE_CHECKING:
-    from _lcm.typing import PytreeChild
-else:
-    # Query records are imported while the engine type vocabulary is initialized.
-    type PytreeChild = object
+lazy from _lcm.typing import PytreeChild
 
 type NumericQueryLeaf = FloatND | IntND | BoolND
 

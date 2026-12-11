@@ -13,6 +13,13 @@ from _lcm.typing import (
     RegimeName,
     TransitionFunctionsMapping,
 )
+lazy from _lcm.regime_building.age_normalization import (
+    periodized_node_signature,
+    periodized_tree_signature,
+    resolve_periodized_node,
+    resolve_periodized_nodes,
+    resolve_periodized_tree,
+)
 
 
 def solver_period_group_key(
@@ -40,11 +47,6 @@ def solver_period_group_key(
         The hashable grouping key.
 
     """
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        periodized_node_signature,
-        periodized_tree_signature,
-    )
-
     grid_signatures = context.period_to_regime_grid_signature
     current_grid_signature = (
         ()
@@ -88,12 +90,6 @@ def resolve_solver_build_context(
     *, context: SolverBuildContext, period: int
 ) -> SolverBuildContext:
     """Resolve every periodized numerical node before a solver constructs DAGs."""
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        resolve_periodized_node,
-        resolve_periodized_nodes,
-        resolve_periodized_tree,
-    )
-
     functions = cast(
         "EconFunctionsMapping",
         resolve_periodized_nodes(mapping=context.functions, period=period),

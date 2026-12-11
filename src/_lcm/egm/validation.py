@@ -114,6 +114,7 @@ from lcm.typing import (
     ScalarInt,
     UserFunction,
 )
+lazy from _lcm.solution.nnbegm import NNBEGM
 
 # A transition declaration as the EGM checks unpack it: a `state_transitions`
 # entry, a regime's engine-view law, or one case of an age schedule.
@@ -1095,10 +1096,6 @@ def _fail_if_target_regime_incompatible(
     Terminal targets are always allowed, and brute-force regimes may target
     DC-EGM regimes (they only consume the target's value-function array).
     """
-    from _lcm.solution.nnbegm import (  # noqa: PLC0415 - finalized family is read after solver modules initialize
-        NNBEGM,
-    )
-
     for target_name in solution_reachability.union_targets(source=regime_name):
         target = user_regimes[target_name]
         if laws[target_name].terminal:

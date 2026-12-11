@@ -1,10 +1,9 @@
 """Mandatory solve/simulation input integrity and independent feasibility summaries."""
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from enum import Enum
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import Literal, NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -34,6 +33,7 @@ from lcm.typing import (
     ScalarFloat,
     ScalarInt,
 )
+lazy from _lcm.execution.output_layout import OutputRoleTree
 
 type FeasibilityCount = Int32[jax.Array, "..."] | Int64[jax.Array, "..."]
 type FeasibilityCounts = tuple[FeasibilityCount, FeasibilityCount]
@@ -42,20 +42,6 @@ type CountedGridSearchOutput = (
     | tuple[FloatND, FeasibilityCount, FeasibilityCount, ScalarBool]
 )
 
-if TYPE_CHECKING:
-    from _lcm.execution.output_layout import OutputRoleTree
-else:
-    # Importing the role resolver here cycles through core_program. The claw
-    # checks the recursive role-tree shape; the existing resolver validates
-    # its exact enum/dataclass leaves before lowering.
-    type OutputRoleTree = (
-        Enum
-        | str
-        | DataclassInstance
-        | tuple[OutputRoleTree, ...]
-        | Mapping[str, OutputRoleTree]
-        | None
-    )
 
 # The same registered record represents numerical outputs and their pure roles.
 type _BoundedPayload = PytreeValue | OutputRoleTree

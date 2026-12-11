@@ -30,6 +30,24 @@ from beartype import beartype
 from dags import with_signature
 
 from _lcm.beartype_conf import REGIME_CONF
+lazy from _lcm.current_iid import (
+    CURRENT_IID_ARGUMENT,
+    CURRENT_IID_NODES_ARGUMENT,
+    CURRENT_IID_ROWS_ARGUMENT,
+)
+lazy from _lcm.regime_building.decoupled import get_decoupled_max_Q_over_a
+lazy from _lcm.regime_building.max_Q_over_a import (
+    get_action_partitioned_max_Q_over_a,
+    get_max_Q_over_a,
+    get_streaming_max_Q_over_a,
+)
+lazy from _lcm.regime_building.Q_and_F import has_objective_profile, runtime_bound_specs
+lazy from _lcm.solution.landing_counts import (
+    LandingCountedGridSearch,
+    fail_on_reached_landings,
+    get_landing_counting_max_Q_over_a,
+    landing_checks_of,
+)
 
 if TYPE_CHECKING:
     from _lcm.current_iid import CurrentIIDPlan
@@ -291,9 +309,7 @@ class GridSearch(Solver):
             ),
         )
 
-    def build_period_kernels(  # noqa: PLR0915
-        self, *, context: SolverBuildContext
-    ) -> SolutionKernels:
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Build one max-Q-over-a period adapter per period.
 
         Periods sharing the same Q_and_F object reuse the same selected program
@@ -301,24 +317,6 @@ class GridSearch(Solver):
         route constructs only the streamed function; its dense evaluator remains an
         independently constructed test oracle rather than a second production path.
         """
-        from _lcm.regime_building.decoupled import (  # noqa: PLC0415
-            get_decoupled_max_Q_over_a,
-        )
-        from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-            get_action_partitioned_max_Q_over_a,
-            get_max_Q_over_a,
-            get_streaming_max_Q_over_a,
-        )
-        from _lcm.regime_building.Q_and_F import (  # noqa: PLC0415
-            has_objective_profile,
-            runtime_bound_specs,
-        )
-        from _lcm.solution.landing_counts import (  # noqa: PLC0415
-            LandingCountedGridSearch,
-            get_landing_counting_max_Q_over_a,
-            landing_checks_of,
-        )
-
         program_functions: dict[int, Callable[..., PytreeValue]] = {}
         broadcast_extents: dict[int, int] = {}
         result: dict[int, PeriodKernel] = {}
@@ -697,8 +695,6 @@ def _fail_if_decoupled_route_is_unsupported(
     *, context: SolverBuildContext, Q_and_F: QAndFFunction
 ) -> None:
     """Refuse a `Decoupled` regime on a route its reduction does not cover."""
-    from _lcm.solution.landing_counts import landing_checks_of  # noqa: PLC0415
-
     unsupported = [
         reason
         for failed, reason in (
@@ -721,9 +717,6 @@ def _classify_action_streaming(
     *, context: SolverBuildContext
 ) -> _ActionStreamingDisposition:
     """Classify one solve route without conflating dense and unsupported cases."""
-    from _lcm.regime_building.Q_and_F import has_objective_profile  # noqa: PLC0415
-    from _lcm.solution.landing_counts import landing_checks_of  # noqa: PLC0415
-
     action_extents = context.state_action_space.actions_grid_shapes
     if context.has_taste_shocks and not context.state_action_space.discrete_actions:
         disposition = (
@@ -918,12 +911,6 @@ class _GridSearchArgumentBuilder:
             "age": ages.values[context.period],
         }
         if self.current_iid_plan is not None:
-            from _lcm.current_iid import (  # noqa: PLC0415
-                CURRENT_IID_ARGUMENT,
-                CURRENT_IID_NODES_ARGUMENT,
-                CURRENT_IID_ROWS_ARGUMENT,
-            )
-
             arguments[CURRENT_IID_ARGUMENT] = {
                 name: dict(flat_params.get(name, {}))
                 for name, _, _ in self.current_iid_plan.bindings
@@ -1147,10 +1134,6 @@ class _GridSearchPeriodKernel:
             out = (*out[:3], *out[4:])
         landing_totals = None
         if self.landing_checks:
-            from _lcm.solution.landing_counts import (  # noqa: PLC0415
-                fail_on_reached_landings,
-            )
-
             *out, landing_totals = cast("tuple[PytreeValue, ...]", out)
             if not self.n_runtime_bounds:
                 fail_on_reached_landings(

@@ -19,7 +19,7 @@ interpolate through one implementation.
 import functools
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -59,15 +59,10 @@ from lcm.typing import (
     StateName,
     StateOrActionName,
 )
-
-if TYPE_CHECKING:
-    from _lcm.execution.output_layout import OutputRoleLeaf
-    from _lcm.typing import PytreeChild
-else:
-    # `_lcm.typing` imports this module, and `_lcm.execution.output_layout` imports
-    # `_lcm.typing`, so neither alias is importable here at runtime.
-    type OutputRoleLeaf = object
-    type PytreeChild = object
+lazy from _lcm.engine import _build_regime_sharding
+lazy from _lcm.execution.execution_plan import visible_devices
+lazy from _lcm.execution.output_layout import OutputRoleLeaf, StateAxesLeading
+lazy from _lcm.typing import PytreeChild
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -742,8 +737,6 @@ def _query_output_role(
     state_names: tuple[StateName, ...],
 ) -> OutputRoleLeaf:
     """Place conditional query banks by fixed states."""
-    from _lcm.execution.output_layout import StateAxesLeading  # noqa: PLC0415
-
     return StateAxesLeading(
         state_names=state_names,
         dtype=leaf.dtype,
@@ -836,10 +829,6 @@ def shard_carry_template(
     rule its value array follows. Where that device is the one a single-device
     solve would have used anyway, the template keeps the default placement.
     """
-    # Function-local: `_lcm.engine` imports `_lcm.continuation`, which imports
-    # `EGMCarry` from this module, so a module-level import cycles.
-    from _lcm.engine import _build_regime_sharding  # noqa: PLC0415
-
     plan = _build_regime_sharding(
         grids=frozendict(grids),
         sharded_state_names=sharded_state_names,
@@ -876,11 +865,6 @@ def _place_carry_template_on_one_device(
     the template there anyway, which is what `placed_V_sharding` does for the
     same regime's value array.
     """
-    # Function-local: `_lcm.execution.execution_plan` reaches `_lcm.typing`,
-    # which imports `EGMCarry` from this module, so a module-level import
-    # cycles.
-    from _lcm.execution.execution_plan import visible_devices  # noqa: PLC0415
-
     visible = visible_devices()
     if devices == (visible[0],) or len(devices) == len(visible):
         return template

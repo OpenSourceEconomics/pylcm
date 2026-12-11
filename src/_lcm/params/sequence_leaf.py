@@ -6,15 +6,7 @@ from typing import TYPE_CHECKING
 import jax
 
 from _lcm.params.mapping_leaf import LeafEntry
-
-if TYPE_CHECKING:
-    from _lcm.typing import PytreeChild
-    from lcm.typing import UserParamsLeaf
-else:
-    # `_lcm.typing` and `lcm.typing` import this module, so their aliases are not
-    # importable here at runtime; the claw admits any value in these slots.
-    type PytreeChild = object
-    type UserParamsLeaf = object
+lazy from _lcm.utils.containers import _make_immutable
 
 
 class UserSequenceLeaf:
@@ -37,8 +29,6 @@ class UserSequenceLeaf:
         data: tuple[LeafEntry, ...]
 
     def __init__(self, data: Sequence[LeafEntry]) -> None:
-        from _lcm.utils.containers import _make_immutable  # noqa: PLC0415
-
         self.data = tuple(_make_immutable(v) for v in data)
 
     def __repr__(self) -> str:

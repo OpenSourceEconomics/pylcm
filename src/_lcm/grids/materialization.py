@@ -6,7 +6,6 @@ a Grid surrogate nor changes the coordinate arithmetic or endpoint ownership.
 """
 
 from functools import partial
-from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -24,12 +23,7 @@ from lcm.grids import (
     PiecewiseLogSpacedGrid,
 )
 from lcm.typing import Float1D, Int1D
-
-if TYPE_CHECKING:
-    from _lcm.materialization import DatedGenerationMaterializer
-else:
-    # The owner protocol imports the grid declarations during runtime initialization.
-    type DatedGenerationMaterializer = object
+lazy from _lcm.materialization import DatedGenerationMaterializer
 
 
 def admitted_grid_extent(*, spec: Grid) -> int:

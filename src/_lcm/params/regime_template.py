@@ -85,6 +85,7 @@ from lcm.transition import (
     TransitionLaw,
 )
 from lcm.typing import ParameterName, Phase, ReferenceName, UserFunction
+lazy from _lcm.regime_building.broadcast import engine_function_names
 
 # A node of a parameter template under construction: an annotation string, or a
 # branch of further nodes keyed by name. Not `NodeTree[str]`: beartype checks the
@@ -390,10 +391,6 @@ def _undemanded_composition_action_helpers(
         or ordinary_roots is None
     ):
         return frozenset()
-    from _lcm.regime_building.broadcast import (  # noqa: PLC0415 - shared solver root vocabulary
-        engine_function_names,
-    )
-
     ignored = set()
     required = set()
     protected = (set(template_functions) - user_regime.decomposed_functions.keys()) | {

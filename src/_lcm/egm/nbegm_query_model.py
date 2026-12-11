@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
+lazy from dataclasses import replace
 
 from _lcm.continuation import EGMQuerySpec
 from _lcm.typing import (
@@ -17,6 +18,12 @@ from lcm.typing import (
     ReferenceName,
     StateName,
     UserFunction,
+)
+lazy from _lcm.continuation import build_query_model_authority
+lazy from _lcm.solution.nbegm import build_nbegm_interval_recipe
+lazy from _lcm.solution.negm import (
+    _with_no_adjustment_outer_function,
+    _without_outer_post_decision,
 )
 
 
@@ -105,15 +112,6 @@ def _derive_inner_models(
     declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
 ) -> Mapping[str, NBEGMQueryModel]:
     """Preserve each nested role's real function pool and interval ownership."""
-    from dataclasses import replace  # noqa: PLC0415
-
-    from _lcm.continuation import build_query_model_authority  # noqa: PLC0415
-    from _lcm.solution.nbegm import build_nbegm_interval_recipe  # noqa: PLC0415
-    from _lcm.solution.negm import (  # noqa: PLC0415
-        _with_no_adjustment_outer_function,
-        _without_outer_post_decision,
-    )
-
     outer = model.authority.finite_outer
     if outer is None:
         raise TypeError("Derived nested roles require their canonical descriptor.")

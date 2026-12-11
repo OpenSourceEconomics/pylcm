@@ -17,6 +17,7 @@ import jax.numpy as jnp
 import pytest
 from pandas.testing import assert_frame_equal
 
+import _lcm.solution.generation as generation_consumer
 import lcm.model as model_module
 from _lcm.persistence import solution as solution_persistence
 from _lcm.solution import fingerprint as fingerprint_module
@@ -109,6 +110,7 @@ def test_declared_authority_is_built_once_per_model(
     model, params, _initial_conditions = _small_grid_search_inputs()
     builds = _Counter(model_authority_module.build_solution_authority)
     monkeypatch.setattr(model_authority_module, "build_solution_authority", builds)
+    monkeypatch.setattr(generation_consumer, "build_solution_authority", builds)
     structure_walks = _Counter(fingerprint_module.fingerprint_model_structure)
     monkeypatch.setattr(model_module, "fingerprint_model_structure", structure_walks)
 

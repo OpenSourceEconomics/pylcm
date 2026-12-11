@@ -16,10 +16,9 @@ from collections.abc import Hashable
 from typing import TYPE_CHECKING
 
 from _lcm.typing import RegimeName
+lazy from _lcm.regime_building.V import VInterpolationInfo
 
 if TYPE_CHECKING:
-    from _lcm.regime_building.V import VInterpolationInfo
-
     type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
 else:
     # `VInterpolationInfo`'s module imports `lcm.regime`, which closes a cycle

@@ -13,7 +13,7 @@ slices; everything downstream consumes the slices.
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from _lcm.coarse_transition import _CoarseTransitionCell
 from _lcm.composition_actions import composition_action_for_phase
@@ -39,13 +39,7 @@ from lcm.transition import (
     _literal_joint_support_schema,
 )
 from lcm.typing import UserFunction
-
-if TYPE_CHECKING:
-    from lcm.regime import Regime
-else:
-    # `lcm.regime` imports this module, so `Regime` is not importable here at
-    # runtime; a regime's own constructor checks its fields.
-    type Regime = object
+lazy from lcm.regime import Regime
 
 type _PhaseStateTransition = (
     UserFunction

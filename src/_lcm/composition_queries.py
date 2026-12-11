@@ -77,6 +77,14 @@ from lcm.typing import (
     StateName,
     UserFunction,
 )
+lazy from _lcm.model_graph import _composition_action_is_statically_unavailable
+lazy from _lcm.query_information import (
+    _composition_action_available,
+    _frame_shocks,
+    stay_read_shocks,
+)
+lazy from _lcm.regime_building.processing import _process_one_function
+lazy from _lcm.shock_projection import _law_record, validate_observed_laws
 
 # Whether the solve's composition action graphs mark the outside reads proved aligned.
 # Read once per lowering when the model is built; simulation and participation graphs
@@ -600,10 +608,6 @@ class _QueryGraphBuilder:
         function: Callable[..., PytreeValue],
     ) -> Callable[..., PytreeValue]:
         """Reuse the phase helper DAG and its exact public parameter namespace."""
-        from _lcm.regime_building.processing import (  # noqa: PLC0415 - post-all-context cycle
-            _process_one_function,
-        )
-
         context = self.contexts[owner]
         renamed = _process_one_function(
             func=cast("UserFunction", function),
@@ -651,8 +655,6 @@ class _QueryGraphBuilder:
         composition action, and each projected state follows its destination grid's
         `off_grid` rule in this period (`ProjectedGridRule`).
         """
-        from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
         if kind not in {QueryKind.RAW, QueryKind.PARTICIPATING, QueryKind.FULL}:
             raise ValueError(
                 "The policy graph builder requires Raw, Participating or Full."
@@ -937,8 +939,6 @@ class _QueryGraphBuilder:
         policy_information: frozenset[str],
     ) -> tuple[dict[str, str], _CompositionReducer]:
         """Expand only declared benchmarks and consent Raw reads."""
-        from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
         context = self.contexts[owner]
         current_plan = context.current_iid_plans.get(self.period)
         physical_names = (
@@ -1570,8 +1570,6 @@ def _participating_read_keeps_composition_action(
     composition action needs consent or is unavailable at every state of the period; a
     Raw read never applies it.
     """
-    from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
     declaration = composition_action_for_phase(
         declaration=context.user_regimes_at(period=period)[owner].composition_action,
         phase="simulate",
@@ -1593,8 +1591,6 @@ def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
     composition action is available only on some nodes of one drawn group, that group is
     drawn among those nodes (`QueryNode.draw_condition`).
     """
-    from _lcm.query_information import _frame_shocks, stay_read_shocks  # noqa: PLC0415
-
     node = nodes[root]
     if node.sample is None:
         return
@@ -1679,12 +1675,6 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
     keeps the available nodes and the first unavailable one, which stands for all of
     them (`QueryNode.available_nodes`). A predicate true at every node changes nothing.
     """
-    from _lcm.query_information import (  # noqa: PLC0415
-        _composition_action_available,
-        _frame_shocks,
-        stay_read_shocks,
-    )
-
     node = nodes[root]
     predicate = node.composition_action_availability
     plan = node.context.current_iid_plans.get(node.read.period)
@@ -1932,8 +1922,6 @@ def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed p
     Both reads belong to one builder, which reads every node in its one phase and
     period, so the phases and periods of the two reads never differ.
     """
-    from _lcm.shock_projection import _law_record  # noqa: PLC0415
-
     if source is target:
         return None
     source_plan = source.context.current_iid_plans.get(period)
@@ -2048,8 +2036,6 @@ def _validate_query_projection_bindings(
     declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> None:
     """Prove one law for every shock a caller sees and its query reads."""
-    from _lcm.shock_projection import validate_observed_laws  # noqa: PLC0415
-
     for node in nodes.values():
         if not node.ancestors:
             continue
@@ -2368,8 +2354,6 @@ def _context_structure(*, node: QueryNode) -> _Structure:
     its bindings and the content of its node arrays, because every period holds
     a plan of its own.
     """
-    from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
     context, period = node.context, node.read.period
     shared = tuple(
         id(getattr(context, item.name))
@@ -2431,8 +2415,6 @@ def _validate_consent_context(
     declaration: CompositionAction,
 ) -> None:
     """Do not omit a member or invent an ambiguous counterparty Raw channel."""
-    from lcm.exceptions import RegimeInitializationError  # noqa: PLC0415
-
     counterparty = cast("Consent", declaration.rule).counterparty
     if contexts[source].members != ("self",) or contexts[
         counterparty.regime

@@ -44,6 +44,10 @@ from lcm.typing import (
     ScalarInt,
     StateName,
 )
+lazy from _lcm.simulation.simulate import (
+    _prepare_nnbegm_candidate_bank,
+    _rank_nnbegm_candidate_bank,
+)
 
 POLICY_PREPARE = "simulate_policy_prepare"
 POLICY_RANK = "simulate_policy_rank"
@@ -249,12 +253,6 @@ class _Prepare:
         params: FlatRegimeParams,
         age: ScalarFloat | ScalarInt,
     ) -> PytreeValue:
-        # Imported at execution to keep declaration construction independent of
-        # the forward coordinator's import order.
-        from _lcm.simulation.simulate import (  # noqa: PLC0415
-            _prepare_nnbegm_candidate_bank,
-        )
-
         bank = _prepare_nnbegm_candidate_bank(
             regime=self.regime,
             sim_policy=payload.restore(),
@@ -290,10 +288,6 @@ class _Rank:
         )
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
-        from _lcm.simulation.simulate import (  # noqa: PLC0415
-            _rank_nnbegm_candidate_bank,
-        )
-
         payload = cast("ReplayPayload", arguments.pop("payload"))
         bank = cast("tuple[jax.Array, ...]", arguments.pop("bank"))
         states = arguments.pop("canonical_states")

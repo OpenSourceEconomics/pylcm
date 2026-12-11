@@ -56,6 +56,11 @@ from _lcm.typing import (
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ActionName, ReferenceName, RegimeName
+lazy from _lcm.simulation.simulate import (
+    _lookup_values_from_indices,
+    _reads_egm_policy_first,
+    policy_first_operation,
+)
 
 # Output descriptors of the finite ranking stage: the chosen actions, the value
 # they attain, and the nested-policy fallback flag.
@@ -136,13 +141,6 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     the one before; the wave compiles and publishes them to the runtime's cache,
     and no profile is returned.
     """
-    # The dispatch module imports the complete chunk-profile constructor.
-    from _lcm.simulation.simulate import (  # noqa: PLC0415
-        _lookup_values_from_indices,
-        _reads_egm_policy_first,
-        policy_first_operation,
-    )
-
     for descriptor in (ordinary_key, taste_key):
         if descriptor is not None and (
             descriptor.shape != ()

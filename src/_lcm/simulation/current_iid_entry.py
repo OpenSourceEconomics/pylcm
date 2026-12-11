@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -59,12 +59,7 @@ from lcm.typing import (
     ReferenceName,
     RegimeName,
 )
-
-if TYPE_CHECKING:
-    from _lcm.policy_queries import ScalarPolicyQueries
-else:
-    # Policy queries import engine, whose simulation slots import this module.
-    type ScalarPolicyQueries = object
+lazy from _lcm.policy_queries import ScalarPolicyQueries
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

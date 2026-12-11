@@ -9,6 +9,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import _lcm.egm.nbegm_query_model as nbegm_query_model_consumer
+import _lcm.solution.negm as negm_consumer
 from _lcm import continuation as authority_module
 from _lcm.continuation import EGMQuerySpec
 from _lcm.egm.nbegm import collect_nbegm_metadata
@@ -192,6 +194,30 @@ def _observe_real_builders(
     monkeypatch.setattr(processing, "_prepare_nbegm_query_models", prepare)
     monkeypatch.setattr(
         authority_module,
+        "build_query_model_authority",
+        _record_authorities(
+            function=authority_module.build_query_model_authority,
+            authorities=authorities,
+        ),
+    )
+    monkeypatch.setattr(
+        nbegm_query_model_consumer,
+        "build_query_model_authority",
+        _record_authorities(
+            function=authority_module.build_query_model_authority,
+            authorities=authorities,
+        ),
+    )
+    monkeypatch.setattr(
+        processing,
+        "build_query_model_authority",
+        _record_authorities(
+            function=authority_module.build_query_model_authority,
+            authorities=authorities,
+        ),
+    )
+    monkeypatch.setattr(
+        negm_consumer,
         "build_query_model_authority",
         _record_authorities(
             function=authority_module.build_query_model_authority,

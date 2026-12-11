@@ -68,6 +68,7 @@ from lcm.typing import (
     ScalarFloat,
     StateName,
 )
+lazy from _lcm.processes.ar1_on_nodes import _TauchenOnNodesProcess
 
 __all__ = [
     "JointNormalIIDProcess",
@@ -441,10 +442,6 @@ class TauchenAR1Process(_AR1Process):
             innovation_nodes=innovation_nodes,
             innovation_weights=innovation_weights,
         )
-        from _lcm.processes.ar1_on_nodes import (  # noqa: PLC0415 - subclasses this class
-            _TauchenOnNodesProcess,
-        )
-
         return _TauchenOnNodesProcess(
             transition_rule=transition_rule,
             innovation_nodes=quadrature_nodes,

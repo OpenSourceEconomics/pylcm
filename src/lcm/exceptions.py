@@ -8,14 +8,12 @@ package does not re-export them.
 """
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
 
 # `_lcm.typing` imports this module (through `_lcm.beartype_conf`), and no
 # runtime check reads the exception attributes, so the alias is imported for
 # type checking only.
-if TYPE_CHECKING:
-    from _lcm.typing import JSONValue, PeriodToRegimeToVArr
-    from lcm.typing import RegimeName
+lazy from _lcm.typing import JSONValue, PeriodToRegimeToVArr
+lazy from lcm.typing import RegimeName
 
 
 class PyLCMError(Exception):

@@ -46,7 +46,7 @@ name the offending cell instead of publishing a guess.
 
 import functools
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, NamedTuple, cast, overload
+from typing import NamedTuple, cast, overload
 
 import jax
 import jax.numpy as jnp
@@ -64,12 +64,7 @@ from lcm.typing import (
     ScalarBool,
     ScalarInt,
 )
-
-if TYPE_CHECKING:
-    from _lcm.typing import PytreeChild
-else:
-    # The internal type vocabulary imports EGM carries and their owned rows.
-    type PytreeChild = object
+lazy from _lcm.typing import PytreeChild
 
 # Static capacity for the number of x-monotone runs that may cover one node cell.
 # One discrete action can fold arbitrarily often, so this is a validated capacity,

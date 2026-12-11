@@ -17,6 +17,7 @@ from typing import Literal, NamedTuple, cast, overload
 import jax
 import jax.numpy as jnp
 from beartype import beartype
+lazy from dags import concatenate_functions
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.bounds import proves_the_savings_grids_lower_bound
@@ -146,6 +147,37 @@ from lcm.typing import (
     StateName,
     ValueND,
 )
+lazy from _lcm.egm.declared_law import (
+    build_declared_liquid_law,
+    fail_if_declared_law_is_not_increasing,
+)
+lazy from _lcm.egm.interp import interp_on_prepared_grid, prepare_padded_grid
+lazy from _lcm.egm.one_asset_egm_step import egm_one_asset_step
+lazy from _lcm.egm.preferences import (
+    get_discount_factor_reader,
+    get_preferences_builder,
+)
+lazy from _lcm.egm.regime_introspection import (
+    _as_dcegm,
+    _get_child_discrete_actions,
+    _get_child_resources,
+)
+lazy from _lcm.egm.validation import (
+    _call_with_varied,
+    _continuous_non_process_names,
+    _dag_ancestors,
+    _grid_sample,
+    _isclose,
+    _solve_grids,
+    fail_if_custom_koopmans_aggregator,
+    fail_if_declared_lower_bound_disagrees_with_the_grid,
+)
+lazy from _lcm.regime_building.age_normalization import (
+    periodized_tree_signature,
+    resolve_periodized_node,
+    resolve_periodized_nodes,
+)
+lazy from lcm.solvers import DCEGM
 
 # A jit-able one-row core: the value array and the marginal-value carry on the
 # liquid grid.
@@ -259,19 +291,6 @@ class EGM(OneMarginSolver):
         callable is rejected.
         """
         bound = cast("_BoundEGM", self)
-        from dags import concatenate_functions  # noqa: PLC0415
-
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            _call_with_varied,
-            _continuous_non_process_names,
-            _dag_ancestors,
-            _grid_sample,
-            _isclose,
-            _solve_grids,
-            fail_if_custom_koopmans_aggregator,
-            fail_if_declared_lower_bound_disagrees_with_the_grid,
-        )
-
         regime_name = context.regime_name
         user_regime = context.user_regimes[regime_name]
         fail_if_custom_koopmans_aggregator(
@@ -504,10 +523,6 @@ class EGM(OneMarginSolver):
         cover, and the Euler inversion the step runs is the one that
         aggregator implies.
         """
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            fail_if_custom_koopmans_aggregator,
-        )
-
         fail_if_custom_koopmans_aggregator(
             regime_name=context.regime_name,
             user_regime=context.user_regimes[context.regime_name],
@@ -603,8 +618,6 @@ class EGM(OneMarginSolver):
         # the regime's felicity, its marginal, and its inverse are functions of.
         consumption_action = next(iter(context.state_action_space.continuous_actions))
 
-        from _lcm.egm.declared_law import build_declared_liquid_law  # noqa: PLC0415
-
         variable_names = (
             frozenset(context.state_action_space.states)
             | frozenset(context.state_action_space.continuous_actions)
@@ -639,12 +652,6 @@ class EGM(OneMarginSolver):
             next_dc_model = (context.dcegm_query_models or {}).get(target) or (
                 context.nbegm_query_models or {}
             ).get(target)
-            from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-                periodized_tree_signature,
-                resolve_periodized_node,
-                resolve_periodized_nodes,
-            )
-
             literal_dc_resources = (
                 _build_literal_dc_resource_transport(
                     context=context,
@@ -1003,13 +1010,6 @@ def _build_literal_dc_resource_transport(
     target_period: int,
 ) -> _LiteralDCResourceTransport | None:
     """Bind a literal one-row DC target's canonical resource coordinate map."""
-    from _lcm.egm.regime_introspection import (  # noqa: PLC0415
-        _as_dcegm,
-        _get_child_discrete_actions,
-        _get_child_resources,
-    )
-    from lcm.solvers import DCEGM  # noqa: PLC0415
-
     user_regime = context.user_regimes_at(period=target_period)[target]
     if not isinstance(user_regime.solver, DCEGM):
         return None
@@ -1346,10 +1346,6 @@ class _EGMArgumentBuilder:
         probability must be a distribution on its own, under the same tolerance
         and sign test the grid-search continuation applies, at every liquid node.
         """
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            resolve_periodized_node,
-        )
-
         pool = {
             **self.bound_params,
             **union_free_params(
@@ -1417,10 +1413,6 @@ class _EGMArgumentBuilder:
             "period": jnp.int32(period),
             "age": age,
         }
-        from _lcm.egm.declared_law import (  # noqa: PLC0415
-            fail_if_declared_law_is_not_increasing,
-        )
-
         saving_nodes = self.savings_grid
         floor = saving_nodes[0]
         status = None
@@ -1805,8 +1797,6 @@ def _read_literal_dc_linear_child(
     prepared: tuple[Float1D, ScalarInt],
 ) -> tuple[FloatND, FloatND]:
     """Read a refined literal child row using its shared prepared linear prefix."""
-    from _lcm.egm.interp import interp_on_prepared_grid  # noqa: PLC0415
-
     search_grid, valid_length = prepared
     read = functools.partial(
         interp_on_prepared_grid,
@@ -1848,12 +1838,6 @@ def _build_egm_core(
     felicity trio is bound out of `functions` at each call, and beta is read
     off the aggregator's own signature.
     """
-    from _lcm.egm.one_asset_egm_step import egm_one_asset_step  # noqa: PLC0415
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_discount_factor_reader,
-        get_preferences_builder,
-    )
-
     build_preferences = get_preferences_builder(
         functions=functions,
         utility_name=utility_name,
@@ -2178,8 +2162,6 @@ class _EGMCore:
                 "Feature rows require the model-bound query adapter."
             )
         elif self.literal_dc_child:
-            from _lcm.egm.interp import prepare_padded_grid  # noqa: PLC0415
-
             prepared_literal_child = prepare_padded_grid(next_liquid_grid)
             child_value, child_marginal = _read_literal_dc_linear_child(
                 query=next_liquid,
@@ -2291,8 +2273,6 @@ class _EGMCore:
                 raise TypeError(
                     "A literal DC valuation lacks its canonical resource map."
                 )
-            from _lcm.egm.interp import interp_on_prepared_grid  # noqa: PLC0415
-
             resource_landing = self.literal_dc_resources.value(
                 next_liquid=valuation_landing,
                 params=params,

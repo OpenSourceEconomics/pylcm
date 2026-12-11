@@ -147,6 +147,7 @@ from lcm.typing import (
     ReferenceName,
     StateName,
 )
+lazy from _lcm.regime_building.max_Q_over_a import _get_extra_param_names
 
 type ActionPartsDecisionOutput = tuple[
     IntND, FloatND, FloatND, BoolND, FloatND, FloatND
@@ -906,10 +907,6 @@ def _decision_body(
             agent_arg_names=agent_arg_names,
             n_bound_records=n_bound_records,
         )
-    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-        _get_extra_param_names,
-    )
-
     action_names = context.state_action_space.action_names
     state_names = context.state_action_space.state_names
     q_and_f_arg_names = frozenset(inspect.signature(Q_and_F).parameters)

@@ -20,10 +20,9 @@ from _lcm.grids import ContinuousGrid, Grid
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.typing import StateName, StateOrActionName
 from lcm.phased import Phased
+lazy from lcm.regime import Regime as UserRegime
 
 if TYPE_CHECKING:
-    from lcm.regime import Regime as UserRegime
-
     type _RegimeClass = type[UserRegime]
 else:
     # `lcm.__init__` binds `UserRegime` by calling `_bind_forward_refs`, so the

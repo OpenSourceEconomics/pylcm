@@ -278,6 +278,54 @@ from lcm.typing import (
     UserFunction,
     ValueND,
 )
+lazy from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME
+lazy from _lcm.egm.continuation import (
+    _BoundContinuation,
+    _ChildCarryReader,
+    bind_continuation,
+    build_continuation_plan,
+    euler_draw_nodes,
+    get_egm_continuation_targets,
+    stochastic_node_axes,
+)
+lazy from _lcm.egm.interp import locate_on_grid
+lazy from _lcm.egm.nbegm import collect_nbegm_metadata
+lazy from _lcm.egm.nbegm_breakpoints import (
+    affine_coefficients,
+    clamp_breakpoints_to_grid,
+    linear_asset_selection_preimage,
+)
+lazy from _lcm.egm.nbegm_constraint_boundaries import (
+    build_nbegm_feasibility_boundary_compiler,
+)
+lazy from _lcm.egm.nbegm_routes import case_piece_routes
+lazy from _lcm.egm.nbegm_step import (
+    _law_at_savings,
+    nbegm_discrete_envelope_step,
+    nbegm_multi_interval_step_savings,
+    nbegm_per_interval_continuation_step_savings,
+    nbegm_unified_step_savings,
+)
+lazy from _lcm.egm.nbegm_validation import (
+    find_ast_violations,
+    find_jaxpr_violations,
+    is_smooth_helper,
+)
+lazy from _lcm.egm.preferences import (
+    NEWTON_ACTION_FLOOR,
+    concatenate_regime_function,
+    get_preferences_builder,
+    newton_action_ceiling,
+    preferences_from_utility,
+)
+lazy from _lcm.egm.validation import (
+    fail_if_declared_lower_bound_disagrees_with_the_grid,
+    fail_if_kernel_grids_withhold_their_points,
+    fail_if_off_node_process_enters_utility,
+)
+lazy from _lcm.regime_building.age_normalization import periodized_tree_signature
+lazy from lcm.exceptions import NBEGMCaseError
+lazy from lcm.transition import StochasticTransition
 
 if TYPE_CHECKING:
     from _lcm.egm.continuation import ContinuationPlan, _ChildRead
@@ -708,11 +756,6 @@ class NBEGM(OneMarginSolver):
         compiler. Their transitive leaves must fit the actual states, discrete
         actions, parameters and clock; continuous actions remain unavailable.
         """
-        from _lcm.egm.nbegm_constraint_boundaries import (  # noqa: PLC0415
-            build_nbegm_feasibility_boundary_compiler,
-        )
-        from _lcm.egm.nbegm_routes import case_piece_routes  # noqa: PLC0415
-
         bound = cast("_BoundNBEGM", self)
         evaluated_predicate_inputs = (
             (
@@ -747,12 +790,6 @@ class NBEGM(OneMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate grids the kernel reads and the declared borrowing limit."""
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            fail_if_declared_lower_bound_disagrees_with_the_grid,
-            fail_if_kernel_grids_withhold_their_points,
-            fail_if_off_node_process_enters_utility,
-        )
-
         user_regime = context.user_regimes[context.regime_name]
         bound = cast("_BoundNBEGM", self)
         fail_if_off_node_process_enters_utility(
@@ -841,8 +878,6 @@ class NBEGM(OneMarginSolver):
 
         An outer solver nesting this one appends the axis to its own programs.
         """
-        from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
         bound = cast("_BoundNBEGM", self)
         representative_period = context.regimes_to_active_periods[context.regime_name][
             0
@@ -978,10 +1013,6 @@ class NBEGM(OneMarginSolver):
         is_discrete: bool,
     ) -> SolutionKernels:
         """Build the native case/discrete/schedule kernels on one liquid state."""
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            periodized_tree_signature,
-        )
-
         bound = cast("_BoundNBEGM", self)
         # Every route below solves the additive expected-utility step; only the
         # ride-along route above carries the Epstein-Zin kernels. Reject a
@@ -1350,7 +1381,7 @@ class NBEGM(OneMarginSolver):
         liquid_state_name = cast("_BoundNBEGM", self).continuous_state
         return any(name != liquid_state_name for name in space.state_names)
 
-    def _build_ride_along_kernels(  # noqa: PLR0915 - original ride constructor and transient admission
+    def _build_ride_along_kernels(
         self,
         *,
         context: SolverBuildContext,
@@ -1368,10 +1399,6 @@ class NBEGM(OneMarginSolver):
         cell block's continuation and runs its 1-D liquid solve before the next
         block.
         """
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            periodized_tree_signature,
-        )
-
         bound = cast("_BoundNBEGM", self)
 
         liquid_grid = (
@@ -2288,8 +2315,6 @@ def _build_nbegm_source_floor(
         )
     if bound.lower_target is None:
         raise TypeError("An NB callable bound lacks its canonical target.")
-    from _lcm.egm.preferences import concatenate_regime_function  # noqa: PLC0415
-
     lower = concatenate_regime_function(
         functions=context.functions, target=bound.lower_target
     )
@@ -2837,17 +2862,6 @@ def _validate_nbegm_case_piece_declarations(
             branching the Euler inversion cannot absorb.
 
     """
-    import inspect  # noqa: PLC0415
-
-    import jax.numpy as jnp  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-    from _lcm.egm.nbegm_validation import (  # noqa: PLC0415
-        find_ast_violations,
-        find_jaxpr_violations,
-        is_smooth_helper,
-    )
-
     user_regime = context.user_regimes[context.regime_name]
     bound = cast("_BoundNBEGM", solver)
     functions = context.solve_functions
@@ -2892,8 +2906,6 @@ def _validate_nbegm_case_piece_declarations(
                 probe_failure=solver.probe_failure,
             )
     if violations:
-        from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
         msg = "NBEGM smoothness gate failed:\n" + "\n".join(violations)
         raise NBEGMCaseError(msg)
 
@@ -2915,10 +2927,6 @@ def _validate_nbegm_boundary_scope(
     A budget outside that shape is declarable as a `lcm.piecewise_affine`
     schedule, which carries kinks, jumps, and floors together.
     """
-    import inspect  # noqa: PLC0415
-
-    from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
     for piece_set in registry.piece_sets:
         if piece_set.output != _NBEGM_SPLIT_OUTPUT:
             msg = (
@@ -2954,8 +2962,6 @@ def _normalize_case_boundary(
     reserved_names: frozenset[str],
 ) -> tuple[Const | Ref, bool, EqualityOwner]:
     """Normalize either operand direction to lower/upper coordinate ownership."""
-    from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
     if boundary.kind != "jump":
         msg = (
             "NBEGM case boundaries declare `kind='jump'`; "
@@ -3147,8 +3153,6 @@ def _fail_if_budget_node_differs_from_kernel_cash_on_hand(
 
 def _parameter_names(func: TransitionFunction) -> frozenset[str]:
     """Return a function's parameter names, empty when it has no signature."""
-    import inspect  # noqa: PLC0415
-
     try:
         return frozenset(inspect.signature(func).parameters)
     except TypeError, ValueError:
@@ -3239,10 +3243,6 @@ def _collect_nbegm_case_spec(
     A literal threshold is bound as a JAX scalar of `dtype`, the float dtype of the
     kernel's grids, so the compiled body compares against it without converting.
     """
-    import inspect  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     functions = context.solve_functions
     registry = collect_nbegm_metadata(functions=functions)
     if len(registry.piece_sets) != 1:
@@ -3300,10 +3300,6 @@ def _case_threshold_resolver(
     dtype: DTypeLike,
 ) -> _LiteralCaseThreshold | _ParameterCaseThreshold | _ComputedCaseThreshold:
     """Compile a case threshold without inventing a second predicate."""
-    import inspect  # noqa: PLC0415
-
-    from lcm.exceptions import NBEGMCaseError  # noqa: PLC0415
-
     if isinstance(threshold, Const):
         return _LiteralCaseThreshold(literal=jnp.asarray(threshold.value, dtype=dtype))
 
@@ -3349,10 +3345,6 @@ def _build_nbegm_core(
     threshold from the regime's flat params, runs the two-case EGM merge, and
     returns the value array and the marginal-value carry on the liquid grid.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMCaseCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -3408,8 +3400,6 @@ class _NBEGMCaseCore:
         **params: ValueND,
     ) -> _RawNBEGMOutput:
         """Solve one period of the case-piece regime on the liquid grid."""
-        from _lcm.egm.nbegm_step import nbegm_one_asset_step  # noqa: PLC0415
-
         case_spec = self.case_spec
         preferences = self.build_preferences(params)
         subsidy_below = case_spec.below_callable(
@@ -3496,8 +3486,6 @@ def _fail_if_discrete_action_feeds_continuation(
     regime transition all become branch-dependent for free. Each branch then reads its
     own next-state coordinate and its own alive-vs-target weighting.
     """
-    import inspect  # noqa: PLC0415
-
     transition_probs = context.compute_regime_transition_probs
     if (
         not allow_continuation_feed
@@ -3595,8 +3583,6 @@ def _state_laws(
     targets. The regime transition and the stochastic weight laws carry no
     state coordinate, so neither is yielded.
     """
-    from lcm.transition import StochasticTransition  # noqa: PLC0415
-
     for target_laws in transitions.values():
         for law_name, candidate in target_laws.items():
             if law_name.startswith("weight_"):
@@ -4342,10 +4328,6 @@ class _LiquidAffinityProbe:
         self, *, source: _NBEGMSource, rung: _ProbeFillRung
     ) -> FloatND:
         """Resolve one declared breakpoint into its liquid-space value."""
-        from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-            linear_asset_selection_preimage,
-        )
-
         cell_names = frozenset(
             name
             for name in (
@@ -5732,10 +5714,6 @@ def _collect_nbegm_schedule_spec(
     The budget node (`budget_target`) is composed once as a function of the liquid
     state, read per interval to recover the active affine segment.
     """
-    import inspect  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     user_functions = context.solve_functions
     registry = collect_nbegm_metadata(functions=user_functions)
     # Zero declared schedules produce an empty breakpoint partition: one
@@ -6404,10 +6382,6 @@ def _build_nbegm_continuous_core(
     active affine cash-on-hand segment per interval by differentiating the composed
     `coh` at each interval's representative, and runs the kind-appropriate EGM step.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMContinuousCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -6455,11 +6429,6 @@ def _build_nbegm_continuation_plan(
     post_decision_name: FunctionName,
 ) -> ContinuationPlan:
     """Assemble the period's continuation plan for the ride-along case-piece core."""
-    from _lcm.egm.continuation import (  # noqa: PLC0415
-        build_continuation_plan,
-        get_egm_continuation_targets,
-    )
-
     # A regime running the case-piece solver is non-terminal, so it always has a
     # regime transition; narrow the optional for the continuation reader.
     compute_regime_transition_probs = context.compute_regime_transition_probs
@@ -6550,11 +6519,6 @@ def _solve_ride_along_cell_step(
     static for a single variable, a per-cell traced tuple when several variables
     reorder per cell.
     """
-    from _lcm.egm.nbegm_step import (  # noqa: PLC0415
-        nbegm_multi_interval_step_savings,
-        nbegm_unified_step_savings,
-    )
-
     if has_jump and (source_query is not None or return_owner):
         raise UnsupportedOperationError(
             "Owned NB ride point reads require the original continuous savings bank."
@@ -6849,8 +6813,6 @@ def _nbegm_ride_along_statics(
     each component DAG's argument names (utility, cash-on-hand, discount factor) into
     the per-cell parameter and state splits the core applies.
     """
-    import inspect  # noqa: PLC0415
-
     sources = schedule_spec.sources
     kinds = tuple(source.kind for source in sources)
     if "hard_constraint" in kinds:
@@ -7053,10 +7015,6 @@ def _nbegm_cell_breakpoints(
     just outside the grid collapses it to an empty edge interval instead of poisoning a
     live interval's affine segment.
     """
-    from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-        clamp_breakpoints_to_grid,
-    )
-
     # Zero declared breakpoints ⇒ an empty partition (one interval per cell).
     preimages = (
         clamp_breakpoints_to_grid(
@@ -7102,10 +7060,6 @@ def _cell_breakpoint(
     boundary point given to the side that owns equality; a derived-variable
     schedule's threshold is mapped through the per-cell affine preimage.
     """
-    from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-        linear_asset_selection_preimage,
-    )
-
     threshold_value = _indexed_threshold_value(
         table=kwargs[source.threshold_param_name],
         subkey=source.threshold_subkey,
@@ -7298,9 +7252,6 @@ def _cliff_targets_for_pool(
             child's state axes followed by one jump axis.
 
     """
-    from _lcm.egm.continuation import euler_draw_nodes  # noqa: PLC0415
-    from _lcm.egm.interp import locate_on_grid  # noqa: PLC0415
-
     next_states = read.next_state_func(
         **pool, **{post_decision_name: jnp.asarray(0.0, dtype=dtype)}
     )
@@ -7733,8 +7684,6 @@ def _ride_along_stochastic_axes(
     As in DC-EGM, absent, singleton, and cross-grid meshes have no partitionable
     coordinate argument and keep their complete continuation fold.
     """
-    from _lcm.egm.continuation import stochastic_node_axes  # noqa: PLC0415
-
     mesh = stochastic_node_axes(plan=continuation_plan)
     grids = state_action_space.states
     if math.prod(count for _, count in mesh) <= 1 or not all(
@@ -8637,8 +8586,6 @@ class _NBEGMCellContinuation:
         self, *, combo_pool: EconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch and return read access to the intervals a scan asks for."""
-        from _lcm.egm.nbegm_breakpoints import interval_midpoints  # noqa: PLC0415
-
         statics = self.statics
         cell = {name: combo_pool[name] for name in statics.ride_names}
         cell_action_binding = {
@@ -8668,9 +8615,6 @@ class _NBEGMCellContinuation:
         self, *, combo_pool: EconFunctionKwargs
     ) -> _NBEGMContinuationRows:
         """Read one cell's rows under one combo pool, interval by interval if needed."""
-        from _lcm.egm.continuation import bind_continuation  # noqa: PLC0415
-        from _lcm.egm.nbegm_breakpoints import interval_midpoints  # noqa: PLC0415
-
         statics = self.statics
         cell = {name: combo_pool[name] for name in statics.ride_names}
 
@@ -8875,8 +8819,6 @@ def _interval_rows(
     collect_continuation_read_counts: bool = False,
 ) -> _NBEGMReadResult:
     """One interval's continuation rows with the liquid state bound to its node."""
-    from _lcm.egm.continuation import bind_continuation  # noqa: PLC0415
-
     midpoint, *interval_targets = interval_inputs
     interval_pool = {**combo_pool, liquid_name: midpoint}
     interval_continuation = (
@@ -9075,11 +9017,6 @@ def _build_nbegm_envelope_core(
     block's continuation read, and as the split oracle's `core`, which consumes the
     complete continuation stacks the split continuation core materializes.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        NEWTON_ACTION_FLOOR,
-        newton_action_ceiling,
-    )
-
     # This route composes period utility from the DAG, so the Euler equation has no
     # closed form to invert and its root is always bracketed numerically. The
     # clamped near-zero-marginal corner whose root exceeds the bracket lands far to
@@ -9698,15 +9635,6 @@ class _NBEGMBranchSolver:
         its own next-state continuation when the action feeds a co-state's law of
         motion, and identical rows when it feeds only the budget.
         """
-        from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-            interval_midpoints,
-            interval_segment_coefficients,
-        )
-        from _lcm.egm.nbegm_step import (  # noqa: PLC0415
-            nbegm_per_interval_continuation_step_savings,
-        )
-        from _lcm.egm.preferences import preferences_from_utility  # noqa: PLC0415
-
         cell_solver = self.cell_solver
         binder = cell_solver.binder
         if return_owner and (
@@ -10014,8 +9942,6 @@ def _collect_nbegm_discrete_spec(
     with ride-along states (discrete states order first), so a multi-state
     config must pass its declared axis.
     """
-    import inspect  # noqa: PLC0415
-
     space = context.state_action_space
     discrete_actions = _discrete_actions_of(space=space)
     action_names = frozenset(name for name, _ in discrete_actions)
@@ -10065,10 +9991,6 @@ def _collect_nbegm_schedule_discrete_spec(
     probe_schedule: Literal["first_solve", "every_solve", "never"] = "never",
 ) -> _NBEGMScheduleDiscreteSpec:
     """Collect the discrete actions layered over a single-liquid cliff schedule."""
-    import inspect  # noqa: PLC0415
-
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     space = context.state_action_space
     discrete_actions = _discrete_actions_of(space=space)
     action_names = frozenset(name for name, _ in discrete_actions)
@@ -10201,10 +10123,6 @@ def _build_nbegm_schedule_discrete_core(
     envelope over the branch values — the hard maximum, or the EV1 logsum under a
     taste-shock scale.
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMScheduleDiscreteCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -10270,11 +10188,6 @@ class _NBEGMScheduleDiscreteCore:
         **params: ValueND,
     ) -> _RawNBEGMOutput:
         """Solve one period of the regime, branch by branch, on the liquid grid."""
-        from _lcm.egm.nbegm_breakpoints import (  # noqa: PLC0415
-            interval_midpoints,
-            interval_segment_coefficients,
-        )
-
         spec = self.spec
         is_single_jump, is_multi_jump, is_mixed, jump_mask, flat_mask = (
             _schedule_kind_flags(spec.breakpoint_kinds)
@@ -10387,10 +10300,6 @@ def _build_nbegm_discrete_core(
     hand and solves the continuous subproblem with the multi-interval step, then
     takes the discrete choice by the upper envelope (`nbegm_discrete_envelope_step`).
     """
-    from _lcm.egm.preferences import (  # noqa: PLC0415
-        get_preferences_builder,
-    )
-
     return _NBEGMDiscreteCore(
         savings_grid=savings_grid,
         build_preferences=get_preferences_builder(
@@ -10450,11 +10359,6 @@ class _NBEGMDiscreteCore:
         **params: ValueND,
     ) -> _RawNBEGMOutput:
         """Solve one period of the regime, branch by branch, on the liquid grid."""
-        from _lcm.egm.nbegm_breakpoints import affine_coefficients  # noqa: PLC0415
-        from _lcm.egm.nbegm_step import (  # noqa: PLC0415
-            nbegm_discrete_envelope_step,
-        )
-
         discrete_spec = self.discrete_spec
         coh_params = {name: params[name] for name in discrete_spec.coh_param_names}
         branch_preferences = tuple(
@@ -11021,8 +10925,6 @@ def build_nbegm_interval_recipe(
     action_names: tuple[ActionName, ...],
 ) -> NBEGMIntervalRecipe:
     """Resolve canonical schedule declarations without inspecting a numeric bank."""
-    from _lcm.egm.nbegm import collect_nbegm_metadata  # noqa: PLC0415
-
     registry = collect_nbegm_metadata(functions=declarations)
     sources = []
     identities = []
@@ -11440,8 +11342,6 @@ def _nbegm_current_predicates(
     bound: PostDecisionBoundSpec | None,
 ) -> tuple[Callable[..., BoolND], ...]:
     """Retain existing route predicates independently of their budget proof."""
-    from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME  # noqa: PLC0415
-
     proved = () if bound is None else bound.declaration_names
     evaluated = tuple(
         predicate
@@ -11587,12 +11487,6 @@ def _prepare_nbegm_scalar_child_reads(
     collect_continuation_read_counts: bool = False,
 ) -> _NBEGMScalarChildReads:
     """Bind original node and off-node laws to one prepared child geometry."""
-    from _lcm.egm.continuation import (  # noqa: PLC0415
-        _BoundContinuation,
-        _ChildCarryReader,
-        bind_continuation,
-    )
-
     continuation = (
         functools.partial(bind_continuation, collect_continuation_read_counts=True)
         if collect_continuation_read_counts
@@ -12122,8 +12016,6 @@ class _NBEGMTabulatedEulerLaw:
 
     def __call__(self, **pool: ValueND) -> dict[str, FloatND]:
         """Preserve interpolation and endpoint clipping before the target query."""
-        from _lcm.egm.nbegm_step import _law_at_savings  # noqa: PLC0415
-
         return {
             self.next_state_key: _law_at_savings(
                 savings=pool[self.post_decision_name],

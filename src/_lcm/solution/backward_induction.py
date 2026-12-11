@@ -335,6 +335,7 @@ from lcm.typing import (
     FloatND,
     IntND,
 )
+lazy from _lcm.solution.landing_counts import fail_on_reached_landings
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1012,10 +1013,6 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             type(output) is FeasibilityKernelOutput
                             and output.landing_totals is not None
                         ):
-                            from _lcm.solution.landing_counts import (  # noqa: PLC0415
-                                fail_on_reached_landings,
-                            )
-
                             fail_on_reached_landings(
                                 totals=output.landing_totals,
                                 checks=output.landing_checks,

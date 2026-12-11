@@ -138,6 +138,13 @@ from lcm.typing import (
     StateName,
     StateOrActionName,
 )
+lazy from _lcm.continuation import build_query_model_authority
+lazy from _lcm.egm.negm_validation import validate_negm_regime
+lazy from _lcm.egm.preferences import concatenate_regime_function
+lazy from _lcm.regime_building.age_normalization import (
+    periodized_tree_signature,
+    resolve_periodized_nodes,
+)
 
 # Planner name of the outer post-decision candidate axis the sweep folds.
 OUTER_CANDIDATE_AXIS = "outer_candidate"
@@ -293,8 +300,6 @@ class NEGM(TwoMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate the user-level nested-EGM contract for this regime."""
-        from _lcm.egm.negm_validation import validate_negm_regime  # noqa: PLC0415
-
         validate_negm_regime(
             regime_name=context.regime_name,
             user_regime=context.user_regimes[context.regime_name],
@@ -341,10 +346,6 @@ class NEGM(TwoMarginSolver):
         )
         if context.phase == "simulate":
             return (simulation_route(context=context, solver_path=("negm",)),)
-
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            resolve_periodized_nodes,
-        )
 
         routes: list[ConstraintRoute] = []
         for period_group in _periodized_function_groups(
@@ -517,11 +518,6 @@ class NEGM(TwoMarginSolver):
         # the law shrinks it — is blended over the grid by the inner passive
         # read. Function-local so the public `lcm.solvers` façade stays a thin
         # re-export that pulls in no engine modules.
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            periodized_tree_signature,
-            resolve_periodized_nodes,
-        )
-
         outer_grid_values = bound_self.outer_grid.to_jax()
         durable_state = bound_self.outer_state
         own_v_info = context.regime_to_v_interpolation_info[context.regime_name]
@@ -708,11 +704,6 @@ def _derive_negm_inner_query_model(
     periods: tuple[int, ...],
 ) -> DCEGMQueryModel:
     """Derive an inner producer view from the canonical finite outer declaration."""
-    from _lcm.continuation import build_query_model_authority  # noqa: PLC0415
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        resolve_periodized_nodes,
-    )
-
     if model.authority.finite_outer is None:
         raise TypeError("An inner query view needs canonical finite outer authority.")
     pool = frozendict(
@@ -776,11 +767,6 @@ def _build_negm_floor_preparation(
     fixed_state_names: tuple[StateName, ...],
 ) -> _NestedFloorPreparation:
     """Declare one canonical b(C) producer before either nested cost evaluation."""
-    from _lcm.egm.preferences import concatenate_regime_function  # noqa: PLC0415
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        resolve_periodized_nodes,
-    )
-
     target = model.authority.bound.lower_target
     if target is None or fixed_state_names != model.authority.state_names:
         raise TypeError(
@@ -861,10 +847,6 @@ def _periodized_function_groups(
         Tuple of period groups, each a tuple of periods sharing one signature.
 
     """
-    from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-        periodized_tree_signature,
-    )
-
     groups: dict[Hashable, list[int]] = {}
     for period in periods:
         groups.setdefault(

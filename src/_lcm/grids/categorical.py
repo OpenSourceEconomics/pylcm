@@ -21,17 +21,15 @@ from _lcm.utils.containers import find_duplicates
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import CategoricalDefinitionError, GridInitializationError
 from lcm.typing import ScalarInt
+lazy from _lcm.typing import DataclassInstance
 
 if TYPE_CHECKING:
-    from _lcm.typing import DataclassInstance
-
     # A raw class attribute of a category class: its `ScalarInt` code, a plain
     # default a hand-written dataclass sets, or `None` for a field without one.
     type _RawCategoryValue = ScalarInt | int | float | str | None
 else:
     # `_lcm.typing` imports the grids, so the protocol is not importable here at
     # load time; `validate_category_class` refuses a class that is no dataclass.
-    type DataclassInstance = object
     # A user's category class may set any default; `validate_category_class`
     # reports every value that is no `ScalarInt`, so the claw checks nothing here.
     type _RawCategoryValue = object

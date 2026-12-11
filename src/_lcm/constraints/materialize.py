@@ -21,6 +21,7 @@ from _lcm.output_roles import OutputRole, in_role
 from _lcm.typing import ConstraintFunction, FunctionName
 from _lcm.utils.functools import get_union_of_args
 from lcm.typing import BoolND, UserFunction, ValueND
+lazy from _lcm.regime_building.age_normalization import PeriodizedUserFunction
 
 # Used when no function in the pool says anything about a name.
 FALLBACK_ANNOTATION = "FloatND"
@@ -51,10 +52,6 @@ def as_constraint_function(
         # annotation conflict. Only a condition built from references needs
         # annotations supplied, because it has none of its own. Its output is
         # converted where the engine receives it, so it may return `1` or `0`.
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            PeriodizedUserFunction,
-        )
-
         declaration = constraint.declaration
         if isinstance(declaration, PeriodizedUserFunction):
             # Age-specialized: convert each period's concrete constraint.

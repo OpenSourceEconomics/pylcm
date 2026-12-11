@@ -55,6 +55,32 @@ from _lcm.typing import (
     SimulationPolicy,
 )
 from lcm.typing import Float1D, FloatND, Int1D
+lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
+lazy from _lcm.egm.validation_materialization import (
+    _validation_bound_disagrees,
+    _validation_grid_first,
+    _validation_grid_max,
+)
+lazy from _lcm.egm.validation_stages import (
+    ValidationCaptureHasher,
+    prepare_validation_recipe,
+    validation_identity,
+)
+lazy from _lcm.grids.materialization import (
+    _grid_concatenate,
+    _grid_index,
+    _grid_linspace,
+    _grid_log,
+    _grid_logspace,
+    _grid_placeholder,
+    _grid_set_endpoint,
+)
+lazy from _lcm.simulation.eager_stages import run_eager_stage
+lazy from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
+lazy from _lcm.simulation.process_grids import _aval_schema, _read_process_operand
+lazy from _lcm.solution.generation import canonical_generation_roots
+lazy from _lcm.solution.model_authority import _zeros_for_template
+lazy from lcm.exceptions import ExecutionPlanningError
 
 # The replay inputs resolved from a solution, keyed by period and regime: values,
 # simulation policies and replay readers, each `None` when
@@ -367,10 +393,6 @@ class SimulationEntryAllocations:
         self, *, spec: Grid, placeholder: bool = False
     ) -> Float1D | Int1D:
         """Retain original operands before the same admitted grid factories run."""
-        from _lcm.grids.materialization import _grid_placeholder  # noqa: PLC0415
-        from _lcm.solution.generation import canonical_generation_roots  # noqa: PLC0415
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         count = admitted_grid_extent(spec=spec)
         key = (id(spec), np.dtype(canonical_float_dtype()).str, placeholder)
         if key in self._grid_bindings:
@@ -406,18 +428,6 @@ class SimulationEntryAllocations:
         arguments: Mapping[str, PytreeValue],
     ) -> T:
         """Replay original pure callback stages with their real captures retained."""
-        from _lcm.egm.validation_stages import (  # noqa: PLC0415
-            ValidationCaptureHasher,
-            prepare_validation_recipe,
-            validation_identity,
-        )
-        from _lcm.simulation.eager_stages import run_eager_stage  # noqa: PLC0415
-        from _lcm.simulation.process_grids import (  # noqa: PLC0415
-            _aval_schema,
-            _read_process_operand,
-        )
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         # This is the existing exact referenced-binding walk, not a module scan.
         recorder = ValidationCaptureHasher(
             array_recorder=self._validation_capture_roots.append
@@ -511,33 +521,6 @@ class SimulationEntryAllocations:
         The existing producer path admits the actual enclosing compiler record;
         the same entry retains the completed leaves before another factory runs.
         """
-        from _lcm.constraints.dynamic_bound import (  # noqa: PLC0415
-            _literal_bound_isfinite,
-        )
-        from _lcm.egm.validation_materialization import (  # noqa: PLC0415
-            _validation_bound_disagrees,
-            _validation_grid_first,
-            _validation_grid_max,
-        )
-        from _lcm.grids.materialization import (  # noqa: PLC0415
-            _grid_concatenate,
-            _grid_index,
-            _grid_linspace,
-            _grid_log,
-            _grid_logspace,
-            _grid_placeholder,
-            _grid_set_endpoint,
-        )
-        from _lcm.simulation.memory import (  # noqa: PLC0415
-            SimulationMemory,
-            run_simulation_producer,
-        )
-        from _lcm.solution.generation import canonical_generation_roots  # noqa: PLC0415
-        from _lcm.solution.model_authority import (  # noqa: PLC0415
-            _zeros_for_template,
-        )
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         source = function.func if type(function) is partial else function
         if not any(
             source is candidate

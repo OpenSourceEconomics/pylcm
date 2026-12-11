@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from jax._src.api import Inline
 
+import _lcm.simulation.entry_allocations as entry_allocations_consumer
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.nbegm_probe_stages import probe_points
 from _lcm.egm.validation import (
@@ -188,6 +189,9 @@ def test_rebound_nextafter_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded rebound nextafter refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     arguments = {"left": jnp.asarray(1.0), "right": jnp.asarray(2.0)}
     owner = _owner(roots=tuple(arguments.values()))
     try:
@@ -221,6 +225,9 @@ def test_early_jit_origin_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded the original JIT refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     arguments = {
         "left": jnp.asarray(0.5),
         "right": jnp.asarray(0.25),
@@ -251,6 +258,9 @@ def test_canonical_multi_operation_early_jit_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded canonical EARLY refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     value = jnp.asarray(0.5)
     owner = _owner(roots=(value,))
     try:
@@ -297,6 +307,9 @@ def test_eager_trace_escape_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded the eager-escape refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     value = jnp.asarray(0.25)
     owner = _owner(roots=(value,))
     try:
@@ -461,6 +474,9 @@ def test_original_isnan_origin_refuses_before_callback_tracing(
         raise AssertionError("Callback tracing preceded original isnan refusal.")
 
     monkeypatch.setattr(validation_stages, "prepare_validation_recipe", must_not_trace)
+    monkeypatch.setattr(
+        entry_allocations_consumer, "prepare_validation_recipe", must_not_trace
+    )
     arguments = {"value": jnp.asarray(0.5)}
     owner = _owner(roots=tuple(arguments.values()))
     try:

@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import pytest
 from numpy.testing import assert_array_equal
 
+import _lcm.solution.grid_search as grid_search_consumer
 from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     core_program_graph,
@@ -212,6 +213,9 @@ def test_eager_singleton_hard_max_never_builds_the_dense_oracle(
 
     monkeypatch.setattr(
         max_Q_over_a, "get_max_Q_over_a", guard_dense(real_get_max_Q_over_a)
+    )
+    monkeypatch.setattr(
+        grid_search_consumer, "get_max_Q_over_a", guard_dense(real_get_max_Q_over_a)
     )
     model = _build_model(enable_jit=False)
     actual = _solve_target(model=model, work=1.0, consumption=3.0)

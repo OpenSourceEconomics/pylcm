@@ -178,6 +178,18 @@ from lcm.typing import (
     ScalarFloat,
     StateName,
 )
+lazy from _lcm.egm.nbegm_constraint_boundaries import (
+    build_nbegm_feasibility_boundary_compiler,
+)
+lazy from _lcm.egm.nbegm_routes import case_piece_routes
+lazy from _lcm.egm.nnbegm_validation import validate_nnbegm_regime
+lazy from _lcm.egm.outer_envelope import stack_candidate_carries
+lazy from _lcm.egm.validation import (
+    fail_if_declared_lower_bound_disagrees_with_the_grid,
+    fail_if_kernel_grids_withhold_their_points,
+)
+lazy from _lcm.solution.negm import _stack_owned_carry_template
+lazy from lcm.exceptions import ExecutionPlanningError
 
 
 @beartype(conf=REGIME_CONF)
@@ -347,8 +359,6 @@ class NNBEGM(TwoMarginSolver):
     def egm_continuation_layout(self) -> EGMContinuationLayout:
         """Describe the carry published by the configured outer search."""
         if isinstance(self.outer_search, FiniteOuterGrid):
-            from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
             try:
                 extent = admitted_grid_extent(spec=self.outer_search.grid)
             except ExecutionPlanningError:
@@ -386,11 +396,6 @@ class NNBEGM(TwoMarginSolver):
         them, since the inner case-piece solve is the only place a liquid
         constraint could be met and it evaluates none.
         """
-        from _lcm.egm.nbegm_constraint_boundaries import (  # noqa: PLC0415
-            build_nbegm_feasibility_boundary_compiler,
-        )
-        from _lcm.egm.nbegm_routes import case_piece_routes  # noqa: PLC0415
-
         if context.phase == "simulate":
             return case_piece_routes(
                 context=context,
@@ -440,14 +445,6 @@ class NNBEGM(TwoMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate the nested contract, kernel grids, and borrowing limit."""
-        from _lcm.egm.nnbegm_validation import (  # noqa: PLC0415
-            validate_nnbegm_regime,
-        )
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            fail_if_declared_lower_bound_disagrees_with_the_grid,
-            fail_if_kernel_grids_withhold_their_points,
-        )
-
         user_regime = context.user_regimes[context.regime_name]
         _fail_if_nnbegm_phase_variation(
             regime_name=context.regime_name,
@@ -693,10 +690,6 @@ class NNBEGM(TwoMarginSolver):
                         n_candidates=int(outer_grid_values.shape[0]) + 1,
                     )
                 else:
-                    from _lcm.solution.negm import (  # noqa: PLC0415
-                        _stack_owned_carry_template,
-                    )
-
                     template = _stack_owned_carry_template(
                         template=cast("EGMCarry", inner_template),
                         n_candidates=int(outer_grid_values.shape[0]) + 1,
@@ -1906,8 +1899,6 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             V_arr = jnp.asarray(ready_value)
             del chunk_results, adjuster_result
 
-        from _lcm.egm.outer_envelope import stack_candidate_carries  # noqa: PLC0415
-
         carry = stack_candidate_carries(
             candidates=(keeper_carry, *adjuster_carries),
             nan_is_infeasible=True,
@@ -2885,8 +2876,6 @@ def _nested_inverse_marginal(
     Anything else returns `None`: the solve is unaffected and simulation
     keeps the grid-argmax path.
     """
-    import inspect  # noqa: PLC0415
-
     if not rows_on_state_grid:
         return None
     closed_form = context.functions.get("inverse_marginal_utility")
@@ -2993,8 +2982,6 @@ def _resolve_branch_fixed_cost(
     the deterministic maximum, which would publish a value function for an
     aggregation the caller did not ask for.
     """
-    import inspect  # noqa: PLC0415
-
     _fail_if_aggregator_unsupported(aggregator)
     if not isinstance(aggregator, UniformObservedFixedCost):
         return None, None
@@ -3134,8 +3121,6 @@ def _resolve_branch_scale(
     ages: TimeAxis,
 ) -> FloatND:
     """Evaluate the fixed cost's per-period scalar scale at kernel-call time."""
-    import inspect  # noqa: PLC0415
-
     if scale_function is None:  # pragma: no cover - guarded at build time
         msg = "branch_fixed_cost set without a resolved scale function"
         raise RegimeInitializationError(msg)

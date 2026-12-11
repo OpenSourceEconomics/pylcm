@@ -19,6 +19,7 @@ import pandas as pd
 import pytest
 from jax.core import Tracer
 
+import _lcm.policy_queries as policy_queries_consumer
 from _lcm import composition_queries
 from _lcm.outside_values import OutsideValueTable
 from _lcm.policy_queries import (
@@ -624,6 +625,9 @@ def test_a_query_reader_without_its_table_refuses_to_build_it(
     monkeypatch.setattr(
         q_and_f_module, "prepare_contracted_values", without_couple_tables
     )
+    monkeypatch.setattr(
+        policy_queries_consumer, "prepare_contracted_values", without_couple_tables
+    )
     with pytest.raises(
         UnsupportedOperationError,
         match=r"regime 'couple' finds no table under "
@@ -702,6 +706,7 @@ def test_prepared_tables_are_built_inside_the_admitted_programs(
         return prepared
 
     monkeypatch.setattr(q_and_f_module, "prepare_contracted_values", recording)
+    monkeypatch.setattr(policy_queries_consumer, "prepare_contracted_values", recording)
     _simulate(contract=True)
     assert set(traced) == {True}
 

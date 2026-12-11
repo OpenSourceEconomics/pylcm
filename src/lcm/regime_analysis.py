@@ -8,6 +8,7 @@ from typing import Literal, cast
 
 from _lcm.typing import JSONValue
 from lcm.typing import ActionName, RegimeName, StateName
+lazy from _lcm_regime_finder.production_render import write_production_report
 
 # Where an analysis takes its dependency facts from.
 type FactsBackend = Literal["metadata", "dense", "implicit"]
@@ -185,8 +186,6 @@ class RegimeAnalysisResult:
         Raises:
             FileExistsError: If directory already exists.
         """
-        from _lcm_regime_finder.production_render import write_production_report  # noqa: PLC0415
-
         output = Path(directory)
         output.mkdir(parents=True)
         write_production_report(self.to_dict(), output)

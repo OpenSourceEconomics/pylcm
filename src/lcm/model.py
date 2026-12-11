@@ -27,6 +27,7 @@ import pandas as pd
 from beartype import beartype
 from beartype.roar import BeartypeCallHintViolation
 from dags.tree import qname_from_tree_path
+lazy from networkx import DiGraph
 
 from _lcm.beartype_conf import MODEL_CONF, PARAMS_CONF, SIMULATION_INPUT_CONF
 from _lcm.current_iid_node_adapter import NodeAxisAdapter, adapt_declaration
@@ -84,10 +85,6 @@ from _lcm.params.processing import (
 )
 from _lcm.params.regime_template import EdgeVocabulary, create_edge_vocabulary
 from _lcm.params.sequence_leaf import UserSequenceLeaf
-from _lcm.persistence.snapshots import (
-    _save_simulate_snapshot,
-    _save_solve_snapshot,
-)
 from _lcm.persistence.solution import (
     BlockedSolutionArchive,
     StreamedSolutionArchive,
@@ -116,11 +113,6 @@ from _lcm.regime_building.broadcast import (
     prune_broadcast_variables,
     split_post_decision_states,
     validate_model_slots,
-)
-from _lcm.regime_building.composite_states import (
-    CompositeLowering,
-    lower_composite_initial_conditions,
-    lower_composite_states,
 )
 from _lcm.regime_building.finalize import (
     FinalizedUserRegime,
@@ -471,12 +463,22 @@ from lcm.typing import (
     ValueND,
     _UserFacingTemplateNode,
 )
+lazy from _lcm.current_iid import CORRELATION_SUPPORT_ARGUMENT, resolve_group_params
+lazy from _lcm.persistence.snapshots import (
+    _save_simulate_snapshot,
+    _save_solve_snapshot,
+)
+lazy from _lcm.regime_building.composite_states import (
+    CompositeLowering,
+    lower_composite_initial_conditions,
+    lower_composite_states,
+)
+lazy from lcm.graphs import digraph
 
 _PARAM_NAME_SIMILARITY_THRESHOLD = 0.8
 
-if TYPE_CHECKING:
-    from networkx import DiGraph
 
+if TYPE_CHECKING:
     type _TemporalGraphBoundary = DiGraph
     type _SolutionResultBoundary = SolutionResult
     type _ArtifactStoreBoundary = ArtifactStore
@@ -2069,8 +2071,6 @@ class Model:
         the immutable model.graph declaration and contains no same-period edges.
         Conversion does not solve the model or prepare execution.
         """
-        from lcm.graphs import digraph  # noqa: PLC0415
-
         return digraph(self, phase=phase)
 
     def get_declarations(self) -> ModelDeclarations:
@@ -6565,8 +6565,6 @@ class Model:
         )
         ordinary_flat_params = flat_params
         if self.shocks:
-            from _lcm.current_iid import resolve_group_params  # noqa: PLC0415
-
             group_flat_params = cast(
                 "FlatParams",
                 resolve_group_params(
@@ -6586,8 +6584,6 @@ class Model:
                 for name, slots in group_flat_params.items()
                 if self.shocks[name].correlation is None
             }
-            from _lcm.current_iid import CORRELATION_SUPPORT_ARGUMENT  # noqa: PLC0415
-
             group_flat_params = cast(
                 "FlatParams",
                 frozendict(

@@ -20,10 +20,9 @@ from _lcm.constraints.processed import ProcessedConstraint
 from _lcm.grids import Grid
 from _lcm.typing import FunctionName, RegimeName, StateOrActionName
 from lcm.typing import ParameterName
+lazy from _lcm.egm.nbegm_constraint_boundaries import NBEGMFeasibilityBoundaryProgram
 
 if TYPE_CHECKING:
-    from _lcm.egm.nbegm_constraint_boundaries import NBEGMFeasibilityBoundaryProgram
-
     # What a boundary-compiling solver hands its own kernel.
     type BoundaryPayload = NBEGMFeasibilityBoundaryProgram
 else:

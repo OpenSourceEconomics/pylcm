@@ -17,6 +17,16 @@ import pandas as pd
 from jax import Array
 from jaxtyping import Bool, Float, Int, Int32, Key, Scalar, Shaped
 
+lazy import _lcm.typing as engine_typing
+lazy from _lcm.typing import (
+    EconFunction,
+    EconFunctionsMapping,  # noqa: F401 - Public lazy re-export.
+    FlatParams,  # noqa: F401 - Public lazy re-export.
+    FlatRegimeParams,  # noqa: F401 - Public lazy re-export.
+)
+lazy from lcm.initial_nodes import InitialNodes, UserInitialNodes  # noqa: F401
+lazy from lcm.transition import AgeSelector  # noqa: F401  (re-exported)
+
 # Any model dtype; use only for genuinely dtype-polymorphic slots. Parameter
 # wrappers import this alias, so define it before importing them below.
 type ValueND = Shaped[Array, "..."]
@@ -60,17 +70,8 @@ class CanonicalArrayWriter(Protocol):
 
 
 if TYPE_CHECKING:
-    from _lcm.typing import (
-        EconFunction,
-        EconFunctionsMapping,  # noqa: F401 - Public lazy re-export.
-        FlatParams,  # noqa: F401 - Public lazy re-export.
-        FlatRegimeParams,  # noqa: F401 - Public lazy re-export.
-    )
-    from lcm.initial_nodes import InitialNodes, UserInitialNodes  # noqa: F401
-
     # Defined beside `AgeRange` in `lcm.transition`, which imports this module;
     # `lcm.__init__` binds it here through `_bind_forward_refs`.
-    from lcm.transition import AgeSelector  # noqa: F401  (re-exported)
 
     # A protocol class or a type alias that `__getattr__` resolves lazily.
     type _EngineAlias = type[EconFunction] | TypeAliasType
@@ -243,8 +244,6 @@ _ENGINE_ALIASES = frozenset(
 def __getattr__(name: str) -> _EngineAlias:
     """Resolve the solver-contract aliases the engine defines."""
     if name in _ENGINE_ALIASES:
-        import _lcm.typing as engine_typing  # noqa: PLC0415
-
         return getattr(engine_typing, name)
     msg = f"module 'lcm.typing' has no attribute {name!r}"
     raise AttributeError(msg)

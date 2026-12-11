@@ -14,6 +14,7 @@ from typing import Literal
 import jax.numpy as jnp
 import pytest
 
+import _lcm.regime_building.processing as processing_consumer
 from _lcm import model_processing
 from _lcm.regime_building import broadcast
 from _lcm.regime_law import RegimeLaws
@@ -197,6 +198,7 @@ def _record_root_calls(
         return spy
 
     monkeypatch.setattr(broadcast, "root_functions", make_spy("pruning"))
+    monkeypatch.setattr(processing_consumer, "root_functions", make_spy("pruning"))
     monkeypatch.setattr(model_processing, "root_functions", make_spy("usage"))
 
     Model(

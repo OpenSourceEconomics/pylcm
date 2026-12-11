@@ -36,6 +36,7 @@ from lcm.typing import (
     StateOrActionName,
     UserFunction,
 )
+lazy from _lcm.regime_building import processing as _proc
 
 
 def _as_dcegm(user_regime: UserRegime) -> _BoundDCEGM | None:
@@ -203,10 +204,6 @@ def _concatenate_child_resources(
     and the parent's query axis matches the axis the stacked candidates are
     lifted onto.
     """
-    # Imported lazily: `regime_building.processing` imports the solver
-    # registry, which imports this module, so a top-level import would cycle.
-    from _lcm.regime_building import processing as _proc  # noqa: PLC0415
-
     dcegm = cast("_BoundDCEGM", _as_dcegm(user_regime))
     regime_params_template = create_regime_params_template(
         user_regime=user_regime, law=law

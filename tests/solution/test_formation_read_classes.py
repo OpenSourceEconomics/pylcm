@@ -577,7 +577,9 @@ def _every_row_values(
     """Every query at every caller row, in scalar branches: the reference."""
     with monkeypatch.context() as patch:
         patch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+        patch.setattr(query_information, "map_lanes", _scalar_lanes)
         patch.setattr(query_information, "pinned_support", lambda **_: None)
+        patch.setattr(policy_queries, "pinned_support", lambda **_: None)
         patch.setattr(query_information, "ancestor_classes", lambda **_: None)
         patch.setattr(query_information, "own_stay_classes", lambda **_: None)
         patch.setattr(query_information, "continuation_members", lambda **_: None)
@@ -694,6 +696,7 @@ def _root_stay_maps(
         )
 
     monkeypatch.setattr(policy_queries, "map_lanes", counted_map)
+    monkeypatch.setattr(query_information, "map_lanes", counted_map)
     monkeypatch.setattr(policy_queries, "_query_action", counted_action)
     _solve(model)
     return counts

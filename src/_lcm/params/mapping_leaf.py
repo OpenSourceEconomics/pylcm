@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING
 
 import jax
 
+lazy from _lcm.utils.containers import ensure_containers_are_immutable
+
 if TYPE_CHECKING:
     from _lcm.typing import PytreeChild
     from lcm.typing import UserParamsLeaf
@@ -43,10 +45,6 @@ class UserMappingLeaf:
         data: Mapping[str, LeafEntry]
 
     def __init__(self, data: Mapping[str, LeafEntry]) -> None:
-        from _lcm.utils.containers import (  # noqa: PLC0415
-            ensure_containers_are_immutable,
-        )
-
         self.data = ensure_containers_are_immutable(data)
 
     def __repr__(self) -> str:

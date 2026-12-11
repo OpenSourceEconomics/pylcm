@@ -126,6 +126,9 @@ from lcm.typing import (
     ReferenceName,
     StateName,
 )
+lazy from _lcm.egm.step import _EGMStep, build_egm_step_functions
+lazy from _lcm.egm.upper_envelope._exact_affine import ffi
+lazy from _lcm.egm.validation import validate_dcegm_regime
 
 type _DCEGMStepOutput = (
     tuple[FloatND, EGMCarry, EGMSimPolicy]
@@ -145,8 +148,6 @@ def _fail_if_exact_affine_kernel_unavailable(
     *, regime_name: RegimeName, selection: str
 ) -> None:
     """Refuse a certified envelope selection without its native payload."""
-    from _lcm.egm.upper_envelope._exact_affine import ffi  # noqa: PLC0415
-
     if ffi.kernel_available_for_current_backend():
         return
     msg = (
@@ -418,8 +419,6 @@ class DCEGM(OneMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate the user-level DC-EGM contract for this regime."""
-        from _lcm.egm.validation import validate_dcegm_regime  # noqa: PLC0415
-
         validate_dcegm_regime(
             regime_name=context.regime_name,
             user_regime=context.user_regimes[context.regime_name],
@@ -530,8 +529,6 @@ class DCEGM(OneMarginSolver):
         context: SolverBuildContext,
     ) -> EGMStepBuild:
         """Prepare real numerical pieces without constructing any CoreProgram."""
-        from _lcm.egm.step import build_egm_step_functions  # noqa: PLC0415
-
         assert context.compute_regime_transition_probs is not None  # noqa: S101
         assert context.koopmans_aggregator is not None  # noqa: S101
         query_model = context.dcegm_source_query_model or (
@@ -587,8 +584,6 @@ class DCEGM(OneMarginSolver):
         build: EGMStepBuild,
     ) -> SolutionKernels:
         """Construct the unchanged original graph after its owning entry check."""
-        from _lcm.egm.step import _EGMStep  # noqa: PLC0415
-
         query_model = context.dcegm_source_query_model or (
             context.dcegm_query_models.get(context.regime_name)
             if context.dcegm_query_models is not None
@@ -856,8 +851,6 @@ def _dcegm_query_slots_and_capabilities(
     _DCEGMQuerySlots | None, Mapping[RegimeName, ContinuationCapabilities] | None
 ]:
     """Describe actual installed child readers and the current query bound."""
-    from _lcm.egm.step import _EGMStep  # noqa: PLC0415
-
     plan = cast("_EGMStep", core).pieces.continuation_plan
     child_queries = {
         target: query

@@ -106,6 +106,22 @@ from lcm.typing import (
     StateName,
     UserFunction,
 )
+lazy from _lcm.outside_values import (
+    _TableArguments,
+    outside_value_program,
+    read_outside_value,
+)
+lazy from _lcm.query_information import (
+    InformationQueryCell,
+    has_information,
+    pinned_support,
+    sample_uniforms,
+)
+lazy from _lcm.regime_building.max_Q_over_a import (
+    TASTE_SHOCK_SCALE_PARAM,
+    draw_taste_shock_noise,
+)
+lazy from _lcm.regime_building.Q_and_F import prepare_contracted_values
 
 _SOURCE = "_lcm_query_source"
 _LIVE = "_lcm_query_live"
@@ -914,11 +930,6 @@ class ScalarPolicyQueries:
                 _ACTING: name == self.root
                 and node.read.kind in {QueryKind.RAW, QueryKind.PARTICIPATING},
             }
-            from _lcm.query_information import (  # noqa: PLC0415
-                InformationQueryCell,
-                has_information,
-            )
-
             if has_information(
                 node=node, definitions=self.definitions, period=node.read.period
             ):
@@ -1058,8 +1069,6 @@ def build_policy_query_kernel(
     builders: dict[str, _QueryArguments] = {}
     cores: dict[str, _QueryCore] = {}
     reads: list[ValueRead] = []
-    from _lcm.query_information import pinned_support  # noqa: PLC0415
-
     for name in order:
         node = definitions[name]
         _admit_node(node=node, period=period)
@@ -1228,8 +1237,6 @@ def _outside_programs(
 
     Reads with the same label take one table.
     """
-    from _lcm.outside_values import outside_value_program  # noqa: PLC0415
-
     programs: dict[str, CoreProgram] = {}
     for read in reads.values():
         name = OUTSIDE_PROGRAM + read.label
@@ -1281,8 +1288,6 @@ def _own_raw_evaluation_sources(
     *, root: str, definitions: Mapping[str, QueryNode], period: int
 ) -> Mapping[str, str]:
     """Prove a terminal no-action own-RAW and root use identical canonical inputs."""
-    from _lcm.query_information import has_information  # noqa: PLC0415
-
     node = definitions[root]
     if node.own_raw is None:
         return frozendict({})
@@ -1656,12 +1661,6 @@ class _QueryArguments:
         if self.node.sample is not None:
             arguments[_DRAWS] = _sample_draws(node=self.node)
         if self.information_nodes:
-            from _lcm.current_iid import (  # noqa: PLC0415
-                CURRENT_IID_ARGUMENT,
-                CURRENT_IID_NODES_ARGUMENT,
-                CURRENT_IID_ROWS_ARGUMENT,
-            )
-
             keys = {
                 "period",
                 "age",
@@ -1708,8 +1707,6 @@ class _QueryArguments:
 
 def _sample_draws(*, node: QueryNode) -> FloatND:
     """A drawn query's unit-cube points, an operand so that no trace holds them."""
-    from _lcm.query_information import sample_uniforms  # noqa: PLC0415
-
     return jnp.asarray(sample_uniforms(node=node))
 
 
@@ -1863,11 +1860,6 @@ class _QueryCore:
         }
         projection_operands = cast("Mapping[str, PytreeValue]", arguments[_PROJECTION])
         table = cast("OutsideTable | None", arguments.get(_OUTSIDE))
-        from _lcm.query_information import (  # noqa: PLC0415
-            InformationQueryCell,
-            has_information,
-        )
-
         information = has_information(
             node=self.node, definitions=self.definitions, period=self.period
         )
@@ -1987,10 +1979,6 @@ def with_contracted_tables(
     Called before a query's lanes are mapped, so each table is built once per
     call rather than once per lane under the query's guard.
     """
-    from _lcm.regime_building.Q_and_F import (  # noqa: PLC0415
-        prepare_contracted_values,
-    )
-
     return prepare_contracted_values(
         function=node.context.Q_and_F_functions.get(node.read.period),
         arguments=arguments,
@@ -2129,8 +2117,6 @@ def _stored_cell(
     A stored read is a Raw read, which depends on no other query.
     """
     del dependencies
-    from _lcm.outside_values import read_outside_value  # noqa: PLC0415
-
     return read_outside_value(
         node=node,
         table=table,
@@ -2637,10 +2623,6 @@ def _taste_query_choice(
     With a separate `objective`, the alternatives and their prices are those of
     the regime's own solve (`smoothed_profiles`, `smoothed_logsum`).
     """
-    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-        TASTE_SHOCK_SCALE_PARAM,
-    )
-
     context = node.context
     n_discrete = sum(
         isinstance(context.grids[name], DiscreteGrid)
@@ -2747,10 +2729,6 @@ def taste_choice(
     Returns:
         The index of the chosen alternative and the published value.
     """
-    from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-        draw_taste_shock_noise,
-    )
-
     if key is not None:
         chosen = jnp.argmax(
             values + draw_taste_shock_noise(key=key, shape=values.shape, scale=scale)
@@ -3071,8 +3049,6 @@ class _PolicyQueryKernel:
 
         A table binds them into its destination's arguments as the chunk loop does.
         """
-        from _lcm.outside_values import _TableArguments  # noqa: PLC0415
-
         frozen = frozendict(
             {name: frozendict(values) for name, values in fixed_flat_params.items()}
         )

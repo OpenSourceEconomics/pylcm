@@ -24,7 +24,6 @@ domain. The optional stricter rule therefore remains outside this merge repair.
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -41,13 +40,7 @@ from lcm.typing import (
     ScalarFloat,
     ValueND,
 )
-
-if TYPE_CHECKING:
-    from _lcm.typing import EconFunctionArg
-else:
-    # `_lcm.typing` imports this module through the published policies, so the
-    # alias is not importable here at runtime.
-    type EconFunctionArg = object
+lazy from _lcm.typing import EconFunctionArg
 
 __all__ = [
     "DeclaredOuterInverse",

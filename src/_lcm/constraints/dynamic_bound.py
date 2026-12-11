@@ -3,7 +3,7 @@
 import inspect
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal, cast, no_type_check, overload
+from typing import Literal, cast, no_type_check, overload
 
 import jax
 import jax.numpy as jnp
@@ -38,14 +38,7 @@ from lcm.typing import (
     RegimeName,
     UserFunction,
 )
-
-if TYPE_CHECKING:
-    from _lcm.materialization import DatedGenerationMaterializer
-    from lcm.regime import Regime as UserRegime
-else:
-    # Regime imports constraint normalization, so the claw needs a runtime fallback.
-    type UserRegime = object
-    type DatedGenerationMaterializer = object
+lazy from lcm.regime import Regime as UserRegime
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

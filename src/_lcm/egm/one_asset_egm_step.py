@@ -24,7 +24,7 @@ consumption marginal.
 """
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -33,12 +33,7 @@ from _lcm.egm.euler import invert_euler
 from _lcm.egm.interp import interp_on_regular_grid
 from _lcm.egm.preferences import Preferences
 from lcm.typing import Bool1D, Float1D, Int1D, ScalarFloat
-
-if TYPE_CHECKING:
-    from _lcm.typing import PytreeChild
-else:
-    # EGM records are imported while the engine type vocabulary is initialized.
-    type PytreeChild = object
+lazy from _lcm.typing import PytreeChild
 
 
 class RetiredEGMResult(NamedTuple):

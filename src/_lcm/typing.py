@@ -23,13 +23,6 @@ import numpy.typing as npt
 from jax import Array
 from jaxtyping import Int, Key
 
-from _lcm.egm.carry import EGMCarry
-from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
-from _lcm.egm.published_policy import (
-    EGMSimPolicy,
-    NBEGMGridPolicy,
-    NNBEGMSimPolicy,
-)
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.sequence_leaf import SequenceLeaf
 
@@ -59,6 +52,19 @@ from lcm.typing import (
     TransitionFunctionName,
     ValueND,
 )
+lazy from _lcm.egm.carry import EGMCarry
+lazy from _lcm.egm.nested_floor import PreparedNestedFloor
+lazy from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
+lazy from _lcm.egm.published_policy import (
+    EGMSimPolicy,
+    NBEGMGridPolicy,
+    NNBEGMSimPolicy,
+)
+lazy from _lcm.execution.output_layout import StateAxesLeading
+lazy from _lcm.solution.solver_diagnostics import SolverDiagnostics
+lazy from lcm._solver_api.authority import _ArtifactLeafToken
+lazy from lcm._solver_api.replay import ContinuationArtifact
+lazy from lcm.solver_api import ArtifactKey
 
 # A time coordinate as a Python number: an integer period on a period axis, a float
 # age on an age axis. The kind says which axis a specialization was built for.
@@ -130,12 +136,14 @@ type ValueTemplate = FloatND | jax.ShapeDtypeStruct
 type StaticWidth = int
 
 # One argument of a generated `QAndFFunction` or `MaxQOverAFunction`: an argument
-# of a user function, a per-regime mapping of value arrays or of flat params, or
-# the static width of a tiled program.
+# of a user function, a per-regime mapping of value arrays or of flat params, the
+# engine's own tree of query arguments by query key, or the static width of a
+# tiled program.
 type QAndFArg = (
     EconFunctionArg
     | Mapping[RegimeName, FloatND]
     | Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]]
+    | Mapping[str, PytreeValue]
     | StaticWidth
 )
 type QAndFKwargs = Mapping[ReferenceName, QAndFArg]
@@ -273,9 +281,8 @@ type ArgumentTree = (
     | None
 )
 
-if TYPE_CHECKING:
-    from lcm.solver_api import ArtifactKey
 
+if TYPE_CHECKING:
     # ty keeps mapping keys invariant, so `Mapping[Hashable, ...]` admits no mapping
     # with narrower keys; the key types that reach a footprint are named for ty.
     type _FootprintValueForTy = (
@@ -318,10 +325,8 @@ type FootprintTree = (
     | None
 )
 
-if TYPE_CHECKING:
-    from _lcm.solution.solver_diagnostics import SolverDiagnostics
-    from lcm._solver_api.replay import ContinuationArtifact
 
+if TYPE_CHECKING:
     # A payload a solver publishes under an artifact key: a simulation policy, a
     # continuation artifact, solver diagnostics, or a value tree.
     type ArtifactPayload = (
@@ -337,10 +342,8 @@ else:
     # dataclass it is, never against the protocol.
     type _PluginPytree = DataclassInstance
 
-if TYPE_CHECKING:
-    from _lcm.execution.output_layout import StateAxesLeading
-    from lcm._solver_api.authority import _ArtifactLeafToken
 
+if TYPE_CHECKING:
     # A child handed to a registered pytree's `unflatten`:
     # - a concrete or traced array, or a host array or scalar, during calls;
     # - a `jax.ShapeDtypeStruct` or a `jax.stages.ArgInfo` during AOT lowering;
@@ -366,13 +369,6 @@ else:
     # `object()` sentinels), so the claw accepts any child.
     type PytreeChild = object
 
-
-if TYPE_CHECKING:
-    from _lcm.egm.nested_floor import PreparedNestedFloor
-else:
-    # The floor module imports these aliases; its accessor checks the exact record.
-    # A prepared bank is a dataclass; its numeric/status schema stays with that owner.
-    type PreparedNestedFloor = DataclassInstance
 
 # A runtime annotation object. Python admits any value as an annotation, including
 # `Annotated` and `Literal` forms, so each consumer classifies the forms it reads.

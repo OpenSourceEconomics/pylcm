@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+import _lcm.solution.egm as egm_consumer
 from _lcm.egm import one_asset_egm_step as step_module
 from _lcm.egm.one_asset_egm_step import RetiredEGMResult
 from _lcm.egm.preferences import Preferences
@@ -287,6 +288,7 @@ def _observe_installed_step(
 
     monkeypatch.setattr(step_module, "interp_on_regular_grid", observe_read)
     monkeypatch.setattr(step_module, "egm_one_asset_step", observe_step)
+    monkeypatch.setattr(egm_consumer, "egm_one_asset_step", observe_step)
     return reads, steps
 
 

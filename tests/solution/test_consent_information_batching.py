@@ -507,6 +507,7 @@ def test_unavailable_lanes_never_reach_their_used_neighbours(
 
     batched = _values(poisoned())
     monkeypatch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+    monkeypatch.setattr(query_information, "map_lanes", _scalar_lanes)
     _assert_same_values(got=batched, expected=_values(poisoned()))
 
 
@@ -516,7 +517,9 @@ def test_pinned_rows_reproduce_the_full_row_reduction(
     """Batched lanes over pinned rows equal the scalar branches over every row."""
     batched = _values(_model(n_match=3, marry_available=_experienced))
     monkeypatch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+    monkeypatch.setattr(query_information, "map_lanes", _scalar_lanes)
     monkeypatch.setattr(query_information, "pinned_support", lambda **_: None)
+    monkeypatch.setattr(policy_queries, "pinned_support", lambda **_: None)
     monkeypatch.setattr(query_information, "ancestor_classes", lambda **_: None)
     monkeypatch.setattr(query_information, "own_stay_classes", lambda **_: None)
     monkeypatch.setattr(query_information, "continuation_members", lambda **_: None)
@@ -531,7 +534,9 @@ def _unpinned_scalar_values(
     """Every support row evaluated in scalar branches: the reference computation."""
     with monkeypatch.context() as patch:
         patch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+        patch.setattr(query_information, "map_lanes", _scalar_lanes)
         patch.setattr(query_information, "pinned_support", lambda **_: None)
+        patch.setattr(policy_queries, "pinned_support", lambda **_: None)
         patch.setattr(query_information, "ancestor_classes", lambda **_: None)
         patch.setattr(query_information, "own_stay_classes", lambda **_: None)
         patch.setattr(query_information, "continuation_members", lambda **_: None)

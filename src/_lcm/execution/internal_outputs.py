@@ -23,6 +23,7 @@ from _lcm.execution.core_program import (
 from _lcm.typing import PytreeValue, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
+lazy from _lcm.solution.feasibility import BoundedResult
 
 # Shape, dtype name and weak typing of one array leaf: what a consumer traces against.
 type _LeafSignature = tuple[tuple[int, ...], str, bool]
@@ -273,8 +274,6 @@ def _select_path(
     label: str,
 ) -> ShapeDtypePytree:
     """Index one abstract output tree down to the published subtree."""
-    from _lcm.solution.feasibility import BoundedResult  # noqa: PLC0415
-
     node = tree
     for step in path:
         try:

@@ -95,6 +95,15 @@ from lcm.typing import (
     UserAge,
     UserParams,
 )
+lazy from _lcm.regime_building.collective import ParetoWeights
+lazy from _lcm.solution.contract import Solver
+lazy from _lcm.typing import (
+    ConstraintFunctionsMapping,
+    EconFunctionsMapping,
+    RegimeTransitionFunction,
+    TransitionFunctionsMapping,
+    VmappedRegimeTransitionFunction,
+)
 
 # beartype compiles every guard it writes under this synthetic filename.
 _BEARTYPE_BODY_FILENAME_PREFIX = "<@beartype("
@@ -396,17 +405,8 @@ _NUMPY_PUBLIC_TYPE_OBJECTS = tuple(
     if not name.startswith("_") and isinstance(value, type)
 )
 
-if TYPE_CHECKING:
-    from _lcm.regime_building.collective import ParetoWeights
-    from _lcm.solution.contract import Solver
-    from _lcm.typing import (
-        ConstraintFunctionsMapping,
-        EconFunctionsMapping,
-        RegimeTransitionFunction,
-        TransitionFunctionsMapping,
-        VmappedRegimeTransitionFunction,
-    )
 
+if TYPE_CHECKING:
     type _ProjectionRegime = Regime
     type _ProjectionRegimes = Mapping[RegimeName, Regime]
 
@@ -2781,8 +2781,6 @@ def _matches_semantic_default(*, value: _Reachable, default: _Reachable) -> bool
 
 def _is_solver_instance(value: _Reachable) -> TypeIs[_SolverInstance]:
     """Recognize the one stateless extension object sealed by public identity."""
-    from _lcm.solution.contract import Solver  # noqa: PLC0415
-
     return isinstance(value, Solver)
 
 

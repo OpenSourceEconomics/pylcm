@@ -31,6 +31,7 @@ from _lcm.time import TimeAxis, coordinate_at
 from _lcm.typing import FlatParams, FlatRegimeParams, RegimeName
 from lcm.exceptions import InvalidParamsError
 from lcm.typing import FloatND
+lazy from _lcm.solution.nbegm import _DeferredProbe
 
 
 def check_solver_params(
@@ -73,10 +74,6 @@ def check_solver_params(
             if materializer is None:
                 check(flat_params=complete)
                 continue
-            from _lcm.solution.nbegm import (  # noqa: PLC0415 - original host check, acquired only for an owned draw
-                _DeferredProbe,
-            )
-
             if type(check) is _DeferredProbe:
                 check.evaluate(flat_params=complete, materializer=materializer)
             else:

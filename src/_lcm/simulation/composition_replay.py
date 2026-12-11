@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -53,13 +53,7 @@ from lcm.exceptions import (
 )
 from lcm.shocks import Discrete, ShockName
 from lcm.typing import BoolND, FloatND, IntND, RegimeName
-
-if TYPE_CHECKING:
-    from _lcm.policy_queries import PolicyAnswer, ScalarPolicyQueries
-else:
-    type PolicyAnswer = tuple[FloatND, IntND, BoolND, BoolND, IntND]
-    # Query construction imports the engine, which imports forward program types.
-    type ScalarPolicyQueries = object
+lazy from _lcm.policy_queries import PolicyAnswer, ScalarPolicyQueries
 
 type _OriginalAnswers = Mapping[RegimeName, tuple[PolicyAnswer, CurrentIIDDrawFrame]]
 type _QueryArguments = dict[str, dict[str, PytreeValue]]

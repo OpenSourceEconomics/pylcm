@@ -9,7 +9,7 @@ adds every layout property a reading parent needs.
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, cast
 
 import jax.numpy as jnp
 from dags import get_ancestors
@@ -25,9 +25,8 @@ from lcm.typing import (
     StateName,
     UserFunction,
 )
-
-if TYPE_CHECKING:
-    from _lcm.execution.value_transfer import ValueArtifactAddress
+lazy from _lcm.egm.query_data import EGMQueryData
+lazy from _lcm.execution.value_transfer import ValueArtifactAddress
 
 # Backward induction stores and forwards this channel without reading its fields.
 type ContinuationPayload = ContinuationArtifact
@@ -558,8 +557,6 @@ def validate_query_template(  # noqa: C901, PLR0912
     query = template.query_data
     if query is None:
         raise TypeError("Query authority requires numeric query data.")
-    from _lcm.egm.query_data import EGMQueryData  # noqa: PLC0415
-
     if type(query) is not EGMQueryData:
         raise TypeError("Query data must be an exact numeric record.")
     EGMQueryData.__post_init__(query)

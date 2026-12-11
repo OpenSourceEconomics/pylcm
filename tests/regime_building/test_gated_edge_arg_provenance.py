@@ -481,7 +481,7 @@ def _same_period_wbar(
             for reader in edge_fold.projected_readers
             for arg in reader.state_args
         },
-        other_values={  # ty: ignore[invalid-argument-type]
+        other_values={
             arg: engine_values[arg]
             for reader in edge_fold.projected_readers
             for arg in reader.other_args
