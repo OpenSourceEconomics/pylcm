@@ -272,7 +272,7 @@ def _taste_couple(
         actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _choice, "f": _choice},
+                utilities={"f": _choice, "m": _choice},
                 objective=ParetoObjective(weights={"f": 1.0, "m": 0.0}),
             )
         },
@@ -285,7 +285,7 @@ _PLAIN_SINGLE = Regime(functions={"utility": _Constant(value=0.0)})
 _PLAIN_COUPLE = Regime(
     functions={
         "utility": CollectiveUtility(
-            utilities={"m": _Constant(value=0.0), "f": _Constant(value=0.0)}
+            utilities={"f": _Constant(value=0.0), "m": _Constant(value=0.0)}
         )
     }
 )
@@ -1209,7 +1209,7 @@ def test_a_member_with_an_undefined_destination_accepts_staying_under_leave(
                 constraints={"only_the_first_action": _only_the_first_action},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _undefined_stay_m, "f": _undefined_stay_f}
+                        utilities={"f": _undefined_stay_f, "m": _undefined_stay_m}
                     )
                 },
                 composition_action=CompositionAction(

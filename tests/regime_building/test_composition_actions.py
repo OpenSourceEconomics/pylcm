@@ -81,7 +81,7 @@ def test_collective_composition_action_names_every_source_member() -> None:
         lcm.Regime(
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"m": _utility, "f": _utility}
+                    utilities={"f": _utility, "m": _utility}
                 )
             },
             composition_action=CompositionAction(
@@ -259,7 +259,7 @@ def test_composition_action_destination_must_be_a_complete_declared_policy_conte
                 "target": Regime(
                     functions={
                         "utility": lcm.CollectiveUtility(
-                            utilities={"m": _wealth_utility, "f": _wealth_utility}
+                            utilities={"f": _wealth_utility, "m": _wealth_utility}
                         )
                     }
                     if kind in {"missing_role", "bad_role"}
@@ -362,7 +362,7 @@ def test_consent_counterparty_is_a_coherent_declared_policy_context(kind: str) -
                 "couple": lcm.Regime(
                     functions={
                         "utility": lcm.CollectiveUtility(
-                            utilities={"m": _wealth_utility, "f": _wealth_utility}
+                            utilities={"f": _wealth_utility, "m": _wealth_utility}
                         )
                     }
                 ),
@@ -805,7 +805,7 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
                     states={"gain": grid},
                     functions={
                         "utility": CollectiveUtility(
-                            utilities={"m": _gain_utility, "f": _gain_utility}
+                            utilities={"f": _gain_utility, "m": _gain_utility}
                         )
                     },
                 ),
@@ -815,10 +815,10 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
                     functions={
                         "utility": CollectiveUtility(
                             utilities={
-                                "m": _gain_utility,
                                 "f": Phased(
                                     solve=_gain_utility, simulate=_other_gain_utility
                                 ),
+                                "m": _gain_utility,
                             }
                         ),
                         **helpers,

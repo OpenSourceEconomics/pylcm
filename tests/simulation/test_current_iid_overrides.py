@@ -179,7 +179,9 @@ def test_seeded_partial_correlated_base_entry_matches_a_path_at_entry(
     model = _model(
         budgeted=budgeted,
         group=ShockGroup(
-            shocks={"nu": Normal(mu=0, sigma=1), "eps": Normal(mu=0, sigma=1)},
+            # `eps` leads: a base innovation equals the realised value only for the
+            # first shock of a correlated group.
+            shocks={"eps": Normal(mu=0, sigma=1), "nu": Normal(mu=0, sigma=1)},
             nodes=MonteCarlo(2, seed=7),
             correlation=((1.0, 0.5), (0.5, 1.0)),
         ),

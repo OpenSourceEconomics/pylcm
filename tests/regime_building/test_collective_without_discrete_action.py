@@ -81,7 +81,7 @@ def test_collective_regime_with_no_action_solves_to_its_own_utilities() -> None:
         actions={},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _flow_utility_m, "f": _flow_utility_f}
+                utilities={"f": _flow_utility_f, "m": _flow_utility_m}
             )
         },
     )
@@ -90,7 +90,7 @@ def test_collective_regime_with_no_action_solves_to_its_own_utilities() -> None:
         actions={},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _terminal_utility_m, "f": _terminal_utility_f}
+                utilities={"f": _terminal_utility_f, "m": _terminal_utility_m}
             )
         },
     )
@@ -129,7 +129,7 @@ def test_collective_regime_with_only_a_continuous_action_solves() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _consumption_utility_m, "f": _consumption_utility_f}
+                utilities={"f": _consumption_utility_f, "m": _consumption_utility_m}
             )
         },
     )
@@ -138,7 +138,7 @@ def test_collective_regime_with_only_a_continuous_action_solves() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _consumption_utility_m, "f": _consumption_utility_f}
+                utilities={"f": _consumption_utility_f, "m": _consumption_utility_m}
             )
         },
     )

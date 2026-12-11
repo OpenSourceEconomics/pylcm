@@ -159,7 +159,7 @@ def _model(
                 states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _male, "f": _female})
+                    "utility": CollectiveUtility(utilities={"f": _female, "m": _male})
                 },
                 constraints={"admissible_action": _admit_zero}
                 if case == "infeasible_off_grid"
@@ -178,7 +178,7 @@ def _model(
                 },
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _terminal, "f": _terminal}
+                        utilities={"f": _terminal, "m": _terminal}
                     )
                 },
             ),

@@ -92,7 +92,7 @@ def test_a_none_body_takes_the_utility_already_present_under_its_name() -> None:
     """`utilities={"f": None}` means f's utility is the regime's `utility_f`."""
     regime = _couple(
         functions={
-            "utility": CollectiveUtility(utilities={"m": _u_m, "f": None}),
+            "utility": CollectiveUtility(utilities={"f": None, "m": _u_m}),
             "utility_f": _u_f,
         }
     )
@@ -108,13 +108,13 @@ def test_a_none_body_may_still_arrive_from_the_model_level() -> None:
     body arrives and where its absence would be reported.
     """
     couple = _couple(
-        functions={"utility": CollectiveUtility(utilities={"m": _u_m, "f": None})}
+        functions={"utility": CollectiveUtility(utilities={"f": None, "m": _u_m})}
     )
     terminal = Regime(
         states={"wealth": _WEALTH},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_m_terminal, "f": _u_f_terminal}
+                utilities={"f": _u_f_terminal, "m": _u_m_terminal}
             ),
         },
     )
@@ -134,13 +134,13 @@ def test_a_none_body_may_still_arrive_from_the_model_level() -> None:
 def test_a_none_body_with_nothing_to_delegate_to_is_refused_by_name() -> None:
     """A member left undeclared everywhere names the entry that is missing."""
     couple = _couple(
-        functions={"utility": CollectiveUtility(utilities={"m": _u_m, "f": None})}
+        functions={"utility": CollectiveUtility(utilities={"f": None, "m": _u_m})}
     )
     terminal = Regime(
         states={"wealth": _WEALTH},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_m_terminal, "f": _u_f_terminal}
+                utilities={"f": _u_f_terminal, "m": _u_m_terminal}
             ),
         },
     )
@@ -160,7 +160,7 @@ def test_the_utilities_keys_fix_the_member_order() -> None:
     regime = _couple(
         functions={
             "utility_m": _u_m,
-            "utility": CollectiveUtility(utilities={"m": None, "f": _u_f}),
+            "utility": CollectiveUtility(utilities={"f": _u_f, "m": None}),
         }
     )
 
@@ -193,7 +193,7 @@ def test_a_phased_member_utility_solves_and_simulates_its_own_variant() -> None:
     couple = _couple(
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": Phased(solve=_u_m, simulate=_u_m_simulate), "f": _u_f}
+                utilities={"f": _u_f, "m": Phased(solve=_u_m, simulate=_u_m_simulate)}
             )
         }
     )
@@ -201,7 +201,7 @@ def test_a_phased_member_utility_solves_and_simulates_its_own_variant() -> None:
         states={"wealth": _WEALTH},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_m_terminal, "f": _u_f_terminal}
+                utilities={"f": _u_f_terminal, "m": _u_m_terminal}
             ),
         },
     )

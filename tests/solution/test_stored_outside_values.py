@@ -1286,7 +1286,7 @@ def _leaving_destination(
         actions={"work": _work()},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _poor_at_the_top_m, "f": _poor_at_the_top_f}
+                utilities={"f": _poor_at_the_top_f, "m": _poor_at_the_top_m}
             )
             if collective
             else _poor_at_the_top

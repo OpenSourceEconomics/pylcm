@@ -211,7 +211,7 @@ def _self_route_model(
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _utility, "f": _utility}
+                        utilities={"f": _utility, "m": _utility}
                     )
                 },
                 constraints={"feasible": feasible},

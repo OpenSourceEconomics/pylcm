@@ -222,7 +222,7 @@ def _make_consent_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_married_m, "f": _u_married_f}
+                utilities={"f": _u_married_f, "m": _u_married_m}
             )
         },
     )
@@ -515,7 +515,7 @@ def _make_full_topology_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_married_ir_m, "f": _u_married_ir_f}
+                utilities={"f": _u_married_ir_f, "m": _u_married_ir_m}
             )
         },
     )
@@ -524,7 +524,7 @@ def _make_full_topology_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_effort_collective, "f": _u_effort_collective}
+                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
             )
         },
     )

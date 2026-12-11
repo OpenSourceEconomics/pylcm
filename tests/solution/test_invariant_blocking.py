@@ -706,8 +706,8 @@ def _household_model(*, execution_config: ExecutionConfig) -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "m": _household_utility_m,
                             "f": _household_utility_f,
+                            "m": _household_utility_m,
                         }
                     )
                 },
@@ -718,8 +718,8 @@ def _household_model(*, execution_config: ExecutionConfig) -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "m": _household_bequest_m,
                             "f": _household_bequest_f,
+                            "m": _household_bequest_m,
                         }
                     )
                 },

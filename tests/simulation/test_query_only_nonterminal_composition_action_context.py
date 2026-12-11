@@ -83,7 +83,7 @@ def test_query_only_nonterminal_raw_reads_keep_continuation() -> None:
             "formation": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _male_flow, "f": _female_flow}
+                        utilities={"f": _female_flow, "m": _male_flow}
                     )
                 },
                 composition_action=CompositionAction(
@@ -104,7 +104,7 @@ def test_query_only_nonterminal_raw_reads_keep_continuation() -> None:
             "couple_done": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _male_terminal, "f": _female_terminal}
+                        utilities={"f": _female_terminal, "m": _male_terminal}
                     )
                 }
             ),

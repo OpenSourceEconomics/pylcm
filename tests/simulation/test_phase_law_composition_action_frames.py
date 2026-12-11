@@ -78,7 +78,7 @@ def test_phase_specific_shared_offer_frame_reaches_participating_final_actor(
             "couple": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _male_flow, "f": _female_flow}
+                        utilities={"f": _female_flow, "m": _male_flow}
                     ),
                     "offer_mean": Phased(solve=_solve_mean, simulate=_simulate_mean),
                 },
@@ -181,7 +181,7 @@ def test_composition_action_observes_the_simulate_law_of_a_phased_shock() -> Non
             "couple": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _male_flow, "f": _female_offer_flow}
+                        utilities={"f": _female_offer_flow, "m": _male_flow}
                     ),
                     "offer_mean": Phased(
                         solve=_offer_mean_solve, simulate=_offer_mean_simulate

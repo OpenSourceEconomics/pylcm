@@ -143,13 +143,13 @@ def _model(
     utility = (
         _utility
         if kind == _SINGLETON
-        else CollectiveUtility(utilities={"m": _utility_m, "f": _utility})
+        else CollectiveUtility(utilities={"f": _utility, "m": _utility_m})
     )
     terminal_utility = (
         _terminal_utility
         if kind == _SINGLETON
         else CollectiveUtility(
-            utilities={"m": _terminal_utility, "f": _terminal_utility}
+            utilities={"f": _terminal_utility, "m": _terminal_utility}
         )
     )
     alive = Regime(

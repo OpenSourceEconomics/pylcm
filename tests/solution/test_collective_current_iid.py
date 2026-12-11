@@ -289,7 +289,7 @@ def _household_model() -> Model:
             actions={"work_m": work, "work_f": work},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"m": _couple_m, "f": _couple_f}
+                    utilities={"f": _couple_f, "m": _couple_m}
                 ),
                 "consumption": _consumption,
                 "z": _wage_value,
@@ -740,7 +740,7 @@ def test_formation_shares_both_current_offers_at_mapped_marital_history(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"m": _male_offer, "f": _female_offer}
+                    utilities={"f": _female_offer, "m": _male_offer}
                 )
             },
         ),
@@ -839,7 +839,7 @@ def _iid_household(*, unavailable_composition_action: bool) -> Model:
             },
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"m": _iid_male, "f": _iid_female},
+                    utilities={"f": _iid_female, "m": _iid_male},
                     objective=ParetoObjective(weights={"f": 0.4, "m": 0.6}),
                 ),
                 "income": _iid_income,

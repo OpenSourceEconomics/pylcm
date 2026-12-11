@@ -1779,7 +1779,7 @@ def test_value_frame_preserves_state_named_member(
                 states={"member": grid},
                 functions={
                     "utility": (
-                        CollectiveUtility(utilities={"m": utility, "f": utility})
+                        CollectiveUtility(utilities={"f": utility, "m": utility})
                         if collective
                         else utility
                     )
@@ -1885,7 +1885,7 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
                 actions={"member": DiscreteGrid(Choice)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": utility_m, "f": utility_f}
+                        utilities={"f": utility_f, "m": utility_m}
                     )
                 },
             )
@@ -2108,7 +2108,7 @@ def _solve_scalar_and_collective_model() -> SolutionResult:
         regimes={
             "couple": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _five, "f": _three})
+                    "utility": CollectiveUtility(utilities={"f": _three, "m": _five})
                 }
             ),
             "alone": Regime(functions={"utility": _seven}),

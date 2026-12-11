@@ -724,7 +724,7 @@ def test_collective_engine_overlay_preserves_complete_floor_provenance(
     *, change: str
 ) -> None:
     """Collective overlays reproduce the complete declared floor graph or refuse it."""
-    declaration = CollectiveUtility(utilities={"bob": utility, "alice": utility})
+    declaration = CollectiveUtility(utilities={"alice": utility, "bob": utility})
     regime = Regime(
         functions={
             "utility": declaration,

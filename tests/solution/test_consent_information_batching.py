@@ -203,7 +203,7 @@ def _model(
             states={"experience_m": experience, "experience_f": experience},
             actions={"work_m": work, "work_f": work},
             functions={
-                "utility": CollectiveUtility(utilities={"m": _couple_m, "f": couple_f}),
+                "utility": CollectiveUtility(utilities={"f": couple_f, "m": _couple_m}),
                 "consumption": _consumption,
             },
             state_transitions={

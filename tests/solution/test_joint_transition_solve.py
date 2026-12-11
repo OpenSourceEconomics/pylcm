@@ -418,8 +418,8 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "m": _bdy_couple_utility_m,
                             "f": _bdy_couple_utility_f,
+                            "m": _bdy_couple_utility_m,
                         }
                     )
                 },

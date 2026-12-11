@@ -457,14 +457,14 @@ def _household_model(single: lcm.Model) -> lcm.Model:
                 states={"wealth": lcm.DiscreteGrid(Wealth)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"m": terminal_utility, "f": terminal_utility}
+                        utilities={"f": terminal_utility, "m": terminal_utility}
                     )
                 },
             ),
             "decide": regime.replace(
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"m": indifferent_utility, "f": utility},
+                        utilities={"f": utility, "m": indifferent_utility},
                         objective=lcm.ParetoObjective(weights={"f": 1.0, "m": 0.0}),
                     )
                 }
@@ -1607,7 +1607,7 @@ def _composition_action_model(
                 state_transitions={"s": _s_is_c, "mu": lcm.fixed_transition("mu")},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"m": _his_utility, "f": _her_utility}
+                        utilities={"f": _her_utility, "m": _his_utility}
                     )
                 },
                 koopmans_aggregator=additive if forms else aggregator,
@@ -1619,7 +1619,7 @@ def _composition_action_model(
                 states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"m": _end_s_mu, "f": _end_s_mu}
+                        utilities={"f": _end_s_mu, "m": _end_s_mu}
                     )
                 },
             ),
@@ -1792,8 +1792,8 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
                 functions={
                     "utility": lcm.CollectiveUtility(
                         utilities={
-                            "m": _end_zero_mu if forms else _end_s_mu,
                             "f": _end_s_mu,
+                            "m": _end_zero_mu if forms else _end_s_mu,
                         }
                     )
                 },

@@ -154,7 +154,7 @@ def _model(
                     "done": Regime(
                         functions={
                             "utility": CollectiveUtility(
-                                utilities={"m": _outside, "f": _outside}
+                                utilities={"f": _outside, "m": _outside}
                             )
                         }
                     )
@@ -495,7 +495,7 @@ def test_renegotiation_adjusts_after_the_state_weighted_raw_choice() -> None:
                 actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _male_tradeoff, "f": _female_tradeoff},
+                        utilities={"f": _female_tradeoff, "m": _male_tradeoff},
                         objective=lcm.ParetoObjective(
                             weights={"f": 1.0, "m": _state_weight}
                         ),
@@ -589,8 +589,8 @@ def _gated_outside_model(
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "m": _Payoff(values=(5, 4, 3, 2)),
                             "f": _Payoff(values=(0, 2, 3, 4)),
+                            "m": _Payoff(values=(5, 4, 3, 2)),
                         }
                     )
                 },
@@ -611,7 +611,7 @@ def _gated_outside_model(
                 state_transitions={"assets": fixed_transition("assets")},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _outside, "f": _outside}
+                        utilities={"f": _outside, "m": _outside}
                     )
                 },
             ),
@@ -647,7 +647,7 @@ def _gated_outside_model(
             "done": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _outside, "f": _outside}
+                        utilities={"f": _outside, "m": _outside}
                     )
                 }
             ),

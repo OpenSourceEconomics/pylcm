@@ -113,7 +113,7 @@ def _make_model() -> Model:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
         constraints={"participation_f": _participation_f},
     )
@@ -121,7 +121,7 @@ def _make_model() -> Model:
         states={"wage": _WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
         constraints={"participation_f": _participation_f, "viable_wage": _viable_wage},
     )

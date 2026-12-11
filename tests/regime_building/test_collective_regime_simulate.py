@@ -190,14 +190,14 @@ def _make_couple_regimes() -> dict[str, Regime]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
     )
     couple_terminal = Regime(
         states={"wage": _WAGE_GRID_2},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
     )
     return {"couple": couple, "couple_terminal": couple_terminal}
@@ -437,7 +437,7 @@ def _make_consent_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_married_m, "f": _u_married_f}
+                utilities={"f": _u_married_f, "m": _u_married_m}
             )
         },
     )
@@ -662,7 +662,7 @@ def _make_dissolution_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_effort_collective, "f": _u_effort_collective}
+                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
             )
         },
     )
@@ -672,7 +672,7 @@ def _make_dissolution_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_married_ir_m, "f": _u_married_ir_f}
+                utilities={"f": _u_married_ir_f, "m": _u_married_ir_m}
             )
         },
         composition_action=CompositionAction(
@@ -696,7 +696,7 @@ def _make_dissolution_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_effort_collective, "f": _u_effort_collective}
+                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
             )
         },
     )
@@ -1035,7 +1035,7 @@ def _make_consent_regimes_with_discrete_target_axis() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _u_married_m_educ, "f": _u_married_f_educ}
+                utilities={"f": _u_married_f_educ, "m": _u_married_m_educ}
             )
         },
     )

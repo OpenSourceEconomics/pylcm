@@ -130,14 +130,14 @@ def _make_couple_regimes() -> dict[str, Regime]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
     )
     couple_terminal = Regime(
         states={"wage": _WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
     )
     return {"couple": couple, "couple_terminal": couple_terminal}
@@ -209,7 +209,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _utility_m, "f": _utility_f_mood}
+                utilities={"f": _utility_f_mood, "m": _utility_m}
             )
         },
     )
@@ -230,7 +230,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _utility_m, "f": _utility_f_mood}
+                utilities={"f": _utility_f_mood, "m": _utility_m}
             )
         },
     )
@@ -313,7 +313,7 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
+            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
         },
     )
     laws = bind_laws(
@@ -452,11 +452,11 @@ def test_each_member_aggregates_with_its_own_w_and_certainty_equivalent(
     )
     household = _epstein_zin(
         alive_utility=CollectiveUtility(
-            utilities={"m": epstein_zin.utility_alive, "f": epstein_zin.utility_alive},
+            utilities={"f": epstein_zin.utility_alive, "m": epstein_zin.utility_alive},
             objective=ParetoObjective(weights=weights),
         ),
         dead_utility=CollectiveUtility(
-            utilities={"m": epstein_zin.utility_dead, "f": epstein_zin.utility_dead}
+            utilities={"f": epstein_zin.utility_dead, "m": epstein_zin.utility_dead}
         ),
         koopmans_aggregator={"f": CESAggregator(), "m": LinearAggregator()},
         certainty_equivalent={"f": PowerMean(), "m": LinearExpectation()},

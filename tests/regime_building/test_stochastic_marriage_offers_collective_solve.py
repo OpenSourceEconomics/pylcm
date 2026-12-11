@@ -170,7 +170,7 @@ def _make_offer_regimes() -> dict[str, Regime]:
         },
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"m": _u_married, "f": _u_married})
+            "utility": CollectiveUtility(utilities={"f": _u_married, "m": _u_married})
         },
     )
     return {

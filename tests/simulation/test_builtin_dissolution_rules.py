@@ -63,7 +63,7 @@ def _model(
                 states={"wealth": wealth},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": husband, "f": wife}, objective=objective
+                        utilities={"f": wife, "m": husband}, objective=objective
                     )
                 },
                 composition_action=CompositionAction(

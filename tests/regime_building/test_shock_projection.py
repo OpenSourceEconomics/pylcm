@@ -473,10 +473,10 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
+                            "f": _wife_stay_bargained if bargained else _wife_stay,
                             "m": _husband_stay_bargained
                             if bargained
                             else _husband_stay,
-                            "f": _wife_stay_bargained if bargained else _wife_stay,
                         }
                     )
                 },
@@ -561,7 +561,7 @@ def _formation(*, law: Law) -> Model:
                 states={"skill": skill, "assets": IrregSpacedGrid(points=_ASSETS / 2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _alone_m, "f": _couple_f}
+                        utilities={"f": _couple_f, "m": _alone_m}
                     )
                 },
                 shocks=("bonuses",),
@@ -720,7 +720,7 @@ def _destination_law_formation(*, shock: str) -> Model:
             "couple": Regime(
                 states={"edu_m": binary, "edu_f": binary},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": husband, "f": wife})
+                    "utility": CollectiveUtility(utilities={"f": wife, "m": husband})
                 },
                 shocks=("jobs_m",),
             ),
@@ -896,7 +896,7 @@ def _separating_pair(
             "couple": Regime(
                 states={"x": _X},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _land_m, "f": _land_f})
+                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
                 },
                 shocks=("gg",),
             )
@@ -930,7 +930,7 @@ def _separating_pair(
             "pair": Regime(
                 states={"y": _X} if source_state else {},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _stay, "f": _stay})
+                    "utility": CollectiveUtility(utilities={"f": _stay, "m": _stay})
                 },
                 composition_action=CompositionAction(
                     destinations=destinations,
@@ -1111,7 +1111,7 @@ def _consent_formation() -> Model:
             "couple": Regime(
                 states={"x": _X},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _land_m, "f": _land_f})
+                    "utility": CollectiveUtility(utilities={"f": _land_f, "m": _land_m})
                 },
                 shocks=("gg",),
             ),
@@ -1206,7 +1206,7 @@ def _proved_two_period_model() -> Model:
                 state_transitions=transitions,
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _stay_payoff, "f": _stay_payoff}
+                        utilities={"f": _stay_payoff, "m": _stay_payoff}
                     ),
                     "second_high": _second_high_in_pair,
                 },
@@ -1234,7 +1234,7 @@ def _proved_two_period_model() -> Model:
                 states=states,
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"m": _last_payoff, "f": _last_payoff}
+                        utilities={"f": _last_payoff, "m": _last_payoff}
                     )
                 },
             ),

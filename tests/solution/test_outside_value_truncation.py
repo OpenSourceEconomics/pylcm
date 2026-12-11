@@ -202,7 +202,7 @@ def _formation_model() -> Model:
             "couple": Regime(
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _male, "f": _female})
+                    "utility": CollectiveUtility(utilities={"f": _female, "m": _male})
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -307,7 +307,7 @@ def _two_entries_model(*, couple_composition_action: bool) -> Model:
             "couple": Regime(
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"m": _male, "f": _female})
+                    "utility": CollectiveUtility(utilities={"f": _female, "m": _male})
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -468,7 +468,7 @@ def marriage_model(
             states=couple_states,
             actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
             functions={
-                "utility": CollectiveUtility(utilities={"m": _husband, "f": _wife})
+                "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
             },
             state_transitions={
                 "match": {

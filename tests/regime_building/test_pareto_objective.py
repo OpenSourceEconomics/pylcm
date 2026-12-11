@@ -114,14 +114,14 @@ def _build_model(
         actions={"choice": DiscreteGrid(category_class=Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": utility_m, "f": utility_f}, objective=objective
+                utilities={"f": utility_f, "m": utility_m}, objective=objective
             )
         },
     )
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _terminal_zero, "f": _terminal_zero}
+                utilities={"f": _terminal_zero, "m": _terminal_zero}
             )
         },
     )
@@ -518,7 +518,7 @@ def _build_carried_power_model() -> Model:
         actions={"choice": DiscreteGrid(category_class=Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _utility_m, "f": _utility_f},
+                utilities={"f": _utility_f, "m": _utility_m},
                 objective=ParetoObjective(
                     weights={"f": _weight_f_by_power, "m": _weight_m_by_power}
                 ),
@@ -528,7 +528,7 @@ def _build_carried_power_model() -> Model:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _terminal_zero, "f": _terminal_zero}
+                utilities={"f": _terminal_zero, "m": _terminal_zero}
             )
         },
     )
@@ -580,7 +580,7 @@ def test_a_carried_weight_preserves_ordinary_imputation_dependencies() -> None:
         functions={
             "power_signal": _power_signal,
             "utility": CollectiveUtility(
-                utilities={"m": _utility_m, "f": _utility_f},
+                utilities={"f": _utility_f, "m": _utility_m},
                 objective=ParetoObjective(
                     weights={"f": _weight_f_by_power, "m": _weight_m_by_power}
                 ),
@@ -590,7 +590,7 @@ def test_a_carried_weight_preserves_ordinary_imputation_dependencies() -> None:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"m": _terminal_zero, "f": _terminal_zero}
+                utilities={"f": _terminal_zero, "m": _terminal_zero}
             )
         },
     )

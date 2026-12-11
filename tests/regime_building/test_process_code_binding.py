@@ -136,7 +136,7 @@ def _route_model(*, reverse: bool, enable_jit: bool) -> Model:
     married = Regime(
         states={"z": _process(mu=0.0)},
         actions={"work": DiscreteGrid(category_class=Work)},
-        functions={"utility": CollectiveUtility(utilities={"m": _husband, "f": _wife})},
+        functions={"utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})},
     )
     single = Regime(
         states={"z": _process(mu=0.0)}, functions={"utility": _single_utility}

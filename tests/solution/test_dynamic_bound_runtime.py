@@ -274,7 +274,7 @@ def _floor_landing_model(
                 },
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"bob": utility, "alice": utility}
+                        utilities={"alice": utility, "bob": utility}
                     )
                     if household
                     else utility,
@@ -300,7 +300,7 @@ def _floor_landing_model(
                 },
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"bob": terminal, "alice": terminal}
+                        utilities={"alice": terminal, "bob": terminal}
                     )
                     if household
                     else terminal
