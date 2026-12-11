@@ -34,7 +34,8 @@ _WEALTH_N_POINTS = 40
 _CONSUMPTION_N_POINTS = 40
 
 
-def _make_model():
+def _make_model(*, factored: bool = True):
+    """Build the model and its params; `factored=False` keeps `GridSearch` regimes."""
     from lcm_examples import collective_household
 
     model = collective_household.get_model(
@@ -43,6 +44,11 @@ def _make_model():
         consumption_n_points=_CONSUMPTION_N_POINTS,
         **_gpu_mem.default_budget_execution_kwargs(),
         **_gpu_mem.lottery_contraction_kwargs(collective_household.get_model),
+        **(
+            _gpu_mem.factored_solver_kwargs(collective_household.get_model)
+            if factored
+            else {}
+        ),
     )
     return model, collective_household.get_params()
 

@@ -1,0 +1,109 @@
+"""What the front end reads of a model: its regimes, targets and parameters."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
+
+from _lcm.bellman_compiler.ir.graph import (
+    VarName,
+)
+from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.certainty_equivalent import CertaintyEquivalent
+from _lcm.current_iid import CurrentIIDPlan
+from _lcm.grids import Grid
+from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, QualifiedName
+from lcm import Regime
+from lcm.regime import ActionEntry, FunctionEntry, StateEntry, StateTransitionEntry
+from lcm.typing import (
+    FloatND,
+    FunctionName,
+    RegimeName,
+    ValueND,
+)
+
+# The draw over the rows of the current shocks' joint support.
+CURRENT_DRAW = "shocks~"
+
+# A regime function as pylcm finalized it, called with keyword arguments.
+type Function = Callable[..., ArgumentTree]
+
+# What a user regime declares for a state, action, law or function.
+type Declaration = StateEntry | StateTransitionEntry | ActionEntry | FunctionEntry
+
+
+@runtime_checkable
+class Coordinates(Protocol):
+    """A grid or process locating a value between its nodes, as GridSearch reads."""
+
+    def get_coordinate(self, value: FloatND) -> FloatND:
+        """Return the generalized coordinate of `value` on the nodes."""
+        ...
+
+
+class NotRepresentable(Exception):  # noqa: N818 - a reason, raised and reported
+    """The regime contains a construct the IR cannot represent."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class TargetContext:
+    """A target regime as the source reads it, in the next period."""
+
+    state_names: tuple[VarName, ...]
+    grids: Mapping[VarName, HostArray]
+    """The state grids' points in the next period."""
+
+    grid_objects: Mapping[VarName, Grid]
+    """The state grids in the next period, as pylcm interpolates on them."""
+
+    members: tuple[str, ...] = ("self",)
+    """The target's members: its value has a trailing axis over them."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelContext:
+    """What the front end reads of one regime and period group, and of its targets."""
+
+    regime: RegimeName
+    user: Regime
+
+    functions: Mapping[FunctionName, Function]
+    """pylcm's finalized functions, resolved to the group's first period."""
+
+    constraints: Mapping[FunctionName, Function]
+
+    transitions: Mapping[RegimeName, Mapping[FunctionName, Function]]
+    """Per target: the laws of motion, or a weight function per lottery."""
+
+    regime_transition_probs: Function | None
+    """pylcm's regime transition probabilities; None for a terminal regime."""
+
+    current_plan: CurrentIIDPlan | None
+    """The current shocks' plan in the group's first period."""
+
+    state_names: tuple[VarName, ...]
+    action_names: tuple[VarName, ...]
+
+    grids: Mapping[VarName, HostArray]
+    """The regime's state and action grids in the group's first period."""
+
+    fixed: Mapping[QualifiedName, ParamsLeaf]
+    """The regime's and its edges' fixed parameters."""
+
+    terminal: bool
+    targets: Mapping[RegimeName, TargetContext]
+
+    flat: FlatParamsView
+    """Every regime's flat parameters (shapes and keys matter, not values)."""
+
+    ages: ValueND
+    """The age of every period."""
+
+    aggregator: Callable[..., FloatND] | None
+    """The model's Koopmans aggregator, as the user wrote it."""
+
+    certainty_equivalent: CertaintyEquivalent | None
+
+    @property
+    def runtime_keys(self) -> Mapping[QualifiedName, ParamsLeaf]:
+        """Return the regime's runtime parameters."""
+        return self.flat.get(self.regime, {})

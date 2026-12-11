@@ -440,7 +440,14 @@ from lcm.solver_api import (
     _replay_route_identity,
     _same_exact_artifact_contract,
 )
-from lcm.solvers import DCEGM, NEGM, ExactEnvelope, GridSearch, Solver
+from lcm.solvers import (
+    DCEGM,
+    NEGM,
+    ExactEnvelope,
+    FactoredGridSearch,
+    GridSearch,
+    Solver,
+)
 from lcm.transition import (
     DeclaredModelEdges,
     ModelEdges,
@@ -6809,10 +6816,11 @@ def _fail_if_policy_lookup_unsupported(
             f"{regime_name!r} declares one."
         )
         raise InvalidSimulationInputError(msg)
-    if regime.has_taste_shocks and type(solver) is not GridSearch:
+    # FactoredGridSearch simulates as GridSearch does: from the stored values
+    if regime.has_taste_shocks and type(solver) not in (GridSearch, FactoredGridSearch):
         msg = (
             "Policy lookup supports taste shocks in regimes solved by "
-            f"GridSearch only; {regime_name!r} is solved by "
+            f"GridSearch or FactoredGridSearch only; {regime_name!r} is solved by "
             f"{type(solver).__name__}, whose simulation need not reproduce "
             "the choice probabilities of its solve."
         )

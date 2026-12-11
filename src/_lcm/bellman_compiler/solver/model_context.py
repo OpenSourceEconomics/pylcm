@@ -1,0 +1,347 @@
+"""What the compiler reads of a pylcm regime at build: refusals and the model context.
+
+`unsupported_reason` names the first construct a regime uses that the factored
+solver does not lower; `period_signature` says which periods can share a program;
+`solver_model_context` builds the front end's `ModelContext` from pylcm's
+`SolverBuildContext` and the parameters.
+"""
+
+from collections.abc import Hashable, Mapping
+from types import MappingProxyType
+from typing import TypeIs
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from _lcm.bellman_compiler.frontend.context import (
+    ModelContext,
+    TargetContext,
+)
+from _lcm.bellman_compiler.frontend.support import unsupported
+from _lcm.bellman_compiler.ir.graph import VarName
+from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.solver.composition import (
+    reached_regimes,
+    unsupported_composition,
+)
+from _lcm.certainty_equivalent import CertaintyEquivalent
+from _lcm.grids import Grid
+from _lcm.processes.base import _ContinuousStochasticProcess
+from _lcm.regime_building.age_normalization import PeriodizedEconFunction
+from _lcm.solution.contract import (
+    RegimeToVInterpolationInfo,
+    SolverBuildContext,
+)
+from _lcm.solution.grid_search import GridSearch
+from _lcm.typing import (
+    ConstraintFunctionsMapping,
+    EconFunctionsMapping,
+    HostArray,
+    ParamsLeaf,
+    QualifiedName,
+)
+from lcm.exceptions import GridInitializationError
+from lcm.grids import IrregSpacedGrid
+from lcm.typing import (
+    RegimeName,
+)
+
+# Every target's state-grid values, None where a grid cannot be materialized.
+type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
+
+
+# ------------------------------------------------------------------------- deciding
+
+
+def _unsupported_destination(build: SolverBuildContext) -> str | None:
+    """Return why a destination of the regime's composition action is not lowered.
+
+    The composition answers each destination's problem on its own: a current shock it
+    shares with the source would be integrated out instead of read at the source's
+    draw, and a gate on its edges would be ignored.
+    """
+    regime = build.regime_name
+    own = set(build.user_regimes[regime].shocks)
+    for destination in reached_regimes(regime=regime, user_regimes=build.user_regimes):
+        if destination == regime:
+            continue  # the root's own shocks are the composition's draw
+        shared = own & set(build.user_regimes[destination].shocks)
+        if shared:
+            return (
+                f"a composition action into {destination}, which shares the shock "
+                f"group(s) {sorted(shared)} with {regime}"
+            )
+        law = build.laws.get(destination)
+        if law is not None and law.gated_edges:
+            return (
+                f"a composition action into {destination}, whose edges are gated (a "
+                "`Transition` with `gates`)"
+            )
+    return None
+
+
+def unsupported_reason(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
+    build: SolverBuildContext,
+) -> str | None:
+    """Return why FactoredGridSearch cannot solve this regime in pylcm, or None."""
+    user = build.user_regimes[build.regime_name]
+    reason = unsupported(user)
+    if reason:
+        return reason
+    reason = unsupported_composition(
+        regime=build.regime_name, user_regimes=build.user_regimes, ages=build.ages
+    )
+    if reason:
+        return reason
+    if user.composition_action is not None:
+        reason = _unsupported_destination(build)
+        if reason:
+            return reason
+    if any(build.current_iid_plans.values()) and _post_decision_lotteries(build):
+        # the IR lowers current-period shocks and post-decision shocks, not both in one
+        # regime (pylcm's shock timing is not in the build context, so a lottery that is
+        # not a target state's law counts as a post-decision shock)
+        return "current-period and post-decision shocks together (not lowered yet)"
+    if build.continuation_specs.get(build.regime_name) is not None:
+        return "publishes a continuation payload"
+    if build.edge_target_regimes:
+        return "gated regime edges (a `Transition` with `gates`)"
+    if build.sharded_state_names:
+        return (
+            f"sharded states {sorted(build.sharded_state_names)} "
+            "(`ExecutionConfig.sharded_states`)"
+        )
+    if build.action_partitions > 1:
+        return (
+            f"action partitions ({build.action_partitions} devices share the action "
+            "product; `ExecutionConfig.action_partitions`)"
+        )
+    for period in build.regimes_to_active_periods[build.regime_name]:
+        infos = target_infos(build=build, period=period + 1)
+        for target in targets_of_period(build=build, period=period):
+            info = infos.get(target)
+            if info is None:
+                continue
+            for name, grid in {
+                **info.discrete_states,
+                **info.continuous_states,
+            }.items():
+                if _runtime_grid(grid):
+                    continue  # its points come from the parameters, at run time
+                values = grid_values(grid)
+                if values is None or not np.all(np.isfinite(values)):
+                    return (
+                        f"reads {target}.{name}, whose grid cannot be materialized "
+                        "when the model is built"
+                    )
+            solver = build.user_regimes[target].solver
+            if solver is not None and not isinstance(solver, GridSearch):
+                return f"reads {target}, solved by {type(solver).__name__}"
+    return None
+
+
+def targets_of_period(
+    *, build: SolverBuildContext, period: int
+) -> tuple[RegimeName, ...]:
+    # one solve step per period in the models the IR lowers
+    reach = build.solution_reachability
+    if period == reach.n_steps - 1:
+        return ()
+    return tuple(reach.targets(step=period, source=build.regime_name))
+
+
+def period_signature(*, build: SolverBuildContext, period: int) -> Hashable:
+    """Return what must agree for two periods to share a program, as pylcm resolves it.
+
+    The signature of every age/period-specialized function, the regime's state nodes,
+    the targets' grids as this period reads them (period + 1), and the current shocks'
+    node banks (resolved per exact age).
+    """
+    sig: list[Hashable] = []
+    for name, f in {**build.functions, **build.constraints}.items():
+        if isinstance(f, PeriodizedEconFunction):
+            sig.append((name, f.signature(period)))
+    if build.period_to_state_nodes is not None:
+        for name, nodes in sorted(build.period_to_state_nodes.get(period, {}).items()):
+            sig.append((name, np.asarray(nodes).tobytes()))
+    if build.period_to_regime_v_interp is not None:
+        infos = target_infos(build=build, period=period + 1)
+        for target, info in sorted(infos.items()):
+            for name, grid in sorted(
+                {**info.discrete_states, **info.continuous_states}.items()
+            ):
+                values = grid_values(grid)
+                sig.append((target, name, None if values is None else values.tobytes()))
+    plan = build.current_iid_plans.get(period)
+    if plan is not None:
+        leaves = jax.tree.leaves(plan.node_operands)
+        sig.append(("shocks", tuple(np.asarray(leaf).tobytes() for leaf in leaves)))
+    return tuple(sig)
+
+
+def target_infos(
+    *, build: SolverBuildContext, period: int
+) -> RegimeToVInterpolationInfo:
+    """Return the targets' value-interpolation info (state names, grids) in `period`.
+
+    pylcm resolves age/period-specialized grids per period; without them every period
+    shares `regime_to_v_interpolation_info`.
+    """
+    per_period = build.period_to_regime_v_interp
+    if per_period is None:
+        return build.regime_to_v_interpolation_info
+    # as pylcm's continuation_grids: a target specialized at `period` takes that
+    # period's info, every other target its representative info
+    at = per_period.get(period, MappingProxyType({}))
+    return MappingProxyType(
+        {t: at.get(t, info) for t, info in build.regime_to_v_interpolation_info.items()}
+    )
+
+
+def _post_decision_lotteries(build: SolverBuildContext) -> list[QualifiedName]:
+    """Return the weight functions of lotteries that are not a target state's law."""
+    out = []
+    for target, info in build.regime_to_v_interpolation_info.items():
+        states = {f"next_{s}" for s in info.state_names}
+        prefix = f"weight_{target}__"
+        out += [
+            n
+            for n in build.functions
+            if n.startswith(prefix) and n.removeprefix(prefix) not in states
+        ]
+    return out
+
+
+def _resolved[F: (EconFunctionsMapping, ConstraintFunctionsMapping)](
+    *, functions: F, period: int
+) -> F:
+    """Return pylcm's periodized functions resolved to the function of `period`."""
+    return MappingProxyType(
+        {
+            n: f.resolve(period) if isinstance(f, PeriodizedEconFunction) else f
+            for n, f in functions.items()
+        }
+    )
+
+
+def grid_values(grid: Grid) -> HostArray | None:
+    """Return a grid's points.
+
+    NaN placeholders (of the right size) when the points come from the parameters,
+    None when the grid cannot be materialized at all.
+    """
+    if _runtime_grid(grid):
+        return np.full(grid.n_points, np.nan)
+    try:
+        return np.asarray(grid.to_jax())
+    except GridInitializationError:
+        return None
+
+
+def _runtime_grid(
+    grid: Grid,
+) -> TypeIs[IrregSpacedGrid | _ContinuousStochasticProcess]:
+    """Return whether the grid's points come from the parameters, at run time.
+
+    An `IrregSpacedGrid` without points, or a process with a distribution parameter
+    left to the parameters: pylcm computes its nodes from them when it solves, and
+    passes them to the program as the state's grid.
+    """
+    if isinstance(grid, IrregSpacedGrid):
+        return grid.points is None
+    return isinstance(grid, _ContinuousStochasticProcess) and bool(
+        grid.params_to_pass_at_runtime
+    )
+
+
+# ------------------------------------------------------------- the front end's view
+
+
+def target_grid_values(*, build: SolverBuildContext, period: int) -> TargetGrids:
+    """Return every target's state-grid values for reads in `period`.
+
+    The targets' grids in `period + 1`, materialized at build, outside any trace.
+    """
+    return {
+        t: {
+            k: grid_values(g)
+            for k, g in {**info.discrete_states, **info.continuous_states}.items()
+        }
+        for t, info in target_infos(build=build, period=period + 1).items()
+    }
+
+
+def solver_model_context(
+    *,
+    build: SolverBuildContext,
+    flat: FlatParamsView,
+    fixed: Mapping[QualifiedName, ParamsLeaf],
+    target_grids: TargetGrids,
+    period: int,
+) -> ModelContext:
+    """Return the front end's view of one regime and period group.
+
+    `flat`: concrete flat parameters with the traced shapes (values do not enter the
+    lowering, only shapes and which keys are runtime parameters). `fixed`: the regime's
+    resolved fixed parameters, from `with_fixed_params`. `target_grids`: the targets'
+    grid values from `target_grid_values`, computed at build (grids cannot be
+    materialized inside pylcm's trace). `period`: the period group's first period;
+    pylcm's age/period-specialized functions and grids are resolved to it, and the
+    targets are read in `period + 1`.
+    """
+    name = build.regime_name
+    sas = build.state_action_space
+    states = dict(sas.states)
+    if build.period_to_state_nodes is not None:
+        states.update(build.period_to_state_nodes.get(period, {}))
+    terminal = build.koopmans_aggregator is None
+    infos = target_infos(build=build, period=period + 1)
+    targets = {}
+    for target in build.regimes_to_active_periods:
+        info = infos.get(target)
+        if info is None:  # a stateless target (e.g. `dead`)
+            targets[target] = TargetContext(state_names=(), grids={}, grid_objects={})
+            continue
+        targets[target] = TargetContext(
+            state_names=tuple(info.state_names),
+            grids={
+                k: v for k, v in target_grids.get(target, {}).items() if v is not None
+            },
+            grid_objects={**info.discrete_states, **info.continuous_states},
+            members=tuple(build.user_regimes[target].members),
+        )
+    return ModelContext(
+        regime=name,
+        user=build.user_regimes[name],
+        functions=_resolved(functions=build.functions, period=period),
+        constraints=_resolved(functions=build.constraints, period=period),
+        transitions=build.transitions,
+        regime_transition_probs=None
+        if terminal
+        else build.compute_regime_transition_probs,
+        current_plan=build.current_iid_plans.get(period),
+        state_names=tuple(sas.state_names),
+        action_names=tuple(sas.action_names),
+        grids={
+            **{k: np.asarray(v) for k, v in states.items()},
+            **{k: np.asarray(v) for k, v in sas.actions.items()},
+        },
+        fixed=fixed,
+        terminal=terminal,
+        targets=targets,
+        flat=flat,
+        ages=jnp.asarray(np.asarray(build.ages.values)),
+        # the regime's effective aggregator (the processed one wraps the user's)
+        aggregator=getattr(build.koopmans_aggregator, "__wrapped__", None),
+        certainty_equivalent=_one_member(build.certainty_equivalent),
+    )
+
+
+def _one_member(
+    ce: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None,
+) -> CertaintyEquivalent | None:
+    """Return the certainty equivalent of the regime's one member."""
+    if isinstance(ce, Mapping):
+        return next(iter(ce.values()), None)
+    return ce

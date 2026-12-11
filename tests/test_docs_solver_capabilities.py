@@ -16,6 +16,7 @@ from lcm.solvers import (
     NEGM,
     NNBEGM,
     ExactEnvelope,
+    FactoredGridSearch,
     FiniteOuterGrid,
     FUESEnvelope,
     GridSearch,
@@ -25,6 +26,7 @@ from lcm.solvers import (
 _GRID = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
 _SOLVERS = {
     "GridSearch": GridSearch(),
+    "FactoredGridSearch": FactoredGridSearch(),
     "EGM": EGM(savings_grid=_GRID),
     "DCEGM": DCEGM(savings_grid=_GRID),
     "NBEGM": NBEGM(savings_grid=_GRID),
@@ -35,6 +37,7 @@ _SOLVERS = {
 }
 _EXPECTED = {
     "GridSearch": (("action_product",), ("cell",), (), True, True, True),
+    "FactoredGridSearch": (("action_product",), (), (), True, True, True),
     "EGM": ((), (), (), False, False, False),
     "DCEGM": (
         ("stochastic_node",),

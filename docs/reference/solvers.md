@@ -22,7 +22,7 @@ declared on the regime.
 | `NestedConsumptionSavingsRegime` | `GridSearch` or `TwoMarginSolver`: `NEGM`, `NNBEGM`        |
 
 Collective regimes and transition-local `JointTransition` lotteries currently require
-`GridSearch`. EV1 taste shocks are supported by `GridSearch` and `DCEGM`; `NEGM`,
+`GridSearch` or `FactoredGridSearch`. EV1 taste shocks are supported by `GridSearch` and `DCEGM`; `NEGM`,
 `NBEGM`, and `NNBEGM` reject them. Model construction validates the concrete solver's
 remaining prerequisites.
 
@@ -79,25 +79,27 @@ own tables, compile time and host memory rise while each period can solve faster
 
 <!-- capability tables: rendered, do not edit by hand -->
 
-| Solver       | Required declaration                                         | Problem shape                                                                | Hard prerequisites and supported constraints                                                                                                                                                                                                 | Main tradeoff                                                                                         |
-| ------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `GridSearch` | Regime or a specialized regime                               | General discrete-continuous action product                                   | Ordinary callable constraints; EV1 taste shocks; transition-local joint lotteries                                                                                                                                                            | Broad representation; eligible hard-max routes stream actions, while EV1 reductions use dense actions |
-| `EGM`        | ConsumptionSavingsRegime with one LiquidMargin               | Smooth concave one-state/one-action cash-on-hand problem                     | One continuous state and action; no discrete/process axes; identity resources; additive continuation; provable post-decision lower bound                                                                                                     | Narrow structural contract with no upper envelope                                                     |
-| `DCEGM`      | ConsumptionSavingsRegime with one LiquidMargin               | One liquid Euler margin and optional discrete choice                         | Valid resources and post-decision roles; lower bound; supported passive states and continuation layout; EV1 taste shocks; no finite NNBEGM successor regime                                                                                  | Constrained candidates and upper envelope; simulation may re-optimize on the action grid              |
-| `NBEGM`      | ConsumptionSavingsRegime with one LiquidMargin               | Supported declared kinks, jumps, hard boundaries or smooth discrete branches | Supported case-piece or piecewise-affine declaration; proven constraint routes; nonlinear CE only on eligible ride-along routes; no EV1 taste shocks; marginal donation only on an unsharded self-carry main program with eligible ownership | Preserves declared topology; structural probes and candidate geometry add cost                        |
-| `NEGM`       | NestedConsumptionSavingsRegime with liquid and outer margins | DCEGM inner solve conditional on a finite outer grid                         | Inner DCEGM contract plus outer state/action, post-decision, no-adjustment and cost roles; no EV1 taste shocks                                                                                                                               | Exact relative to the outer candidate set; retained candidates can dominate memory                    |
-| `NNBEGM`     | NestedConsumptionSavingsRegime with liquid and outer margins | NBEGM inner solve inside a finite or adaptive outer search                   | Inner NBEGM contract plus compatible outer search and branch aggregation; no EV1 taste shocks                                                                                                                                                | Declared budget topology inside each outer candidate adds structural and computational cost           |
+| Solver               | Required declaration                                         | Problem shape                                                                | Hard prerequisites and supported constraints                                                                                                                                                                                                                        | Main tradeoff                                                                                                   |
+| -------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `GridSearch`         | Regime or a specialized regime                               | General discrete-continuous action product                                   | Ordinary callable constraints; EV1 taste shocks; transition-local joint lotteries                                                                                                                                                                                   | Broad representation; eligible hard-max routes stream actions, while EV1 reductions use dense actions           |
+| `FactoredGridSearch` | Regime or a specialized regime                               | General discrete-continuous action product                                   | Constructs the IR lowers (`UnsupportedModelError` names any other); EV1 taste shocks with one member; several members with constant Pareto weights; transition-local joint lotteries; composition actions under PCOnActions, PCOnWeight without a state, or Consent | Narrow tables and early expectations from exact rewrites; the first solve plans and compiles every period group |
+| `EGM`                | ConsumptionSavingsRegime with one LiquidMargin               | Smooth concave one-state/one-action cash-on-hand problem                     | One continuous state and action; no discrete/process axes; identity resources; additive continuation; provable post-decision lower bound                                                                                                                            | Narrow structural contract with no upper envelope                                                               |
+| `DCEGM`              | ConsumptionSavingsRegime with one LiquidMargin               | One liquid Euler margin and optional discrete choice                         | Valid resources and post-decision roles; lower bound; supported passive states and continuation layout; EV1 taste shocks; no finite NNBEGM successor regime                                                                                                         | Constrained candidates and upper envelope; simulation may re-optimize on the action grid                        |
+| `NBEGM`              | ConsumptionSavingsRegime with one LiquidMargin               | Supported declared kinks, jumps, hard boundaries or smooth discrete branches | Supported case-piece or piecewise-affine declaration; proven constraint routes; nonlinear CE only on eligible ride-along routes; no EV1 taste shocks; marginal donation only on an unsharded self-carry main program with eligible ownership                        | Preserves declared topology; structural probes and candidate geometry add cost                                  |
+| `NEGM`               | NestedConsumptionSavingsRegime with liquid and outer margins | DCEGM inner solve conditional on a finite outer grid                         | Inner DCEGM contract plus outer state/action, post-decision, no-adjustment and cost roles; no EV1 taste shocks                                                                                                                                                      | Exact relative to the outer candidate set; retained candidates can dominate memory                              |
+| `NNBEGM`             | NestedConsumptionSavingsRegime with liquid and outer margins | NBEGM inner solve inside a finite or adaptive outer search                   | Inner NBEGM contract plus compatible outer search and branch aggregation; no EV1 taste shocks                                                                                                                                                                       | Declared budget topology inside each outer candidate adds structural and computational cost                     |
 
 ## Execution axes
 
-| Solver       | Reduced axes                            | Tiled axes                                              | Host axes         | Host-repeated programs             | Donation candidates | EV1 taste shocks | Nonlinear CE | Several members |
-| ------------ | --------------------------------------- | ------------------------------------------------------- | ----------------- | ---------------------------------- | ------------------- | ---------------- | ------------ | --------------- |
-| `GridSearch` | `action_product`                        | `cell`                                                  | —                 | —                                  | —                   | Yes              | Yes          | Yes             |
-| `EGM`        | —                                       | —                                                       | —                 | —                                  | —                   | No               | No           | No              |
-| `DCEGM`      | `stochastic_node`                       | `cell`, `savings_point`, `euler_point`, `envelope_cell` | —                 | —                                  | —                   | Yes              | No           | No              |
-| `NBEGM`      | `stochastic_node`, `interval`, `branch` | `cell`                                                  | —                 | —                                  | `main`              | No               | Yes          | No              |
-| `NEGM`       | `stochastic_node`, `outer_candidate`    | `cell`, `savings_point`, `euler_point`, `envelope_cell` | —                 | —                                  | —                   | No               | No           | No              |
-| `NNBEGM`     | `stochastic_node`, `interval`, `branch` | `cell`                                                  | `outer_candidate` | `adjuster:main`, `adjuster:replay` | —                   | No               | Yes          | No              |
+| Solver               | Reduced axes                            | Tiled axes                                              | Host axes         | Host-repeated programs             | Donation candidates | EV1 taste shocks | Nonlinear CE | Several members |
+| -------------------- | --------------------------------------- | ------------------------------------------------------- | ----------------- | ---------------------------------- | ------------------- | ---------------- | ------------ | --------------- |
+| `GridSearch`         | `action_product`                        | `cell`                                                  | —                 | —                                  | —                   | Yes              | Yes          | Yes             |
+| `FactoredGridSearch` | `action_product`                        | —                                                       | —                 | —                                  | —                   | Yes              | Yes          | Yes             |
+| `EGM`                | —                                       | —                                                       | —                 | —                                  | —                   | No               | No           | No              |
+| `DCEGM`              | `stochastic_node`                       | `cell`, `savings_point`, `euler_point`, `envelope_cell` | —                 | —                                  | —                   | Yes              | No           | No              |
+| `NBEGM`              | `stochastic_node`, `interval`, `branch` | `cell`                                                  | —                 | —                                  | `main`              | No               | Yes          | No              |
+| `NEGM`               | `stochastic_node`, `outer_candidate`    | `cell`, `savings_point`, `euler_point`, `envelope_cell` | —                 | —                                  | —                   | No               | No           | No              |
+| `NNBEGM`             | `stochastic_node`, `interval`, `branch` | `cell`                                                  | `outer_candidate` | `adjuster:main`, `adjuster:replay` | —                   | No               | Yes          | No              |
 
 <!-- end capability tables -->
 
@@ -265,6 +267,63 @@ each discrete-action combination and then applies the discrete log-sum. Simulati
 the corresponding Gumbel-max choice rule. See
 [`ExtremeValueTasteShocks`](model_and_regime.md#api-extreme-value-taste-shocks) for the complete
 feature boundary.
+
+(api-factored-grid-search)=
+### `FactoredGridSearch`
+
+```python
+FactoredGridSearch(verbose=False)
+```
+
+Computes the same values as `GridSearch`, to rounding, with the Bellman step split into
+small dense steps. Each regime is lowered to a factor graph of its functions and
+rewritten with exact rules: narrower scopes, utility split into additive terms, and
+expectations and maximizations reordered where the arithmetic allows. The cheapest plan
+whose memory fits the model's per-device budget
+([`ExecutionConfig.device_memory_bytes`](runtime_and_results.md#execution-configuration),
+after its headroom; when it budgets nothing, as by default on CPU, the plan is
+unbounded) is compiled, checked against XLA's own memory report at the first solve.
+The plan, and with it the order of the sums, depends on the budget and the device, so
+values can differ by rounding between machines and budgets, as `GridSearch`'s do
+between action-block widths. Up to five actions every legal order of their
+maximizations is planned; above five, one greedy order per first action (each next
+action the one whose maximization merges the smallest table), so planning time grows
+polynomially with the number of actions. Fixed parameters are read as pylcm binds them,
+like supplied ones. `verbose=True` logs each regime's planning and admission to the `lcm`
+logger at INFO.
+
+Simulation recomputes each agent's choice from the stored values, as for `GridSearch`:
+per agent and action, the current utility and the expected next-period value at the
+agent's next states. Its memory grows with the agents' actions and next-period
+outcomes, not with the regime's state grid. At a near-tie, where two actions' values
+agree to rounding, the simulated choice can differ from the solve's argmax, because the
+solve sums in another order. A saved solution simulates the same way under any budget.
+Policy lookup reads a regime solved here, taste shocks included, as under `GridSearch`.
+
+A regime with several members ([`CollectiveUtility`](collective_regimes.md#api-collective-utility)) is solved
+with every table carrying the member axis: each maximization picks the members' common
+choice by the Pareto-weighted objective, with GridSearch's tie-breaking, and keeps each
+member's own value at it. The Pareto weights must be constants; taste shocks and
+nonlinear aggregators in such a regime are not lowered yet.
+
+A regime with a [composition action](collective_regimes.md) is solved by evaluating each
+destination's ordinary problem exactly at the projected state, as its own factored
+program over the source grid, and applying the composition rule to those values:
+`PCOnActions`, `PCOnWeight` without a Pareto-weight state, and `Consent` with an
+`available` predicate. The value is the current-shock expectation of the Full answer,
+as under `GridSearch`. Refused by name: `MutualConsent` (a transfer), `PCOnWeight` with
+a Pareto-weight state, sampled outside options (`nodes`), `Phased` projections, a
+destination that shares a shock group with the source or whose edges are gated, and
+destination grids that clip or raise on the projected state.
+
+A regime using a construct the compiler does not support raises
+`lcm.exceptions.UnsupportedModelError`; it is never solved by another solver.
+Constructs visible in the declaration are refused when the model is built: the source
+regime of a gated edge, a regime whose action product is shared between devices
+(`ExecutionConfig.action_partitions`), sharded states, and the composition refusals
+above. The functions are lowered from the parameters' shapes, so a refusal that depends
+on what a function computes, and a regime no plan fits the budget for, arrive at the
+first solve.
 
 (api-egm)=
 ### `EGM`

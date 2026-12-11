@@ -2,8 +2,9 @@
 
 Every regime has members, a single the one member `"self"`, and the engine runs
 one path for all of them. The only conditions on how many members a regime has
-are the solver capability `supports_several_members` and the household hard
-max's tie keys, which one member does not have. The other allowed conditions
+are the solver capability `supports_several_members`, the household hard
+max's tie keys, which one member does not have, and FactoredGridSearch's
+choice to plan a single without the member axis. The other allowed conditions
 validate a declaration against a rule that is itself about a member count. The
 scan covers the packages `lcm` and `_lcm`.
 """
@@ -37,6 +38,11 @@ _ALLOWED: dict[tuple[str, str], str] = {
         "_lcm/composition_queries.py",
         "_validate_consent_context",
     ): "consent compares the raw channels of two singles",
+    (
+        "_lcm/bellman_compiler/ir/graph.py",
+        "carries_member_axis",
+    ): "FactoredGridSearch plans a single without the member axis, which it drops "
+    "and restores at the kernel boundary",
     (
         "lcm/composite_state.py",
         "__post_init__",

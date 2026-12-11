@@ -52,7 +52,7 @@ import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from lcm import Model
+    from lcm import DiscreteGrid, Model
     from lcm.typing import UserInitialConditions, UserParams
 
 from . import _gpu_mem
@@ -108,17 +108,13 @@ def _build() -> tuple[Model, UserParams, UserInitialConditions]:
     """
     from aca_model.agent.preferences import BenchmarkPrefType
     from aca_model.benchmark import (
-        create_benchmark_model,
         get_benchmark_initial_conditions,
         get_benchmark_params,
     )
 
     from lcm import DiscreteGrid
 
-    model = create_benchmark_model(
-        pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType),
-        **_gpu_mem.lottery_contraction_kwargs(create_benchmark_model),
-    )
+    model = _create_model(pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType))
     edge_periods = model.reachability.solution.steps_for_edge(
         source="retiree_oamc_forced_forcedout",
         target="nongroup_dimc_choose_canwork",
@@ -134,6 +130,39 @@ def _build() -> tuple[Model, UserParams, UserInitialConditions]:
         model=model, n_agents=_N_AGENTS, seed=0
     )
     return model, model_params, initial_conditions
+
+
+def _create_model(*, pref_type_grid: DiscreteGrid) -> Model:
+    """Build the benchmark model, every grid-search regime solved by FGS.
+
+    As `aca_model.benchmark.create_benchmark_model`, whose `create_model` passes its
+    options on to `Model`, so `regimes` replaces the spec's. A revision without
+    `FactoredGridSearch` builds the model as before.
+    """
+    from aca_model import benchmark
+
+    options = _gpu_mem.lottery_contraction_kwargs(benchmark.create_benchmark_model)
+    if not _gpu_mem.has_factored_grid_search():
+        return benchmark.create_benchmark_model(
+            pref_type_grid=pref_type_grid, **options
+        )
+    final_age = benchmark.MODEL_CONFIG.end_age
+    fixed_params, wage_params, _ = benchmark.get_benchmark_params(
+        model=None, final_age=final_age
+    )
+    spec = benchmark.build_model_spec(
+        grid_config=benchmark.BENCHMARK_GRID_CONFIG,
+        pia_aime_grid=fixed_params["pia_aime_grid"],
+        wage_params=wage_params,
+        pref_type_grid=pref_type_grid,
+        final_age=final_age,
+        **options,
+    )
+    return benchmark.create_model(
+        spec=spec,
+        fixed_params=fixed_params,
+        regimes=_gpu_mem.with_factored_grid_search(spec["regimes"]),
+    )
 
 
 class AcaBaseline:
