@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -526,13 +525,13 @@ def test_literal_grid_proof_requires_exact_installed_spec() -> None:
     )
     site = ConstraintSite(
         stage="savings_stage",
-        function_pool=MappingProxyType({}),
+        function_pool=frozendict({}),
         available_names=frozenset(),
     )
     context = ConstraintContext(
         regime_name="saving",
         phase="solve",
-        grids=MappingProxyType({}),
+        grids=frozendict({}),
         function_names=frozenset(),
         param_names=frozenset(),
     )

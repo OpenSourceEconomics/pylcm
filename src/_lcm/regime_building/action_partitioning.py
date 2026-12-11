@@ -10,7 +10,6 @@ as asked or refused; an explicit device count is never reduced.
 
 import math
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from _lcm.regime_building.finalize import FinalizedUserRegime
 from _lcm.regime_building.processing import _declared_extent
@@ -64,7 +63,7 @@ def fail_if_action_partition_route_is_unsupported(
             sharded_states=sharded_states,
             continuous_sharded_state=continuous_sharded_state,
             n_devices=n_devices,
-            fixed_widths=fixed_widths_by_regime.get(regime_name, MappingProxyType({})),
+            fixed_widths=fixed_widths_by_regime.get(regime_name, frozendict({})),
         )
     ]
     if failures:
@@ -81,7 +80,7 @@ def action_partition_width_ceilings(
     user_regimes: Mapping[RegimeName, FinalizedUserRegime],
     action_partitions: Mapping[RegimeName, int],
     fixed_widths_by_regime: Mapping[RegimeName, Mapping[str, int]],
-) -> MappingProxyType[RegimeName, MappingProxyType[str, int]]:
+) -> frozendict[RegimeName, frozendict[str, int]]:
     """Return the action-block ceiling each partitioned regime is planned under.
 
     At most `n_actions // count` identities per block cut the product into at
@@ -89,9 +88,9 @@ def action_partition_width_ceilings(
     action width is fixed keeps that width, which admission has checked, and
     a count of one adds no ceiling.
     """
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     ACTION_PRODUCT_AXIS: _n_actions(regime=user_regimes[regime_name])
                     // count
@@ -100,7 +99,7 @@ def action_partition_width_ceilings(
             for regime_name, count in action_partitions.items()
             if count > 1
             and ACTION_PRODUCT_AXIS
-            not in fixed_widths_by_regime.get(regime_name, MappingProxyType({}))
+            not in fixed_widths_by_regime.get(regime_name, frozendict({}))
         }
     )
 

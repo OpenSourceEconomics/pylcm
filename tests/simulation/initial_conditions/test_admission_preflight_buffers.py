@@ -2,7 +2,6 @@
 
 import dataclasses
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -41,7 +40,7 @@ def _case(*, n_agents: int = 1) -> tuple[Model, FlatParams, InitialConditions]:
     params = process_params(
         params={"discount_factor": 0.95}, params_template=model._params_template
     )
-    initial = MappingProxyType(
+    initial = frozendict(
         {
             "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
             "age": jnp.zeros(n_agents, dtype=canonical_float_dtype()),
@@ -57,7 +56,7 @@ def test_runtime_checks_disabled_release_preflight_unit_on_structural_failure(
 ) -> None:
     """Invalid initial structure still raises and releases its admitted buffers."""
     model, params, initial = _case()
-    invalid = MappingProxyType(
+    invalid = frozendict(
         {**initial, "regime_id": jnp.full_like(initial["regime_id"], 999)}
     )
     np.testing.assert_array_equal(invalid["regime_id"], [999])
@@ -70,9 +69,7 @@ def test_runtime_checks_disabled_release_preflight_unit_on_structural_failure(
         retained_footprint: DeviceBufferFootprint | None,
         initial_conditions: InitialConditions,
         flat_params: FlatParams,
-        regimes: initial_module.MappingProxyType[
-            initial_module.RegimeName, initial_module.Regime
-        ],
+        regimes: frozendict[initial_module.RegimeName, initial_module.Regime],
         regime_names_to_ids: initial_module.RegimeNamesToIds,
         ages: initial_module.TimeAxis,
         producers: initial_module.ProfiledSimulationOperations | None = None,
@@ -212,7 +209,7 @@ def test_summary_allocation_is_refused_before_dispatch_and_inputs_survive(
     """Real admission refuses an unfunded summary and accepts generous headroom."""
     model, params, initial = _case(n_agents=1024)
     generous = dataclasses.replace(model._execution, device_memory_bytes=2**25)
-    empty = DeviceBufferFootprint(spans=MappingProxyType({}))
+    empty = DeviceBufferFootprint(spans=frozendict({}))
     assert model.ages is not None
     memory = _preflight_memory(
         execution=generous,

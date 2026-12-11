@@ -7,7 +7,6 @@ under it, instead of pinning the model-blind, device-blind 4096 default.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -85,7 +84,7 @@ def _materialized(
             flat_params={},
             period=0,
             ages=None,
-            call_arguments=MappingProxyType(
+            call_arguments=frozendict(
                 {"state": jnp.zeros(n_agents, dtype=jnp.float32)}
             ),
         ),
@@ -98,7 +97,7 @@ def _with_heavy_operand(
     """Replace the live operand by a shape-only leaf too heavy to materialize."""
     return dataclasses.replace(
         _materialized(n_agents=n_agents),
-        arguments=MappingProxyType(
+        arguments=frozendict(
             {"state": jax.ShapeDtypeStruct((n_agents, per_agent_leaf), jnp.float32)}
         ),
     )
@@ -112,7 +111,7 @@ def _runtime(
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({} if width is None else {"agent": width}),
+            axis_widths=frozendict({} if width is None else {"agent": width}),
             device_memory_bytes=budget,
         ),
         enable_jit=True,
@@ -124,7 +123,7 @@ def test_a_light_population_above_the_old_default_reaches_its_full_extent() -> N
     """20,000 scalar agents fit the byte cap, so the whole population is one tile."""
     widths = _dispatch_widths(
         program=_materialized(n_agents=20_000),
-        configured=MappingProxyType({}),
+        configured=frozendict({}),
         residency=None,
     )
     assert dict(widths) == {"agent": 20_000}
@@ -134,7 +133,7 @@ def test_the_derived_width_never_exceeds_the_byte_cap() -> None:
     """A population far above the cap is tiled at the cap, not at its extent."""
     widths = _dispatch_widths(
         program=_materialized(n_agents=4 * _LIGHT_PROGRAM_WIDTH),
-        configured=MappingProxyType({}),
+        configured=frozendict({}),
         residency=None,
     )
     assert dict(widths) == {"agent": _LIGHT_PROGRAM_WIDTH}
@@ -147,7 +146,7 @@ def test_a_heavy_per_agent_operand_never_narrows_below_the_old_default() -> None
             n_agents=20_000,
             per_agent_leaf=2 * _UNBUDGETED_AGENT_BLOCK_BYTES // 4,
         ),
-        configured=MappingProxyType({}),
+        configured=frozendict({}),
         residency=None,
     )
     assert dict(widths) == {"agent": _DEFAULT_UNBUDGETED_AGENT_WIDTH}
@@ -157,7 +156,7 @@ def test_an_explicit_width_still_wins() -> None:
     """A pinned `axis_widths['agent']` is authoritative, as before."""
     widths = _dispatch_widths(
         program=_materialized(n_agents=20_000),
-        configured=MappingProxyType({"agent": 512}),
+        configured=frozendict({"agent": 512}),
         residency=None,
     )
     assert dict(widths) == {"agent": 512}
@@ -167,11 +166,11 @@ def test_a_budgeted_residency_context_still_owns_the_width() -> None:
     """The reserved outer-chunk width is untouched by the unbudgeted rule."""
     widths = _dispatch_widths(
         program=_materialized(n_agents=20_000),
-        configured=MappingProxyType({}),
+        configured=frozendict({}),
         residency=SimulationDispatchContext(
             live_footprint=_empty_footprint,
             budget_devices=(jax.devices()[0],),
-            axis_widths=MappingProxyType({"agent": 1024}),
+            axis_widths=frozendict({"agent": 1024}),
         ),
     )
     assert dict(widths) == {"agent": 1024}

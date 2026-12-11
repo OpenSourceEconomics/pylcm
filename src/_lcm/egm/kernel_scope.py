@@ -10,7 +10,6 @@ kernel build rather than with the model-construction validators.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from _lcm.constraints.bounds import matches_installed_literal_bound
 from _lcm.constraints.processed import ProcessedConstraintsMapping
@@ -56,9 +55,9 @@ def _find_unsupported_feature(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     flat_param_names: frozenset[QualifiedName],
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]],
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
     own_discrete_action_names: tuple[ActionName, ...],
@@ -127,7 +126,7 @@ def _find_unsupported_target_feature(
     functions: EconFunctionsMapping,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     own_discrete_state_names: tuple[StateName, ...],
     euler_state_name: StateName,
     own_passive_state_names: tuple[StateName, ...],
@@ -320,7 +319,7 @@ def _find_unsupported_function_args(
     processed_constraints: ProcessedConstraintsMapping,
     stateful_targets: tuple[RegimeName, ...],
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     flat_param_names: frozenset[QualifiedName],
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
@@ -395,7 +394,7 @@ def _find_unsupported_function_args(
         ):
             continue
         constraint_func = concatenate_regime_function(
-            functions=MappingProxyType({**dict(functions), **dict(constraints)}),
+            functions=frozendict({**dict(functions), **dict(constraints)}),
             target=constraint_name,
         )
         arg_requirements.append(

@@ -13,7 +13,6 @@ user-facing `Regime`.
 
 import inspect
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal, cast
 
 from _lcm.engine import _StochasticStateTransition
@@ -32,7 +31,7 @@ def collect_stochastic_state_transitions(
     *,
     user_regime: UserRegime,
     user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[TransitionFunctionName, _StochasticStateTransition]:
+) -> frozendict[TransitionFunctionName, _StochasticStateTransition]:
     """Collect validation metadata for every `StochasticTransition` state transition.
 
     Walks `user_regime.state_transitions` and yields one entry per
@@ -103,7 +102,7 @@ def collect_stochastic_state_transitions(
                         user_regimes=user_regimes,
                     )
 
-    return MappingProxyType(entries)
+    return frozendict(entries)
 
 
 def _phase_key(
@@ -174,7 +173,7 @@ def _add_stochastic_entry(
         n_outcomes=n_outcomes,
         indexing_params=indexing_params,
         phase=phase,
-        derived_categorical_codes=MappingProxyType(
+        derived_categorical_codes=frozendict(
             {
                 name: grid.to_jax()
                 for name, grid in user_regime.derived_categoricals.items()

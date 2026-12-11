@@ -23,7 +23,6 @@ is the part the simulated draw shares with it.
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -490,7 +489,7 @@ def member_slots[T](
 
 def build_role_vocabulary(
     members_by_regime: Mapping[RegimeName, tuple[str, ...]],
-) -> MappingProxyType[str, int]:
+) -> frozendict[str, int]:
     """Assign one code to every role any regime of the model declares.
 
     One vocabulary for the whole model rather than one per regime: a row moves
@@ -512,7 +511,7 @@ def build_role_vocabulary(
         for name in members:
             if name != "self":
                 names.setdefault(name, None)
-    return MappingProxyType({name: code for code, name in enumerate(names)})
+    return frozendict({name: code for code, name in enumerate(names)})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -555,8 +554,8 @@ def build_pareto_weights(
     objective: ParetoObjective | None,
     members: tuple[str, ...],
     state_names: frozenset[StateName],
-    carried_imputations: Mapping[StateName, UserFunction] = MappingProxyType({}),
-    solve_functions: Mapping[FunctionName, UserFunction] = MappingProxyType({}),
+    carried_imputations: Mapping[StateName, UserFunction] = frozendict({}),
+    solve_functions: Mapping[FunctionName, UserFunction] = frozendict({}),
 ) -> ParetoWeights:
     """Build the weight evaluator a collective regime's kernels call per cell.
 
@@ -590,7 +589,7 @@ def build_pareto_weights(
         The evaluator, its argument names, and the normalization convention.
     """
     declared: Mapping[str, UserFunction | float] = (
-        MappingProxyType(dict.fromkeys(members, 1.0 / len(members)))
+        frozendict(dict.fromkeys(members, 1.0 / len(members)))
         if objective is None
         else objective.weights
     )

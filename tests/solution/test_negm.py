@@ -12,7 +12,6 @@ budget constraint. Nothing here solves a model.
 
 import dataclasses
 import inspect
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -251,7 +250,7 @@ def test_keeper_outer_function_threads_every_declared_argument() -> None:
 
     functions = cast(
         "EconFunctionsMapping",
-        MappingProxyType({"resources": resources, "growth": growth}),
+        frozendict({"resources": resources, "growth": growth}),
     )
     updated = _with_no_adjustment_outer_function(
         functions=functions,
@@ -279,7 +278,7 @@ def test_keeper_outer_function_identity_holds_the_durable_stock() -> None:
     def resources(next_car: ContinuousState) -> FloatND:
         return next_car
 
-    functions = cast("EconFunctionsMapping", MappingProxyType({"resources": resources}))
+    functions = cast("EconFunctionsMapping", frozendict({"resources": resources}))
     updated = _with_no_adjustment_outer_function(
         functions=functions,
         durable_state="car",
@@ -304,7 +303,7 @@ def test_keeper_outer_function_names_itself_in_an_invalid_argument_error() -> No
     def resources(next_car: ContinuousState) -> FloatND:
         return next_car
 
-    functions = cast("EconFunctionsMapping", MappingProxyType({"resources": resources}))
+    functions = cast("EconFunctionsMapping", frozendict({"resources": resources}))
     injected = _with_no_adjustment_outer_function(
         functions=functions,
         durable_state="car",

@@ -16,8 +16,6 @@ The dissolution miniature below empties the participation mask at `wage = 2`
 alone, so the three agents separate exactly: two stay married, one dissolves.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -53,7 +51,7 @@ def _simulate_cohort(
         initial_conditions["own_member"] = jnp.asarray(own_member, dtype=jnp.int32)
     return simulate(
         flat_params=flat_params,
-        initial_conditions=MappingProxyType(initial_conditions),
+        initial_conditions=frozendict(initial_conditions),
         regimes=bind_eager_simulation(regimes=regimes),
         regime_names_to_ids=regime_names_to_ids,
         logger=get_logger(log_level="off"),
@@ -64,7 +62,7 @@ def _simulate_cohort(
     ), solution
 
 
-def _role_ids(regimes: MappingProxyType[RegimeName, EngineRegime]) -> dict[str, int]:
+def _role_ids(regimes: frozendict[RegimeName, EngineRegime]) -> dict[str, int]:
     """The model-wide role vocabulary, read off the processed regimes."""
     return dict(regimes["married"].member_names_to_ids)
 

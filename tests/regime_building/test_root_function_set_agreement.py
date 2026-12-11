@@ -9,7 +9,6 @@ consumer asks for while a model exercising every root slot is built.
 
 # Which regime is asked for its roots, in which phase.
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -176,7 +175,7 @@ def _record_root_calls(
 
     def make_spy(
         consumer: str,
-    ) -> Callable[..., MappingProxyType[FunctionName, UserFunction]]:
+    ) -> Callable[..., frozendict[FunctionName, UserFunction]]:
         def spy(
             *,
             regime_name: RegimeName,
@@ -184,7 +183,7 @@ def _record_root_calls(
             laws: RegimeLaws,
             phase: Literal["solve", "simulate"],
             koopmans_aggregator: UserFunction | None = None,
-        ) -> MappingProxyType[str, UserFunction]:
+        ) -> frozendict[str, UserFunction]:
             roots = original(
                 regime_name=regime_name,
                 regime=regime,

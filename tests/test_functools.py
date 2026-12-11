@@ -1,7 +1,6 @@
 import inspect
 import re
 from functools import partial
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -76,7 +75,7 @@ def test_all_as_kwargs_empty_kwargs() -> None:
 def test_all_as_kwargs_returns_a_read_only_mapping() -> None:
     """The keyword view of the arguments cannot be mutated."""
     got = all_as_kwargs(args=(1,), kwargs={"b": 2}, arg_names=["a", "b"])
-    assert isinstance(got, MappingProxyType)
+    assert isinstance(got, frozendict)
 
 
 def test_convert_kwargs_to_args() -> None:

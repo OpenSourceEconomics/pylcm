@@ -135,7 +135,7 @@ class CompileCandidateInputs(TypedDict):
 
 class ActionResolutionInputs(TypedDict):
     action_names: tuple[action_grids.ActionName, ...]
-    grids: action_grids.MappingProxyType[
+    grids: frozendict[
         action_grids.ActionName, action_grids.FloatND | action_grids.IntND
     ]
     retained_arrays: action_grids.ArrayTree

@@ -3,7 +3,6 @@
 import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -54,7 +53,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=_identity,
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(dict(arguments)),
         requirements=CoreExecutionRequirements(),
         output_roles="value",
         disposition=CoreExecutionDisposition.PLANNED,
@@ -238,9 +237,7 @@ def test_exact_occurrences_of_one_original_keep_distinct_required_layouts(
         for read, destination in zip(reads, destinations, strict=True)
     )
     program = replace(
-        _program(
-            {"payload": MappingProxyType({"nested": payload}), "scalar": original}
-        ),
+        _program({"payload": frozendict({"nested": payload}), "scalar": original}),
         requirements=CoreExecutionRequirements(value_reads=reads),
     )
 
@@ -276,7 +273,7 @@ def test_exact_occurrences_of_one_original_keep_distinct_required_layouts(
 def test_abstract_value_key_describes_a_period_keyed_input_by_leaf_metadata() -> None:
     """A period-keyed simulation input is keyed by its structure and leaf metadata."""
     leaf = jnp.zeros(2, dtype=jnp.float32)
-    value = MappingProxyType({0: MappingProxyType({"x": leaf})})
+    value = frozendict({0: frozendict({"x": leaf})})
 
     key = _abstract_value_key(value=value)
 

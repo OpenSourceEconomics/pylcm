@@ -23,7 +23,7 @@ import threading
 from collections.abc import Callable, Hashable, Mapping
 from concurrent.futures import Future
 from functools import cache, partial
-from types import FunctionType, MappingProxyType
+from types import FunctionType
 from typing import cast
 
 import jax
@@ -142,7 +142,7 @@ class ProfiledSimulationOperations:
         live_footprint: Callable[[], DeviceBufferFootprint],
         budget_devices: tuple[jax.Device, ...],
         budget_bytes: int,
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> PytreeValue:
         """Place once, inspect current residency, and execute the admitted code."""
@@ -161,7 +161,7 @@ class ProfiledSimulationOperations:
         # so the `unsafe_buffer_pointer` barrier over the operands is not repeated.
         argument_footprint = measure_buffer_footprint(tree=arguments)
         placed = place_simulation_arguments(
-            arguments=MappingProxyType(dict(sorted(arguments.items()))),
+            arguments=frozendict(dict(sorted(arguments.items()))),
             agent_arg_names=agent_arg_names,
             value_reads=(),
             devices=devices,
@@ -219,7 +219,7 @@ class ProfiledSimulationOperations:
         arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> _ProfiledOperation:
         """Profile already-placed shape descriptors without allocating or admitting.
@@ -266,7 +266,7 @@ class ProfiledSimulationOperations:
             arguments=arguments,
             agent_arg_names=agent_arg_names,
             devices=devices,
-            static_arguments=MappingProxyType({}),
+            static_arguments=frozendict({}),
             agent_outputs=False,
         )
         with self.lock:
@@ -302,7 +302,7 @@ class ProfiledSimulationOperations:
         Admission runs on every call; only the executable and its compiler
         accounting are reused for the same program, operands and placement.
         """
-        static = MappingProxyType({})
+        static = frozendict({})
         key = _producer_key(
             function=function,
             arguments=arguments,
@@ -346,7 +346,7 @@ class ProfiledSimulationOperations:
             ),
             function=function,
             arguments=arguments,
-            static_arguments=MappingProxyType({}),
+            static_arguments=frozendict({}),
             output_sharding=output_sharding,
         )
 
@@ -359,8 +359,8 @@ class ProfiledSimulationOperations:
         identity otherwise, so the same model-owned inputs return the same
         callable and its executables stay reusable. Every input the builder reads
         must be named, and identity stands for content only because a Model's
-        regime mappings are never changed after the Model is built: a
-        `MappingProxyType` keeps its identity when its backing dict changes.
+        regime mappings cannot change after the Model is built: they are
+        `frozendict`s.
         """
         key = (
             builder,
@@ -434,7 +434,7 @@ class _OperationCompiler:
     key: Hashable
     function: Callable[..., PytreeValue]
     arguments: Mapping[ReferenceName, ShapeDtypePytree]
-    static_arguments: MappingProxyType[ReferenceName, StaticArgument]
+    static_arguments: frozendict[ReferenceName, StaticArgument]
     output_sharding: jax.sharding.Sharding | None
 
     def __call__(self, widths: Mapping[str, int]) -> _ProfiledOperation:
@@ -462,8 +462,8 @@ def _abstract_operation(
     agent_outputs: bool,
 ) -> tuple[
     Hashable,
-    MappingProxyType[ReferenceName, ShapeDtypePytree],
-    MappingProxyType[ReferenceName, StaticArgument],
+    frozendict[ReferenceName, ShapeDtypePytree],
+    frozendict[ReferenceName, StaticArgument],
     jax.sharding.Sharding | None,
 ]:
     """Canonicalize one operation's placed descriptors and derive its cache key.
@@ -481,7 +481,7 @@ def _abstract_operation(
     )
     agent = agent_operand_sharding(devices=devices)
     shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
-    abstract = MappingProxyType(
+    abstract = frozendict(
         {
             name: _abstract_operation_tree(
                 tree=value,
@@ -571,14 +571,14 @@ def _validated_static_arguments(
     arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
     static_arguments: Mapping[str, StaticArgument],
     agent_outputs: bool,
-) -> MappingProxyType[ReferenceName, StaticArgument]:
+) -> frozendict[ReferenceName, StaticArgument]:
     """Use one pure-function and immutable-binding contract for both entry paths."""
     if type(agent_outputs) is not bool:
         raise ExecutionPlanningError("Agent-output metadata must be a bool.")
     _validated_operation_function(function)
     if any(type(name) is not str for name in (*arguments, *static_arguments)):
         raise ExecutionPlanningError("Operation argument names must be strings.")
-    static = MappingProxyType(dict(sorted(static_arguments.items())))
+    static = frozendict(dict(sorted(static_arguments.items())))
     for value in static.values():
         _static_identity(value)
     if arguments.keys() & static.keys():
@@ -618,7 +618,7 @@ def _producer_key(
     return _operation_key(
         function=function,
         arguments=arguments,
-        static_arguments=MappingProxyType({}),
+        static_arguments=frozendict({}),
         agent_outputs=False,
         devices=devices,
         output_sharding=output_sharding,
@@ -713,7 +713,7 @@ def _abstract_operation_tree(
 ) -> ShapeDtypePytree:
     """Mirror placed containers while verifying every abstract leaf's layout."""
     if isinstance(tree, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 name: _abstract_operation_tree(tree=value, required=required)
                 for name, value in tree.items()

@@ -7,7 +7,6 @@ Run this module alone so its four-CPU-device topology precedes JAX initializatio
 # ruff: noqa: PLC0415
 from functools import cache
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Never, cast
 
 import jax
@@ -84,7 +83,7 @@ def test_abstract_read_preserves_required_ordered_device_identity(
     )
     candidate = replace(
         program,
-        arguments=MappingProxyType(
+        arguments=frozendict(
             {
                 "next_regime_to_V_arr": {
                     "future": jax.ShapeDtypeStruct((3,), jnp.float32, sharding=observed)

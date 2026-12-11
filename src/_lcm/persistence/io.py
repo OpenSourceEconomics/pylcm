@@ -9,7 +9,6 @@ import tempfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 
 import cloudpickle
 import h5py
@@ -80,9 +79,7 @@ def _load_h5(path: Path) -> PeriodToRegimeToVArr:
                     fh[period_key][regime_name]["V_arr"][()]
                 )
 
-    return MappingProxyType(
-        {p: MappingProxyType(regimes) for p, regimes in result.items()}
-    )
+    return frozendict({p: frozendict(regimes) for p, regimes in result.items()})
 
 
 def _write_metadata(*, snap_dir: Path, snapshot_type: str, fields: list[str]) -> None:

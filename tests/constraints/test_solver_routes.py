@@ -12,7 +12,6 @@ nothing is planned for it — which is what keeps the attributed refusal a custo
 solver already gets from turning into a generic failure.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.constraints.dispositions import (
@@ -34,7 +33,7 @@ from lcm.typing import BoolND, ContinuousState
 from tests.test_models import dcegm_paper_twin, negm_kinked_toy
 
 _VARIABLES = Variables(
-    info=MappingProxyType(
+    info=frozendict(
         {
             "work_choice": VariableInfo(
                 kind="state", topology="discrete", is_process=False
@@ -56,7 +55,7 @@ _VARIABLES = Variables(
 )
 
 _NEGM_VARIABLES = Variables(
-    info=MappingProxyType(
+    info=frozendict(
         {
             "wealth": VariableInfo(
                 kind="state", topology="continuous", is_process=False
@@ -80,7 +79,7 @@ def _route_context(*, phase: str = "solve") -> ConstraintRouteContext:
     return ConstraintRouteContext(
         regime_name="working",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        functions=MappingProxyType({}),
+        functions=frozendict({}),
         variables=_VARIABLES,
         flat_param_names=frozenset({"interest_rate"}),
         active_periods=(0, 1, 2),
@@ -91,7 +90,7 @@ def _constraint_context(*, phase: str = "solve") -> ConstraintContext:
     return ConstraintContext(
         regime_name="working",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=MappingProxyType({}),
+        grids=frozendict({}),
         function_names=frozenset(),
         param_names=frozenset({"interest_rate"}),
     )
@@ -103,7 +102,7 @@ def _negm_route_context(*, phase: str) -> ConstraintRouteContext:
         phase=phase,  # ty: ignore[invalid-argument-type]
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType(dict(_NEGM_REGIME.functions)),
+            frozendict(dict(_NEGM_REGIME.functions)),
         ),
         variables=_NEGM_VARIABLES,
         flat_param_names=frozenset(),
@@ -115,7 +114,7 @@ def _negm_constraint_context(*, phase: str) -> ConstraintContext:
     return ConstraintContext(
         regime_name="alive",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=MappingProxyType({}),
+        grids=frozendict({}),
         function_names=frozenset(_NEGM_REGIME.functions),
         param_names=frozenset(),
     )

@@ -1,7 +1,6 @@
 """The concrete value-reading adapters executed by one forward regime unit."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -206,8 +205,8 @@ def acquire_gate_inputs(
         edge_target = cast("str", read.source.path[0])
         reference = cast("str", read.source.path[1])
         placed_values.setdefault(edge_target, {})[reference] = array
-    return MappingProxyType(
-        {target: MappingProxyType(row) for target, row in placed_values.items()}
+    return frozendict(
+        {target: frozendict(row) for target, row in placed_values.items()}
     )
 
 
@@ -219,7 +218,7 @@ def acquire_decision_inputs(
     next_values: Mapping[str, jax.Array],
     referenced: QAndFKwargs,
     stored_values: Mapping[int, Mapping[str, jax.Array]],
-) -> tuple[MappingProxyType[RegimeName, FloatND], dict[ReferenceName, QAndFArg]]:
+) -> tuple[frozendict[RegimeName, FloatND], dict[ReferenceName, QAndFArg]]:
     """Acquire the selected decision's V/Wbar leaves at their exact channels."""
     channels: dict[ReferenceName, QAndFArg] = {
         "next_regime_to_V_arr": dict(next_values),
@@ -238,9 +237,9 @@ def acquire_decision_inputs(
         array = owner.read(unit=name, read=read, value=stored)
         entries = dict(cast("Mapping[str, jax.Array]", channels[channel]))
         entries[cast("str", read.source.path[0])] = array
-        channels[channel] = MappingProxyType(entries)
+        channels[channel] = frozendict(entries)
     return (
-        MappingProxyType(
+        frozendict(
             cast("Mapping[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
         ),
         channels,

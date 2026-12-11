@@ -8,7 +8,6 @@ import gc
 import weakref
 from collections.abc import Callable, Mapping
 from functools import partialmethod
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax
@@ -90,11 +89,11 @@ def _operation_case(
         return (
             _advance_states_for_agents,
             {
-                "states_per_regime": MappingProxyType(
-                    {"target": MappingProxyType({"wealth": jnp.arange(6.0)})}
+                "states_per_regime": frozendict(
+                    {"target": frozendict({"wealth": jnp.arange(6.0)})}
                 ),
-                "next_states_per_regime": MappingProxyType(
-                    {"target": MappingProxyType({"wealth": jnp.arange(6.0) + 2})}
+                "next_states_per_regime": frozendict(
+                    {"target": frozendict({"wealth": jnp.arange(6.0) + 2})}
                 ),
                 "agent_indices": jnp.asarray([True, False, True, False, True, False]),
             },
@@ -114,9 +113,7 @@ def _operation_case(
         _lookup_values_from_indices,
         {
             "flat_indices": jnp.asarray([0, 3, 7, 12, 1, 14], dtype=jnp.int32),
-            "grids": MappingProxyType(
-                {"saving": jnp.arange(3.0), "labour": jnp.arange(5.0)}
-            ),
+            "grids": frozendict({"saving": jnp.arange(3.0), "labour": jnp.arange(5.0)}),
         },
         ("flat_indices",),
     )
@@ -412,7 +409,7 @@ def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
         arguments={"state": state},
         agent_arg_names=("state",),
         devices=(device,),
-        static_arguments=MappingProxyType({}),
+        static_arguments=frozendict({}),
         agent_outputs=False,
     )
     return abstract
@@ -420,7 +417,7 @@ def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
 
 def test_abstract_operation_returns_read_only_operands() -> None:
     """The abstract operands an operation is keyed and lowered on are read-only."""
-    assert type(_abstract_shift_operands()) is MappingProxyType
+    assert type(_abstract_shift_operands()) is frozendict
 
 
 def test_abstract_operands_round_trip_through_jax_tree_utilities() -> None:
@@ -430,4 +427,4 @@ def test_abstract_operands_round_trip_through_jax_tree_utilities() -> None:
 
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
-    assert (type(rebuilt), dict(rebuilt)) == (MappingProxyType, dict(abstract))
+    assert (type(rebuilt), dict(rebuilt)) == (frozendict, dict(abstract))

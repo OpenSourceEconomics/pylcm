@@ -1,6 +1,5 @@
 """Reproducer: discrete state with different categories across regimes."""
 
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -1072,8 +1071,8 @@ def test_simple_law_uses_targets_from_its_own_phase(
         return PhaseReachability(
             n_steps=2,
             active_regimes_by_period=(frozenset({"working_life", "retirement"}),) * 2,
-            candidate_targets_by_source=MappingProxyType({"retirement": (target,)}),
-            targets_by_period=(MappingProxyType({"retirement": (target,)}),),
+            candidate_targets_by_source=frozendict({"retirement": (target,)}),
+            targets_by_period=(frozendict({"retirement": (target,)}),),
         )
 
     simple_graph = phase_graph(simple_target)

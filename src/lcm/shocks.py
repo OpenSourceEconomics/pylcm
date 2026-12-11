@@ -12,7 +12,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from fractions import Fraction
-from types import MappingProxyType
 from typing import NamedTuple, cast
 
 import jax
@@ -316,7 +315,7 @@ class Product:
 
     @beartype(conf=SHOCK_CONF)
     def __init__(self, **per_shock_rule: ScalarRule) -> None:
-        object.__setattr__(self, "rules", MappingProxyType(dict(per_shock_rule)))
+        object.__setattr__(self, "rules", frozendict(dict(per_shock_rule)))
 
 
 @beartype(conf=SHOCK_CONF)
@@ -468,7 +467,7 @@ class ShockGroup:
             for law in self.shocks.values()
         ):
             raise ShockDeclarationError("Every shock must declare a supported law.")
-        object.__setattr__(self, "shocks", MappingProxyType(dict(self.shocks)))
+        object.__setattr__(self, "shocks", frozendict(dict(self.shocks)))
         continuous = {
             name for name, law in self.shocks.items() if not isinstance(law, Discrete)
         }
@@ -574,8 +573,8 @@ class ShockGroup:
         self,
         *,
         base_nodes: FloatND,
-        params: Mapping[ParameterName, LawInput] = MappingProxyType({}),
-        inputs: Mapping[ReferenceName, LawInput] = MappingProxyType({}),
+        params: Mapping[ParameterName, LawInput] = frozendict({}),
+        inputs: Mapping[ReferenceName, LawInput] = frozendict({}),
     ) -> Realisation:
         """Map realised base innovations; this operation itself never samples a rule.
 
@@ -592,8 +591,8 @@ class ShockGroup:
         self,
         *,
         nodes: NodeSet,
-        params: Mapping[ParameterName, LawInput] = MappingProxyType({}),
-        inputs: Mapping[ReferenceName, LawInput] = MappingProxyType({}),
+        params: Mapping[ParameterName, LawInput] = frozendict({}),
+        inputs: Mapping[ReferenceName, LawInput] = frozendict({}),
     ) -> Realisation:
         """Evaluate all quadrature nodes, enumerating discrete outcomes exactly."""
         return self._realise(
@@ -788,7 +787,7 @@ class ShockGroup:
                 "Shock values have incompatible cell shapes."
             ) from error
         realised = Realisation(
-            MappingProxyType(
+            frozendict(
                 {name: jnp.broadcast_to(value, shape) for name, value in values.items()}
             ),
             jnp.broadcast_to(weights, shape),

@@ -12,7 +12,6 @@ import math
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
-from types import MappingProxyType
 from typing import Protocol, TypedDict, cast, runtime_checkable
 
 import jax
@@ -79,7 +78,7 @@ class TransferOperationClass(StrEnum):
     COLLECTIVE = "collective"
 
 
-_OPERATION_CLASS_BY_KIND = MappingProxyType(
+_OPERATION_CLASS_BY_KIND = frozendict(
     {
         ValueTransferKind.ALIGNED_LOCAL: TransferOperationClass.LOCAL,
         ValueTransferKind.COPY_TO_SOURCE_LAYOUT: TransferOperationClass.DEVICE_COPY,
@@ -826,7 +825,7 @@ def apply_value_transfer_plan(
     plan: Iterable[ResolvedValueTransfer],
     cache: TransferCache | None = None,
     on_materialized: MaterializedTransferObserver | None = None,
-) -> MappingProxyType[str, ArgumentTree]:
+) -> frozendict[str, ArgumentTree]:
     """Apply a transfer plan to an immutable copy of a core-argument tree.
 
     `arguments` may be the plain keyword dict an executable call receives; the
@@ -851,7 +850,7 @@ def apply_value_transfer_plan(
         raise TypeError(msg)
     transfers = tuple(plan)
     seen: set[tuple[str, tuple[str | int, ...]]] = set()
-    result = MappingProxyType(dict(arguments))
+    result = frozendict(dict(arguments))
     for transfer in transfers:
         if not isinstance(transfer, ResolvedValueTransfer):
             msg = "A value-transfer plan may contain only ResolvedValueTransfer items."
@@ -878,7 +877,7 @@ def apply_value_transfer_plan(
         )
         updated = dict(result)
         updated[root] = replaced
-        result = MappingProxyType(updated)
+        result = frozendict(updated)
     return result
 
 
@@ -994,7 +993,7 @@ def _replace_transfer_leaf(
             cache=cache,
             on_materialized=on_materialized,
         )
-        return MappingProxyType(updated)
+        return frozendict(updated)
     if isinstance(node, tuple):
         if type(segment) is not int:
             msg = (

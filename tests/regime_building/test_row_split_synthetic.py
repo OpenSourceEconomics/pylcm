@@ -21,8 +21,6 @@ single_f`, `"m" -> single_m`), and a participation constraint that empties
 (`D=True`) at `wage=2` on the `WAGE_3 = {1, 2, 3}` grid.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -49,7 +47,7 @@ def _simulate_dissolution_cohort(
     if own_member is not None:
         role = regimes["married"].member_names_to_ids[own_member]
         conditions["own_member"] = jnp.full(3, role, dtype=jnp.int32)
-    initial_conditions = MappingProxyType(conditions)
+    initial_conditions = frozendict(conditions)
     return simulate(
         flat_params=flat_params,
         initial_conditions=initial_conditions,

@@ -25,22 +25,20 @@ class PlanningKwargs(TypedDict):
     all_programs: backward_induction.Mapping[
         backward_induction._CoreTriple, backward_induction.CoreProgram
     ]
-    regimes: backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.Regime
-    ]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
         Mapping[RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: backward_induction.MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: backward_induction.MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: backward_induction.MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     budget_bytes: int | None
@@ -82,7 +80,7 @@ type PlanningResult = tuple[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    backward_induction.MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,
@@ -90,22 +88,20 @@ type PlanningResult = tuple[
 
 
 class CompileFunctionsKwargs(TypedDict):
-    regimes: backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.Regime
-    ]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
         Mapping[RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: backward_induction.MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: backward_induction.MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: backward_induction.MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     enable_jit: bool
@@ -216,7 +212,7 @@ class ExecutionMetadataKwargs(TypedDict):
     ]
 
 
-type ExecutionMetadataResult = backward_induction.MappingProxyType[
+type ExecutionMetadataResult = frozendict[
     backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
 ]
 
@@ -261,21 +257,19 @@ class RunPeriodKernelKwargs(TypedDict):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: backward_induction.MappingProxyType[
-        str, backward_induction.PlannedCore
-    ]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: backward_induction.FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: backward_induction.MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: backward_induction.MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: backward_induction.MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     period_solution: backward_induction.Mapping[
@@ -330,15 +324,9 @@ class RetireDonatedInputsKwargs(TypedDict):
 
 
 type RetireDonatedInputsResult = tuple[
-    backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.FloatND
-    ],
-    backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.ContinuationPayload
-    ],
-    backward_induction.MappingProxyType[
-        backward_induction._EdgeKey, backward_induction.FloatND
-    ],
+    frozendict[backward_induction.RegimeName, backward_induction.FloatND],
+    frozendict[backward_induction.RegimeName, backward_induction.ContinuationPayload],
+    frozendict[backward_induction._EdgeKey, backward_induction.FloatND],
 ]
 
 
@@ -355,9 +343,7 @@ type CandidateResidentResult = int
 
 
 class ResidentInventoryKwargs(TypedDict):
-    regimes: backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.Regime
-    ]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     ledger: backward_induction.PlannedInputLiveness
     templates: backward_induction.SolveInputMappings[backward_induction.ValueTemplate]
     program_metadata: backward_induction.Mapping[
@@ -365,10 +351,10 @@ class ResidentInventoryKwargs(TypedDict):
         backward_induction._ProgramExecutionMetadata,
     ]
     device_ids: tuple[int, ...]
-    fixed_bytes: NotRequired[backward_induction.MappingProxyType[int, int]]
+    fixed_bytes: NotRequired[frozendict[int, int]]
 
 
-type ResidentInventoryResult = backward_induction.MappingProxyType[
+type ResidentInventoryResult = frozendict[
     backward_induction._CoreTriple, backward_induction.ResidentInventory
 ]
 
@@ -383,10 +369,7 @@ class ValidateVKwargs(TypedDict):
     ]
     state_action_space: NotRequired[value_validation.StateActionSpace | None]
     next_regime_to_V_arr: NotRequired[
-        value_validation.MappingProxyType[
-            value_validation.RegimeName, value_validation.FloatND
-        ]
-        | None
+        frozendict[value_validation.RegimeName, value_validation.FloatND] | None
     ]
     flat_params: NotRequired[value_validation.FlatRegimeParams | None]
     period: NotRequired[int | None]

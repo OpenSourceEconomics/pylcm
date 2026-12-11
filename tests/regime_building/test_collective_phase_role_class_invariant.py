@@ -241,7 +241,7 @@ def assert_the_shared_continuation_builder_reads_its_own_pool(
     expected_pool = ast.parse(
         """weight_functions = functions
 if original_layouts:
-    weight_functions = MappingProxyType(
+    weight_functions = frozendict(
         dict(functions) | {
             transition_plans[target_regime_name].lotteries[name].weight_name:
                 layout.probabilities
@@ -494,7 +494,7 @@ def mutation_catalog() -> list[Mutation]:
                     func_name="_build_target_continuation",
                     name="weight_functions",
                     occurrence=1,
-                    expression="MappingProxyType(dict(bundle))",
+                    expression="frozendict(dict(bundle))",
                 ),
             ),
             Mutation(

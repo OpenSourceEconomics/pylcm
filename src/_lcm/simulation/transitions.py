@@ -9,7 +9,6 @@ transition functions from user-defined regimes; this module executes them.
 import logging
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -304,9 +303,7 @@ def _clip_next_states(
                 _clip_grid_value(value=raw, points=nodes),
                 raw,
             )
-    return MappingProxyType(
-        {target: MappingProxyType(values) for target, values in result.items()}
-    )
+    return frozendict({target: frozendict(values) for target, values in result.items()})
 
 
 def create_regime_state_action_space(
@@ -339,15 +336,15 @@ def create_regime_state_action_space(
         required_state_names=set(regime.solution.state_names),
     )
 
-    return base.replace(states=MappingProxyType(states_for_state_action_space))
+    return base.replace(states=frozendict(states_for_state_action_space))
 
 
 def calculate_next_states(
     *,
-    current_shocks: Mapping[str, FloatND | IntND] = MappingProxyType({}),
+    current_shocks: Mapping[str, FloatND | IntND] = frozendict({}),
     regime: Regime,
     regimes: Mapping[RegimeName, Regime],
-    optimal_actions: MappingProxyType[ActionName, FloatND | IntND],
+    optimal_actions: frozendict[ActionName, FloatND | IntND],
     period: int,
     age: ScalarInt | ScalarFloat,
     regime_params: FlatRegimeParams,
@@ -360,7 +357,7 @@ def calculate_next_states(
     original_n_agents: int | None = None,
     process_nodes: Mapping[str, PytreeValue] | None = None,
     memory: SimulationMemory | None = None,
-    supplied_shocks: Mapping[str, FloatND | np.ndarray] = MappingProxyType({}),
+    supplied_shocks: Mapping[str, FloatND | np.ndarray] = frozendict({}),
 ) -> StatesPerRegime:
     """Calculate next period states for agents in a regime.
 
@@ -454,9 +451,9 @@ def calculate_next_states(
     # the current-period state values they consume. Strip the prefix here so
     # `_advance_states_for_agents` sees keys that line up with the carrier's
     # `StateName` keys directly.
-    next_states_per_regime = MappingProxyType(
+    next_states_per_regime = frozendict(
         {
-            target_regime_name: MappingProxyType(
+            target_regime_name: frozendict(
                 {
                     name.removeprefix("next_"): value
                     for name, value in target_next_states.items()
@@ -487,10 +484,10 @@ def calculate_next_states(
 
 def calculate_next_regime_membership(
     *,
-    current_shocks: Mapping[str, FloatND | IntND] = MappingProxyType({}),
+    current_shocks: Mapping[str, FloatND | IntND] = frozendict({}),
     regime: Regime,
     state_action_space: StateActionSpace,
-    optimal_actions: MappingProxyType[ActionName, FloatND | IntND],
+    optimal_actions: frozendict[ActionName, FloatND | IntND],
     period: int,
     ages: TimeAxis,
     age: ScalarInt | ScalarFloat,
@@ -552,7 +549,7 @@ def calculate_next_regime_membership(
         for name in regime.simulation.carried_grids
     }
     regime_transition_probs = cast(
-        "MappingProxyType[RegimeName, FloatND]",
+        "frozendict[RegimeName, FloatND]",
         execute_simulation_program(
             programs=regime.simulation.programs,
             family="route",
@@ -585,7 +582,7 @@ def calculate_next_regime_membership(
         )
     # A per-target regime transition's probs dict covers only its declared
     # targets — anything else is structurally unreachable (zero probability).
-    active_regime_probs = MappingProxyType(
+    active_regime_probs = frozendict(
         {
             r: regime_transition_probs[r]
             for r in active_regimes_next_period
@@ -651,7 +648,7 @@ def calculate_next_regime_membership(
 
 def draw_key_from_dict(
     *,
-    d: MappingProxyType[RegimeName, Float1D],
+    d: frozendict[RegimeName, Float1D],
     regime_names_to_ids: RegimeNamesToIds,
     keys: PRNGKeyND,
     memory: SimulationMemory | None = None,
@@ -829,9 +826,9 @@ def _advance_states_for_agents(
                 current_arr,
             )
 
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(regime_states)
+            regime_name: frozendict(regime_states)
             for regime_name, regime_states in updated.items()
         }
     )

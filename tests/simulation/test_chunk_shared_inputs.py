@@ -1,7 +1,5 @@
 """Shared spaces are completed once; stochastic ID staging stays admitted."""
 
-from types import MappingProxyType
-
 import jax
 import jax.core
 import jax.numpy as jnp
@@ -89,8 +87,8 @@ def test_draw_ids_are_constructed_inside_the_admitted_numerical_body(
     *, monkeypatch: pytest.MonkeyPatch, scalar: bool
 ) -> None:
     keys = jax.random.split(jax.random.key(17), 3)
-    ids = MappingProxyType({"high": jnp.int32(9), "low": jnp.int32(2)})
-    probabilities = MappingProxyType(
+    ids = frozendict({"high": jnp.int32(9), "low": jnp.int32(2)})
+    probabilities = frozendict(
         {
             "high": jnp.asarray(0.8 if scalar else [0.8, 0.2, 0.5]),
             "low": jnp.asarray(0.2 if scalar else [0.2, 0.8, 0.5]),

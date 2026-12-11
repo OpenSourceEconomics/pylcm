@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from fractions import Fraction
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -91,14 +90,14 @@ class _AlternatingProjectArtifactStore(ArtifactStore):
 
     def project(
         self, key: ArtifactKey
-    ) -> MappingProxyType[int, MappingProxyType[str, ArtifactPayload]]:
+    ) -> frozendict[int, frozendict[str, ArtifactPayload]]:
         if key != SIMULATION_POLICY:
             return super().project(key)
         calls = self.project_calls + 1
         object.__setattr__(self, "_project_calls", calls)
         if calls % 2:
             return super().project(key)
-        return MappingProxyType({})
+        return frozendict({})
 
 
 def _must_not_run[Argument](**_kwargs: Argument) -> None:
@@ -843,7 +842,7 @@ def test_builtin_artifact_key_schema_version_requires_exact_int(
     entries.pop(ref)
     entries[bad_ref] = policy
     bad_store = ArtifactStore()
-    object.__setattr__(bad_store, "_entries", MappingProxyType(entries))
+    object.__setattr__(bad_store, "_entries", frozendict(entries))
     malformed = replace(solution)
     object.__setattr__(malformed, "replay_artifacts", bad_store)
 

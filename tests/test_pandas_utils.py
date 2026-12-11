@@ -1,7 +1,6 @@
 """Tests for _lcm.pandas_utils and categorical.to_categorical_dtype."""
 
 import dataclasses
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -1632,7 +1631,7 @@ def test_initial_conditions_map_discrete_pair_labels_to_codes() -> None:
     conditions = initial_conditions_from_dataframe(
         df=df,
         user_regimes={"a": _occupation_pair_regime()},
-        regime_names_to_ids=MappingProxyType({"a": jnp.int32(0)}),
+        regime_names_to_ids=frozendict({"a": jnp.int32(0)}),
     )
     assert jnp.array_equal(
         conditions["occupation"],
@@ -1707,10 +1706,10 @@ def test_convert_series_resolves_joint_support_probability_and_output_roles() ->
         ages=ages,
         user_regimes={"source": source, "target": target},
         laws={"source": _NON_TERMINAL_LAW},
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {"source": jnp.int32(0), "target": jnp.int32(1)}
         ),
-        declared_transitions=MappingProxyType({}),
+        declared_transitions=frozendict({}),
         declared_vocabulary=create_edge_vocabulary(
             user_regimes={"source": source, "target": target}
         ),
@@ -1775,10 +1774,10 @@ def test_joint_output_series_uses_the_explicit_target_for_its_outcome_axis() -> 
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
         user_regimes={"source": source, "target": target},
         laws={"source": _NON_TERMINAL_LAW},
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {"source": jnp.int32(0), "target": jnp.int32(1)}
         ),
-        declared_transitions=MappingProxyType({}),
+        declared_transitions=frozendict({}),
         declared_vocabulary=create_edge_vocabulary(
             user_regimes={"source": source, "target": target}
         ),

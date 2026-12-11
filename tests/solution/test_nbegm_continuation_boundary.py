@@ -1,6 +1,5 @@
 """NB-EGM plain continuation boundaries preserve their supported return contract."""
 
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -26,8 +25,8 @@ from lcm.typing import FloatND, RegimeName, ScalarFloat, StateName
 def _probabilities(
     *_args: EconFunctionArg,
     **_kwargs: EconFunctionArg,
-) -> MappingProxyType[RegimeName, FloatND]:
-    return MappingProxyType({"child": jnp.asarray(1.0)})
+) -> frozendict[RegimeName, FloatND]:
+    return frozendict({"child": jnp.asarray(1.0)})
 
 
 def _resources(*, liquid: FloatND) -> FloatND:
@@ -62,7 +61,7 @@ def _continuation(*, bounded: bool) -> _BoundContinuation:
     plan = ContinuationPlan(
         stateful_targets=("child",),
         scalar_targets=(),
-        child_reads=MappingProxyType({}),
+        child_reads=frozendict({}),
         compute_regime_transition_probs=_probabilities,
         post_decision_name="savings",
         query_targets=("child",) if bounded else (),
@@ -72,7 +71,7 @@ def _continuation(*, bounded: bool) -> _BoundContinuation:
         regime_transition_probs={"child": jnp.asarray(1.0)},
         risk_aversion=None,
         child_readers={"child": child},
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         dtype=jnp.asarray(1.0).dtype,
     )
 
@@ -122,8 +121,8 @@ def _cell(*, continuation: _BoundContinuation) -> _NBEGMCellContinuation:
     )
     return _NBEGMCellContinuation(
         kwargs={"liquid": jnp.asarray([1.0, 2.0, 3.0])},
-        carry=MappingProxyType({}),
-        comap_bindings=MappingProxyType({}),
+        carry=frozendict({}),
+        comap_bindings=frozendict({}),
         savings_grid=jnp.asarray([1.0, 2.0, 3.0]),
         continuation_plan=continuation.plan,
         statics=statics,
@@ -157,7 +156,7 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
         *,
         plan: ContinuationPlan,
         combo_pool: EconFunctionKwargs,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         dtype: DTypeLike,
         stochastic_node_width: int | None,
         co_map_state_names: tuple[StateName, ...],
@@ -187,7 +186,7 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
             combo_pool={},
             liquid_name="liquid",
             continuation_plan=continuation.plan,
-            carry=MappingProxyType({}),
+            carry=frozendict({}),
             dtype=jnp.asarray(1.0).dtype,
             stochastic_node_width=None,
             co_map_names=(),

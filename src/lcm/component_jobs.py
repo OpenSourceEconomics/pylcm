@@ -36,7 +36,6 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -143,7 +142,7 @@ class ComponentJobPlan:
     jobs: tuple[tuple[int, ...], ...]
     """The codes of each job, each in grid order."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, JSONValue]
     """Model, parameter, precision, build and solve-configuration identity."""
 
     seed: int | None
@@ -377,7 +376,7 @@ def load_component_job_plan(*, directory: Path) -> ComponentJobPlan:
             state_name=str(plan["state_name"]),
             codes=codes,
             jobs=jobs,
-            identity=MappingProxyType(
+            identity=frozendict(
                 dict(cast("Mapping[str, JSONValue]", plan["identity"]))
             ),
             seed=cast("int | None", seed),
@@ -1034,15 +1033,15 @@ def _simulate_job(
             (regime, tuple(int(period) for period in periods))
             for regime, periods in raw_results.items()
         ),
-        leaves=MappingProxyType(
+        leaves=frozendict(
             {
                 address: np.asarray(leaf)
                 for address, leaf in zip(leaves, host_leaves, strict=True)
             }
         ),
-        layouts=MappingProxyType(
+        layouts=frozendict(
             {
-                address: MappingProxyType(_leaf_layout(leaf=leaf, devices=devices))
+                address: frozendict(_leaf_layout(leaf=leaf, devices=devices))
                 for address, leaf in leaves.items()
             }
         ),
@@ -1312,9 +1311,9 @@ def _collected_simulation(
         fields_by_cell.setdefault((regime, period), {}).setdefault(field_name, {})[
             key
         ] = jax.device_put(full, shardings[address])
-    raw_results = MappingProxyType(
+    raw_results = frozendict(
         {
-            regime: MappingProxyType(
+            regime: frozendict(
                 {
                     period: _rebuild_data(
                         fields_by_name=fields_by_cell.get((regime, period), {})
@@ -1356,7 +1355,7 @@ def _reference_shardings(
     plan: ComponentJobPlan,
     width: int,
     populated: tuple[FragmentPanel, ...],
-) -> MappingProxyType[LeafAddress, jax.sharding.Sharding]:
+) -> frozendict[LeafAddress, jax.sharding.Sharding]:
     """Return, per raw leaf, where the single-process simulation leaves it.
 
     The single-process simulation cuts each code's agents into chunks of
@@ -1380,7 +1379,7 @@ def _reference_shardings(
                 device_ids=model._execution.device_ids,  # noqa: SLF001
             )
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 address: jax.sharding.make_single_device_sharding(host)
                 for address in template.leaves
@@ -1409,7 +1408,7 @@ def _reference_shardings(
             )
             raise SolutionIntegrityError(msg) from error
         shardings[address] = sharding
-    return MappingProxyType(shardings)
+    return frozendict(shardings)
 
 
 def _selected_devices(*, model: Model) -> tuple[jax.Device, ...]:
@@ -1595,12 +1594,10 @@ def _rebuild_data(
     An array field has its leaf under the key `None`; a mapping field has one
     leaf per entry, in the entries' order, and none when it is empty.
     """
-    values: dict[str, ValueND | MappingProxyType[str, ValueND]] = {}
+    values: dict[str, ValueND | frozendict[str, ValueND]] = {}
     for field in fields(PeriodRegimeSimulationData):
         keyed = fields_by_name.get(
             PERSISTED_FIELD_NAMES.get(field.name, field.name), {}
         )
-        values[field.name] = (
-            keyed[None] if None in keyed else MappingProxyType(dict(keyed))
-        )
+        values[field.name] = keyed[None] if None in keyed else frozendict(dict(keyed))
     return PeriodRegimeSimulationData(**values)  # ty: ignore[invalid-argument-type]

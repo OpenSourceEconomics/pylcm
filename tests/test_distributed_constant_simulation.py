@@ -1,7 +1,6 @@
 """Constant simulation programs retain the selected execution devices after DCE."""
 
 from functools import partial
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -50,7 +49,7 @@ def test_constant_program_uses_selected_devices_after_all_inputs_are_dropped(
         execution=ResolvedExecution(
             device_ids=order,
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=True,
@@ -75,7 +74,7 @@ def test_constant_program_uses_selected_devices_after_all_inputs_are_dropped(
         arguments={"dead": jax.ShapeDtypeStruct((12,), np.int32, sharding=layout)},
         period=0,
         n_agents=12,
-        widths=MappingProxyType({}),
+        widths=frozendict({}),
     )
     assert isinstance(compiled.executable, jax.stages.Compiled)
     assert compiled.memory is not None

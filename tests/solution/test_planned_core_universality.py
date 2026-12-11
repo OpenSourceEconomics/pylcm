@@ -7,7 +7,6 @@ built-in solvers so that no kernel can fall back to an engine-side adapter or re
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Unpack
 
 import pytest
@@ -49,9 +48,7 @@ def test_every_shipped_period_kernel_is_core_program_graph_aware(
     kernels: list[CoreProgramGraphAware] = []
     original = backward_induction.core_program_graph
 
-    def recording(
-        *, kernel: CoreProgramGraphAware
-    ) -> MappingProxyType[str, CoreProgram]:
+    def recording(*, kernel: CoreProgramGraphAware) -> frozendict[str, CoreProgram]:
         kernels.append(kernel)
         return original(kernel=kernel)
 
@@ -90,7 +87,7 @@ def test_every_compiled_core_is_a_planned_core(
         input_transfer_plan: tuple[backward_induction.ResolvedValueTransfer, ...] = (),
         internal_input_templates: backward_induction.Mapping[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
-        ] = MappingProxyType({}),
+        ] = frozendict({}),
         donated_arguments: tuple[str, ...] = (),
         name: str,
     ) -> PlannedCore:

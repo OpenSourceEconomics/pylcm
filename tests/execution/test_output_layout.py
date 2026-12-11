@@ -3,7 +3,6 @@
 import functools
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -398,7 +397,7 @@ def test_published_value_placement_is_asserted_not_repaired() -> None:
     core = PlannedCore(
         compiled=lambda **_kwargs: replicated,
         layout=layout,
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         name="main",
     )
 

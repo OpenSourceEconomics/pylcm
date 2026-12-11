@@ -2,7 +2,6 @@
 
 import logging
 import re
-from types import MappingProxyType
 from typing import Never
 
 import jax.numpy as jnp
@@ -207,9 +206,7 @@ def test_a_raising_phase_ends_with_status_error(
 
     def boom(
         *,
-        regimes: MappingProxyType[
-            backward_induction.RegimeName, backward_induction.Regime
-        ],
+        regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime],
         flat_params: backward_induction.FlatParams,
         device_ids: tuple[int, ...] = (),
         process_grid_resolver: backward_induction.ProcessGridResolver | None = None,

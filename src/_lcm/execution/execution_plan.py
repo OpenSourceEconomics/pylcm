@@ -15,7 +15,6 @@ import os
 import re
 from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
 import jax
@@ -54,15 +53,13 @@ class ResolvedExecution:
     sharded_states: frozenset[StateName]
     """States carrying a device axis."""
 
-    axis_widths: MappingProxyType[str, int]
+    axis_widths: frozendict[str, int]
     """Fixed planner widths by axis name, for every regime declaring the axis."""
 
-    axis_widths_by_regime: MappingProxyType[RegimeName, MappingProxyType[str, int]] = (
-        MappingProxyType({})
-    )
+    axis_widths_by_regime: frozendict[RegimeName, frozendict[str, int]] = frozendict({})
     """Widths that override the model-wide ones, by regime name then axis name."""
 
-    axis_width_ceilings: MappingProxyType[str, int] = MappingProxyType({})
+    axis_width_ceilings: frozendict[str, int] = frozendict({})
     """Widest block the planner may compile each named axis at; empty means none."""
 
     covered_axes: frozenset[str] = frozenset()
@@ -96,7 +93,7 @@ class ResolvedExecution:
     device_memory_headroom_fraction: float = 0.15
     """Share of each device's pool the effective budget keeps free."""
 
-    device_pool_limit_bytes: MappingProxyType[int, int | None] = MappingProxyType({})
+    device_pool_limit_bytes: frozendict[int, int | None] = frozendict({})
     """Allocator pool limit of each selected device, `None` where unreported.
 
     Empty on an unbudgeted model: the resolver keeps no limit when no budget
@@ -120,7 +117,7 @@ class ResolvedExecution:
     )
     """Which width search a budgeted solve's compilation waves are driven by."""
 
-    invariant_block_widths: MappingProxyType[StateName, int] = MappingProxyType({})
+    invariant_block_widths: frozendict[StateName, int] = frozendict({})
     """Invariant states solved one block of codes at a time, with the block width."""
 
     invariant_block_schedule: InvariantBlockSchedule = (
@@ -131,12 +128,12 @@ class ResolvedExecution:
     value_storage: Literal["device", "host"] | Path = "device"
     """Where a solve keeps a period's values once no later period reads them."""
 
-    action_partitions: MappingProxyType[RegimeName, int] = MappingProxyType({})
+    action_partitions: frozendict[RegimeName, int] = frozendict({})
     """Regimes whose action product is shared by several devices, with the count."""
 
-    axis_width_ceilings_by_regime: MappingProxyType[
-        RegimeName, MappingProxyType[str, int]
-    ] = MappingProxyType({})
+    axis_width_ceilings_by_regime: frozendict[RegimeName, frozendict[str, int]] = (
+        frozendict({})
+    )
     """Ceilings one regime's programs are planned under on top of the model-wide
     ones, by regime name then axis name; the tighter of the two binds."""
 
@@ -144,7 +141,7 @@ class ResolvedExecution:
         """Return how many devices share one regime's action product; one by default."""
         return self.action_partitions.get(regime_name, 1)
 
-    def ceilings_for(self, *, regime_name: RegimeName) -> MappingProxyType[str, int]:
+    def ceilings_for(self, *, regime_name: RegimeName) -> frozendict[str, int]:
         """Return the width ceilings one regime's programs are planned under.
 
         Args:
@@ -161,9 +158,9 @@ class ResolvedExecution:
         merged = dict(self.axis_width_ceilings)
         for axis_name, ceiling in own.items():
             merged[axis_name] = min(ceiling, merged.get(axis_name, ceiling))
-        return MappingProxyType(merged)
+        return frozendict(merged)
 
-    def widths_for(self, *, regime_name: RegimeName) -> MappingProxyType[str, int]:
+    def widths_for(self, *, regime_name: RegimeName) -> frozendict[str, int]:
         """Return the fixed widths one regime's programs are planned against.
 
         Args:
@@ -176,7 +173,7 @@ class ResolvedExecution:
         override = self.axis_widths_by_regime.get(regime_name)
         if not override:
             return self.axis_widths
-        return MappingProxyType({**self.axis_widths, **override})
+        return frozendict({**self.axis_widths, **override})
 
     def device_memory_budget_summary(self) -> str:
         """Return one line stating how the effective budget was arrived at.
@@ -263,9 +260,7 @@ class ResolvedExecution:
 
 def _split_axis_widths(
     *, axis_widths: Mapping[str, AxisWidth]
-) -> tuple[
-    MappingProxyType[str, int], MappingProxyType[RegimeName, MappingProxyType[str, int]]
-]:
+) -> tuple[frozendict[str, int], frozendict[RegimeName, frozendict[str, int]]]:
     """Split one declaration into model-wide widths and per-regime overrides.
 
     Args:
@@ -285,10 +280,8 @@ def _split_axis_widths(
         else:
             model_wide[axis_name] = width
     return (
-        MappingProxyType(model_wide),
-        MappingProxyType(
-            {name: MappingProxyType(widths) for name, widths in by_regime.items()}
-        ),
+        frozendict(model_wide),
+        frozendict({name: frozendict(widths) for name, widths in by_regime.items()}),
     )
 
 
@@ -301,7 +294,7 @@ class ExecutionHardware:
     device_memory_bytes: int | None
     requested_device_memory_bytes: int | None
     budget_source: Literal["explicit", "device", "none"]
-    device_pool_limit_bytes: MappingProxyType[int, int | None]
+    device_pool_limit_bytes: frozendict[int, int | None]
 
 
 def resolve_execution_hardware(
@@ -321,9 +314,9 @@ def resolve_execution_hardware(
             raise ExecutionPlanningError(msg)
     selected_ids = tuple(sorted(device_ids))
     selected_limits = (
-        MappingProxyType({})
+        frozendict({})
         if config.device_memory_bytes is None
-        else MappingProxyType(
+        else frozendict(
             {
                 device_id: device_pool_limit_bytes.get(device_id)
                 for device_id in selected_ids
@@ -336,7 +329,7 @@ def resolve_execution_hardware(
     if budget_source == "device":
         _fail_if_the_pool_grows_in_regions()
     if requested_bytes is None:
-        selected_limits = MappingProxyType({})
+        selected_limits = frozendict({})
     return ExecutionHardware(
         config=config,
         device_ids=selected_ids,
@@ -357,7 +350,7 @@ def resolve_execution_config(
     visible_device_ids: tuple[int, ...],
     state_names: frozenset[StateName],
     regime_names: frozenset[RegimeName] = frozenset(),
-    device_pool_limit_bytes: Mapping[int, int | None] = MappingProxyType({}),
+    device_pool_limit_bytes: Mapping[int, int | None] = frozendict({}),
 ) -> ResolvedExecution:
     """Check a configuration against the model and freeze it.
 
@@ -413,7 +406,7 @@ def resolve_execution_config(
         sharded_states=frozenset(config.sharded_states),
         axis_widths=model_wide_widths,
         axis_widths_by_regime=widths_by_regime,
-        axis_width_ceilings=MappingProxyType(dict(config.axis_width_ceilings)),
+        axis_width_ceilings=frozendict(dict(config.axis_width_ceilings)),
         covered_axes=frozenset(config.covered_axes),
         device_memory_bytes=hardware.device_memory_bytes,
         requested_device_memory_bytes=requested_bytes,
@@ -424,10 +417,10 @@ def resolve_execution_config(
         halve_on_materialised_gather=config.halve_on_materialised_gather,
         width_search=config.width_search,
         simulation_sharding=config.simulation_sharding,
-        invariant_block_widths=MappingProxyType(dict(config.invariant_block_widths)),
+        invariant_block_widths=frozendict(dict(config.invariant_block_widths)),
         invariant_block_schedule=config.invariant_block_schedule,
         value_storage=config.value_storage,
-        action_partitions=MappingProxyType(dict(config.action_partitions)),
+        action_partitions=frozendict(dict(config.action_partitions)),
     )
     if requested_bytes is not None:
         summary = resolved.device_memory_budget_summary()
@@ -650,7 +643,7 @@ class SupportsMemoryStats(Protocol):
 
 def visible_device_pool_limits(
     *, devices: Iterable[SupportsMemoryStats] | None = None
-) -> MappingProxyType[int, int | None]:
+) -> frozendict[int, int | None]:
     """Return each device's allocator pool limit in bytes, by device id.
 
     The limit is the largest contiguous region the pool holds: a pool that grows
@@ -670,7 +663,7 @@ def visible_device_pool_limits(
 
     """
     queried = visible_devices() if devices is None else tuple(devices)
-    return MappingProxyType(
+    return frozendict(
         {device.id: _pool_limit_bytes(device=device) for device in queried}
     )
 
@@ -769,13 +762,13 @@ class CorePlanRecord:
     core: str
     """Name of the core within the regime's period program."""
 
-    state_extents: MappingProxyType[StateName, int]
+    state_extents: frozendict[StateName, int]
     """Extent of each named state axis of the published value, in axis order.
 
     Empty when the value's leading axes cannot be matched to state names.
     """
 
-    selected_block: MappingProxyType[StateName, tuple[int, int]] | None
+    selected_block: frozendict[StateName, tuple[int, int]] | None
     """Half-open coordinate interval evaluated per blocked state, or `None` when
     every state is evaluated over its whole extent."""
 
@@ -788,16 +781,16 @@ class CorePlanRecord:
     device_ids: tuple[int, ...]
     """Ascending ids of the devices the value is laid out on."""
 
-    axis_extents: MappingProxyType[str, int]
+    axis_extents: frozendict[str, int]
     """Points in each planner axis: the action product or the state cells."""
 
-    widths: MappingProxyType[str, int]
+    widths: frozendict[str, int]
     """Selected width of each planner axis."""
 
-    dispatch: MappingProxyType[str, AxisDispatch]
+    dispatch: frozendict[str, AxisDispatch]
     """`dense` where the width covers the whole axis, `streamed` otherwise."""
 
-    stored_owner_bytes: MappingProxyType[int, int]
+    stored_owner_bytes: frozendict[int, int]
     """Solve-lifetime concrete owners charged on each device."""
 
     resident_bytes: int | None
@@ -812,7 +805,7 @@ class CorePlanRecord:
     transfer_workspace_bytes: int
     """Operator scratch the core's value transfers hold on each device."""
 
-    period_transfer_scratch_bytes: MappingProxyType[int, int]
+    period_transfer_scratch_bytes: frozendict[int, int]
     """Declared whole-period transfer scratch charged on each endpoint device."""
 
     compiler_peak_bytes: int | None
@@ -821,7 +814,7 @@ class CorePlanRecord:
     compiler_reservation_bytes: int | None
     """Represented reservation admission used, or `None` without a budget."""
 
-    compiled_collectives: MappingProxyType[str, int]
+    compiled_collectives: frozendict[str, int]
     """Collective operations in the selected executable's optimized HLO."""
 
     def to_json(self) -> str:
@@ -882,40 +875,36 @@ def build_core_plan_record(
         regime=triple[0],
         period=triple[1],
         core=triple[2],
-        state_extents=MappingProxyType(
+        state_extents=frozendict(
             dict(zip(state_names, value_shape, strict=False)) if named else {}
         ),
         selected_block=(
-            None if selected_block is None else MappingProxyType(dict(selected_block))
+            None if selected_block is None else frozendict(dict(selected_block))
         ),
         logical_value_shape=tuple(value_shape),
         physical_value_shape=tuple(value_sharding.shard_shape(tuple(value_shape))),
         device_ids=tuple(sorted(device.id for device in value_sharding.device_set)),
-        axis_extents=MappingProxyType(dict(axis_extents)),
-        widths=MappingProxyType(dict(widths)),
-        dispatch=MappingProxyType(
+        axis_extents=frozendict(dict(axis_extents)),
+        widths=frozendict(dict(widths)),
+        dispatch=frozendict(
             {
                 name: "dense" if widths.get(name, 1) >= extent else "streamed"
                 for name, extent in axis_extents.items()
             }
         ),
-        stored_owner_bytes=MappingProxyType(dict(stored_owner_bytes)),
+        stored_owner_bytes=frozendict(dict(stored_owner_bytes)),
         resident_bytes=resident_bytes,
         active_replica_bytes=transfers["active_replica_bytes"],
         logical_gathered_bytes=transfers["logical_gathered_bytes"],
         transfer_workspace_bytes=transfers["transfer_workspace_bytes"],
-        period_transfer_scratch_bytes=MappingProxyType(
-            dict(period_transfer_scratch_bytes)
-        ),
+        period_transfer_scratch_bytes=frozendict(dict(period_transfer_scratch_bytes)),
         compiler_peak_bytes=compiler_peak_bytes,
         compiler_reservation_bytes=compiler_reservation_bytes,
         compiled_collectives=count_hlo_collectives(hlo_text=hlo_text),
     )
 
 
-def summarize_transfer_costs(
-    *, costs: Iterable[TransferCost]
-) -> MappingProxyType[str, int]:
+def summarize_transfer_costs(*, costs: Iterable[TransferCost]) -> frozendict[str, int]:
     """Sum what a core's planned value transfers hold and gather.
 
     - `active_replica_bytes`: per-device result bytes of every non-local transfer;
@@ -937,7 +926,7 @@ def summarize_transfer_costs(
         replica += cost.per_device_bytes
         if cost.operation_class is TransferOperationClass.COLLECTIVE:
             gathered += cost.logical_bytes
-    return MappingProxyType(
+    return frozendict(
         {
             "active_replica_bytes": replica,
             "logical_gathered_bytes": gathered,
@@ -946,7 +935,7 @@ def summarize_transfer_costs(
     )
 
 
-def count_hlo_collectives(*, hlo_text: str | None) -> MappingProxyType[str, int]:
+def count_hlo_collectives(*, hlo_text: str | None) -> frozendict[str, int]:
     """Count the inter-device collective operations in optimized HLO text.
 
     Args:
@@ -960,7 +949,7 @@ def count_hlo_collectives(*, hlo_text: str | None) -> MappingProxyType[str, int]
     counts: dict[str, int] = {}
     for match in _HLO_COLLECTIVE.finditer(hlo_text or ""):
         counts[match["opcode"]] = counts.get(match["opcode"], 0) + 1
-    return MappingProxyType(dict(sorted(counts.items())))
+    return frozendict(dict(sorted(counts.items())))
 
 
 def _jsonable(value: _RecordField) -> JSONValue:

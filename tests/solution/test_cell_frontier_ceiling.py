@@ -8,7 +8,6 @@ and simulate agent axes are both bound, budgeted or not.
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import cloudpickle
 import jax.numpy as jnp
@@ -91,7 +90,7 @@ def test_execution_config_rejects_a_non_positive_ceiling() -> None:
 
 def _model(
     *,
-    axis_width_ceilings: Mapping[str, int] = MappingProxyType({}),
+    axis_width_ceilings: Mapping[str, int] = frozendict({}),
     device_memory_bytes: int | None = None,
 ) -> Model:
     """Build a two-period GridSearch model whose cell axis has extent `_N_WEALTH`."""

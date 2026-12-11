@@ -9,7 +9,6 @@ bindings, temporary arrays, and grids never enter the code cache.
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from functools import cache, partial
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
 import jax
@@ -135,7 +134,7 @@ _STAGED_PROCESS_TYPES = (
     RouwenhorstAR1Process,
     TauchenNormalMixtureAR1Process,
 )
-_PROCESS_STAGE_ARITIES = MappingProxyType(
+_PROCESS_STAGE_ARITIES = frozendict(
     {
         "mul": 2,
         "sub": 2,
@@ -334,7 +333,7 @@ class SimulationProcessGrids:
                 )
             )
         self.bindings[binding_key] = _GridBinding(
-            parameters=MappingProxyType(dict(parameters)), key=key
+            parameters=frozendict(dict(parameters)), key=key
         )
         return self.grids[key]
 
@@ -470,13 +469,13 @@ class SimulationProcessGrids:
         weak_type: bool = False,
         process_stage: bool = False,
     ) -> ValueND:
-        static: MappingProxyType[ReferenceName, StaticArgument] = MappingProxyType(
+        static: frozendict[ReferenceName, StaticArgument] = frozendict(
             {"n_points": n_points}
         )
         function: Callable[..., ValueND] = _compute_uniform_grid
         if process_stage:
             function = _compute_process_stage
-            static = MappingProxyType(
+            static = frozendict(
                 {
                     "n_points": n_points,
                     "stage": stage,
@@ -487,7 +486,7 @@ class SimulationProcessGrids:
             )
         elif stage in {"multiply", "subtract", "add", "normal"}:
             function = _compute_normal_stage
-            static = MappingProxyType({"n_points": n_points, "stage": stage})
+            static = frozendict({"n_points": n_points, "stage": stage})
         return run_eager_stage(
             function=function,
             arguments={"parameters": parameters},
@@ -520,7 +519,7 @@ def _uniform_parameters(
         value = getattr(spec, name)
         if value is not None:
             complete[name] = np.asarray(value, dtype=canonical_float_dtype())
-    return MappingProxyType(complete)
+    return frozendict(complete)
 
 
 def _normal_parameters(
@@ -533,7 +532,7 @@ def _normal_parameters(
         for name in ("mu", "sigma", "n_std")
         if getattr(spec, name) is not None
     )
-    return MappingProxyType(complete)
+    return frozendict(complete)
 
 
 def _normal_fixed_identity(spec: NormalIIDProcess) -> _FixedIdentity:
@@ -556,7 +555,7 @@ def _complete_process_parameters(
         value = getattr(spec, name)
         if value is not None:
             complete[name] = value
-    return MappingProxyType(complete)
+    return frozendict(complete)
 
 
 def _process_fixed_identity(

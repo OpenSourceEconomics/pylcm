@@ -5,7 +5,6 @@ import inspect
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, NamedTuple, overload
 
 import jax
@@ -90,7 +89,7 @@ def build_dcegm_query(
         raise TypeError("A smooth DC query requires one model-owned corner interval.")
     finite = model.authority.finite_outer
     if finite is not None:
-        functions = MappingProxyType(
+        functions = frozendict(
             {
                 name: function
                 for name, function in functions.items()

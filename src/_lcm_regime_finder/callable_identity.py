@@ -791,7 +791,7 @@ def _beartype_default_renames(
                 or any(item is not other_item for item, other_item in zip(value, other, strict=True))):
             return None
         renames[name] = other_name
-    return types.MappingProxyType(renames)
+    return frozendict(renames)
 
 
 def _same_annotation_identity(left: object, right: object) -> bool:

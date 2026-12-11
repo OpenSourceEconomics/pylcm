@@ -87,11 +87,11 @@ class SimulationChunkInputs(TypedDict):
     code: NotRequired[int | None]
     stored_codes: NotRequired[tuple[int, ...] | None]
     original_n_agents: NotRequired[int | None]
-    regimes: simulation.MappingProxyType[simulation.RegimeName, simulation.Regime]
+    regimes: frozendict[simulation.RegimeName, simulation.Regime]
     regime_names_to_ids: simulation.RegimeNamesToIds
     regime_ids_to_names: simulation.RegimeIdsToNames
-    period_to_regime_to_V_arr: simulation.MappingProxyType[
-        int, simulation.MappingProxyType[simulation.RegimeName, simulation.FloatND]
+    period_to_regime_to_V_arr: frozendict[
+        int, frozendict[simulation.RegimeName, simulation.FloatND]
     ]
     flat_params: simulation.FlatParams
     ages: simulation.TimeAxis
@@ -208,9 +208,7 @@ class EntryCapture(TypedDict):
 
 
 class ChunkPreparation(TypedDict):
-    regimes: chunk_admission.MappingProxyType[
-        chunk_admission.RegimeName, chunk_admission.Regime
-    ]
+    regimes: frozendict[chunk_admission.RegimeName, chunk_admission.Regime]
     flat_params: chunk_admission.FlatParams
     values: chunk_admission.Mapping[
         int, chunk_admission.Mapping[str, chunk_admission.jax.Array]
@@ -262,7 +260,7 @@ class MemoryCreation(TypedDict):
     operations: memory.ProfiledSimulationOperations
     inputs: memory.DeviceBufferFootprint
     producers: NotRequired[memory.ProfiledSimulationOperations]
-    axis_widths: NotRequired[memory.MappingProxyType[str, int]]
+    axis_widths: NotRequired[frozendict[str, int]]
     outputs: NotRequired[memory.DeviceBufferFootprint]
     chunk_inputs: NotRequired[memory.DeviceBufferFootprint]
     unit_inputs: NotRequired[memory.ArrayTree]
@@ -286,9 +284,7 @@ class DiagnosticEnrichment(TypedDict):
     exc: validation.InvalidValueFunctionError
     compute_intermediates: validation.Callable[..., validation._Reductions]
     state_action_space: validation.StateActionSpace
-    next_regime_to_V_arr: (
-        validation.MappingProxyType[validation.RegimeName, validation.FloatND] | None
-    )
+    next_regime_to_V_arr: frozendict[validation.RegimeName, validation.FloatND] | None
     flat_params: validation.FlatRegimeParams | None
     regime_name: validation.RegimeName
     age: float
@@ -323,9 +319,7 @@ class SolutionResolution(TypedDict):
 
 class InputValidation(TypedDict):
     initial_conditions: initial_module.InitialConditions
-    regimes: initial_module.MappingProxyType[
-        initial_module.RegimeName, initial_module.Regime
-    ]
+    regimes: frozendict[initial_module.RegimeName, initial_module.Regime]
     regime_names_to_ids: initial_module.RegimeNamesToIds
     flat_params: initial_module.FlatParams
     ages: initial_module.TimeAxis

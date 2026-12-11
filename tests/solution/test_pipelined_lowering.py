@@ -3,7 +3,6 @@
 import logging
 import threading
 from collections.abc import Hashable
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -69,13 +68,13 @@ def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
         candidate: ResolvedCoreProgram(
             name=candidate[0][2],
             function=_program,
-            arguments=MappingProxyType({"wealth": wealth}),
-            static_kwargs=MappingProxyType({"scale": i + 1}),
+            arguments=frozendict({"wealth": wealth}),
+            static_kwargs=frozendict({"scale": i + 1}),
             requirements=CoreExecutionRequirements(),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.PLANNED,
             donation_candidates=(),
-            tile_widths=MappingProxyType({}),
+            tile_widths=frozendict({}),
             specialization_key=(),
             input_transfer_plan=(),
         )

@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 
@@ -40,8 +39,8 @@ class SimulationCallInputs:
         FlatParams,
         tuple[
             tuple[
-                MappingProxyType[StateName, ContinuousState | DiscreteState],
-                MappingProxyType[ActionName, DiscreteAction | ContinuousAction],
+                frozendict[StateName, ContinuousState | DiscreteState],
+                frozendict[ActionName, DiscreteAction | ContinuousAction],
             ],
             ...,
         ],
@@ -59,7 +58,7 @@ class SimulationCallInputs:
 def prepare_simulation_call_inputs(
     *,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -96,7 +95,7 @@ def prepare_simulation_call_inputs(
     return SimulationCallInputs(
         devices=devices,
         flat_params=flat_params,
-        base_state_action_spaces=MappingProxyType(spaces),
+        base_state_action_spaces=frozendict(spaces),
     )
 
 
@@ -125,7 +124,7 @@ def prepare_simulation_chunk_inputs(
     initial_own_member: Int1D,
     starting_periods: Int1D,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     call_inputs: SimulationCallInputs | None = None,

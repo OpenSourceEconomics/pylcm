@@ -11,7 +11,6 @@ condition over a discrete state can compose at all.
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 from dags import concatenate_functions, get_annotations
@@ -64,7 +63,7 @@ def as_constraint_function(
                 replace(
                     declaration,
                     representative=_as_boolean(declaration.representative),
-                    concrete_by_period=MappingProxyType(
+                    concrete_by_period=frozendict(
                         {
                             period: _as_boolean(function)
                             for period, function in (

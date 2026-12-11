@@ -8,7 +8,6 @@ declared as such. Neither is ever inferred from matching array lengths.
 
 import math
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -582,7 +581,7 @@ def _cache(
 ) -> PeriodTransferCache:
     return PeriodTransferCache(
         registry=BufferRegistry(),
-        consumer_counts=MappingProxyType(
+        consumer_counts=frozendict(
             {
                 transfer_result_key(transfer=transfer, generation=generation): count
                 for transfer, count in zip(transfers, counts, strict=True)
@@ -592,10 +591,8 @@ def _cache(
     )
 
 
-def _arguments(*, stored: jax.Array) -> MappingProxyType[str, ArgumentTree]:
-    return MappingProxyType(
-        {"next_regime_to_V_arr": MappingProxyType({"retired": stored})}
-    )
+def _arguments(*, stored: jax.Array) -> frozendict[str, ArgumentTree]:
+    return frozendict({"next_regime_to_V_arr": frozendict({"retired": stored})})
 
 
 def _delivered(*, arguments: Mapping[str, ArgumentTree]) -> np.ndarray:
@@ -802,7 +799,7 @@ def _program_reading(
     return MaterializedCoreProgram(
         name="main",
         function=_consume,
-        arguments=MappingProxyType({"next_regime_to_V_arr": argument_branch}),
+        arguments=frozendict({"next_regime_to_V_arr": argument_branch}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
@@ -810,9 +807,7 @@ def _program_reading(
     )
 
 
-def _consume(
-    *, next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array]
-) -> jax.Array:
+def _consume(*, next_regime_to_V_arr: frozendict[RegimeName, jax.Array]) -> jax.Array:
     return next_regime_to_V_arr["retired"] + 1.0
 
 
@@ -931,13 +926,13 @@ def _resolved_program(
     return ResolvedCoreProgram(
         name=read.source.core_key,
         function=_consume,
-        arguments=MappingProxyType({argument: jnp.zeros(3)}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({argument: jnp.zeros(3)}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=None,
         disposition=CoreExecutionDisposition.DENSE,
         donation_candidates=(argument,),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=("test",),
         input_transfer_plan=(transfer,),
         disposition_reason="test",

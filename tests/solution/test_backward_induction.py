@@ -1,7 +1,7 @@
 import dataclasses
 import functools
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import cast
 
 import jax
@@ -69,7 +69,7 @@ class MockSolutionPhase:
 
     period_kernels: dict[int, PeriodKernel]
     _base_state_action_space: StateActionSpace
-    grids: MappingProxyType[StateOrActionName, Grid]
+    grids: frozendict[StateOrActionName, Grid]
     state_names: tuple[StateOrActionName, ...]
     """Solve-phase state names, mirroring the real `SolutionPhase` property.
 
@@ -77,8 +77,8 @@ class MockSolutionPhase:
     `StateActionSpace` this mock hands out — a mock that claims axes the space
     does not carry makes the V topology and the rank rule disagree.
     """
-    current_iid_plans: MappingProxyType[int, CurrentIIDPlan | None] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    current_iid_plans: frozendict[int, CurrentIIDPlan | None] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     sharded_state_names: frozenset[StateOrActionName] = frozenset()
     """These dense fixture state axes have no declared device sharding."""
@@ -87,15 +87,15 @@ class MockSolutionPhase:
     compute_intermediates: dict[
         int, Callable[..., Mapping[str, FloatND | Mapping[RegimeName, FloatND]]]
     ] = dataclasses.field(default_factory=dict)
-    artifact_authorities: MappingProxyType[ArtifactKey, ArtifactAuthority] = (
-        dataclasses.field(default_factory=lambda: MappingProxyType({}))
+    artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority] = (
+        dataclasses.field(default_factory=lambda: frozendict({}))
     )
     continuation_template: None = None
     continuation_spec: None = None
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = ()
     query_input_authorities: None = None
     period_state_axes: (
-        MappingProxyType[int, MappingProxyType[StateOrActionName, Float1D]] | None
+        frozendict[int, frozendict[StateOrActionName, Float1D]] | None
     ) = None
     reachability: PhaseReachability = dataclasses.field(
         default_factory=lambda: _single_regime_reachability(n_periods=2)
@@ -109,16 +109,14 @@ class MockSolutionPhase:
         return placed_devices_for_ids(submesh_device_ids=self.submesh_device_ids)
 
     @property
-    def period_signatures(self) -> MappingProxyType[int, tuple[str, int]]:
+    def period_signatures(self) -> frozendict[int, tuple[str, int]]:
         """One signature per period: the mock builds a kernel per period."""
-        return MappingProxyType(
-            {period: ("mock", period) for period in self.period_kernels}
-        )
+        return frozendict({period: ("mock", period) for period in self.period_kernels})
 
     @property
-    def solver_period_group_keys(self) -> MappingProxyType[int, Hashable]:
+    def solver_period_group_keys(self) -> frozendict[int, Hashable]:
         """No solver-side grouping; the per-period signature decides alone."""
-        return MappingProxyType({})
+        return frozendict({})
 
     def state_action_space(
         self,
@@ -137,10 +135,9 @@ def _single_regime_reachability(*, n_periods: int) -> PhaseReachability:
         active_regimes_by_period=tuple(
             frozenset({"default"}) for _period in range(n_periods)
         ),
-        candidate_targets_by_source=MappingProxyType({"default": ("default",)}),
+        candidate_targets_by_source=frozendict({"default": ("default",)}),
         targets_by_period=tuple(
-            MappingProxyType({"default": ("default",)})
-            for _period in range(n_periods - 1)
+            frozendict({"default": ("default",)}) for _period in range(n_periods - 1)
         ),
     )
 
@@ -155,7 +152,7 @@ def _grid_search_period_kernels(
     last_period = max(max_Q_over_a)
     return {
         period: _GridSearchPeriodKernel(
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     "main": CoreProgram(
                         name="main",
@@ -184,7 +181,7 @@ def _value_only(core: MaxQOverAFunction) -> Callable[..., FloatND]:
     @functools.wraps(core)
     def value(
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> FloatND:
         output = core(next_regime_to_V_arr=next_regime_to_V_arr, **kwargs)
@@ -231,15 +228,15 @@ def test_memory_budget_requires_jit_before_backward_induction() -> None:
     with pytest.raises(ExecutionPlanningError, match="requires JIT compilation"):
         solve(
             program_fingerprint="test_backward_induction",
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-            regimes=MappingProxyType({}),
+            regimes=frozendict({}),
             logger=get_logger(log_level="off"),
             enable_jit=False,
             execution=ResolvedExecution(
                 device_ids=(0,),
                 sharded_states=frozenset(),
-                axis_widths=MappingProxyType({}),
+                axis_widths=frozendict({}),
                 device_memory_bytes=1,
             ),
         )
@@ -263,8 +260,8 @@ def test_drain_V_arr_shards_flattens_immutable_return_mappings(
 
     _drain_V_arr_shards(
         solution={
-            0: MappingProxyType({"working": V_0}),
-            1: MappingProxyType({"retired": V_1}),
+            0: frozendict({"working": V_0}),
+            1: frozendict({"retired": V_1}),
         },
     )
 
@@ -282,20 +279,20 @@ def test_backward_induction() -> None:
     here, so this doubles as a reference for what the regime-building pipeline
     has to hand `solve`.
     """
-    flat_params = MappingProxyType({"discount_factor": jnp.asarray(0.9)})
+    flat_params = frozendict({"discount_factor": jnp.asarray(0.9)})
 
     state_action_space = StateActionSpace(
-        discrete_actions=MappingProxyType(
+        discrete_actions=frozendict(
             {
                 "labor_supply": jnp.array([0, 1]),
             }
         ),
-        continuous_actions=MappingProxyType(
+        continuous_actions=frozendict(
             {
                 "consumption": jnp.array([0, 1, 2, 3]),
             }
         ),
-        states=MappingProxyType(
+        states=frozendict(
             {
                 # pick [0, 1, 2] such that no coordinate mapping is needed
                 # lazy is like a type, it influences utility but is not affected
@@ -378,7 +375,7 @@ def test_backward_induction() -> None:
                 regime_name="default",
             ),
             _base_state_action_space=state_action_space,
-            grids=MappingProxyType({}),
+            grids=frozendict({}),
             state_names=("lazy", "wealth"),
         ),
         active_periods=[0, 1],
@@ -386,15 +383,15 @@ def test_backward_induction() -> None:
 
     solution = solve(
         program_fingerprint="test_backward_induction",
-        flat_params=MappingProxyType({"default": flat_params}),
+        flat_params=frozendict({"default": flat_params}),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        regimes=MappingProxyType({"default": regime}),
+        regimes=frozendict({"default": regime}),
         logger=get_logger(log_level="debug"),
         enable_jit=False,
     )
 
     # The value functions are an immutable period -> regime -> array mapping.
-    assert isinstance(solution.value_functions, MappingProxyType)
+    assert isinstance(solution.value_functions, frozendict)
     assert 0 in solution.value_functions
     assert 1 in solution.value_functions
     assert "default" in solution.value_functions[0]
@@ -403,13 +400,13 @@ def test_backward_induction() -> None:
 
 def test_backward_induction_single_period_Qc_arr() -> None:
     state_action_space = StateActionSpace(
-        discrete_actions=MappingProxyType({}),
-        continuous_actions=MappingProxyType(
+        discrete_actions=frozendict({}),
+        continuous_actions=frozendict(
             {
                 "d": jnp.arange(12.0),
             }
         ),
-        states=MappingProxyType(
+        states=frozendict(
             {
                 "a": jnp.array([0, 1.0]),
                 "b": jnp.array([2, 3.0]),
@@ -458,7 +455,7 @@ def test_backward_induction_single_period_Qc_arr() -> None:
                 regime_name="default",
             ),
             _base_state_action_space=state_action_space,
-            grids=MappingProxyType({}),
+            grids=frozendict({}),
             state_names=("a", "b", "c"),
         ),
         active_periods=[0, 1],
@@ -466,9 +463,9 @@ def test_backward_induction_single_period_Qc_arr() -> None:
 
     got = solve(
         program_fingerprint="test_backward_induction",
-        flat_params=MappingProxyType({"default": MappingProxyType({})}),
+        flat_params=frozendict({"default": frozendict({})}),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
-        regimes=MappingProxyType({"default": regime}),
+        regimes=frozendict({"default": regime}),
         logger=get_logger(log_level="debug"),
         enable_jit=False,
     )
@@ -505,13 +502,13 @@ def _program(*, transfer: ResolvedValueTransfer) -> ResolvedCoreProgram:
     return ResolvedCoreProgram(
         name="main",
         function=lambda: None,
-        arguments=MappingProxyType({}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=None,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=("k",),
         input_transfer_plan=(transfer,),
     )
@@ -579,7 +576,7 @@ def _planned_core(*, name: str) -> PlannedCore:
             state_order=("wealth",),
             output_roles=VALUE,
         ),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         name=name,
     )
 
@@ -629,4 +626,4 @@ def test_planning_maps_round_trip_through_jax_tree_utilities[T](
 
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
-    assert (type(rebuilt), dict(rebuilt)) == (MappingProxyType, dict(built))
+    assert (type(rebuilt), dict(rebuilt)) == (frozendict, dict(built))

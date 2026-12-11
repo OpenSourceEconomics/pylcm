@@ -106,7 +106,6 @@ def _derive_inner_models(
 ) -> Mapping[str, NBEGMQueryModel]:
     """Preserve each nested role's real function pool and interval ownership."""
     from dataclasses import replace  # noqa: PLC0415
-    from types import MappingProxyType  # noqa: PLC0415
 
     from _lcm.continuation import build_query_model_authority  # noqa: PLC0415
     from _lcm.solution.nbegm import build_nbegm_interval_recipe  # noqa: PLC0415
@@ -156,7 +155,7 @@ def _derive_inner_models(
             row_topology=spec.row_topology,
             interval_source_identity=spec.interval_source_identity,
         )
-        recipes = MappingProxyType(
+        recipes = frozendict(
             {
                 period: build_nbegm_interval_recipe(
                     declarations=declarations_by_period[period],
@@ -176,7 +175,7 @@ def _derive_inner_models(
             intervals=recipes[periods[0]],
             intervals_by_period=recipes,
             finite_inner_models=None,
-            functions_by_period=MappingProxyType(pools),
+            functions_by_period=frozendict(pools),
             retain_nested_feasibility=True,
         )
-    return MappingProxyType(result)
+    return frozendict(result)

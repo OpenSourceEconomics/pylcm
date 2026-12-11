@@ -9,7 +9,6 @@ kernel that already publishes that key is refused rather than overwritten.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax.numpy as jnp
@@ -67,21 +66,21 @@ class _CoreProgramProvider:
         self.program = program
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
-        return MappingProxyType({"main": self.program})
+        return frozendict({"main": self.program})
 
 
 def _call(kernel: _TerminalCarryPeriodKernel) -> KernelOutput:
     return kernel(
-        compiled_cores=MappingProxyType({}),
+        compiled_cores=frozendict({}),
         state_action_space=StateActionSpace(
-            states=MappingProxyType({}),
-            discrete_actions=MappingProxyType({}),
-            continuous_actions=MappingProxyType({}),
+            states=frozendict({}),
+            discrete_actions=frozendict({}),
+            continuous_actions=frozendict({}),
             state_and_discrete_action_names=(),
         ),
-        next_regime_to_V_arr=MappingProxyType({}),
-        next_regime_to_continuation=MappingProxyType({}),
-        flat_params=MappingProxyType({"dead": MappingProxyType({})}),
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({"dead": frozendict({})}),
         period=0,
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         logger=get_logger(log_level="off"),
@@ -102,7 +101,7 @@ def test_terminal_carry_decorator_delegates_exact_core_program_graph() -> None:
     program = CoreProgram(
         name="main",
         function=lambda *, value: value,
-        argument_builder=lambda _context: MappingProxyType(
+        argument_builder=lambda _context: frozendict(
             {"value": jnp.asarray([1.0, 2.0])}
         ),
         requirements=CoreExecutionRequirements(),

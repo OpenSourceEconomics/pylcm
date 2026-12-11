@@ -15,7 +15,6 @@ reads the user's coarseness off it.
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, cast, no_type_check
 
 import jax.numpy as jnp
@@ -135,9 +134,9 @@ def finalize_regimes(
     certainty_equivalent: CertaintyEquivalent,
     value_grids_by_regime: Mapping[RegimeName, Mapping[str, AdapterGrid]] | None = None,
     adapters: AdapterMemo | None = None,
-    linked: Mapping[RegimeName, frozenset[int]] = MappingProxyType({}),
+    linked: Mapping[RegimeName, frozenset[int]] = frozendict({}),
     without_utility: frozenset[RegimeName] = frozenset(),
-) -> MappingProxyType[RegimeName, FinalizedUserRegime]:
+) -> frozendict[RegimeName, FinalizedUserRegime]:
     """Finalize every user regime for the model build.
 
     Merges model-level `derived_categoricals` into each regime (a regime
@@ -338,7 +337,7 @@ def finalize_regimes(
             )
         finalized._validate_finalized_structure(regime_name=regime_name)  # noqa: SLF001
         result[regime_name] = finalized
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _adapt_composition_action(
@@ -373,7 +372,7 @@ def _adapt_composition_action(
                 if value.solve is value.simulate
                 else projection(value=value.simulate, destination=destination),
             )
-        return MappingProxyType(
+        return frozendict(
             {
                 name: adapt_user_function(
                     func=cast("UserFunction", _authored(function)),
@@ -483,9 +482,9 @@ def _adapt_slot(
     value_grids: Mapping[str, AdapterGrid],
     encoded: frozenset[str],
     adapters: AdapterMemo,
-) -> MappingProxyType[str, AdaptableEntry]:
+) -> frozendict[str, AdaptableEntry]:
     """Adapt one regime slot; entries named in `encoded` return their grid's code."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: adapt_entry(
                 entry=entry,

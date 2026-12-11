@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 from beartype import beartype
 
@@ -75,7 +74,7 @@ def _capture_mapping_item_stream_once[K, V](
     label: str,
     snapshot_key: Callable[[K], K],
     snapshot_value: Callable[[V], V],
-) -> MappingProxyType[K, V]:
+) -> frozendict[K, V]:
     """Own and canonicalize one mapping through exactly one item iterator."""
     if not isinstance(mapping, Mapping):
         raise TypeError(f"{label} must be a mapping.")
@@ -100,7 +99,7 @@ def _capture_mapping_item_stream_once[K, V](
         if key in copied:
             raise ValueError(f"{label} keys collide after exact reconstruction.")
         copied[key] = value
-    return MappingProxyType(copied)
+    return frozendict(copied)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -130,9 +129,7 @@ class ArtifactDescriptor:
     """Names of the model states the leading axes index, in order."""
     action_roles: tuple[str, ...] = ()
     """Names of the model actions some axes index, in order."""
-    categorical_domains: _CategoricalDomainsBoundary = field(
-        default=MappingProxyType({})
-    )
+    categorical_domains: _CategoricalDomainsBoundary = field(default=frozendict({}))
     """Exact label domain of each categorical state or action role."""
     required_for: frozenset[ReplayRouteIdentity] = frozenset()
     """Replay routes that cannot run without this payload."""

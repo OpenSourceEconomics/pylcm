@@ -16,7 +16,6 @@ precision.
 import math
 from fractions import Fraction
 from functools import partial, wraps
-from types import MappingProxyType
 from typing import Never, TypedDict, cast
 
 import jax
@@ -266,7 +265,7 @@ def test_value_grid_tolerance_enters_the_model_fingerprint() -> None:
 
 
 _WEALTH = DiscreteGrid(values=np.array([10, 11, 12]))
-_VALUE_GRIDS = MappingProxyType({"wealth": _WEALTH})
+_VALUE_GRIDS = frozendict({"wealth": _WEALTH})
 
 
 def _identity_wealth(*, wealth: DiscreteState) -> DiscreteState:
@@ -342,7 +341,7 @@ def test_adapted_function_publishes_code_annotations() -> None:
 def test_function_reading_no_value_grid_is_left_alone() -> None:
     """A function that reads no value grid is returned unchanged."""
     adapted = adapt_user_function(
-        func=_reads_next_wealth, value_grids=MappingProxyType({}), encode=None
+        func=_reads_next_wealth, value_grids=frozendict({}), encode=None
     )
     assert adapted is _reads_next_wealth
 

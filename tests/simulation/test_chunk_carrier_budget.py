@@ -1,7 +1,5 @@
 """Actual carrier construction refuses before its first new device allocation."""
 
-from types import MappingProxyType
-
 import jax
 import jax._src.core
 import jax.numpy as jnp
@@ -23,7 +21,7 @@ def test_chunk_carriers_are_admitted_before_fill_cast_or_placement(
     *, monkeypatch: pytest.MonkeyPatch, provided: bool
 ) -> None:
     model = _stateful_target_model()
-    initial = MappingProxyType(
+    initial = frozendict(
         {
             "age": jnp.zeros(3),
             **({"wealth": jnp.asarray([1, 2, 3], dtype=jnp.int32)} if provided else {}),

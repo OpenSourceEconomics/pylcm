@@ -11,7 +11,6 @@ import functools
 import inspect
 import operator
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import no_type_check
 
 import jax
@@ -53,12 +52,10 @@ class VInterpolationInfo:
     state_names: tuple[StateName, ...]
     """Tuple of state variable names."""
 
-    discrete_states: MappingProxyType[
-        StateName, DiscreteGrid | _ContinuousStochasticProcess
-    ]
+    discrete_states: frozendict[StateName, DiscreteGrid | _ContinuousStochasticProcess]
     """Immutable mapping of discrete state names to their grids."""
 
-    continuous_states: MappingProxyType[StateName, ContinuousGrid]
+    continuous_states: frozendict[StateName, ContinuousGrid]
     """Immutable mapping of continuous state names to their grids."""
 
 
@@ -87,8 +84,8 @@ def create_v_interpolation_info(
         state_names=variables.state_names,
         # `variables.{discrete,continuous}_state_names` filter on
         # topology/process; ty can't see through that to narrow grid types.
-        discrete_states=MappingProxyType(discrete_states),  # ty: ignore[invalid-argument-type]
-        continuous_states=MappingProxyType(continuous_states),  # ty: ignore[invalid-argument-type]
+        discrete_states=frozendict(discrete_states),  # ty: ignore[invalid-argument-type]
+        continuous_states=frozendict(continuous_states),  # ty: ignore[invalid-argument-type]
     )
 
 

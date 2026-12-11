@@ -11,7 +11,6 @@ in good health only, so the query guards each lane.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -663,7 +662,7 @@ def test_every_corner_of_a_query_reads_a_table_its_continuation_prepares() -> No
 def test_with_the_option_off_queries_receive_their_arguments_untouched() -> None:
     """Preparation hands back the very mapping it was given, so no program changes."""
     arguments = {
-        "next_regime_to_V_arr": MappingProxyType(
+        "next_regime_to_V_arr": frozendict(
             {name: jnp.zeros(()) for name in _Marriage.__annotations__}
         )
     }
@@ -724,8 +723,8 @@ def test_a_counting_reader_contracts_unless_its_target_counts_raise_landings(
     """A query counts landings on the nodes, so a raise-rule target keeps its axes."""
     info = VInterpolationInfo(
         state_names=("wealth", "health"),
-        discrete_states=MappingProxyType({"health": _HEALTH}),
-        continuous_states=MappingProxyType(
+        discrete_states=frozendict({"health": _HEALTH}),
+        continuous_states=frozendict(
             {
                 "wealth": LinSpacedGrid(
                     start=0.0, stop=1.0, n_points=3, off_grid=off_grid
@@ -737,8 +736,8 @@ def test_a_counting_reader_contracts_unless_its_target_counts_raise_landings(
         _contracts_despite_counting_or_members(
             v_interpolation_info=info,
             bundle=cast(
-                "MappingProxyType[TransitionFunctionName, TransitionFunction]",
-                MappingProxyType({"next_wealth": _income, "next_health": _health}),
+                "frozendict[TransitionFunctionName, TransitionFunction]",
+                frozendict({"next_wealth": _income, "next_health": _health}),
             ),
             co_map_state_names=(),
             count_raise_landings=count_raise_landings,

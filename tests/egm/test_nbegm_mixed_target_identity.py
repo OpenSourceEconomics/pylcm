@@ -1,7 +1,5 @@
 """Equal-shaped living and terminal targets retain their canonical producer roles."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -104,7 +102,7 @@ def test_equal_shaped_living_and_terminal_targets_keep_distinct_marginals() -> N
     continuation = bind_continuation(
         plan=plan,
         combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType(carries),
+        next_regime_to_continuation=frozendict(carries),
         dtype=carries["living"].value.dtype,
     )
     assert isinstance(continuation, _BoundContinuation)

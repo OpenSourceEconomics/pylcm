@@ -1,7 +1,5 @@
 """Use the real runtime, including abstract compilation and live admission."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -59,7 +57,7 @@ def _runtime(
         execution=ResolvedExecution(
             device_ids=tuple(device.id for device in devices),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({"agent": 3}),
+            axis_widths=frozendict({"agent": 3}),
             device_memory_bytes=budget,
             simulation_sharding="agents",
         ),
@@ -121,7 +119,7 @@ def test_last_device_retained_owner_refuses_before_numerical_dispatch(
                     tree=(retained, source)
                 ),
                 budget_devices=devices,
-                axis_widths=MappingProxyType({"agent": 3}),
+                axis_widths=frozendict({"agent": 3}),
             ),
         )
     assert calls == []

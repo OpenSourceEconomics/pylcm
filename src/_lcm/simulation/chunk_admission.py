@@ -10,7 +10,6 @@ from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from time import perf_counter
-from types import MappingProxyType
 
 import jax
 
@@ -100,7 +99,7 @@ class PreparedSimulationChunks:
         """
         profile = self.plan.profile
         setup = resident_bytes_by_device(
-            live=DeviceBufferFootprint(spans=MappingProxyType({}))
+            live=DeviceBufferFootprint(spans=frozendict({}))
             if completed_setup is None
             else completed_setup,
             arguments=self.admitted_inputs,
@@ -108,12 +107,12 @@ class PreparedSimulationChunks:
         )
         outputs = resident_bytes_by_device(
             live=memory.outputs,
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=memory.devices,
         )
         remaining = replace(
             profile,
-            fixed_reservation=MappingProxyType(
+            fixed_reservation=frozendict(
                 {
                     device: value
                     - min(
@@ -124,17 +123,17 @@ class PreparedSimulationChunks:
                     for device, value in profile.fixed_reservation.items()
                 }
             ),
-            output_reservation=MappingProxyType(
+            output_reservation=frozendict(
                 {
                     device: value - min(value, outputs.get(device, 0))
                     for device, value in profile.output_reservation.items()
                 }
             ),
-            setup_reservation=MappingProxyType({}),
+            setup_reservation=frozendict({}),
         )
         resident = resident_bytes_by_device(
             live=memory.snapshot(),
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=memory.devices,
         )
         required = _required_bytes(
@@ -149,7 +148,7 @@ class PreparedSimulationChunks:
 
 def prepare_simulation_chunks(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     values: StoredValues,
     ages: TimeAxis,
@@ -238,7 +237,7 @@ def prepare_simulation_chunks(
     alignment = len(runtime.agent_devices)
     resident = resident_bytes_by_device(
         live=memory.inputs,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     profiler = _ChunkProfiler(
@@ -290,7 +289,7 @@ def prepare_simulation_chunks(
             plan = _plan_independent_chunks(
                 profiler=replace(
                     profiler,
-                    resident=MappingProxyType(
+                    resident=frozendict(
                         {
                             device: bytes_
                             + carry.get(device, 0)
@@ -672,7 +671,7 @@ def _independent_anchor_widths(
     """
     full = {axis.name: axis.extent for axis in axes} | dict(configured)
     choices = tuple(
-        MappingProxyType(
+        frozendict(
             dict(configured)
             | dict(
                 workspace_width_candidates(
@@ -795,7 +794,7 @@ def _agent_tile_maps(
         width *= 2
     maps: list[Mapping[str, int]] = []
     for tile in reversed(tiles):
-        widths = MappingProxyType(
+        widths = frozendict(
             dict(full)
             | dict(
                 workspace_width_candidates(

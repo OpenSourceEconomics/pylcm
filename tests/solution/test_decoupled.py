@@ -19,7 +19,6 @@ The expected values come from an exhaustive NumPy enumeration
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -1401,9 +1400,7 @@ def _phase_aggregators(
     declaration: UserFunction | lcm.Phased | lcm.Decoupled | None,
 ) -> dict[
     str,
-    tuple[
-        UserFunction | MappingProxyType[str, UserFunction] | None, UserFunction | None
-    ],
+    tuple[UserFunction | frozendict[str, UserFunction] | None, UserFunction | None],
 ]:
     regime = lcm.Regime(
         functions={"utility": zero_utility},

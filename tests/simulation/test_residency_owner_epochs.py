@@ -7,7 +7,7 @@ snapshot; no verdict is ever cached.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import cast
 
 import jax
@@ -44,7 +44,7 @@ def _scope(
         devices=(device,),
         agent_devices=(device,),
         operations=ProfiledSimulationOperations(),
-        inputs=DeviceBufferFootprint(spans=MappingProxyType({}))
+        inputs=DeviceBufferFootprint(spans=frozendict({}))
         if inputs is None
         else inputs,
     )
@@ -54,7 +54,7 @@ def _resident(*, memory: SimulationMemory) -> int:
     """Charge the current snapshot on the scope's single budgeted device."""
     return residency.resident_bytes_by_device(
         live=memory.budget_snapshot(),
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=memory.devices,
     )[memory.devices[0]]
 
@@ -90,7 +90,7 @@ def test_ledger_reuses_one_union_while_its_epoch_is_unchanged() -> None:
     ledger = OwnerLedger()
     ledger.bind(
         owner="a",
-        footprint=DeviceBufferFootprint(spans=MappingProxyType({device: ((0, 16),)})),
+        footprint=DeviceBufferFootprint(spans=frozendict({device: ((0, 16),)})),
     )
     first = ledger.union()
     assert ledger.union() is first
@@ -102,15 +102,11 @@ def test_ledger_reuses_one_union_while_its_epoch_is_unchanged() -> None:
     [
         lambda ledger, device: ledger.bind(
             owner="b",
-            footprint=DeviceBufferFootprint(
-                spans=MappingProxyType({device: ((32, 48),)})
-            ),
+            footprint=DeviceBufferFootprint(spans=frozendict({device: ((32, 48),)})),
         ),
         lambda ledger, device: ledger.bind(
             owner="a",
-            footprint=DeviceBufferFootprint(
-                spans=MappingProxyType({device: ((0, 8),)})
-            ),
+            footprint=DeviceBufferFootprint(spans=frozendict({device: ((0, 8),)})),
         ),
         lambda ledger, _device: ledger.release(owner="a"),
         lambda ledger, _device: ledger.release_prefix(prefix="a"),
@@ -125,7 +121,7 @@ def test_every_ledger_mutation_advances_the_epoch_and_the_union(
     ledger = OwnerLedger()
     ledger.bind(
         owner="a",
-        footprint=DeviceBufferFootprint(spans=MappingProxyType({device: ((0, 16),)})),
+        footprint=DeviceBufferFootprint(spans=frozendict({device: ((0, 16),)})),
     )
     before_epoch = ledger.epoch
     before = ledger.union()
@@ -140,7 +136,7 @@ def test_ledger_projection_is_cached_per_requested_device_set() -> None:
     ledger = OwnerLedger()
     ledger.bind(
         owner="a",
-        footprint=DeviceBufferFootprint(spans=MappingProxyType({device: ((0, 16),)})),
+        footprint=DeviceBufferFootprint(spans=frozendict({device: ((0, 16),)})),
     )
     projected = ledger.union(devices=(device,))
     assert ledger.union(devices=(device,)) is projected
@@ -363,7 +359,7 @@ def test_refusal_precedes_any_allocation() -> None:
 def test_retained_same_backend_devices_stay_in_the_budget_projection() -> None:
     """A non-selected same-backend source device keeps its own ceiling."""
     device = _device()
-    live = DeviceBufferFootprint(spans=MappingProxyType({device: ((0, 16),)}))
+    live = DeviceBufferFootprint(spans=frozendict({device: ((0, 16),)}))
     assert residency.resolve_budget_devices(execution_devices=(device,), live=live) == (
         device,
     )
@@ -395,5 +391,5 @@ def test_ledger_bindings_are_not_shared_between_two_scopes() -> None:
 def test_axis_widths_stay_owned_by_the_scope() -> None:
     """The ledger hook does not disturb the existing immutable field contract."""
     memory = _scope()
-    memory.axis_widths = MappingProxyType({"x": 4})
+    memory.axis_widths = frozendict({"x": 4})
     assert dict(memory.axis_widths) == {"x": 4}

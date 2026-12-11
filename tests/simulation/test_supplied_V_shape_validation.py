@@ -9,7 +9,6 @@ broadcast through the Bellman evaluation.
 
 import re
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -113,9 +112,9 @@ def test_a_stateless_regime_given_a_nonscalar_value_function_is_rejected() -> No
     """A regime with no states must be handed one value for its one member."""
     model = _build_model()
     solution = model.solve(params=_PARAMS, log_level="debug")
-    corrupted_values = MappingProxyType(
+    corrupted_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {
                     name: (jnp.zeros(2) if name == "gone" else V)
                     for name, V in per_regime.items()
@@ -136,9 +135,9 @@ def test_a_stateful_regime_given_an_extra_axis_is_rejected() -> None:
     """A regime with one state must be handed its state axis and the member axis."""
     model = _build_model()
     solution = model.solve(params=_PARAMS, log_level="debug")
-    corrupted_values = MappingProxyType(
+    corrupted_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {
                     name: (jnp.zeros((4, 1, 1)) if name == "alive" else V)
                     for name, V in per_regime.items()

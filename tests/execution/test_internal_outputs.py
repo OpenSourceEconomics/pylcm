@@ -6,7 +6,6 @@ at dispatch that the arrays handed over match that declaration.
 
 import dataclasses
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import Literal, TypedDict, cast
 
 import jax
@@ -151,16 +150,13 @@ class _MaxReduction:
 
 def _records(
     *, materialized: Mapping[str, MaterializedCoreProgram], names: tuple[str, ...]
-) -> dict[str, MappingProxyType[Hashable, ResolvedProducer]]:
+) -> dict[str, frozendict[Hashable, ResolvedProducer]]:
     """Trace the named producers once each and key them by one width candidate.
 
     Every producer of these fixtures reads nothing itself and streams nothing, so
     its complete invocation is its argument tree and its one candidate is empty.
     """
-    return {
-        name: MappingProxyType(_one_record(program=materialized[name]))
-        for name in names
-    }
+    return {name: frozendict(_one_record(program=materialized[name])) for name in names}
 
 
 def _one_record(
@@ -170,7 +166,7 @@ def _one_record(
     return {
         (): resolve_producer(
             program=resolve_core_program(program=program, tile_widths={}),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
     }
 
@@ -269,7 +265,7 @@ def _streaming_program(*, label: str, path: tuple[int, ...]) -> CoreProgram:
 
 def _streaming_candidates(
     *, label: str, path: tuple[int, ...]
-) -> MappingProxyType[Hashable, ResolvedProducer]:
+) -> frozendict[Hashable, ResolvedProducer]:
     """Trace one planned producer at two legal widths of its candidate axis."""
     materialized = materialize_core_program(
         program=_streaming_program(label=label, path=path), context=_context()
@@ -279,11 +275,11 @@ def _streaming_candidates(
             program=resolve_core_program(
                 program=materialized, tile_widths={"candidate": width}
             ),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
         for width in (2, 4)
     }
-    return MappingProxyType(records)
+    return frozendict(records)
 
 
 def test_consumers_are_ordered_after_their_producers() -> None:
@@ -535,8 +531,8 @@ def test_a_planned_core_names_itself_when_an_internal_input_is_misshapen() -> No
     core = PlannedCore(
         compiled=_consumer_function,
         layout=layout,
-        tile_widths=MappingProxyType({}),
-        internal_input_templates=MappingProxyType(
+        tile_widths=frozendict({}),
+        internal_input_templates=frozendict(
             {"upstream_value": jax.ShapeDtypeStruct((3,), template.dtype)}
         ),
         name="consumer",
@@ -571,7 +567,7 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
         "Mapping[str, jax.ShapeDtypeStruct]",
         internal_input_templates(
             program=materialized["leaf"],
-            producers={"middle": MappingProxyType(middle_record)},
+            producers={"middle": frozendict(middle_record)},
         ),
     )
 
@@ -587,7 +583,7 @@ def test_a_producer_traced_without_its_upstream_template_is_refused() -> None:
             program=resolve_core_program(
                 program=materialized["middle"], tile_widths={}
             ),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
 
 
@@ -606,7 +602,7 @@ def test_a_producer_traced_without_its_static_width_is_refused() -> None:
                     ),
                     tile_widths={"candidate": 2},
                 ),
-                static_kwargs=MappingProxyType({}),
+                static_kwargs=frozendict({}),
             ),
             templates=resolved.internal_input_templates,
         )
@@ -641,7 +637,7 @@ def test_a_width_invariant_published_output_is_admitted() -> None:
 def test_an_empty_candidate_mapping_is_refused() -> None:
     """A consumed producer traced at no width is refused, not silently admitted."""
     with pytest.raises(ExecutionPlanningError, match="at least one width candidate"):
-        assert_width_invariant_internal_outputs(candidates=MappingProxyType({}))
+        assert_width_invariant_internal_outputs(candidates=frozendict({}))
 
 
 def test_one_producer_feeding_two_consumers_is_traced_once() -> None:
@@ -692,7 +688,7 @@ class _ScalarPublisher:
 
 def _scalar_candidates(
     *, weak_widths: frozenset[int]
-) -> MappingProxyType[Hashable, ResolvedProducer]:
+) -> frozendict[Hashable, ResolvedProducer]:
     """Trace one scalar-publishing producer at two legal widths of its axis."""
     materialized = materialize_core_program(
         program=dataclasses.replace(
@@ -706,11 +702,11 @@ def _scalar_candidates(
             program=resolve_core_program(
                 program=materialized, tile_widths={"candidate": width}
             ),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
         for width in (2, 4)
     }
-    return MappingProxyType(records)
+    return frozendict(records)
 
 
 def _width_dependent_scalar_leaves() -> tuple[

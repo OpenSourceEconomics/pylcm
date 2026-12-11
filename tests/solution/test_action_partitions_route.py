@@ -9,7 +9,6 @@ itself is exercised in `test_action_partitions_devices.py`.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import numpy as np
@@ -51,7 +50,7 @@ def test_execution_config_action_partitions_are_frozen() -> None:
     """The request is held in an immutable mapping."""
     config = ExecutionConfig(action_partitions={"working": 2})
 
-    assert isinstance(config.action_partitions, MappingProxyType)
+    assert isinstance(config.action_partitions, frozendict)
 
 
 @pytest.mark.parametrize(
@@ -260,12 +259,12 @@ def test_a_regime_ceiling_tightens_but_never_loosens_the_model_wide_one() -> Non
     execution = ResolvedExecution(
         device_ids=(0,),
         sharded_states=frozenset(),
-        axis_widths=MappingProxyType({}),
-        axis_width_ceilings=MappingProxyType({"action_product": 8, "cell": 4}),
-        axis_width_ceilings_by_regime=MappingProxyType(
+        axis_widths=frozendict({}),
+        axis_width_ceilings=frozendict({"action_product": 8, "cell": 4}),
+        axis_width_ceilings_by_regime=frozendict(
             {
-                "tight": MappingProxyType({"action_product": 3}),
-                "loose": MappingProxyType({"action_product": 30}),
+                "tight": frozendict({"action_product": 3}),
+                "loose": frozendict({"action_product": 30}),
             }
         ),
         device_memory_bytes=None,

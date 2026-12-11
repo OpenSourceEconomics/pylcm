@@ -7,7 +7,6 @@ gate stages.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -207,7 +206,7 @@ def test_budgeted_simulation_refuses_demanded_gate_without_compiled_stages() -> 
     latent = model._regimes["latent"]
     assert tuple(latent.simulation.programs.gate_fold) == (0,)
     assert tuple(latent.simulation.programs.gate_route) == (0,)
-    model._regimes = MappingProxyType(
+    model._regimes = frozendict(
         {
             **model._regimes,
             "latent": dataclasses.replace(
@@ -216,8 +215,8 @@ def test_budgeted_simulation_refuses_demanded_gate_without_compiled_stages() -> 
                     latent.simulation,
                     programs=dataclasses.replace(
                         latent.simulation.programs,
-                        gate_fold=MappingProxyType({}),
-                        gate_route=MappingProxyType({}),
+                        gate_fold=frozendict({}),
+                        gate_route=frozendict({}),
                     ),
                 ),
             ),

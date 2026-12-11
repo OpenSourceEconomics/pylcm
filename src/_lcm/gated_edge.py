@@ -9,7 +9,6 @@ derived.
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 from beartype import beartype
@@ -88,7 +87,7 @@ class GatedEdge:
     gate: UserFunction
     """Boolean gate on the target grid, evaluated in the target fold's context."""
 
-    legs: MappingProxyType[str, MemberRoute]
+    legs: frozendict[str, MemberRoute]
     """One `MemberRoute` per source member.
 
     A singleton source declares exactly one, under any key.

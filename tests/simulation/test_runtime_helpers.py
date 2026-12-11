@@ -1,7 +1,5 @@
 """Bind explicit execution owners for tests invoking the engine without a Model."""
 
-from types import MappingProxyType
-
 import jax
 
 from _lcm.engine import Regime
@@ -11,8 +9,8 @@ from _lcm.typing import RegimeName
 
 
 def bind_eager_simulation(
-    *, regimes: MappingProxyType[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, Regime]:
+    *, regimes: frozendict[RegimeName, Regime]
+) -> frozendict[RegimeName, Regime]:
     """Attach a default executor to raw canonical regimes in kernel-level tests."""
     return bind_simulation_runtime(
         regimes=regimes,
@@ -23,7 +21,7 @@ def bind_eager_simulation(
                 for regime in regimes.values()
                 for name in regime.solution.sharded_state_names
             ),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=None,
         ),
         enable_jit=False,

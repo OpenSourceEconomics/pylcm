@@ -6,7 +6,6 @@ CI runs this file in its own fresh eight-device process.
 
 import gc
 import weakref
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -415,10 +414,10 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
         budget_bytes=100_000_000,
     )
     name = "koopmans_aggregator__discount_factor"
-    flat = MappingProxyType(
+    flat = frozendict(
         {
-            "target": MappingProxyType({name: target}),
-            "source": MappingProxyType({name: source}),
+            "target": frozendict({name: target}),
+            "source": frozendict({name: source}),
         }
     )
     copies = []
@@ -426,7 +425,7 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
 
     def observe[Operand: _OperandValue](
         **kwargs: Unpack[OperandPlacement[Operand]],
-    ) -> MappingProxyType[ReferenceName, Operand]:
+    ) -> frozendict[ReferenceName, Operand]:
         live = kwargs["live_footprint"]
         assert live is not None
         missing = resident_bytes_by_device(

@@ -3,7 +3,6 @@
 import dataclasses
 import inspect
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -98,7 +97,7 @@ def test_width_keyword_selector_covers_every_runtime_namespace(
     context = dataclasses.replace(
         acting_context,
         flat_param_names=frozenset({"_lcm_action_block_width_1"}),
-        Q_and_F_functions=MappingProxyType({0: _one_collision_utility}),
+        Q_and_F_functions=frozendict({0: _one_collision_utility}),
         pareto_weights=ParetoWeights(
             compute=_selector_weights,
             declared=_selector_weights,

@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -114,7 +113,7 @@ def test_draw_frame_retains_named_bases_and_existing_action(*, compiled: bool) -
         frame.addressed_bases["income"], plain.held_bases["income"]
     )
     np.testing.assert_array_equal(frame.held_bases["income"], 2.0)
-    assert isinstance(frame.physical, MappingProxyType)
+    assert isinstance(frame.physical, frozendict)
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")

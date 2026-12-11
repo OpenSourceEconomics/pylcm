@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import (
     Protocol,
     runtime_checkable,
@@ -49,9 +48,9 @@ class ReplayRouteSnapshot:
     exact placed snapshot and context again immediately before building its reader.
     """
 
-    artifacts: MappingProxyType[ArtifactKey, ArtifactPayload]
+    artifacts: frozendict[ArtifactKey, ArtifactPayload]
     """Materialized payloads of the cell, keyed by artifact key."""
-    authorities: MappingProxyType[ArtifactKey, ArtifactAuthority]
+    authorities: frozendict[ArtifactKey, ArtifactAuthority]
     """Model-built authority of each payload."""
     metadata: SolutionMetadata
     """Descriptive metadata of the consumed result."""
@@ -76,10 +75,10 @@ class ReplayModelContext:
     action_names: tuple[ActionName, ...]
     """Solution-action names in canonical product-map order."""
 
-    state_nodes: MappingProxyType[str, FloatND | IntND]
+    state_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``state_names``."""
 
-    action_nodes: MappingProxyType[str, FloatND | IntND]
+    action_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``action_names``."""
 
     def __post_init__(self) -> None:
@@ -127,10 +126,10 @@ class SimulationBuildContext:
     action_names: tuple[ActionName, ...]
     """Solution-action names in canonical product-map order."""
 
-    state_nodes: MappingProxyType[str, FloatND | IntND]
+    state_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``state_names``."""
 
-    action_nodes: MappingProxyType[str, FloatND | IntND]
+    action_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``action_names``."""
 
     def __post_init__(self) -> None:
@@ -149,7 +148,7 @@ class ActionOutput:
     """Immutable mapping of action names to their scalar or per-agent values."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "actions", MappingProxyType(dict(self.actions)))
+        object.__setattr__(self, "actions", frozendict(dict(self.actions)))
 
 
 @runtime_checkable
@@ -220,21 +219,19 @@ class ReplayRoute(Protocol):
 
 
 # Durable identity of each built-in route, by replay mode and consumer route.
-_BUILT_IN_ROUTE_IDS: MappingProxyType[tuple[ReplayMode, str | None], str] = (
-    MappingProxyType(
-        {
-            (ReplayMode.VALID_RECOMPUTATION, None): "pylcm.grid_recomputation",
-            (ReplayMode.UNSUPPORTED, None): "pylcm.replay_unsupported",
-            (ReplayMode.EXACT_REPLAY, "egm_off_grid"): "pylcm.egm_off_grid",
-            (ReplayMode.EXACT_REPLAY, "nbegm_grid"): "pylcm.nbegm_grid",
-            (ReplayMode.EXACT_REPLAY, "nnbegm_finite"): "pylcm.nnbegm_finite",
-            (ReplayMode.EXACT_REPLAY, "nnbegm_nested"): "pylcm.nnbegm_nested",
-            (ReplayMode.VALID_RECOMPUTATION, "nnbegm_finite"): "pylcm.nnbegm_finite",
-            (ReplayMode.VALID_RECOMPUTATION, "nnbegm_nested"): "pylcm.nnbegm_nested",
-            (ReplayMode.UNSUPPORTED, "nnbegm_finite"): "pylcm.nnbegm_finite",
-            (ReplayMode.UNSUPPORTED, "nnbegm_nested"): "pylcm.nnbegm_nested",
-        }
-    )
+_BUILT_IN_ROUTE_IDS: frozendict[tuple[ReplayMode, str | None], str] = frozendict(
+    {
+        (ReplayMode.VALID_RECOMPUTATION, None): "pylcm.grid_recomputation",
+        (ReplayMode.UNSUPPORTED, None): "pylcm.replay_unsupported",
+        (ReplayMode.EXACT_REPLAY, "egm_off_grid"): "pylcm.egm_off_grid",
+        (ReplayMode.EXACT_REPLAY, "nbegm_grid"): "pylcm.nbegm_grid",
+        (ReplayMode.EXACT_REPLAY, "nnbegm_finite"): "pylcm.nnbegm_finite",
+        (ReplayMode.EXACT_REPLAY, "nnbegm_nested"): "pylcm.nnbegm_nested",
+        (ReplayMode.VALID_RECOMPUTATION, "nnbegm_finite"): "pylcm.nnbegm_finite",
+        (ReplayMode.VALID_RECOMPUTATION, "nnbegm_nested"): "pylcm.nnbegm_nested",
+        (ReplayMode.UNSUPPORTED, "nnbegm_finite"): "pylcm.nnbegm_finite",
+        (ReplayMode.UNSUPPORTED, "nnbegm_nested"): "pylcm.nnbegm_nested",
+    }
 )
 
 
@@ -383,16 +380,16 @@ class KernelOutput:
     value: FloatND | Float[np.ndarray, "*shape"]
     """The regime's value-function array on its exogenous state grid."""
 
-    continuations: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    continuations: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
     """Cross-period artifacts required while backward induction is running."""
 
-    solve_time_artifacts: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    solve_time_artifacts: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
     """Other artifacts consumed by the solve before the period rolls."""
 
-    replay: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    replay: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
     """Artifacts a later simulation or policy replay may consume."""
 
-    auxiliary: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    auxiliary: Mapping[ArtifactKey, ArtifactPayload] = frozendict({})
     """Optional, solver-defined artifacts for inspection or persistence."""
 
     def __post_init__(self) -> None:
@@ -432,4 +429,4 @@ class KernelOutput:
                         "to exactly one semantic channel."
                     )
                 key_to_channel[key] = field_name
-            object.__setattr__(self, field_name, MappingProxyType(entries))
+            object.__setattr__(self, field_name, frozendict(entries))

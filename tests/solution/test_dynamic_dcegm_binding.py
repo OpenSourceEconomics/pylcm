@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax.numpy as jnp
@@ -278,7 +277,7 @@ def _capture_processor(
         gated_continuations_by_source: Mapping[
             RegimeName, Mapping[RegimeName, processing.GatedContinuationSchedule]
         ],
-    ) -> MappingProxyType[RegimeName, EngineRegime]:
+    ) -> frozendict[RegimeName, EngineRegime]:
         del gated_continuations_by_source
         captured.append(builder)
         raise _CapturedBuilderError

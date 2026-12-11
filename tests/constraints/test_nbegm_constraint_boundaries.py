@@ -1,6 +1,5 @@
 """NBEGM compiles only conjunctive liquid-state feasibility boundaries."""
 
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -35,7 +34,7 @@ def _compile(
     constraints = normalize_constraints(constraints={"eligible": declaration})
     site = ConstraintSite(
         stage="savings_stage",
-        function_pool=MappingProxyType({}),
+        function_pool=frozendict({}),
         available_names=frozenset(),
     )
     compiler = build_nbegm_feasibility_boundary_compiler(liquid_state="liquid")
@@ -48,7 +47,7 @@ def _compile(
         context=ConstraintContext(
             regime_name="working",
             phase="solve",
-            grids=MappingProxyType({}),
+            grids=frozendict({}),
             function_names=frozenset({"computed_limit"}),
             param_names=param_names,
         ),

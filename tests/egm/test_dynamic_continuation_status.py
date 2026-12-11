@@ -1,7 +1,6 @@
 """Installed child-query summaries survive continuation aggregation."""
 
 from functools import partial
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -27,8 +26,8 @@ from lcm.typing import FloatND, IntND, RegimeName, ScalarFloat
 def _unused_probabilities(
     *_args: EconFunctionArg,
     **_kwargs: EconFunctionArg,
-) -> MappingProxyType[RegimeName, FloatND]:
-    return MappingProxyType({})
+) -> frozendict[RegimeName, FloatND]:
+    return frozendict({})
 
 
 def test_direct_continuation_preserves_ordered_active_child_status() -> None:
@@ -76,7 +75,7 @@ def test_direct_continuation_preserves_ordered_active_child_status() -> None:
     plan = ContinuationPlan(
         stateful_targets=("zeta", "alpha", "dead"),
         scalar_targets=(),
-        child_reads=MappingProxyType({}),
+        child_reads=frozendict({}),
         compute_regime_transition_probs=_unused_probabilities,
         post_decision_name="savings",
         query_targets=("zeta", "alpha", "dead"),
@@ -90,7 +89,7 @@ def test_direct_continuation_preserves_ordered_active_child_status() -> None:
         },
         risk_aversion=None,
         child_readers={"zeta": zeta, "alpha": alpha, "dead": dead},
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         dtype=dtype,
     )
     result = continuation(jnp.asarray(3.0))
@@ -144,7 +143,7 @@ def test_ez_continuation_keeps_status_as_auxiliary_of_value_gradient() -> None:
         plan=ContinuationPlan(
             stateful_targets=("second", "first"),
             scalar_targets=(),
-            child_reads=MappingProxyType({}),
+            child_reads=frozendict({}),
             compute_regime_transition_probs=_unused_probabilities,
             post_decision_name="savings",
             query_targets=("second", "first"),
@@ -152,7 +151,7 @@ def test_ez_continuation_keeps_status_as_auxiliary_of_value_gradient() -> None:
         regime_transition_probs={"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)},
         risk_aversion=risk,
         child_readers={"first": first, "second": second},
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         dtype=risk.dtype,
     )
 

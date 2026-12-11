@@ -3,7 +3,6 @@
 import inspect
 import re
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -809,7 +808,7 @@ def test_discrete_state_grid_without_explicit_transition_raises() -> None:
 def test_collect_state_transitions_missing_state_raises() -> None:
     """collect_state_transitions raises RegimeInitializationError for missing state."""
 
-    states = MappingProxyType({"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)})
+    states = frozendict({"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)})
     with pytest.raises(
         RegimeInitializationError, match="has no entry in state_transitions"
     ):

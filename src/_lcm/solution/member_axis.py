@@ -10,7 +10,6 @@ as an internal input reads the member's slice of it.
 import functools
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -39,7 +38,7 @@ def publish_member_axis(
     wrappers: _Wrappers = {}
     return replace(
         kernels,
-        period_kernels=MappingProxyType(
+        period_kernels=frozendict(
             {
                 period: _kernel_with_member_axis(
                     kernel=kernel, members=members, wrappers=wrappers
@@ -105,7 +104,7 @@ def _kernel_with_member_axis(
         "PeriodKernel",
         replace(
             cast("DataclassInstance", kernel),
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: with_member_axis(
                         program=program, members=members, wrappers=wrappers

@@ -18,7 +18,6 @@ not during function compilation.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax.numpy as jnp
@@ -113,7 +112,7 @@ def _split(
 
 def _canonicalize(
     declared: dict[str, _Declared],
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     regimes, laws = _split(declared)
     return canonicalize_regimes(
         user_regimes=finalize_regimes(
@@ -129,7 +128,7 @@ def _canonicalize(
 
 def _two_regime_model_specs(
     work_overrides: _RegimeOverrides,
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     retire = _regime(state_transitions={"wealth": _next_wealth})
     dead = _dead()
     return _canonicalize(

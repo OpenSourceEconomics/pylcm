@@ -16,7 +16,6 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -316,11 +315,11 @@ def period_nan_error(
     logger: logging.Logger,
     diagnostic_rows: list[_DiagnosticRow],
     period: int,
-    period_values: MappingProxyType[RegimeName, FloatND],
-    next_values: MappingProxyType[RegimeName, FloatND],
+    period_values: frozendict[RegimeName, FloatND],
+    next_values: frozendict[RegimeName, FloatND],
     stored_values: Mapping[int, Mapping[RegimeName, FloatND | _LazyEntry]],
     store_on_host: bool,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> InvalidValueFunctionError | None:
@@ -345,11 +344,11 @@ def period_nan_error(
         _raise_first_nan_row(
             logger=logger,
             diagnostic_rows=rows,
-            solution=MappingProxyType({period: period_values, period + 1: next_values}),
+            solution=frozendict({period: period_values, period + 1: next_values}),
             partial_solution=(
                 device_read_view(values=partial)
                 if store_on_host
-                else cast("PeriodToRegimeToVArr", MappingProxyType(partial))
+                else cast("PeriodToRegimeToVArr", frozendict(partial))
             ),
             regimes=regimes,
             flat_params=flat_params,
@@ -364,9 +363,9 @@ def _raise_first_nan_row(
     *,
     logger: logging.Logger,
     diagnostic_rows: list[_DiagnosticRow],
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    partial_solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    regimes: MappingProxyType[RegimeName, Regime],
+    solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    partial_solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> None:
@@ -392,9 +391,9 @@ def _raise_at(
     *,
     logger: logging.Logger,
     row: _DiagnosticRow,
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    partial_solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    regimes: MappingProxyType[RegimeName, Regime],
+    solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    partial_solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> None:
@@ -407,7 +406,7 @@ def _raise_at(
     # closures, but we have to do it by hand here to call the diagnostic
     # directly. Same merge order as `engine.state_action_space` and
     # `simulation.result`.
-    effective_regime_params = MappingProxyType(
+    effective_regime_params = frozendict(
         {**regime.resolved_fixed_params, **regime_params}
     )
     state_action_space = regime.solution.state_action_space(
@@ -418,7 +417,7 @@ def _raise_at(
     # values the failing solve never saw.
     state_action_space = dataclasses.replace(
         state_action_space,
-        states=MappingProxyType(
+        states=frozendict(
             dict(
                 _states_for_period(
                     regime=regime,
@@ -487,15 +486,15 @@ def _states_for_period(
 def _reconstruct_next_regime_to_V_arr(
     *,
     period: int,
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-) -> MappingProxyType[RegimeName, FloatND]:
+    solution: frozendict[int, frozendict[RegimeName, FloatND]],
+) -> frozendict[RegimeName, FloatND]:
     """Recreate the rolling `next_regime_to_V_arr` that was used at `period`.
 
     The solve hands a period's programs the values of the regimes solved at
     `period + 1`, which are the only ones those programs read; the last period
     reads none.
     """
-    return MappingProxyType(dict(solution.get(period + 1, {})))
+    return frozendict(dict(solution.get(period + 1, {})))
 
 
 def _warn_inf_rows(

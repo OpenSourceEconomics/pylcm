@@ -7,7 +7,6 @@ depend on the current node; `_IIDProcess` is what they share.
 
 from abc import abstractmethod
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Self
 
 from _lcm.processes.base import (
@@ -39,5 +38,5 @@ class _IIDProcess(_ContinuousStochasticProcess):
 
     @abstractmethod
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat: ...

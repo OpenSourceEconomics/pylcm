@@ -6,7 +6,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial, partialmethod
 from pathlib import Path
-from types import MappingProxyType
 from typing import Concatenate, Never, NotRequired, TypedDict, Unpack, cast
 from unittest.mock import Mock
 
@@ -285,7 +284,7 @@ def test_generous_budget_foreign_copy_is_valid_and_preserves_originals() -> None
     )
     complete = resident_bytes_by_device(
         live=copied,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=tuple(copied.spans),
     )
     assert dict(exclusive) == dict(complete)
@@ -460,7 +459,7 @@ def test_unexpected_supplied_artifact_is_rejected_before_unprofiled_copy(
     )
     foreign = replace(solution, **{channel: store})
     object.__setattr__(
-        foreign, "_artifact_authority", MappingProxyType({ref: artifact_authority})
+        foreign, "_artifact_authority", frozendict({ref: artifact_authority})
     )
     original = authority_module._copy_artifact_array_leaf
 

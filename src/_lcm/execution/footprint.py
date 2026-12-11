@@ -19,7 +19,6 @@ conservative per-device storage, allowing documented overlap with compiler peaks
 import dataclasses
 import math
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 
 import jax
 
@@ -88,7 +87,7 @@ class ResidentBreakdown:
     device_id: int
     """Device the split describes."""
 
-    live: MappingProxyType[frozenset[Hashable], int]
+    live: frozendict[frozenset[Hashable], int]
     """Bytes of each charged live alias group on the device."""
 
     peer_bytes: int
@@ -140,17 +139,17 @@ class ResidentInventory:
     declared_inputs: tuple[Hashable, ...]
     """All aligned input names, used only for the pre-compilation lower bound."""
 
-    fixed_bytes: MappingProxyType[int, int] = MappingProxyType({})
+    fixed_bytes: frozendict[int, int] = frozendict({})
     """Concrete solve-lifetime owners, conservatively additional to the peak.
 
     A device with a nonzero entry enters the admission maximum even when it is
     not a workspace device.
     """
 
-    shared_copies: MappingProxyType[Hashable, ArtifactFootprint] = MappingProxyType({})
+    shared_copies: frozendict[Hashable, ArtifactFootprint] = frozendict({})
     """Whole-period reservations for one destination per shared transfer key."""
 
-    transfer_scratch_bytes: MappingProxyType[int, int] = MappingProxyType({})
+    transfer_scratch_bytes: frozendict[int, int] = frozendict({})
     """Declared whole-period transfer scratch bound, never compiler-excludable.
 
     Keyed by every endpoint device of the period's transfer operators, source
@@ -166,7 +165,7 @@ class ResidentInventory:
         *,
         consumes: tuple[Hashable, ...] | None = None,
         consumed_copies: frozenset[Hashable] | None = None,
-        temporary_bytes: Mapping[int, int] = MappingProxyType({}),
+        temporary_bytes: Mapping[int, int] = frozendict({}),
     ) -> int:
         """Charge every live buffer except this candidate's compiled arguments.
 
@@ -221,7 +220,7 @@ class ResidentInventory:
         splits = (
             ResidentBreakdown(
                 device_id=device,
-                live=MappingProxyType(
+                live=frozendict(
                     {
                         group: _group_bytes(members=members, device=device)
                         for group, members in self.live.items()
@@ -256,7 +255,7 @@ class ResidentInventory:
         )
 
 
-def concrete_device_bytes(*, tree: FootprintTree) -> MappingProxyType[int, int]:
+def concrete_device_bytes(*, tree: FootprintTree) -> frozendict[int, int]:
     """Measure concrete fixed-owner payload, unioning actual shard intervals.
 
     This low-level JAX measurement assumes contiguous logical shard payload from
@@ -292,7 +291,7 @@ def concrete_device_bytes(*, tree: FootprintTree) -> MappingProxyType[int, int]:
             total += max(0, stop - max(start, end))
             end = max(end, stop)
         sizes[device.id] = total
-    return MappingProxyType(sizes)
+    return frozendict(sizes)
 
 
 def plan_resident_inventory(
@@ -301,7 +300,7 @@ def plan_resident_inventory(
     fold_dispatches: Mapping[tuple[int, RegimeName, RegimeName], Hashable],
     ledger: PlannedInputLiveness,
     footprints: Mapping[Hashable, ArtifactFootprint],
-) -> MappingProxyType[tuple[int, RegimeName], ResidentInventory]:
+) -> frozendict[tuple[int, RegimeName], ResidentInventory]:
     """Walk the lifetime schedule once and retain immutable per-cell inventories.
 
     Each snapshot precedes the cell's dispatch and includes its peers' outputs.
@@ -368,7 +367,7 @@ def plan_resident_inventory(
             counts=counts,
             live=live,
         )
-    return MappingProxyType(resident)
+    return frozendict(resident)
 
 
 def per_device_footprint(*, array: ValueND | jax.ShapeDtypeStruct) -> ArtifactFootprint:
@@ -427,8 +426,8 @@ def _walk_wave(
     measured against the state it starts from, all outputs land together, and
     only then do the accesses of the wave commit.
     """
-    snapshot = MappingProxyType(
-        {group: MappingProxyType(dict(members)) for group, members in live.items()}
+    snapshot = frozendict(
+        {group: frozendict(dict(members)) for group, members in live.items()}
     )
     for unit in wave:
         _fail_if_period_disagrees(unit=unit, period=period)
@@ -494,7 +493,7 @@ def _resident_inventory(
     return ResidentInventory(
         device_ids=unit.device_ids,
         live=live,
-        peer_bytes=MappingProxyType(
+        peer_bytes=frozendict(
             {
                 device: sum(
                     peer.output_bytes_per_device

@@ -13,7 +13,6 @@ These tests pin the contract the downstream pipeline relies on:
 """
 
 from collections.abc import Hashable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -64,7 +63,7 @@ def _normalized(
     regimes: dict[str, UserRegime],
     ages: AgeGrid,
     coverage: dict[str, tuple[int, ...]] | None = None,
-) -> tuple[MappingProxyType[RegimeName, UserRegime], AgeNormalizationResult]:
+) -> tuple[frozendict[RegimeName, UserRegime], AgeNormalizationResult]:
     """Normalize `regimes`; each is solved at every period unless `coverage` says.
 
     `"work"` moves to regime code 0 every period; `"dead"` is terminal.

@@ -238,7 +238,7 @@ def _plain(annotation: object) -> object:  # noqa: PAN001 - any annotation objec
         return annotation
     plain_args = tuple(_plain(arg) for arg in args)
     if origin in (Union, UnionType):
-        return functools.reduce(operator.or_, plain_args)
+        return functools.reduce(operator.or_, plain_args)  # ty: ignore[invalid-argument-type]
     return origin[plain_args]
 
 

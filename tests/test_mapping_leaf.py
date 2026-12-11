@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -19,19 +18,19 @@ from lcm.params import (
 
 def test_construction_from_dict() -> None:
     leaf = MappingLeaf({"a": 1, "b": 2})
-    assert isinstance(leaf.data, MappingProxyType)
+    assert isinstance(leaf.data, frozendict)
     assert leaf.data == {"a": 1, "b": 2}
 
 
 def test_construction_from_mapping_proxy_type() -> None:
-    leaf = MappingLeaf(MappingProxyType({"a": 1}))
-    assert isinstance(leaf.data, MappingProxyType)
+    leaf = MappingLeaf(frozendict({"a": 1}))
+    assert isinstance(leaf.data, frozendict)
     assert leaf.data == {"a": 1}
 
 
 def test_construction_freezes_nested_dicts() -> None:
     leaf = MappingLeaf({"outer": {"inner": 1}})
-    assert isinstance(leaf.data["outer"], MappingProxyType)
+    assert isinstance(leaf.data["outer"], frozendict)
 
 
 def test_construction_freezes_nested_lists() -> None:
@@ -83,7 +82,7 @@ def test_immutable_mapping_leaf_already_frozen() -> None:
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
     assert isinstance(inner, MappingLeaf)
-    assert isinstance(inner.data, MappingProxyType)
+    assert isinstance(inner.data, frozendict)
 
 
 def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
@@ -91,8 +90,8 @@ def test_immutable_nested_dicts_inside_mapping_leaf() -> None:
     result = ensure_containers_are_immutable({"leaf": leaf})
     inner = result["leaf"]
     assert isinstance(inner, MappingLeaf)
-    assert isinstance(inner.data, MappingProxyType)
-    assert isinstance(inner.data["outer"], MappingProxyType)
+    assert isinstance(inner.data, frozendict)
+    assert isinstance(inner.data["outer"], frozendict)
 
 
 def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
@@ -102,10 +101,10 @@ def test_immutable_mapping_leaf_nested_inside_larger_dict() -> None:
         },
     }
     result = ensure_containers_are_immutable(data)
-    assert isinstance(result["regime"], MappingProxyType)
+    assert isinstance(result["regime"], frozendict)
     inner = result["regime"]["param"]
     assert isinstance(inner, MappingLeaf)
-    assert isinstance(inner.data, MappingProxyType)
+    assert isinstance(inner.data, frozendict)
 
 
 def test_not_a_mapping() -> None:
@@ -130,8 +129,8 @@ def test_as_leaf_mapping() -> None:
 
 
 def test_as_leaf_mapping_proxy() -> None:
-    """`as_leaf` of a `MappingProxyType` returns the boundary `UserMappingLeaf`."""
-    result = as_leaf(MappingProxyType({"a": 1}))
+    """`as_leaf` of a `frozendict` returns the boundary `UserMappingLeaf`."""
+    result = as_leaf(frozendict({"a": 1}))
     assert isinstance(result, UserMappingLeaf)
     assert not isinstance(result, MappingLeaf)
 

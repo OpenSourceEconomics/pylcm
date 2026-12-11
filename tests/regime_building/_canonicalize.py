@@ -6,7 +6,6 @@ between the two steps.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from _lcm.regime_building.canonicalize import canonicalize_phased_regimes
 from _lcm.regime_building.finalize import FinalizedUserRegime
@@ -19,7 +18,7 @@ def canonicalize_regimes(
     *,
     user_regimes: Mapping[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     """Split every finalized regime into phases and canonicalize its laws.
 
     Normalizes every regime's `Phased` slots and then canonicalizes the resulting

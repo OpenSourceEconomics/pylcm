@@ -10,7 +10,6 @@ import dataclasses
 import gc
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -119,7 +118,7 @@ def _case(*, shared: bool) -> _Case:
         for name in ("first", "second")
     )
     abstract = jax.ShapeDtypeStruct(source.shape, source.dtype, sharding=required)
-    arguments = {"values": MappingProxyType({"first": abstract, "second": abstract})}
+    arguments = {"values": frozendict({"first": abstract, "second": abstract})}
     executable = jax.jit(_shape_only, out_shardings=stored).lower(**arguments).compile()
     assert all(
         leaf is None for leaf in executable.input_shardings[1]["values"].values()
@@ -127,8 +126,8 @@ def _case(*, shared: bool) -> _Case:
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only,
-        arguments=MappingProxyType(dict(arguments)),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict(dict(arguments)),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(
             value_reads=tuple(
                 ValueRead(target=address, source=transfer.source)
@@ -138,7 +137,7 @@ def _case(*, shared: bool) -> _Case:
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=transfers,
     )
@@ -224,7 +223,7 @@ def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
     return PlannedCore(
         compiled=case.executable,
         name="main",
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         layout=resolve_output_layout(
             core_key="main",
             value_template=case.source,
@@ -299,9 +298,7 @@ def test_pruned_full_replicas_and_scratch_have_an_exact_admission_threshold(
     assert admitted.compiled is case.executable
     # Negative control: the SAME just-below ceiling wrongly admits when only
     # operator scratch is omitted. No rejected/mutated candidate is dispatched.
-    omitted = dataclasses.replace(
-        case.inventory, transfer_scratch_bytes=MappingProxyType({})
-    )
+    omitted = dataclasses.replace(case.inventory, transfer_scratch_bytes=frozendict({}))
     assert plan(budget=ceiling - 1, inventory=omitted).compiled is case.executable
     assert copies == []
     assert dispatches == []

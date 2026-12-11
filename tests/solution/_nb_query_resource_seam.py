@@ -24,7 +24,6 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from unittest import mock
 
 import jax
@@ -103,7 +102,7 @@ class Lane:
     """The actual second passive state, which sets the stencil sign class."""
 
 
-LANES = MappingProxyType(
+LANES = frozendict(
     {
         "positive_factors": Lane(liquid=0.0, stock=0.5, z=0.5),
         "exact_zero_factor": Lane(liquid=0.0, stock=0.5, z=0.0),
@@ -144,7 +143,7 @@ def negative_resources(*, liquid: ContinuousState, stock: ContinuousState) -> Fl
     return liquid + 1.25 - 64.0 * stock * (1.0 - stock)
 
 
-RESOURCES: MappingProxyType[ResourceKind, UserFunction] = MappingProxyType(
+RESOURCES: frozendict[ResourceKind, UserFunction] = frozendict(
     {
         ResourceKind.NAN: nan_resources,
         ResourceKind.POSITIVE_INFINITY: positive_infinity_resources,
@@ -261,7 +260,7 @@ def terminal(
     return jnp.log(liquid) + 0.0 * stock + 0.0 * z
 
 
-PARAMS = MappingProxyType(
+PARAMS = frozendict(
     {
         "parent": {"koopmans_aggregator": {"discount_factor": 0.5}},
         "child": {

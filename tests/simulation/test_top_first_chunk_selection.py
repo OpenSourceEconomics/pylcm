@@ -5,7 +5,7 @@ The real candidate validation, byte summation and scalar receipts remain in use.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 
 import jax
 import pytest
@@ -58,12 +58,12 @@ class _Profiler:
         self.runtime = SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=budget,
-                axis_widths=MappingProxyType(pins),
-                axis_width_ceilings=MappingProxyType({}),
+                axis_widths=frozendict(pins),
+                axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
         )
-        self.regimes: MappingProxyType[str, Regime] = MappingProxyType({})
+        self.regimes: frozendict[str, Regime] = frozendict({})
         self.resident = dict.fromkeys(self.devices, 5)
         self.cost = cost or (lambda _n, _a: 30)
         self.malformed = malformed
@@ -96,9 +96,9 @@ class _Profiler:
         return SimulationChunkProfile(
             n_agents=n_agents + int(self.malformed == "extent"),
             padded_population=-(-self.population // n_agents) * n_agents,
-            axis_widths=MappingProxyType(actual_widths),
-            fixed_reservation=MappingProxyType(costs),
-            output_reservation=MappingProxyType(dict.fromkeys(self.devices, 5)),
+            axis_widths=frozendict(actual_widths),
+            fixed_reservation=frozendict(costs),
+            output_reservation=frozendict(dict.fromkeys(self.devices, 5)),
             stages=(_stage(devices=stage_devices),),
             host_stages=host_stages,
         )

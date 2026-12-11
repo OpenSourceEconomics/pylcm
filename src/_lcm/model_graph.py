@@ -4,7 +4,6 @@ import inspect
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax.numpy as jnp
@@ -91,9 +90,7 @@ from lcm.typing import (
     UserParams,
 )
 
-type ResolvedEdges = MappingProxyType[
-    RegimeName, MappingProxyType[RegimeName, frozenset[UserAge]]
-]
+type ResolvedEdges = frozendict[RegimeName, frozendict[RegimeName, frozenset[UserAge]]]
 type Edge = tuple[UserAge, RegimeName, RegimeName]
 
 _PHASE_SIDES: tuple[Side, ...] = ("solve", "simulate")
@@ -119,7 +116,7 @@ class ModelGraph:
     """Admissible exact age-regime starting pairs."""
     reachability: ModelReachability
     """Effective phase graphs and their demanded nodes."""
-    pruned_edges: MappingProxyType[str, MappingProxyType[Edge, str]]
+    pruned_edges: frozendict[str, frozendict[Edge, str]]
     """Per phase, fixed-zero edges and the reason they were removed."""
     laws: RegimeLaws
     """Each source regime's bound law, by regime name.
@@ -169,29 +166,27 @@ class DroppedCells:
 
 
 # Keyed by `(source, period)`.
-type CellsWithoutEdges = MappingProxyType[tuple[RegimeName, int], DroppedCells]
+type CellsWithoutEdges = frozendict[tuple[RegimeName, int], DroppedCells]
 
 
 @dataclass(frozen=True, kw_only=True)
 class GraphPreparation:
     """Keep the graph proof and its numerical declarations together."""
 
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     """Regimes without the declarations toward fixed-zero pruned edges."""
     laws: RegimeLaws
     """Graph-bound laws after fixed-zero probability pruning."""
     schedules: RegimeSchedules
     """Graph support restricted to physical and valued demand."""
-    declarations: MappingProxyType[RegimeName, RegimeTransitionLaw]
+    declarations: frozendict[RegimeName, RegimeTransitionLaw]
     """Graph-bound kernels before fixed-zero pruning, for dormant inspection."""
     consumed_param_keys: frozenset[str]
     """Fixed leaves consumed by a removed zero cell."""
-    removed_edge_reads: MappingProxyType[
-        RegimeName, MappingProxyType[str, tuple[RegimeName, ...]]
-    ]
+    removed_edge_reads: frozendict[RegimeName, frozendict[str, tuple[RegimeName, ...]]]
     """Per regime, each variable read across a removed zero edge and the edges'
     targets, for error messages only."""
-    pruned_edges: MappingProxyType[str, MappingProxyType[Edge, str]]
+    pruned_edges: frozendict[str, frozendict[Edge, str]]
     """Fixed-zero primary edges and their proof reason."""
     cells_without_edges: CellsWithoutEdges
     """Law cells binding dropped, and targets of a law over all targets, without
@@ -292,9 +287,7 @@ def prepare_graph(
     """Bind laws, prove fixed zeros, and close physical and value demand."""
     _fail_if_a_law_sets_a_state_no_target_carries(regimes=regimes, edges=edges)
     bound, cells_without_edges = bind_graph_support(laws=laws, edges=edges, ages=ages)
-    declarations = MappingProxyType(
-        {name: law.transition for name, law in bound.items()}
-    )
+    declarations = frozendict({name: law.transition for name, law in bound.items()})
     source_ages = {"solution": edges.solve, "simulation": edges.simulate}
     fixed_support = prune_fixed_regime_support(
         user_regimes=regimes,
@@ -439,9 +432,7 @@ def demanded_composition_action_function_paths(
                     if not inactive or path[-1] == "available"
                 )
             result[owner][side] = frozenset(paths)
-    return MappingProxyType(
-        {name: MappingProxyType(phases) for name, phases in result.items()}
-    )
+    return frozendict({name: frozendict(phases) for name, phases in result.items()})
 
 
 def _validate_composition_action_availability(
@@ -611,7 +602,7 @@ def bind_edge_laws(
     _fail_if_a_role_names_no_target(declared=as_written, resolved=resolved)
     bound: dict[RegimeName, RegimeTransitionLaw] = {}
     for name in regimes:
-        laws_by_side: dict[Side, MappingProxyType[int, PhaseLaw]] = {}
+        laws_by_side: dict[Side, frozendict[int, PhaseLaw]] = {}
         for side in _PHASE_SIDES:
             declaration = declared[side].get(name)
             if isinstance(declaration, Transition):
@@ -630,7 +621,7 @@ def bind_edge_laws(
                     side=side,
                 )
         bound[name] = _combined_law(laws_by_side=laws_by_side, ages=ages)
-    laws = MappingProxyType(
+    laws = frozendict(
         {
             name: bind_regime_law(
                 bound[name],
@@ -655,7 +646,7 @@ def bind_edge_laws(
 
 def collect_declared_transitions(
     edges: ModelEdges,
-) -> MappingProxyType[RegimeName, tuple[Transition, ...]]:
+) -> frozendict[RegimeName, tuple[Transition, ...]]:
     """Return each source's `Transition` declarations, one per phase of `edges`.
 
     The declarations are returned as written — every `ByAge` case, both sides
@@ -679,7 +670,7 @@ def collect_declared_transitions(
         for source, declaration in phase.items():
             if isinstance(declaration, Transition):
                 found.setdefault(source, []).append(declaration)
-    return MappingProxyType({source: tuple(decls) for source, decls in found.items()})
+    return frozendict({source: tuple(decls) for source, decls in found.items()})
 
 
 def role_gate_is_open() -> BoolND:
@@ -693,7 +684,7 @@ def role_gate_is_open() -> BoolND:
 
 def complete_role_fallbacks(
     *, laws: RegimeLaws, regimes: Mapping[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, RegimeLaw]:
+) -> frozendict[RegimeName, RegimeLaw]:
     """Project each role gate's fallback onto its target's states by the identity.
 
     A `Transition.roles` entry is lowered into an always-open gate whose
@@ -719,7 +710,7 @@ def complete_role_fallbacks(
             target: (
                 replace(
                     edge,
-                    legs=MappingProxyType(
+                    legs=frozendict(
                         {
                             route: _identity_fallback_route(
                                 route=leg, states=tuple(regimes[target].states)
@@ -734,11 +725,11 @@ def complete_role_fallbacks(
             for target, edge in law.gated_edges.items()
         }
         completed[name] = (
-            replace(law, gated_edges=MappingProxyType(gated_edges))
+            replace(law, gated_edges=frozendict(gated_edges))
             if any(edge.gate is role_gate_is_open for edge in gated_edges.values())
             else law
         )
-    return MappingProxyType(completed)
+    return frozendict(completed)
 
 
 def _transition_targets(
@@ -794,7 +785,7 @@ def _transition_targets(
                 "`targets` to use the derived ones, or change the law so that it "
                 "names exactly the supplied destinations at their ages."
             )
-    return MappingProxyType(
+    return frozendict(
         {target: tuple(sorted(selected)) for target, selected in derived.items()}
     )
 
@@ -805,7 +796,7 @@ def _derived_target_ages(
     ages: TimeAxis,
     fallback_phases: tuple[Side, ...],
     stage: int,
-) -> MappingProxyType[RegimeName, frozenset[UserAge]] | None:
+) -> frozendict[RegimeName, frozenset[UserAge]] | None:
     """The source ages at which a law names each target; `None` if it names none.
 
     The source decides at the steps of its `stage`, all but the last.
@@ -839,7 +830,7 @@ def _derived_target_ages(
                 for phase in fallback_phases
             }:
                 selected.setdefault(fallback, set()).update(selected.get(target, ()))
-    return MappingProxyType(
+    return frozendict(
         {name: frozenset(found) for name, found in selected.items() if found}
     )
 
@@ -874,7 +865,7 @@ def _declared_gated_edges(
     source: RegimeName,
     declared: Mapping[Side, PhaseEdges],
     resolved: Mapping[Side, ResolvedEdges],
-) -> MappingProxyType[RegimeName, GatedEdge]:
+) -> frozendict[RegimeName, GatedEdge]:
     """Return the gated edges a source declares, one per gated target.
 
     A gate holds for its target in both phases. A target reached in both
@@ -906,7 +897,7 @@ def _declared_gated_edges(
                 "both, or none. A difference the model needs goes in a route's "
                 "`fallback`, which is `Phased` in its own right."
             )
-    return MappingProxyType(
+    return frozendict(
         {
             target: gated_edge_from_gate(gate)
             for target, gate in {**simulate, **solve}.items()
@@ -1061,7 +1052,7 @@ def _identity_fallback_route(
 
 def _targets_by_period(
     *, resolved: Mapping[RegimeName, frozenset[UserAge]], ages: TimeAxis
-) -> MappingProxyType[int, tuple[RegimeName, ...]]:
+) -> frozendict[int, tuple[RegimeName, ...]]:
     """Return the destinations of each non-final source period that has any."""
     targets = {
         period: tuple(
@@ -1069,9 +1060,7 @@ def _targets_by_period(
         )
         for period, age in enumerate(ages.exact_values[:-1])
     }
-    return MappingProxyType(
-        {period: names for period, names in targets.items() if names}
-    )
+    return frozendict({period: names for period, names in targets.items() if names})
 
 
 def _single_destination_laws(
@@ -1080,7 +1069,7 @@ def _single_destination_laws(
     resolved: Mapping[RegimeName, frozenset[UserAge]],
     ages: TimeAxis,
     side: Side,
-) -> MappingProxyType[int, PhaseLaw]:
+) -> frozendict[int, PhaseLaw]:
     """Read a law-free source's law off its edges: the only destination per age."""
     laws: dict[int, PhaseLaw] = {}
     for period, targets in _targets_by_period(resolved=resolved, ages=ages).items():
@@ -1092,7 +1081,7 @@ def _single_destination_laws(
                 "`Transition(targets=..., law=...)`."
             )
         laws[period] = targets[0]
-    return MappingProxyType(laws)
+    return frozendict(laws)
 
 
 def _transition_laws(
@@ -1102,7 +1091,7 @@ def _transition_laws(
     resolved: Mapping[RegimeName, frozenset[UserAge]],
     ages: TimeAxis,
     side: Side,
-) -> MappingProxyType[int, PhaseLaw]:
+) -> frozendict[int, PhaseLaw]:
     """Select a `Transition`'s law at each source period with outgoing edges."""
     targets_by_period = _targets_by_period(resolved=resolved, ages=ages)
     law = cast("CaseLaw | ByAge", transition.law)
@@ -1130,7 +1119,7 @@ def _transition_laws(
                 f"{ages.exact_values[period]}, where its {side} edges lead to "
                 f"{', '.join(targets)}. Give the `Transition` law a case there."
             )
-    return MappingProxyType(laws)
+    return frozendict(laws)
 
 
 def _combined_law(
@@ -1180,7 +1169,7 @@ def _lottery_if_paired(*, law: PhaseLaw, other: PhaseLaw) -> PhaseLaw:
     other phase's per-target probability mapping so the two sides match.
     """
     if isinstance(law, str) and isinstance(other, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {law: StochasticTransition(func=_ProbabilityConstant(value=1.0))}
         )
     return law
@@ -1313,7 +1302,7 @@ def bind_graph_support(
             bound,
             gated_edges=source_law.gated_edges,
         )
-    return MappingProxyType(result), MappingProxyType(dropped)
+    return frozendict(result), frozendict(dropped)
 
 
 def fixed_zero_edge_reasons(
@@ -1322,7 +1311,7 @@ def fixed_zero_edge_reasons(
     edges: GraphEdges,
     after: RegimeSchedules,
     ages: TimeAxis,
-) -> MappingProxyType[str, MappingProxyType[Edge, str]]:
+) -> frozendict[str, frozendict[Edge, str]]:
     """Record only support removed by the fixed-probability proof stage.
 
     `bound` holds the graph-bound laws before the proof and `after` the
@@ -1331,7 +1320,7 @@ def fixed_zero_edge_reasons(
     compared directly with what survives in `after`.
     """
     names = tuple(bound)
-    reasons: dict[str, MappingProxyType[Edge, str]] = {}
+    reasons: dict[str, frozendict[Edge, str]] = {}
     for side, phase in (("solve", "solution"), ("simulate", "simulation")):
         removed: dict[Edge, str] = {}
         for source, source_law in bound.items():
@@ -1354,8 +1343,8 @@ def fixed_zero_edge_reasons(
                     )
                     if target not in kept.get(period, ())
                 }
-        reasons[side] = MappingProxyType(removed)
-    return MappingProxyType(reasons)
+        reasons[side] = frozendict(removed)
+    return frozendict(reasons)
 
 
 def _resolve_edges(
@@ -1372,7 +1361,7 @@ def _resolve_edges(
             f"selectors, or be a `Phased` of those mappings; got {edges!r}."
         )
     period_by_age = _period_by_age(ages)
-    resolved: dict[str, MappingProxyType[str, frozenset[UserAge]]] = {}
+    resolved: dict[str, frozendict[str, frozenset[UserAge]]] = {}
     for source, destinations in edges.items():
         if not isinstance(source, str) or source not in regimes:
             raise ModelInitializationError(
@@ -1405,8 +1394,8 @@ def _resolve_edges(
                 period_by_age=period_by_age,
                 stage=stage_position(ages=ages, regime=source),
             )
-        resolved[source] = MappingProxyType(selected)
-    return MappingProxyType(resolved)
+        resolved[source] = frozendict(selected)
+    return frozendict(resolved)
 
 
 def _selected_source_ages(
@@ -1531,7 +1520,7 @@ def _bind_cells(
     fallbacks: tuple[RegimeName, ...],
     source: RegimeName,
     regime_names: tuple[RegimeName, ...],
-) -> MappingProxyType[RegimeName, ProbabilityCell]:
+) -> frozendict[RegimeName, ProbabilityCell]:
     """Select scalar cells and represent omitted probabilities as exact zeros.
 
     A gate fallback without a cell of its own is reached by routing, not by the
@@ -1550,7 +1539,7 @@ def _bind_cells(
             if target not in cells and target not in fallbacks
         }
     )
-    return MappingProxyType(cells)
+    return frozendict(cells)
 
 
 def _gate_fallbacks(

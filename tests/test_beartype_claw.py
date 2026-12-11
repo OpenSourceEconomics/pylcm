@@ -19,7 +19,6 @@ import importlib
 import subprocess
 import sys
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -96,7 +95,7 @@ def test_claw_allows_with_signature_wrapper_over_named_param_function() -> None:
 
     def Q_and_F(
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jnp.ndarray],  # noqa: ARG001
+        next_regime_to_V_arr: frozendict[RegimeName, jnp.ndarray],  # noqa: ARG001
         action: jnp.ndarray,
         state: jnp.ndarray,
     ) -> tuple[jnp.ndarray, jnp.ndarray]:
@@ -113,7 +112,7 @@ def test_claw_allows_with_signature_wrapper_over_named_param_function() -> None:
     argmax, maximum = cast(
         "tuple[jax.Array, jax.Array]",
         argmax_and_max_Q_over_a(
-            next_regime_to_V_arr=MappingProxyType({"working": jnp.arange(3.0)}),
+            next_regime_to_V_arr=frozendict({"working": jnp.arange(3.0)}),
             action=jnp.array([0.0, 1.0, 2.0]),
             state=jnp.array(0.0),
         ),

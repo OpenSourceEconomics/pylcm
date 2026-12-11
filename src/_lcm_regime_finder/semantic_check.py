@@ -496,7 +496,7 @@ def _same_native_wire(
                     raise ValueError('native wire binding type or payload keys are not JSON strings')
                 if binding_type == 'builtins.tuple':
                     valid = type(payload) is list
-                elif binding_type in {'builtins.dict', 'builtins.mappingproxy'}:
+                elif binding_type in {'builtins.dict', 'builtins.frozendict'}:
                     valid = type(payload) is dict
                     if valid:
                         payload_kind = payload.get('kind') if type(payload.get('kind')) is str else None
@@ -776,9 +776,9 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
         return unknown('forwarded func has a bound, partial/default, variadic or unauthenticated free interface')
     if name == '_lcm.regime_building.value_adapter.ValueAdapter':
         reads = binding(fields.get('_reads'), {'builtins.tuple'})
-        codes = binding(fields.get('codes'), {'builtins.mappingproxy'})
-        decoded = binding(fields.get('decoded'), {'builtins.mappingproxy'})
-        positions = binding(fields.get('positions'), {'builtins.mappingproxy'})
+        codes = binding(fields.get('codes'), {'builtins.frozendict'})
+        decoded = binding(fields.get('decoded'), {'builtins.frozendict'})
+        positions = binding(fields.get('positions'), {'builtins.frozendict'})
         if (not isinstance(reads, (list, tuple)) or tuple(reads) != free
                 or not all(isinstance(item, str) for item in reads)
                 or len(set(reads)) != len(reads)

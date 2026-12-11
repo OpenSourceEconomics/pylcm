@@ -74,8 +74,6 @@ from benchmarks.warm_solve_phases import (
 )
 
 if TYPE_CHECKING:
-    from types import MappingProxyType
-
     from numpy.typing import NDArray
 
     from _lcm.execution.execution_plan import ResolvedExecution
@@ -103,17 +101,17 @@ class _KernelKwargs(TypedDict):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[backward_induction.RegimeName, FloatND]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_V_arr: frozendict[backward_induction.RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: MappingProxyType[backward_induction._EdgeKey, FloatND]
+    next_edge_to_V_arr: frozendict[backward_induction._EdgeKey, FloatND]
     period_solution: Mapping[backward_induction.RegimeName, FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]

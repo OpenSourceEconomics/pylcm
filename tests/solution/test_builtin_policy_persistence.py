@@ -5,7 +5,6 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import h5py
@@ -475,7 +474,7 @@ def test_mixed_route_persistence_is_addressed_by_artifact_ref(
     object.__setattr__(
         solution,
         "_artifact_authority",
-        MappingProxyType(
+        frozendict(
             {
                 finite_ref: ArtifactAuthority(
                     descriptor=finite_descriptor,

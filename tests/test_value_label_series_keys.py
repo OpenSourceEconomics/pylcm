@@ -10,7 +10,6 @@ when the full keys differ.
 
 import itertools
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -117,7 +116,7 @@ def _convert(
             param_name="table",
             func_name="utility",
             ages=AgeGrid(exact_values=(0, 1)),
-            user_regimes=MappingProxyType({"alive": _regime(utility=utility)}),
+            user_regimes=frozendict({"alive": _regime(utility=utility)}),
             regime_names_to_ids=_REGIME_NAMES_TO_IDS,
             regime_name="alive",
             use_categorical_codes=use_categorical_codes,

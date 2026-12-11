@@ -1,7 +1,6 @@
 """Metadata-only call bindings shared by forward dispatch and profiling."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -42,9 +41,9 @@ def declares_active_agents(*, program: CoreProgram) -> bool:
 
 def decision_arguments(
     *,
-    current_iid: Mapping[
-        ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
+    current_iid: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree] = frozendict(
+        {}
+    ),
     states: Mapping[StateName, PytreeValue | ShapeDtypePytree],
     discrete_actions: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
     continuous_actions: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
@@ -82,15 +81,15 @@ def current_iid_arguments(
     regime: Regime,
     flat_params: Mapping[str, PytreeValue | ShapeDtypePytree],
     keys: Mapping[str, PRNGKeyND | jax.ShapeDtypeStruct],
-    overrides: Mapping[str, CurrentIIDOverride] = MappingProxyType({}),
+    overrides: Mapping[str, CurrentIIDOverride] = frozendict({}),
 ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
     """Use the same group/key operands for forward profiling and dispatch."""
     plan = regime.simulation.current_iid_draw_plan
     if plan is None:
-        return MappingProxyType({})
+        return frozendict({})
     return cast(
         "Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]",
-        MappingProxyType(
+        frozendict(
             {
                 CURRENT_IID_KEYS_ARGUMENT: keys,
                 CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
@@ -123,9 +122,9 @@ def process_node_arguments(
 
 def transition_arguments(
     *,
-    current_shocks: Mapping[
-        ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
+    current_shocks: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree] = frozendict(
+        {}
+    ),
     states: Mapping[StateName, PytreeValue | ShapeDtypePytree],
     carried: Mapping[StateName, PytreeValue | ShapeDtypePytree],
     actions: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
@@ -161,9 +160,7 @@ def policy_prepare_arguments(
     return {
         "payload": payload,
         # A copy of a concrete or an abstract mapping is that same kind of tree.
-        "states": cast(
-            "PytreeValue | ShapeDtypePytree", MappingProxyType(dict(states))
-        ),
+        "states": cast("PytreeValue | ShapeDtypePytree", frozendict(dict(states))),
         "params": params,
         "age": age,
     }
@@ -186,7 +183,7 @@ def policy_rank_arguments(
         "payload": payload,
         "bank": bank,
         "canonical_states": cast(
-            "PytreeValue | ShapeDtypePytree", MappingProxyType(dict(canonical_states))
+            "PytreeValue | ShapeDtypePytree", frozendict(dict(canonical_states))
         ),
         "params": params,
         "age": age,

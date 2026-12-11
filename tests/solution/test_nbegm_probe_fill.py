@@ -19,7 +19,6 @@ only ever appears in a state-transition law is classified from that law.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -550,9 +549,9 @@ def test_annotation_source_functions_includes_a_state_transition_law() -> None:
     integer contract is violated by the float default.
     """
     sources = _annotation_source_functions(
-        functions=MappingProxyType({}),
-        transitions=MappingProxyType(
-            {"retired": MappingProxyType({"next_aime": _reads_repeal_age})}
+        functions=frozendict({}),
+        transitions=frozendict(
+            {"retired": frozendict({"next_aime": _reads_repeal_age})}
         ),
     )
     assert "repeal_age" in _annotated_int_arg_names(functions=sources)
@@ -566,9 +565,9 @@ def test_annotation_source_functions_includes_a_reachable_target_regime() -> Non
     its contract.
     """
     sources = _annotation_source_functions(
-        functions=MappingProxyType({}),
-        transitions=MappingProxyType({"retired": MappingProxyType({})}),
-        user_regimes=MappingProxyType(
+        functions=frozendict({}),
+        transitions=frozendict({"retired": frozendict({})}),
+        user_regimes=frozendict(
             {"retired": _FakeRegime(functions={"eligible": _reads_a_threshold_flag})}
         ),
     )
@@ -582,9 +581,9 @@ def test_annotation_source_functions_skips_an_unreachable_regime() -> None:
     them in would let an unrelated name collide with one that does.
     """
     sources = _annotation_source_functions(
-        functions=MappingProxyType({}),
-        transitions=MappingProxyType({"retired": MappingProxyType({})}),
-        user_regimes=MappingProxyType(
+        functions=frozendict({}),
+        transitions=frozendict({"retired": frozendict({})}),
+        user_regimes=frozendict(
             {
                 "retired": _FakeRegime(functions={}),
                 "working": _FakeRegime(functions={"eligible": _reads_a_threshold_flag}),
@@ -612,8 +611,8 @@ def test_annotation_source_functions_includes_the_regime_transition() -> None:
     only it reads needs the same classification.
     """
     sources = _annotation_source_functions(
-        functions=MappingProxyType({}),
-        transitions=MappingProxyType({}),
+        functions=frozendict({}),
+        transitions=frozendict({}),
         compute_regime_transition_probs=_reads_insurance_code,
     )
     assert "insurance_status" in _annotated_int_arg_names(functions=sources)
@@ -622,9 +621,9 @@ def test_annotation_source_functions_includes_the_regime_transition() -> None:
 def test_annotation_source_functions_keeps_every_econ_function() -> None:
     """Econ functions stay classified when transition laws are added alongside."""
     sources = _annotation_source_functions(
-        functions=MappingProxyType({"table_term": _table_term}),
-        transitions=MappingProxyType(
-            {"retired": MappingProxyType({"next_aime": _reads_repeal_age})}
+        functions=frozendict({"table_term": _table_term}),
+        transitions=frozendict(
+            {"retired": frozendict({"next_aime": _reads_repeal_age})}
         ),
     )
     assert "schedule" in _array_float_arg_names(functions=sources)
@@ -636,7 +635,7 @@ def test_probe_fill_returns_the_models_own_value_for_a_declared_parameter() -> N
         name="utility__crra",
         fill=1.0,
         int_arg_names=frozenset(),
-        param_values=MappingProxyType({"utility__crra": jnp.asarray(2.5)}),
+        param_values=frozendict({"utility__crra": jnp.asarray(2.5)}),
     )
 
     assert float(cast("FloatND", value)) == 2.5
@@ -651,7 +650,7 @@ def test_probe_fill_prefers_a_real_parameter_over_its_annotated_shape() -> None:
         fill=1.0,
         int_arg_names=frozenset(),
         array_float_arg_names=frozenset({"taxes__marginal_rates"}),
-        param_values=MappingProxyType({"taxes__marginal_rates": table}),
+        param_values=frozendict({"taxes__marginal_rates": table}),
     )
 
     assert jnp.shape(cast("FloatND", value)) == (2, 2)
@@ -668,7 +667,7 @@ def test_probe_fill_hands_back_a_grouped_parameter_unchanged() -> None:
         fill=1.0,
         int_arg_names=frozenset(),
         mapping_leaf_arg_names=frozenset({"taxes__income_tax_schedule"}),
-        param_values=MappingProxyType({"taxes__income_tax_schedule": schedule}),
+        param_values=frozendict({"taxes__income_tax_schedule": schedule}),
     )
 
     assert value is schedule
@@ -680,7 +679,7 @@ def test_probe_fill_synthesizes_an_argument_that_is_not_a_parameter() -> None:
         name="liquid",
         fill=3.0,
         int_arg_names=frozenset(),
-        param_values=MappingProxyType({"utility__crra": jnp.asarray(2.5)}),
+        param_values=frozendict({"utility__crra": jnp.asarray(2.5)}),
     )
 
     assert float(cast("FloatND", value)) == 3.0

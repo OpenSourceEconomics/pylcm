@@ -44,7 +44,6 @@ import statistics
 import time
 from collections.abc import Callable, Mapping
 from enum import Enum
-from types import MappingProxyType
 from typing import Literal, NotRequired, TypedDict
 
 import jax
@@ -182,9 +181,9 @@ class TunedSettings:
     """Whether a candidate replaced the baseline."""
     reason: str
     """Why the winner won, or why nothing changed."""
-    axis_widths: MappingProxyType[str, AxisWidth]
+    axis_widths: frozendict[str, AxisWidth]
     """`ExecutionConfig.axis_widths` of the verdict."""
-    axis_width_ceilings: MappingProxyType[str, int]
+    axis_width_ceilings: frozendict[str, int]
     """`ExecutionConfig.axis_width_ceilings` of the verdict."""
     ulp_allowance: int | None
     """Declared ULP allowance; `None` means exact equality was required."""
@@ -221,7 +220,7 @@ class TunedSettings:
             changed=raw["changed"],
             reason=raw["reason"],
             axis_widths=_decode_axis_widths(raw["axis_widths"]),
-            axis_width_ceilings=MappingProxyType(dict(raw["axis_width_ceilings"])),
+            axis_width_ceilings=frozendict(dict(raw["axis_width_ceilings"])),
             ulp_allowance=raw["ulp_allowance"],
             baseline_ulp_gap=raw["baseline_ulp_gap"],
             baseline_resolved_widths=tuple(raw["baseline_resolved_widths"]),
@@ -611,9 +610,7 @@ class _CompiledLabels(logging.Handler):
 
 def _prepare(
     *, model: Model, params: UserParams, collect_programs: bool
-) -> tuple[
-    tuple[str, ...], MappingProxyType[tuple[int, str], np.ndarray], tuple[str, ...]
-]:
+) -> tuple[tuple[str, ...], frozendict[tuple[int, str], np.ndarray], tuple[str, ...]]:
     """Solve once, untimed, returning program labels, values and optimized HLO.
 
     A label names its regime, core, representative age and tile widths. Two
@@ -647,7 +644,7 @@ def _program_text(program: jax.stages.Compiled) -> str:
 
 def _solve_values(
     *, model: Model, params: UserParams, log_level: LogLevel = "off"
-) -> MappingProxyType[tuple[int, str], np.ndarray]:
+) -> frozendict[tuple[int, str], np.ndarray]:
     """Solve, retaining values only, and return them keyed by step and regime."""
     result = model.solve(
         params=params,
@@ -655,7 +652,7 @@ def _solve_values(
         retention=ResultRetention.VALUES,
     )
     values = result.values
-    return MappingProxyType(
+    return frozendict(
         {
             (period, regime): np.asarray(array)
             for period in values.keys()  # noqa: SIM118
@@ -849,11 +846,11 @@ def _decode_candidate_outcome(raw: _CandidateOutcomeJSON) -> CandidateOutcome:
 
 def _decode_axis_widths(
     raw: Mapping[str, int | Mapping[RegimeName, int]],
-) -> MappingProxyType[str, AxisWidth]:
+) -> frozendict[str, AxisWidth]:
     """Freeze decoded axis widths the way `ExecutionConfig` stores them."""
-    return MappingProxyType(
+    return frozendict(
         {
-            axis: width if isinstance(width, int) else MappingProxyType(dict(width))
+            axis: width if isinstance(width, int) else frozendict(dict(width))
             for axis, width in raw.items()
         }
     )

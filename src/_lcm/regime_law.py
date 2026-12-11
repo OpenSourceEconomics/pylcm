@@ -9,7 +9,6 @@ regime name.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 from beartype import beartype
@@ -63,8 +62,8 @@ class RegimeLaw:
     - a `Phased` pairing the perceived and the realized law.
     """
 
-    gated_edges: MappingProxyType[RegimeName, GatedEdge] = field(
-        default_factory=lambda: MappingProxyType({})
+    gated_edges: frozendict[RegimeName, GatedEdge] = field(
+        default_factory=lambda: frozendict({})
     )
     """The edges the source's `Transition.gates` declare, by gated target.
 
@@ -108,7 +107,7 @@ type RegimeLawDeclaration = (
 def bind_regime_law(
     transition: RegimeLawDeclaration,
     *,
-    gated_edges: Mapping[RegimeName, GatedEdge] = MappingProxyType({}),
+    gated_edges: Mapping[RegimeName, GatedEdge] = frozendict({}),
 ) -> RegimeLaw:
     """Validate a source's law and attach the gated edges that apply to it.
 

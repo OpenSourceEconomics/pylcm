@@ -1,7 +1,6 @@
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Protocol, TypedDict
 
 import cloudpickle
@@ -54,10 +53,10 @@ from tests.test_models.deterministic.regression import (
 class _SimulateInputs(TypedDict):
     """The kernel-level inputs `simulate` takes besides params, values and agents."""
 
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     regime_names_to_ids: RegimeNamesToIds
     ages: AgeGrid
-    simulation_output_dtypes: MappingProxyType[str, pd.CategoricalDtype]
+    simulation_output_dtypes: frozendict[str, pd.CategoricalDtype]
 
 
 class _SolveStrippedDown(Protocol):
@@ -87,7 +86,7 @@ def simulate_inputs() -> _SimulateInputs:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
@@ -126,19 +125,19 @@ def simulate_inputs() -> _SimulateInputs:
 
 
 def test_simulate_using_raw_inputs(simulate_inputs: _SimulateInputs) -> None:
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "working_life": MappingProxyType(
+            "working_life": frozendict(
                 {
                     "koopmans_aggregator__discount_factor": jnp.asarray(1.0),
                     "utility__disutility_of_work": jnp.asarray(1.0),
                     "working_life__next_wealth__interest_rate": jnp.asarray(0.05),
                 }
             ),
-            "dead": MappingProxyType({}),
-            "edges": MappingProxyType(
+            "dead": frozendict({}),
+            "edges": frozendict(
                 {
-                    "working_life": MappingProxyType(
+                    "working_life": frozendict(
                         {
                             # `simulate` consumes already-canonical params; an
                             # `int` leaf is `int32` (a bare `jnp.asarray(0)` would
@@ -153,12 +152,12 @@ def test_simulate_using_raw_inputs(simulate_inputs: _SimulateInputs) -> None:
 
     result = simulate(
         flat_params=flat_params,
-        period_to_regime_to_V_arr=MappingProxyType(
+        period_to_regime_to_V_arr=frozendict(
             {
-                0: MappingProxyType(
+                0: frozendict(
                     {"working_life": jnp.zeros((100, 1)), "dead": jnp.zeros((1,))}
                 ),
-                1: MappingProxyType(
+                1: frozendict(
                     {"working_life": jnp.zeros((100, 1)), "dead": jnp.zeros((1,))}
                 ),
             }
@@ -679,9 +678,7 @@ def test_additional_targets_all_with_stochastic_transitions() -> None:
 def test_retrieve_actions() -> None:
     got = _lookup_values_from_indices(
         flat_indices=jnp.array([0, 3, 7], dtype=jnp.int32),
-        grids=MappingProxyType(
-            {"a": jnp.linspace(0, 1, 5), "b": jnp.linspace(10, 20, 6)}
-        ),
+        grids=frozendict({"a": jnp.linspace(0, 1, 5), "b": jnp.linspace(10, 20, 6)}),
     )
     assert_array_equal(got["a"], jnp.array([0, 0, 0.25]))
     assert_array_equal(got["b"], jnp.array([10, 16, 12]))
@@ -873,7 +870,7 @@ def test_save_clears_regimes_to_release_compiled_program_workspaces(
     Each `Regime` holds numerical functions whose compiled workspaces can stay
     pinned on the device for as long as a Python reference exists. Once `save` has
     serialised the regimes into `metadata.pkl`, the in-memory mapping
-    is replaced with an empty `MappingProxyType` so the next allocator
+    is replaced with an empty `frozendict` so the next allocator
     pressure (orbax's per-leaf D2H transfers) has a near-empty pool to
     work with. Callers needing the regimes after `save` must reload
     via `SimulationResult.load`.

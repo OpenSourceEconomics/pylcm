@@ -6,7 +6,7 @@ Run alone in a fresh four-CPU-device process.
 from collections.abc import Callable, Mapping
 from functools import partialmethod
 from pathlib import Path
-from types import MappingProxyType, MethodType
+from types import MethodType
 from typing import Never, NotRequired, TypedDict, Unpack
 
 import jax
@@ -54,7 +54,7 @@ from lcm.typing import (
 
 
 class PrepareChunkArguments(TypedDict):
-    regimes: MappingProxyType[RegimeName, EngineRegime]
+    regimes: frozendict[RegimeName, EngineRegime]
     flat_params: FlatParams
     values: Mapping[int, Mapping[RegimeName, jax.Array]]
     ages: TimeAxis
@@ -98,7 +98,7 @@ class DispatchArguments(TypedDict):
 
 class ActionGridArguments(TypedDict):
     action_names: tuple[ActionName, ...]
-    grids: MappingProxyType[ActionName, FloatND | IntND]
+    grids: frozendict[ActionName, FloatND | IntND]
     retained_arrays: ArrayTree
 
 
@@ -141,7 +141,7 @@ def test_numeric_entry_stages_and_pads_on_the_first_actual_device(
     )
     initial = canonicalize_initial_conditions(
         initial_conditions={"regime_id": source},
-        regimes=MappingProxyType({}),
+        regimes=frozendict({}),
         array_writer=owner,
     )
     owner.publish(stage="initial", tree=initial)
@@ -417,7 +417,7 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
     ) -> PreparedSimulationChunks:
         existing = resident_bytes_by_device(
             live=retained_footprint,
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=(source_device,),
         )[source_device]
         assert 0 < existing < budget
@@ -433,7 +433,7 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         assert (
             resident_bytes_by_device(
                 live=live,
-                arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+                arguments=DeviceBufferFootprint(spans=frozendict({})),
                 devices=(source_device,),
             )[source_device]
             == budget
@@ -543,7 +543,7 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
                 ),
             )
             assert not any(missing.values())
-            nothing = DeviceBufferFootprint(spans=MappingProxyType({}))
+            nothing = DeviceBufferFootprint(spans=frozendict({}))
             complete = union_buffer_footprints(
                 footprints=(active_owners, active_sources)
             )

@@ -15,7 +15,6 @@ import logging
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -154,7 +153,7 @@ class _GraphKernel:
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
             period=period,
             ages=None,
         )
@@ -194,11 +193,11 @@ class WealthSolver(Solver):
             disposition_reason="one_row_per_state_node",
         )
         kernels = {
-            period: _GraphKernel(programs=MappingProxyType({"main": program}))
+            period: _GraphKernel(programs=frozendict({"main": program}))
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
 
@@ -252,13 +251,13 @@ class TerminalPublisher(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}),
+                programs=frozendict({"main": program}),
                 continuation_key=spec.artifact_key,
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=spec,
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
@@ -418,12 +417,12 @@ class _CountingSolver(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}), continuation_key=_COUNTER
+                programs=frozendict({"main": program}), continuation_key=_COUNTER
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_Counter(count=jnp.zeros(())), artifact_key=_COUNTER
             ),
@@ -635,12 +634,12 @@ class _MislabellingSolver(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}), continuation_key=_COUNTER
+                programs=frozendict({"main": program}), continuation_key=_COUNTER
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_Counter(count=jnp.zeros(())), artifact_key=_COUNTER
             ),
@@ -685,7 +684,7 @@ class _ValueOnlyPayload:
 
     def leaves(self) -> Mapping[tuple[str, ...], FloatND]:
         """Return the one published row by its path."""
-        return MappingProxyType({("rows",): self.rows})
+        return frozendict({("rows",): self.rows})
 
 
 class _ValueOnlySolver(WealthSolver):

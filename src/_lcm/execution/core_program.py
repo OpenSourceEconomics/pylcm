@@ -13,7 +13,6 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
 import jax
@@ -320,7 +319,7 @@ class InternalDispatch:
 
     name: str
     generation: int
-    inputs: Mapping[str, tuple[str, int]] = MappingProxyType({})
+    inputs: Mapping[str, tuple[str, int]] = frozendict({})
 
     def __post_init__(self) -> None:
         if not self.name or type(self.generation) is not int or self.generation < 0:
@@ -333,7 +332,7 @@ class InternalDispatch:
                 raise ValueError(
                     "An internal reader needs an exact producer generation."
                 )
-        object.__setattr__(self, "inputs", MappingProxyType(inputs))
+        object.__setattr__(self, "inputs", frozendict(inputs))
 
     @property
     def identity(self) -> tuple[str, int]:
@@ -354,7 +353,7 @@ class CoreExecutionRequirements:
     value_reads: tuple[ValueRead, ...] = ()
     """Stored values this core reads across a regime-period boundary."""
 
-    internal_inputs: Mapping[str, InternalInputRef] = MappingProxyType({})
+    internal_inputs: Mapping[str, InternalInputRef] = frozendict({})
     """Consumer argument name to the producer output that fills it at dispatch."""
 
     host_axis_names: tuple[str, ...] = ()
@@ -373,7 +372,7 @@ class CoreExecutionRequirements:
     must declare the identical schedule. Runtime must consume this same order.
     """
 
-    host_buffers: Mapping[str, ShapeDtypePytree] = MappingProxyType({})
+    host_buffers: Mapping[str, ShapeDtypePytree] = frozendict({})
     """Abstract owners kept by a host loop beside its current executable.
 
     Names are local to one regime-period cell. Repeated names describe the same
@@ -409,7 +408,7 @@ class CoreExecutionRequirements:
             if not isinstance(ref, InternalInputRef):
                 msg = f"Internal input {name!r} must be an InternalInputRef."
                 raise TypeError(msg)
-        object.__setattr__(self, "internal_inputs", MappingProxyType(internal_inputs))
+        object.__setattr__(self, "internal_inputs", frozendict(internal_inputs))
 
     @property
     def axes(self) -> tuple[ReducedAxis | TiledOutputAxis, ...]:
@@ -424,14 +423,14 @@ class CoreExecutionRequirements:
 
 def _snapshot_host_buffers(
     buffers: Mapping[str, ShapeDtypePytree],
-) -> MappingProxyType[str, ShapeDtypePytree]:
+) -> frozendict[str, ShapeDtypePytree]:
     """Copy abstract owners without borrowing mutable caller containers."""
     result = {}
     for name, tree in buffers.items():
         if not isinstance(name, str) or not name or not jax.tree.leaves(tree):
             raise ValueError("A host buffer needs a name and nonempty template.")
         result[name] = _snapshot_host_template(tree)
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _snapshot_host_template(tree: ShapeDtypePytree) -> ShapeDtypePytree:
@@ -446,7 +445,7 @@ def _snapshot_host_template(tree: ShapeDtypePytree) -> ShapeDtypePytree:
             weak_type=tree.weak_type,
         )
     if isinstance(tree, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: _snapshot_host_template(value) for key, value in tree.items()}
         )
     if isinstance(tree, tuple | list):
@@ -512,27 +511,25 @@ class CoreBuildContext:
         object.__setattr__(
             self,
             "next_regime_to_V_arr",
-            MappingProxyType(dict(self.next_regime_to_V_arr)),
+            frozendict(dict(self.next_regime_to_V_arr)),
         )
         object.__setattr__(
             self,
             "next_regime_to_continuation",
-            MappingProxyType(dict(self.next_regime_to_continuation)),
+            frozendict(dict(self.next_regime_to_continuation)),
         )
-        object.__setattr__(
-            self, "flat_params", MappingProxyType(dict(self.flat_params))
-        )
+        object.__setattr__(self, "flat_params", frozendict(dict(self.flat_params)))
         if self.edge_regime_to_V_arr is not None:
             object.__setattr__(
                 self,
                 "edge_regime_to_V_arr",
-                MappingProxyType(dict(self.edge_regime_to_V_arr)),
+                frozendict(dict(self.edge_regime_to_V_arr)),
             )
         if self.same_period_regime_to_V_arr is not None:
             object.__setattr__(
                 self,
                 "same_period_regime_to_V_arr",
-                MappingProxyType(dict(self.same_period_regime_to_V_arr)),
+                frozendict(dict(self.same_period_regime_to_V_arr)),
             )
 
 
@@ -606,9 +603,7 @@ class CoreProgram:
     donation_candidates: tuple[str, ...] = ()
     scope: ProgramScope = ProgramScope.ANY
     retained_artifact_keys: _RetainedArtifactKeys = ()
-    retained_artifact_payload_types: _RetainedArtifactPayloadTypes = MappingProxyType(
-        {}
-    )
+    retained_artifact_payload_types: _RetainedArtifactPayloadTypes = frozendict({})
     replaces_program: str | None = None
     internal_outputs: tuple[InternalOutputSpec, ...] = ()
     """Outputs another program of the same graph may name as an input."""
@@ -634,7 +629,7 @@ class CoreProgram:
         object.__setattr__(
             self,
             "retained_artifact_payload_types",
-            MappingProxyType(dict(self.retained_artifact_payload_types)),
+            frozendict(dict(self.retained_artifact_payload_types)),
         )
         _validate_checked_variant(program=self)
 
@@ -680,7 +675,7 @@ class MaterializedCoreProgram:
 
     name: str
     function: Callable[..., PytreeValue]
-    arguments: MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     requirements: CoreExecutionRequirements
     output_roles: OutputRoleTree
     disposition: CoreExecutionDisposition
@@ -717,7 +712,7 @@ class CoreProgramGraphAware(Protocol):
 
 def core_program_graph(
     *, kernel: PeriodKernel | CoreProgramGraphAware
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Return one kernel's validated native graph.
 
     This is the only engine seam that reads ``core_programs()``. A kernel without a
@@ -792,7 +787,7 @@ def select_programs(
     retain_replay: bool,
     selected_artifact_keys: frozenset[ArtifactKey] = frozenset(),
     collect_continuation_read_counts: bool = False,
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Keep the programs one solve dispatches under its result retention.
 
     Every `ANY` program is kept. Normal replay retention selects every `REPLAY`
@@ -858,7 +853,7 @@ def select_programs(
             )
             for name, program in selected.items()
         }
-    return MappingProxyType(selected)
+    return frozendict(selected)
 
 
 def _validate_selected_internal_edges(
@@ -910,7 +905,7 @@ def _reject_native_duplicate_authorities(*, kernel: CoreProgramGraphAware) -> No
 
 def _snapshot_and_validate_graph(
     *, graph: Mapping[str, CoreProgram]
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Snapshot a graph and validate its names and ownership declarations."""
     if not isinstance(graph, Mapping):
         msg = "A core-program graph must be a mapping from names to CoreProgram."
@@ -936,7 +931,7 @@ def _snapshot_and_validate_graph(
     _validate_replay_replacements(graph=snapshot)
     _validate_retained_artifact_payload_type_consistency(graph=snapshot)
     _validate_internal_edges(graph=snapshot)
-    return MappingProxyType(snapshot)
+    return frozendict(snapshot)
 
 
 def _validate_internal_edges(*, graph: Mapping[str, CoreProgram]) -> None:
@@ -1177,7 +1172,7 @@ def materialize_core_program(
         name=program.name,
         function=program.function,
         # A solver's argument builder may return any mapping; freeze a copy here.
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(dict(arguments)),
         requirements=program.requirements,
         output_roles=program.output_roles,
         disposition=program.disposition,
@@ -1208,13 +1203,13 @@ class ResolvedCoreProgram:
 
     name: str
     function: Callable[..., PytreeValue]
-    arguments: MappingProxyType[str, ArgumentTree]
-    static_kwargs: MappingProxyType[str, int]
+    arguments: frozendict[str, ArgumentTree]
+    static_kwargs: frozendict[str, int]
     requirements: CoreExecutionRequirements
     output_roles: OutputRoleTree
     disposition: CoreExecutionDisposition
     donation_candidates: tuple[str, ...]
-    tile_widths: MappingProxyType[str, int]
+    tile_widths: frozendict[str, int]
     specialization_key: Hashable
     """Static program fragment composed into the engine's full lowering key."""
     input_transfer_plan: tuple[ResolvedValueTransfer, ...]
@@ -1362,7 +1357,7 @@ def _resolve_core_program(
             else (axis.name, axis.extent, axis.width_keyword, width)
         )
 
-    width_bindings = MappingProxyType(widths_by_keyword)
+    width_bindings = frozendict(widths_by_keyword)
 
     return ResolvedCoreProgram(
         name=program.name,
@@ -1387,7 +1382,7 @@ def _resolve_core_program(
         internal_outputs=program.internal_outputs,
         compiler_options=program.compiler_options,
         invariant_binding=program.invariant_binding,
-        tile_widths=MappingProxyType(resolved_widths),
+        tile_widths=frozendict(resolved_widths),
         input_transfer_plan=resolved_input_transfer_plan,
         specialization_key=(
             "core-program",

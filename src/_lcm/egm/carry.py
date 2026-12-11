@@ -19,7 +19,6 @@ interpolate through one implementation.
 import functools
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import jax
@@ -204,7 +203,7 @@ class EGMCarry:
         """Return the optional whole query record without copying its buffers."""
         return self.query_data
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], NumericQueryLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
         """Return every published array of this carry by its field path."""
         leaves: dict[tuple[str, ...], NumericQueryLeaf] = {
             (name,): getattr(self, name)
@@ -218,7 +217,7 @@ class EGMCarry:
                     for path, leaf in self.query_data.leaves().items()
                 }
             )
-        return MappingProxyType(leaves)
+        return frozendict(leaves)
 
     def _flat_rows(self, *, array: FloatND) -> Float2D:
         """Collapse every leading axis of one payload row set."""
@@ -842,7 +841,7 @@ def shard_carry_template(
     from _lcm.engine import _build_regime_sharding  # noqa: PLC0415
 
     plan = _build_regime_sharding(
-        grids=MappingProxyType(dict(grids)),
+        grids=frozendict(dict(grids)),
         sharded_state_names=sharded_state_names,
         devices=devices,
     )

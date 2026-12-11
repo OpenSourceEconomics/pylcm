@@ -25,7 +25,6 @@ import threading
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Unpack, cast
 
 import h5py
@@ -190,7 +189,7 @@ def test_host_storage_publishes_the_device_storage_values(
             )
 
 
-_STOCHASTIC_INITIAL_CONDITIONS = MappingProxyType(
+_STOCHASTIC_INITIAL_CONDITIONS = frozendict(
     {
         "health": jnp.array([1, 1, 0, 0], dtype=jnp.int32),
         "partner": jnp.array([0, 0, 1, 0], dtype=jnp.int32),
@@ -203,7 +202,7 @@ _STOCHASTIC_INITIAL_CONDITIONS = MappingProxyType(
 
 @pytest.mark.parametrize(
     "widths",
-    [MappingProxyType({}), MappingProxyType({"agent": 1})],
+    [frozendict({}), frozendict({"agent": 1})],
     ids=["one-chunk", "one-agent-per-chunk"],
 )
 def test_every_storage_publishes_and_simulates_the_stochastic_model_alike(
@@ -540,7 +539,7 @@ def test_host_storage_keeps_simulation_policies_in_pinned_host_memory() -> None:
             )
 
 
-_NBEGM_INITIAL_CONDITIONS = MappingProxyType(
+_NBEGM_INITIAL_CONDITIONS = frozendict(
     {
         "regime_id": jnp.array([n_nbegm_toy.RegimeId.alive] * 2),
         "age": jnp.array([20.0, 20.0]),
@@ -735,7 +734,7 @@ def test_several_chunks_read_the_stored_policies_a_single_chunk_reads(
                 )
             ),
         )
-        for widths in (MappingProxyType({}), _ONE_AGENT_PER_CHUNK)
+        for widths in (frozendict({}), _ONE_AGENT_PER_CHUNK)
     ]
 
     assert reads[0]
@@ -882,7 +881,7 @@ def _cell_refusal(*, value_storage: Literal["device", "host"]) -> str:
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=100,
             value_storage=value_storage,
         ),
@@ -1008,7 +1007,7 @@ def _cell_refusal_with_host_storage(*, fits: bool) -> str:
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=100,
             value_storage="device",
         ),
@@ -1261,7 +1260,7 @@ def test_a_period_copy_is_dispatched_before_the_next_period_computes(
 
     def _copy(
         *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+    ) -> frozendict[RegimeName, jax.Array]:
         events.append(("copy", len(events)))
         return copy_values_to_host(period=period, values=values)
 
@@ -1309,7 +1308,7 @@ def test_the_transfer_of_a_period_starts_before_the_period_before_it_ends(
 
     def _copy(
         *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+    ) -> frozendict[RegimeName, jax.Array]:
         events.append(("transfer start", period))
         return copy_values_to_host(period=period, values=values)
 
@@ -1534,7 +1533,7 @@ def _host_value_periods_at_each_kernel(
 
     def _copy(
         *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+    ) -> frozendict[RegimeName, jax.Array]:
         copies = copy_values_to_host(period=period, values=values)
         if values and all(value.ndim >= 2 for value in values.values()):
             period = current[-1]
@@ -1889,7 +1888,7 @@ def test_a_disk_value_entry_carries_the_solve_budget(tmp_path: Path) -> None:
 
 
 # One agent per chunk, so every population here runs in several chunks.
-_ONE_AGENT_PER_CHUNK = MappingProxyType({"agent": 1})
+_ONE_AGENT_PER_CHUNK = frozendict({"agent": 1})
 
 
 def _while_flagged[**P, R](
@@ -2104,7 +2103,7 @@ def test_several_chunks_copy_the_stored_values_a_single_chunk_copies(
                 initial_conditions=initial_conditions(),
             )[0]
         )
-        for widths in (MappingProxyType({}), _ONE_AGENT_PER_CHUNK)
+        for widths in (frozendict({}), _ONE_AGENT_PER_CHUNK)
     ]
 
     assert copies[0]
@@ -2315,7 +2314,7 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
     def _flagged_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
+        active_by_period: tuple[frozendict[RegimeName, Regime], ...],
         values: Mapping[int, Mapping[RegimeName, jax.Array]],
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
@@ -2365,7 +2364,7 @@ def test_the_planner_reserves_what_one_period_copies_early(
     def _measuring_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
+        active_by_period: tuple[frozendict[RegimeName, Regime], ...],
         values: Mapping[int, Mapping[RegimeName, jax.Array]],
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> None:
@@ -2426,7 +2425,7 @@ def test_the_runtime_ledger_charges_the_early_copies(
     def _recording_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
+        active_by_period: tuple[frozendict[RegimeName, Regime], ...],
         values: Mapping[int, Mapping[RegimeName, jax.Array]],
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
@@ -2887,7 +2886,7 @@ def test_a_failed_block_major_disk_solve_records_its_completed_codes(
     # keyword-only-exempt: primary-argument=self
     def _fail_on_the_second_code(
         self: block_major.ComponentSchedule, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
         if solved:
             msg = "injected failure"
             raise RuntimeError(msg)

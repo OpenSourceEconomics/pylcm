@@ -22,7 +22,6 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -397,7 +396,7 @@ class GridSearch(Solver):
                     "co_map_state_names": context.co_map_state_names,
                     # Periods sharing one `Q_and_F` share its target tuple.
                     "co_map_v_arr_in_axes": tuple(
-                        MappingProxyType({name: axes[name] for name in target_regimes})
+                        frozendict({name: axes[name] for name in target_regimes})
                         for axes in context.co_map_v_arr_in_axes
                     ),
                     "members": context.members,
@@ -574,15 +573,15 @@ class GridSearch(Solver):
             )
             result[step] = _GridSearchPeriodKernel(
                 current_iid=current_iid_plan is not None,
-                _core_programs=MappingProxyType({"main": program})
+                _core_programs=frozendict({"main": program})
                 if not context.invariant_bindings
                 else _bound_programs(program=program, context=context),
                 landing_checks=landing_checks_of(Q_and_F),
                 n_runtime_bounds=n_runtime_bounds,
             )
         return SolutionKernels(
-            period_kernels=MappingProxyType(result),
-            period_group_keys=MappingProxyType(
+            period_kernels=frozendict(result),
+            period_group_keys=frozendict(
                 {
                     step: (
                         "current-iid",
@@ -601,7 +600,7 @@ class GridSearch(Solver):
 
 def _bound_programs(
     *, program: CoreProgram, context: SolverBuildContext
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Declare one copy of `program` per code of the regime's blocked state.
 
     Each copy is named after its code, bound to it, and owns the reads `program`
@@ -629,7 +628,7 @@ def _bound_programs(
                 family=program.name,
             ),
         )
-    return MappingProxyType(programs)
+    return frozendict(programs)
 
 
 def _action_partition_mesh(
@@ -905,7 +904,7 @@ class _GridSearchArgumentBuilder:
         ages = cast("TimeAxis", context.ages)
         raw_next_regime_to_V_arr = next_regime_to_V_arr
         next_regime_to_V_arr = self._with_edge_substitution(
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {name: raw_next_regime_to_V_arr[name] for name in self.target_regimes}
             ),
             edge_regime_to_V_arr=context.edge_regime_to_V_arr,
@@ -937,7 +936,7 @@ class _GridSearchArgumentBuilder:
                 flat_params=flat_params,
             )
         )
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
     def _with_edge_substitution(
         self,
@@ -955,7 +954,7 @@ class _GridSearchArgumentBuilder:
                 "continuation arrays."
             )
             raise RuntimeError(msg)
-        return MappingProxyType(
+        return frozendict(
             {
                 name: (
                     edge_regime_to_V_arr[name]
@@ -977,14 +976,14 @@ class _GridSearchArgumentBuilder:
             return {}
         return {
             "edge_reference_regime_to_V_arr": _value_argument(
-                MappingProxyType(
+                frozendict(
                     {
                         name: next_regime_to_V_arr[name]
                         for name in self.edge_reference_regimes
                     }
                 )
             ),
-            "edge_reference_regime_to_params": MappingProxyType(
+            "edge_reference_regime_to_params": frozendict(
                 {
                     name: regime_kernel_params(flat_params, regime_name=name)
                     for name in self.edge_reference_regimes
@@ -1038,7 +1037,7 @@ class _GridSearchPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot and require the one mathematical GridSearch core family."""
-        programs = MappingProxyType(dict(self._core_programs))
+        programs = frozendict(dict(self._core_programs))
         blocked = bool(programs) and all(
             program.invariant_binding is not None
             and program.invariant_binding.family == "main"
@@ -1081,7 +1080,7 @@ class _GridSearchPeriodKernel:
         # Programs of one family share one function, so they share one binding.
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: replace(member, function=bound_program.function)
                     for name, member in self._core_programs.items()

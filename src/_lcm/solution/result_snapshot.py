@@ -9,7 +9,6 @@ artifact templates.
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import jax
@@ -59,9 +58,9 @@ if TYPE_CHECKING:
     type _ArtifactStoreBoundary = ArtifactStore
     type _ValueStoreBoundary = ValueStore
     type _OmissionsInput = Mapping[ArtifactRef, OmissionReason]
-    type _OmissionsSnapshot = MappingProxyType[ArtifactRef, OmissionReason]
+    type _OmissionsSnapshot = frozendict[ArtifactRef, OmissionReason]
     type _AuthoritiesInput = Mapping[ArtifactRef, ArtifactAuthority]
-    type _AuthoritiesSnapshot = MappingProxyType[ArtifactRef, ArtifactAuthority]
+    type _AuthoritiesSnapshot = frozendict[ArtifactRef, ArtifactAuthority]
 else:
     # Explicit body checks own these hostile-input boundaries; runtime annotation
     # traversal must not inspect their contents first.
@@ -80,15 +79,15 @@ def capture_exact_mapping[RawKey, RawValue, Key, Value](
     label: str,
     snapshot_key: Callable[[RawKey], Key],
     snapshot_value: Callable[[RawValue], Value],
-) -> MappingProxyType[Key, Value]:
+) -> frozendict[Key, Value]:
     """Own one exact mapping through one canonicalizing item traversal.
 
-    ``MappingProxyType`` can proxy an arbitrary ``Mapping`` implementation. Its
+    ``frozendict`` can proxy an arbitrary ``Mapping`` implementation. Its
     ``items()``, ``values()``, and ``len()`` operations may therefore execute backing
     code or expose different views. Consume exactly one item iterator, normalize
     traversal failures, and only hash keys after their canonical snapshot exists.
     """
-    if type(mapping) is not MappingProxyType:
+    if type(mapping) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
     source = mapping
     try:
@@ -116,7 +115,7 @@ def capture_exact_mapping[RawKey, RawValue, Key, Value](
         if key in copied:
             raise ValueError(f"{label} keys collide after exact reconstruction.")
         copied[key] = value
-    return MappingProxyType(copied)
+    return frozendict(copied)
 
 
 def snapshot_artifact_key(key: ArtifactKey) -> ArtifactKey:
@@ -182,7 +181,7 @@ def snapshot_artifact_store(
                 array_writer=array_writer,
                 array_copier=array_copier,
             )
-        entries = MappingProxyType(detached)
+        entries = frozendict(detached)
     return ArtifactStore(entries)
 
 
@@ -248,8 +247,8 @@ def own_value_store(
             else:
                 entries[(period, regime_name)] = _CanonicalValueEntry(value=value)
     store = object.__new__(ValueStore)
-    object.__setattr__(store, "_entries", MappingProxyType(entries))
-    object.__setattr__(store, "_regimes_by_step", MappingProxyType(regimes_by_period))
+    object.__setattr__(store, "_entries", frozendict(entries))
+    object.__setattr__(store, "_regimes_by_step", frozendict(regimes_by_period))
     return store
 
 
@@ -955,7 +954,7 @@ def _validate_leaf_fields(
 def _require_exact_mapping[Key, Value](
     value: Mapping[Key, Value], *, label: str
 ) -> None:
-    if type(value) is not MappingProxyType:
+    if type(value) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
 
 

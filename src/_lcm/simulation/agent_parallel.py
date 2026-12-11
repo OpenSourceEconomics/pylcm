@@ -9,7 +9,6 @@ the input to both chunk selection and live dispatch admission.
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -132,7 +131,7 @@ def shard_agent_function(
         partial(
             _evaluate_local_agents,
             function=function,
-            static_kwargs=MappingProxyType(local_widths),
+            static_kwargs=frozendict(local_widths),
             local_extent=local_extent,
             scalar_positions=scalar_positions,
         ),

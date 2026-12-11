@@ -37,7 +37,6 @@ the other number.
 import inspect
 from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, NoReturn, cast, no_type_check
 
 import jax.numpy as jnp
@@ -205,7 +204,7 @@ def bind_edge_period_context(
     func: Callable[..., ArrayTree],
     fold_period: int,
     fold_age: AgeValue | ScalarFloat | Int[Scalar, ""] | None,
-) -> MappingProxyType[ReferenceName, Int[Scalar, ""] | ScalarFloat]:
+) -> frozendict[ReferenceName, Int[Scalar, ""] | ScalarFloat]:
     """Bind the target-fold context an edge callable explicitly declares.
 
     `period` is an `int32` scalar; `age` keeps the dtype `jnp.asarray` gives the
@@ -226,7 +225,7 @@ def bind_edge_period_context(
     values = {_EDGE_PERIOD_ARG: jnp.int32(fold_period)}
     if fold_age is not None:
         values[_EDGE_AGE_ARG] = jnp.asarray(fold_age)
-    return MappingProxyType({name: values[name] for name in accepted})
+    return frozendict({name: values[name] for name in accepted})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -261,7 +260,7 @@ class EdgeArgProvenance:
     states: frozenset[StateName]
     """Exposed args bound from the realized candidate target states."""
 
-    params: MappingProxyType[str, tuple[str, str]]
+    params: frozendict[str, tuple[str, str]]
     """Exposed arg name -> (namespace, qname in that namespace's flat params)."""
 
 
@@ -344,7 +343,7 @@ class _ProvenanceBuilder:
             )
             raise ValueError(msg)
         return EdgeArgProvenance(
-            states=self._states, params=MappingProxyType(dict(self._params))
+            states=self._states, params=frozendict(dict(self._params))
         )
 
 
@@ -395,7 +394,7 @@ class ResolvedMemberRoute:
     the two separately (`MemberRoute(fallback=Phased(...))`); `None` where one
     reference serves both. Read `realized_fallback` rather than this field."""
 
-    fallback_state_projector: Callable[..., MappingProxyType[StateName, FloatND]] = (
+    fallback_state_projector: Callable[..., frozendict[StateName, FloatND]] = (
         _uncompiled_edge_callable
     )
     """This leg's FALLBACK state projector.
@@ -448,7 +447,7 @@ class ResolvedGatedEdge:
     the fold closes over, because a fallback may name the target: use
     `interpolated_regimes`."""
 
-    folds_by_period: MappingProxyType[int, CompiledEdgeFold] = MappingProxyType({})
+    folds_by_period: frozendict[int, CompiledEdgeFold] = frozendict({})
     """Compiled continuations, keyed by the FOLD PERIOD — the period whose value
     arrays they read. Read through `fold_at`.
 
@@ -475,8 +474,8 @@ class ResolvedGatedEdge:
     age-specialized read grid carries exactly one.
     """
 
-    simulate_gate_evaluators_by_period: MappingProxyType[int, Callable[..., BoolND]] = (
-        MappingProxyType({})
+    simulate_gate_evaluators_by_period: frozendict[int, Callable[..., BoolND]] = (
+        frozendict({})
     )
     """SIMULATE-side gate evaluators, keyed by fold period. Read through
     `simulate_gate_evaluator_at`.
@@ -675,7 +674,7 @@ def _ref_with_qualified_params(
     """
     return replace(
         ref,
-        projection=MappingProxyType(
+        projection=frozendict(
             {
                 state_name: _with_qualified_params(
                     func=projection,
@@ -695,7 +694,7 @@ def _build_target_dag_pool(
         TransitionFunctionName, TransitionFunction
     ],
     edge_target: RegimeName,
-) -> MappingProxyType[FunctionName | TransitionFunctionName, Callable[..., FloatND]]:
+) -> frozendict[FunctionName | TransitionFunctionName, Callable[..., FloatND]]:
     """Return the target-regime nodes a gate or projection resolves against.
 
     A gated-edge callable is written in the target regime's vocabulary and is
@@ -747,7 +746,7 @@ def _build_target_dag_pool(
             "resolved) functions."
         )
         raise ModelInitializationError(msg)
-    return MappingProxyType(pool)
+    return frozendict(pool)
 
 
 def _fence_edge_consumer(
@@ -1244,7 +1243,7 @@ def get_edge_simulate_gate_evaluator(
     return _SimulateGateEvaluator(
         edge_target=edge.target,
         gate_evaluator=compiled.gate_evaluator,
-        gate_extra_exposed=MappingProxyType(gate_extra_exposed),
+        gate_extra_exposed=frozendict(gate_extra_exposed),
         arg_names=outer_arg_names,
         arg_provenance=arg_provenance,
     )
@@ -1265,7 +1264,7 @@ def build_fallback_state_projector(
     ],
     route: str,
     phase: Literal["solve", "simulate"] | None,
-) -> Callable[..., MappingProxyType[StateName, FloatND]]:
+) -> Callable[..., frozendict[StateName, FloatND]]:
     """Project a target-grid point onto one edge leg's FALLBACK state coordinates.
 
     Companion to `_build_same_period_ref_reader`
@@ -1418,8 +1417,8 @@ def build_fallback_state_projector(
     )
 
     return _FallbackStateProjector(
-        projection_funcs=MappingProxyType(projection_funcs),
-        projection_args=MappingProxyType(projection_args),
+        projection_funcs=frozendict(projection_funcs),
+        projection_args=frozendict(projection_args),
         fallback_simulate_state_names=fallback_simulate_state_names,
         arg_names=arg_names,
         arg_provenance=arg_provenance,
@@ -1585,7 +1584,7 @@ class _SimulateGateEvaluator:
     """The edge's target regime."""
     gate_evaluator: Callable[..., FloatND]
     """The gate predicate, concatenated with the target DAG."""
-    gate_extra_exposed: MappingProxyType[str, str]
+    gate_extra_exposed: frozendict[str, str]
     """Every argument the gate reads and the name it is exposed under."""
     arg_names: tuple[ReferenceName, ...]
     """The published argument names, in order."""
@@ -1620,9 +1619,9 @@ class _SimulateGateEvaluator:
 class _FallbackStateProjector:
     """Project a target-grid point onto one edge leg's fallback state coordinates."""
 
-    projection_funcs: MappingProxyType[StateName, Callable[..., FloatND]]
+    projection_funcs: frozendict[StateName, Callable[..., FloatND]]
     """Per fallback state, its projection concatenated with the target DAG."""
-    projection_args: MappingProxyType[StateName, tuple[str, ...]]
+    projection_args: frozendict[StateName, tuple[str, ...]]
     """Per fallback state, the arguments its projection reads."""
     fallback_simulate_state_names: tuple[StateName, ...]
     """The fallback regime's simulate states, in order."""
@@ -1640,11 +1639,11 @@ class _FallbackStateProjector:
         )
 
     @no_type_check
-    def __call__(self, **kwargs: ParamsLeaf) -> MappingProxyType[StateName, FloatND]:
+    def __call__(self, **kwargs: ParamsLeaf) -> frozendict[StateName, FloatND]:
         _fail_if_arguments_do_not_match(
             kwargs=kwargs, arg_names=self.arg_names, name="project"
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 state_name: self.projection_funcs[state_name](
                     **{arg: kwargs[arg] for arg in self.projection_args[state_name]}
@@ -1808,7 +1807,7 @@ def build_reference_params_mapping_for_fold(
     *,
     edge: ResolvedGatedEdge,
     flat_params: FlatParams,
-) -> MappingProxyType[RegimeName, MappingProxyType[str, ParamsLeaf]]:
+) -> frozendict[RegimeName, frozendict[str, ParamsLeaf]]:
     """Assemble `SAME_PERIOD_PARAMS_ARG` for one edge's reference readers.
 
     The params counterpart of `build_same_period_mapping_for_fold`, over the
@@ -1819,7 +1818,7 @@ def build_reference_params_mapping_for_fold(
     points, rather than with an identically named param of whichever regime
     happened to supply the reader's kwargs (see `Q_and_F.SAME_PERIOD_PARAMS_ARG`).
     """
-    return MappingProxyType(
+    return frozendict(
         {
             regime_name: regime_kernel_params(flat_params, regime_name=regime_name)
             for regime_name in dict.fromkeys((edge.target, *edge.reference_regimes))
@@ -1831,7 +1830,7 @@ def build_same_period_mapping_for_fold(
     *,
     edge: ResolvedGatedEdge,
     period_solution: Mapping[RegimeName, FloatND],
-) -> MappingProxyType[RegimeName, FloatND]:
+) -> frozendict[RegimeName, FloatND]:
     """Assemble the same-period value mapping the fold reads for one edge.
 
     Carries the target regime's V and every reference regime's V — all
@@ -1840,4 +1839,4 @@ def build_same_period_mapping_for_fold(
     mapping: dict[RegimeName, FloatND] = {edge.target: period_solution[edge.target]}
     for regime_name in edge.reference_regimes:
         mapping[regime_name] = period_solution[regime_name]
-    return MappingProxyType(mapping)
+    return frozendict(mapping)

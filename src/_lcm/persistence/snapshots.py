@@ -9,7 +9,6 @@ claw can resolve the rewritten string annotations on the snapshot writers.
 
 import copy
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from _lcm.persistence.io import (
@@ -167,7 +166,7 @@ def _strip_V_arr_from_result(
     that cannot be pickled.
     """
     stripped = copy.copy(result)
-    object.__setattr__(stripped, "_step_to_regime_to_V_arr", MappingProxyType({}))
+    object.__setattr__(stripped, "_step_to_regime_to_V_arr", frozendict({}))
     object.__setattr__(stripped, "_regimes", model._regimes)  # noqa: SLF001
     object.__setattr__(stripped, "_solution", None)
     return stripped

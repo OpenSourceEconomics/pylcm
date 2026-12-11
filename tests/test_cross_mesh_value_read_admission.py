@@ -37,7 +37,6 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Unpack, overload
 
 import jax
@@ -638,14 +637,14 @@ def _capture_reading_inventory(
     captured: list[
         tuple[
             Mapping[_CoreTriple, _ProgramExecutionMetadata],
-            MappingProxyType[_CoreTriple, ResidentInventory],
+            frozendict[_CoreTriple, ResidentInventory],
         ]
     ] = []
     original = backward_induction._resident_inventory_by_triple
 
     def observe(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> MappingProxyType[_CoreTriple, ResidentInventory]:
+    ) -> frozendict[_CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         captured.append((kwargs["program_metadata"], inventories))
         return inventories
@@ -677,8 +676,8 @@ def _endpoint_bytes(
     restricted = dataclasses.replace(
         inventory,
         device_ids=(device,) if device in inventory.device_ids else (),
-        fixed_bytes=MappingProxyType({device: inventory.fixed_bytes.get(device, 0)}),
-        transfer_scratch_bytes=MappingProxyType({device: scratch_bytes}),
+        fixed_bytes=frozendict({device: inventory.fixed_bytes.get(device, 0)}),
+        transfer_scratch_bytes=frozendict({device: scratch_bytes}),
     )
     return restricted.resident_bytes(consumes=(), consumed_copies=frozenset())
 
@@ -716,7 +715,7 @@ def _refusal_without_transfer_scratch(*, budget_bytes: int) -> str:
     ) -> dict[_CoreTriple, ResidentInventory]:
         return {
             triple: dataclasses.replace(
-                inventory, transfer_scratch_bytes=MappingProxyType({})
+                inventory, transfer_scratch_bytes=frozendict({})
             )
             for triple, inventory in original(**kwargs).items()
         }

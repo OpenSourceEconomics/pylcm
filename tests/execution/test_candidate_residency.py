@@ -2,7 +2,6 @@
 
 from collections.abc import Hashable, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -101,9 +100,9 @@ def test_fixed_and_reserved_storage_sum_per_device_before_the_maximum() -> None:
         live={},
         peer_bytes={0: 3, 1: 0},
         declared_inputs=(),
-        fixed_bytes=MappingProxyType({0: 100, 1: 20}),
+        fixed_bytes=frozendict({0: 100, 1: 20}),
         internal_bytes=11,
-        shared_copies=MappingProxyType(
+        shared_copies=frozendict(
             {"shared": ArtifactFootprint(bytes_per_device=80, device_ids=(1,))}
         ),
     )
@@ -114,7 +113,7 @@ def test_fixed_and_reserved_storage_sum_per_device_before_the_maximum() -> None:
         inventory.resident_bytes(consumes=(), consumed_copies=frozenset({"shared"}))
         == 114
     )
-    smaller_fixed = replace(inventory, fixed_bytes=MappingProxyType({0: 0, 1: 20}))
+    smaller_fixed = replace(inventory, fixed_bytes=frozendict({0: 0, 1: 20}))
     assert smaller_fixed.resident_bytes(consumes=()) == 111
     assert (
         smaller_fixed.resident_bytes(consumes=(), consumed_copies=frozenset({"shared"}))
@@ -130,7 +129,7 @@ def _inventory_with_fixed_only_device() -> footprint.ResidentInventory:
         live={},
         peer_bytes={1: 3},
         declared_inputs=(),
-        fixed_bytes=MappingProxyType({0: 500, 1: 20, 2: 0}),
+        fixed_bytes=frozendict({0: 500, 1: 20, 2: 0}),
         internal_bytes=11,
     )
 
@@ -144,7 +143,7 @@ def test_fixed_only_device_is_charged_its_owners_without_peer_or_internal() -> N
     """The fixed-only device carries 500 bytes; the workspace carries 20+3+11."""
     inventory = _inventory_with_fixed_only_device()
     assert inventory.resident_bytes(consumes=()) == 500
-    smaller = replace(inventory, fixed_bytes=MappingProxyType({0: 30, 1: 20}))
+    smaller = replace(inventory, fixed_bytes=frozendict({0: 30, 1: 20}))
     assert smaller.resident_bytes(consumes=()) == 34
 
 
@@ -163,13 +162,13 @@ def test_internal_reservation_uses_producer_identity_and_candidate_maximum() -> 
     program = ResolvedCoreProgram(
         name="consumer",
         function=_internal_pair,
-        arguments=MappingProxyType({}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({}),
+        static_kwargs=frozendict({}),
         requirements=requirements,
         output_roles=("internal", "internal"),
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=(),
     )

@@ -17,7 +17,6 @@ properties anchor this:
 """
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -299,9 +298,9 @@ def test_dcegm_simulate_consumes_the_provided_solution() -> None:
     )
     params = _pensioned_params(n_periods=n_periods)
     solution = model.solve(params=params, log_level="debug")
-    zeroed_values = MappingProxyType(
+    zeroed_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {name: jnp.zeros_like(arr) for name, arr in regime_to_V.items()}
             )
             for period, regime_to_V in solution.values.items()
@@ -387,9 +386,9 @@ def test_dcegm_simulation_evaluates_a_phase_resolved_savings_bound() -> None:
     # smallest nodes.
     params = _pensioned_params(n_periods=n_periods, pension=2 * SMALLEST_CONSUMPTION)
     solution = model.solve(params=params, log_level="off")
-    zeroed_values = MappingProxyType(
+    zeroed_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {name: jnp.zeros_like(arr) for name, arr in regime_to_V.items()}
             )
             for period, regime_to_V in solution.values.items()

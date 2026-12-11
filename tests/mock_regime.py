@@ -1,5 +1,4 @@
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 from _lcm.regime_law import RegimeLaw
@@ -78,8 +77,8 @@ class MockRegime(UserRegime):
             self, "solver", solver if solver is not None else GridSearch()
         )
         # Match UserRegime's defaults for fields MockRegime callers don't touch
-        object.__setattr__(self, "derived_categoricals", MappingProxyType({}))
-        object.__setattr__(self, "joint_transitions", MappingProxyType({}))
+        object.__setattr__(self, "derived_categoricals", frozendict({}))
+        object.__setattr__(self, "joint_transitions", frozendict({}))
         object.__setattr__(self, "composition_action", None)
         object.__setattr__(self, "description", "")
 
@@ -89,7 +88,7 @@ class MockRegime(UserRegime):
         phase: Literal["solve", "simulate"] = "solve",
         *,
         law: RegimeLaw | None = None,
-    ) -> MappingProxyType[str, UserFunction]:
+    ) -> frozendict[str, UserFunction]:
         """Delegate to the real method, tolerating the mock's loose fields.
 
         Mocks may carry `None`-valued states (partial configurations the

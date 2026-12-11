@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import ClassVar, cast, no_type_check
 
 import jax
@@ -97,7 +96,7 @@ def lower_joint_normal_processes(
             expanded_functions[name] = _output_function(
                 group=group, dimension=dimension
             )
-    return MappingProxyType(expanded_states), MappingProxyType(expanded_functions)
+    return frozendict(expanded_states), frozendict(expanded_functions)
 
 
 def coordinate_names(
@@ -111,9 +110,9 @@ def coordinate_names(
 
 def joint_normal_declarations(
     grids: Mapping[StateName, Grid],
-) -> MappingProxyType[ProcessName, JointNormalIIDProcess]:
+) -> frozendict[ProcessName, JointNormalIIDProcess]:
     """Collect the joint laws carried by scalar internal coordinate grids."""
-    return MappingProxyType(
+    return frozendict(
         {
             grid.group: grid.joint
             for grid in grids.values()
@@ -276,7 +275,7 @@ def lower_joint_normal_initial_conditions(
         return out.drop(columns=list(consumed - retained))
     for name in consumed - retained:
         out.pop(name)
-    return MappingProxyType(out)
+    return frozendict(out)
 
 
 def _is_given_as_coordinates(
@@ -374,7 +373,7 @@ def _physical_to_standard(
     return standard
 
 
-_LAW_ARGUMENTS = MappingProxyType({"mean": "_law_mean", "cov": "_law_cov"})
+_LAW_ARGUMENTS = frozendict({"mean": "_law_mean", "cov": "_law_cov"})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -418,7 +417,7 @@ def _joint_function(
         )
 
     setattr(joint_function, "_lcm_joint_normal_output", True)  # noqa: B010 - function metadata marker
-    setattr(joint_function, "_lcm_law_arguments", MappingProxyType(law_arguments))  # noqa: B010 - parameter binding metadata
+    setattr(joint_function, "_lcm_law_arguments", frozendict(law_arguments))  # noqa: B010 - parameter binding metadata
     return cast("UserFunction", joint_function)
 
 

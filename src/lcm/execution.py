@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from dataclasses import field
 from enum import Enum
 from pathlib import Path
-from types import MappingProxyType
 from typing import Annotated, Literal
 
 from annotated_types import Ge, Gt, Lt, MinLen
@@ -469,11 +468,11 @@ def _fail_if_value_storage_invalid(
 
 def _frozen_nested(
     mapping: Mapping[str, int | Mapping[str, int]],
-) -> MappingProxyType[str, int | MappingProxyType[str, int]]:
+) -> frozendict[str, int | frozendict[str, int]]:
     """Copy a validated mapping, and each mapping value, into read-only mappings."""
-    return MappingProxyType(
+    return frozendict(
         {
-            key: MappingProxyType(dict(value)) if isinstance(value, Mapping) else value
+            key: frozendict(dict(value)) if isinstance(value, Mapping) else value
             for key, value in mapping.items()
         }
     )

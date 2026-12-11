@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 
@@ -22,7 +21,7 @@ class PreflightActionGrids:
     bindings: dict[
         tuple[tuple[ActionName, ...], tuple[tuple[int, jax.sharding.Sharding], ...]],
         tuple[
-            MappingProxyType[ActionName, FloatND | IntND],
+            frozendict[ActionName, FloatND | IntND],
             Mapping[ActionName, FloatND | IntND],
         ],
     ] = field(default_factory=dict)
@@ -32,7 +31,7 @@ class PreflightActionGrids:
         self,
         *,
         action_names: tuple[ActionName, ...],
-        grids: MappingProxyType[ActionName, FloatND | IntND],
+        grids: frozendict[ActionName, FloatND | IntND],
         retained_arrays: ArrayTree,
     ) -> Mapping[ActionName, FloatND | IntND]:
         """Admit each distinct Cartesian product once within the validation call."""

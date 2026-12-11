@@ -16,7 +16,6 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, NotRequired, Protocol, Unpack, cast
 
 import jax
@@ -117,20 +116,20 @@ class _ResolveArguments(TypedDict, closed=True):
     all_programs: Mapping[
         backward_induction._CoreTriple, backward_induction.CoreProgram
     ]
-    regimes: MappingProxyType[backward_induction.RegimeName, backward_induction.Regime]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
         Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     budget_bytes: int | None
@@ -168,7 +167,7 @@ type _ResolveArgumentsResult = tuple[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,
@@ -179,19 +178,19 @@ class _KernelArguments(TypedDict, closed=True):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: backward_induction.FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: logging.Logger
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     period_solution: Mapping[backward_induction.RegimeName, backward_induction.FloatND]
@@ -517,16 +516,16 @@ def test_eager_committed_operand_is_not_silently_moved() -> None:
 def test_eager_nested_aliases_and_context_restoration() -> None:
     expected = _ordered_eager_sharding()
     source = jnp.arange(6, dtype=jnp.float32).reshape(3, 2)
-    original = MappingProxyType({"second": source, "first": (source, None)})
+    original = frozendict({"second": source, "first": (source, None)})
     descriptor = jax.ShapeDtypeStruct(source.shape, source.dtype, sharding=expected)
-    descriptors = MappingProxyType({"second": descriptor, "first": (descriptor, None)})
+    descriptors = frozendict({"second": descriptor, "first": (descriptor, None)})
     outside_mesh = jax.get_mesh()
     outside_device = jax.config.jax_default_device
 
     def body(
         *, values: Mapping[str, jax.Array | tuple[jax.Array, None]]
     ) -> PytreeValue:
-        assert type(values) is MappingProxyType
+        assert type(values) is frozendict
         assert tuple(values) == tuple(original)
         assert jax.tree.structure(values) == jax.tree.structure(original)
         second, first = values["second"], values["first"]
@@ -1875,14 +1874,10 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only_transfer_inputs,
-        arguments=MappingProxyType(
-            {
-                "values": MappingProxyType(
-                    {"first": lowering_value, "second": lowering_value}
-                )
-            }
+        arguments=frozendict(
+            {"values": frozendict({"first": lowering_value, "second": lowering_value})}
         ),
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(
             value_reads=tuple(
                 ValueRead(target=address, source=transfer.source)
@@ -1892,7 +1887,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=transfers,
     )

@@ -11,7 +11,6 @@ import itertools
 import math
 import pickle
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -217,7 +216,7 @@ def _by(
     if reversed_order:
         entries.reverse()
     mapping = dict(entries)
-    return MappingProxyType(mapping) if immutable else mapping
+    return frozendict(mapping) if immutable else mapping
 
 
 def _conditioned_process(
@@ -387,7 +386,7 @@ def test_fixed_process_law_is_float_before_any_integer_range_guard(
 
     def bind(leaf: float) -> NormalIIDProcess:
         bound, _, _ = bind_fixed_process_laws(
-            user_regimes=MappingProxyType({"r": regime}),
+            user_regimes=frozendict({"r": regime}),
             fixed_params={"r": {"shock": {"mu": leaf}}},
         )
         law = bound["r"].states["shock"]

@@ -6,7 +6,6 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 import cloudpickle
@@ -58,7 +57,7 @@ _FORMAT_VERSION_FILE = "format_version"
 class PolicyLookup:
     """The optimal choice and value at caller-supplied states of one regime-period."""
 
-    actions: MappingProxyType[ActionName, FloatND] | None
+    actions: frozendict[ActionName, FloatND] | None
     """Argmax action value per action name, one entry per queried state row.
 
     `None` in a regime with taste shocks, where the discrete choice is random.
@@ -148,7 +147,7 @@ class PolicyLookup:
     whose `value` is `-inf`.
     """
 
-    conditional_actions: MappingProxyType[ActionName, FloatND] | None = None
+    conditional_actions: frozendict[ActionName, FloatND] | None = None
     """Conditional continuous choices, one array of the shape of `Qc` each.
 
     With `Decoupled`, these maximize the objective and `Qc` reads the value
@@ -166,17 +165,17 @@ class SimulationResult:
     def __init__(
         self,
         *,
-        raw_results: MappingProxyType[
-            RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
+        raw_results: frozendict[
+            RegimeName, frozendict[int, PeriodRegimeSimulationData]
         ],
-        regimes: MappingProxyType[RegimeName, Regime],
+        regimes: frozendict[RegimeName, Regime],
         flat_params: FlatParams,
         step_to_regime_to_V_arr: _PeriodValuesBoundary,
         ages: TimeAxis,
         simulation_output_dtypes: Mapping[str, pd.CategoricalDtype],
         agent_batch_size: int | None = None,
         nested_policy_regimes: frozenset[RegimeName] = frozenset(),
-        randomness: Mapping[str, str] = MappingProxyType({}),
+        randomness: Mapping[str, str] = frozendict({}),
     ) -> None:
         self._raw_results = raw_results
         self._regimes = regimes
@@ -205,16 +204,14 @@ class SimulationResult:
         self._available_targets = tuple(sorted(_collect_all_available_targets(regimes)))
 
     @property
-    def randomness(self) -> MappingProxyType[str, str]:
+    def randomness(self) -> frozendict[str, str]:
         """Random-address version, PRNG implementations and precision of the run."""
         return self._metadata.randomness
 
     @property
     def raw_results(
         self,
-    ) -> MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ]:
+    ) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
         """Raw simulation results by regime and step.
 
         A step is one stage of one period, `Model.step_of`; without `stages` the
@@ -460,7 +457,7 @@ class SimulationResult:
             period_to_regime_to_V_arr=self._step_to_regime_to_V_arr,
             output_dir=target / "V_arr",
         )
-        self._step_to_regime_to_V_arr = MappingProxyType({})
+        self._step_to_regime_to_V_arr = frozendict({})
         self._solution = None
         gc.collect()
 
@@ -487,7 +484,7 @@ class SimulationResult:
         # compiled programs, so the drop is deferred until after the
         # dataframe is built.
         if df_additional_targets is None:
-            self._regimes = MappingProxyType({})
+            self._regimes = frozendict({})
             gc.collect()
 
         # Defer the arrow write until after orbax succeeds so a partial
@@ -503,7 +500,7 @@ class SimulationResult:
             df[name] = df[name].map(_coerce_jax_scalar_for_arrow)
 
         if self._regimes:
-            self._regimes = MappingProxyType({})
+            self._regimes = frozendict({})
             gc.collect()
 
         small_array_tree = {
@@ -529,7 +526,7 @@ class SimulationResult:
     @classmethod
     def load_solution(
         cls, *, directory: Path
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+    ) -> frozendict[int, frozendict[RegimeName, FloatND]]:
         """Read only the solution from a directory produced by `save`.
 
         Restores `V_arr/` and nothing else. A consumer that compares or reuses
@@ -620,7 +617,7 @@ class SimulationResult:
 class _SavedMetadata:
     """Non-array data persisted alongside the orbax array checkpoint."""
 
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     """Canonical regimes used to assemble the original result."""
 
     flat_params: FlatParams
@@ -805,7 +802,7 @@ def _save_period_to_regime_to_V_arr(
 def _load_period_to_regime_to_V_arr(
     *,
     input_dir: Path,
-) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+) -> frozendict[int, frozendict[RegimeName, FloatND]]:
     """Inverse of `_save_period_to_regime_to_V_arr`.
 
     Each leaf is restored onto its saved sharding, including CPU leaves when
@@ -853,9 +850,7 @@ def _restore_array_tree(*, input_dir: Path) -> Mapping[str, ArrayTree]:
 
 
 def _raw_results_to_array_tree(
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
 ) -> dict[RegimeName, dict[str, dict[str, ArrayTree]]]:
     """Convert raw results into a plain-dict tree of JAX arrays.
 
@@ -880,11 +875,11 @@ def _raw_results_to_array_tree(
 
 def _array_tree_to_raw_results(
     tree: ArrayTree,
-) -> MappingProxyType[RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]]:
+) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
     """Inverse of `_raw_results_to_array_tree`."""
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     int(period): _restored_period_data(_restored_level(period_tree))
                     for period, period_tree in _restored_level(regime_tree).items()
@@ -935,9 +930,9 @@ def _restored_array(node: ArrayTree) -> jax.Array:
     return node
 
 
-def _restored_arrays(node: ArrayTree) -> MappingProxyType[str, jax.Array]:
+def _restored_arrays(node: ArrayTree) -> frozendict[str, jax.Array]:
     """Return a restored mapping level whose values are array leaves."""
-    return MappingProxyType(
+    return frozendict(
         {name: _restored_array(leaf) for name, leaf in _restored_level(node).items()}
     )
 
@@ -987,9 +982,9 @@ def _host_or_device_value(
 
 def _array_tree_to_period_V(
     tree: Mapping[str, ArrayTree],
-) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+) -> frozendict[int, frozendict[RegimeName, FloatND]]:
     """Inverse of `_period_V_to_array_tree`."""
-    return MappingProxyType(
+    return frozendict(
         {
             int(period): _restored_arrays(regime_tree)
             for period, regime_tree in tree.items()

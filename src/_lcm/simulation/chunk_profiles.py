@@ -7,7 +7,6 @@ separate from both actual entry-buffer residency and raw compiler peaks.
 
 import math
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -646,11 +645,11 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
             else grouped_rows(sizes=group_sizes, width=n_agents)
         ),
         stages=tuple(inventory.stages),
-        fixed_reservation=MappingProxyType(permanent),
-        output_reservation=MappingProxyType(output_bank),
+        fixed_reservation=frozendict(permanent),
+        output_reservation=frozendict(output_bank),
         host_stages=host_stages,
-        axis_widths=MappingProxyType(dict(widths)),
-        setup_reservation=MappingProxyType(setup),
+        axis_widths=frozendict(dict(widths)),
+        setup_reservation=frozendict(setup),
     )
 
 
@@ -677,8 +676,8 @@ def _profile_next_agents(
     width: int,
     agent_rows: jax.ShapeDtypeStruct | None = None,
     runtime_checks: bool = True,
-    regimes: Mapping[str, Regime] = MappingProxyType({}),
-    base_spaces: Mapping[str, StateActionSpace] = MappingProxyType({}),
+    regimes: Mapping[str, Regime] = frozendict({}),
+    base_spaces: Mapping[str, StateActionSpace] = frozendict({}),
 ) -> tuple[
     Mapping[str, Mapping[str, jax.ShapeDtypeStruct]],
     jax.ShapeDtypeStruct,
@@ -819,9 +818,9 @@ def _profile_next_agents(
             stored_sharding=mask.sharding,
             devices=inventory.runtime.agent_devices,
         )
-        edge_values = MappingProxyType(
+        edge_values = frozendict(
             {
-                target: MappingProxyType(
+                target: frozendict(
                     {
                         reference: values[period + 1][reference]
                         for reference in dict.fromkeys(
@@ -1257,8 +1256,8 @@ def _profile_initial_carrier(
                     agent_outputs=True,
                 )
             columns[state] = cast("jax.ShapeDtypeStruct", column)
-        result[name] = MappingProxyType(columns)
-    return MappingProxyType(result)
+        result[name] = frozendict(columns)
+    return frozendict(result)
 
 
 def _profile_keys(
@@ -1271,7 +1270,7 @@ def _profile_keys(
     width: int,
     scalar_int: jax.ShapeDtypeStruct,
     rows: jax.ShapeDtypeStruct | None = None,
-    addresses: Mapping[str, RandomAddress] = MappingProxyType({}),
+    addresses: Mapping[str, RandomAddress] = frozendict({}),
 ) -> tuple[jax.ShapeDtypeStruct, Mapping[str, jax.ShapeDtypeStruct]]:
     """Profile the addressed innovations at a contiguous or grouped row window."""
     static_arguments: dict[str, StaticArgument] = {

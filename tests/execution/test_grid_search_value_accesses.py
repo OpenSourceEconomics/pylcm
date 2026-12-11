@@ -1,6 +1,5 @@
 """Exact stored-value reads declared by GridSearch period kernels."""
 
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.execution.core_program import (
@@ -48,13 +47,13 @@ def _kernel(
     program = CoreProgram(
         name="main",
         function=lambda: None,
-        argument_builder=lambda _context: MappingProxyType({}),
+        argument_builder=lambda _context: frozendict({}),
         requirements=requirements,
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="test_dense_value_accesses",
     )
-    return _GridSearchPeriodKernel(_core_programs=MappingProxyType({"main": program}))
+    return _GridSearchPeriodKernel(_core_programs=frozendict({"main": program}))
 
 
 def _accesses(kernel: _GridSearchPeriodKernel) -> tuple[ValueRead, ...]:

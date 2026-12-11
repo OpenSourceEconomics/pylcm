@@ -5,7 +5,6 @@ import functools
 import inspect
 from pathlib import Path
 import tempfile
-from types import MappingProxyType
 from typing import Literal, cast
 
 from beartype import beartype, BeartypeConf, BeartypeStrategy
@@ -39,7 +38,7 @@ def _declared_capture(
     function: UserFunction,
 ) -> tuple[dict[str, JSONValue], dict[str, JSONValue]]:
     with capture_session() as session:
-        session.declaration_interfaces = MappingProxyType(
+        session.declaration_interfaces = frozendict(
             {
                 id(function): FunctionDeclaration(
                     function=function, signature=inspect.signature(function)

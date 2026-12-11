@@ -4,7 +4,6 @@ import functools
 import logging
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -1004,8 +1003,8 @@ def test_dynamic_egm_unreached_demand_keeps_raw_capability_requirement() -> None
     graph = replace(
         graph,
         targets_by_period=(
-            MappingProxyType({**graph.targets_by_period[0], "parent": ("done",)}),
-            MappingProxyType({**graph.targets_by_period[1], "parent": ("saving",)}),
+            frozendict({**graph.targets_by_period[0], "parent": ("done",)}),
+            frozendict({**graph.targets_by_period[1], "parent": ("saving",)}),
         ),
     )
     regimes = {

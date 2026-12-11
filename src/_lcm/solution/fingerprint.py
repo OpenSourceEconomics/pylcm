@@ -19,7 +19,6 @@ import typing
 from collections.abc import Callable, Iterable, Mapping, Sized
 from enum import Enum, auto
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeIs, cast
 
 import dags.exceptions as dags_exceptions
@@ -133,7 +132,9 @@ _PYTHON_IMPLEMENTATION_SEAL = (
 _BUILTIN_TYPE_OBJECTS = frozenset(
     value for value in vars(builtins).values() if isinstance(value, type)
 )
-_MAPPING_PROXY_TYPE = type(MappingProxyType({}))
+# The standard library still hands out mapping proxies, for example the parameters
+# of an `inspect.Signature`; pylcm itself builds `frozendict`.
+_MAPPING_PROXY_TYPE = types.MappingProxyType
 _TRUSTED_DECLARATIVE_ENUM_TYPES = frozenset(
     {
         ArtifactChannel,
@@ -148,7 +149,7 @@ _TRUSTED_DECLARATIVE_ENUM_TYPES = frozenset(
         type(inspect.Parameter.POSITIONAL_ONLY),
     }
 )
-_ARRAY_METADATA_READS = MappingProxyType(
+_ARRAY_METADATA_READS = frozendict(
     {
         "shape": tuple,
         "size": int,
@@ -211,7 +212,8 @@ _TRUSTED_DIRECT_TYPE_OBJECTS = (
             inspect.Signature.empty,
             np.dtype,
             GoldenSectionResult,
-            MappingProxyType,
+            frozendict,
+            types.MappingProxyType,
         }
     )
     | _TRUSTED_GRID_TYPE_OBJECTS
@@ -234,10 +236,10 @@ _TRUSTED_TERMINAL_OBJECT_TYPES = (
 # literal `stakeholder` names they are hashed under until the single-member and
 # collective engine paths merge, so a model's durable fingerprint does not move
 # with the vocabulary.
-_DURABLE_TYPE_NAMES = MappingProxyType(
+_DURABLE_TYPE_NAMES = frozendict(
     {"lcm.collective.MemberRoute": "lcm.collective.StakeholderRoute"}
 )
-_DURABLE_FIELD_NAMES = MappingProxyType(
+_DURABLE_FIELD_NAMES = frozendict(
     {
         ("lcm.collective.MemberRoute", "target_member"): "target_stakeholder",
         ("lcm.collective.ProjectedRegimeValue", "member"): "stakeholder",
@@ -246,8 +248,8 @@ _DURABLE_FIELD_NAMES = MappingProxyType(
 # Every regime declaration was hashed with these two empty slots, so they stay in
 # its record at their empty values and no model's durable fingerprint moves.
 _DURABLE_EMPTY_REGIME_FIELDS = (
-    ("value_constraints", MappingProxyType({})),
-    ("same_period_refs", MappingProxyType({})),
+    ("value_constraints", frozendict({})),
+    ("same_period_refs", frozendict({})),
 )
 
 
@@ -446,7 +448,7 @@ else:
     type _SolverInstance = object
 
 
-type SolutionParamProjection = MappingProxyType[RegimeName, frozenset[str]]
+type SolutionParamProjection = frozendict[RegimeName, frozenset[str]]
 
 # The rank, shape and dtype of one parameter leaf, nested like the data of a
 # mapping or sequence leaf.
@@ -491,7 +493,7 @@ def solution_param_projection(regimes: _ProjectionRegimes) -> SolutionParamProje
         projection[regime_name] = (
             frozenset() if solve_accepts_unknown else simulate_names - solve_names
         )
-    return MappingProxyType(projection)
+    return frozendict(projection)
 
 
 def project_solution_params(
@@ -514,7 +516,7 @@ def project_solution_params(
     # realized-only names apply to its edge slots as well.
     for path, leaves in flat_namespaces(flat_params):
         realized_only = realized_only_by_regime.get(path[-1], frozenset())
-        kept = MappingProxyType(
+        kept = frozendict(
             {name: value for name, value in leaves.items() if name not in realized_only}
         )
         if path[0] == EDGES:
@@ -522,8 +524,8 @@ def project_solution_params(
         else:
             projected[path[0]] = kept
     if EDGES in flat_params:
-        projected[EDGES] = MappingProxyType(projected_edges)
-    return MappingProxyType(projected)
+        projected[EDGES] = frozendict(projected_edges)
+    return frozendict(projected)
 
 
 def fingerprint_solution_support(
@@ -882,8 +884,8 @@ def fingerprint_model_structure(
     regime_names_to_ids: RegimeNamesToIds,
     binding_recorder: BindingRecorder | None = None,
     array_recorder: Callable[[Array], None] | None = None,
-    shock_groups: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
-    shock_fixed_params: UserParams = MappingProxyType({}),
+    shock_groups: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
+    shock_fixed_params: UserParams = frozendict({}),
 ) -> str:
     """Hash the mathematical facts a model fixes at build.
 
@@ -900,7 +902,7 @@ def fingerprint_model_structure(
     the digest describe code the model no longer runs.
     """
     projected_fixed_params = project_solution_params(
-        flat_params=MappingProxyType(
+        flat_params=frozendict(
             {name: regime.resolved_fixed_params for name, regime in regimes.items()}
         ),
         regimes=regimes,
@@ -1085,18 +1087,18 @@ def _grid_support(
     regime: Regime,
     regime_params: FlatRegimeParams,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> MappingProxyType[
+) -> frozendict[
     str,
-    MappingProxyType[StateName, ContinuousState | DiscreteState]
-    | MappingProxyType[ActionName, DiscreteAction]
-    | MappingProxyType[ActionName, ContinuousAction],
+    frozendict[StateName, ContinuousState | DiscreteState]
+    | frozendict[ActionName, DiscreteAction]
+    | frozendict[ActionName, ContinuousAction],
 ]:
     """Return one regime's concrete support under a canonical parameter vector."""
     state_action_space = regime.solution.state_action_space(
         regime_params=regime_params,
         process_grid_resolver=process_grid_resolver,
     )
-    return MappingProxyType(
+    return frozendict(
         {
             "states": state_action_space.states,
             "discrete_actions": state_action_space.discrete_actions,
@@ -1115,7 +1117,7 @@ def _project_user_regime_declaration(
     regime: _UserRegime,
     *,
     law: RegimeLaw,
-) -> MappingProxyType[str, str | MappingProxyType[str, _Reachable]]:
+) -> frozendict[str, str | frozendict[str, _Reachable]]:
     """Return the semantic dataclass fields without importing declaration topology.
 
     The regime's law joins its fields as `transition` and `gated_edges`, read as
@@ -1149,10 +1151,10 @@ def _project_user_regime_declaration(
         ),
     )
     declaration_type = type(regime)
-    return MappingProxyType(
+    return frozendict(
         {
             "type": f"{declaration_type.__module__}.{declaration_type.__qualname__}",
-            "fields": MappingProxyType(
+            "fields": frozendict(
                 {
                     # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
                     ("stakeholders" if name == "members" else name): (
@@ -1182,7 +1184,7 @@ def _project_transition_slot_to_solve(value: _Reachable) -> _Reachable:
     if type(value) is Phased:
         return value.solve
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 name: (law.solve if type(law) is Phased else law)
                 for name, law in value.items()
@@ -1614,7 +1616,7 @@ class _SemanticHasher:
                 return
             if isinstance(value, Mapping):
                 if not _has_exact_type(
-                    value=value, candidates=(dict, _MAPPING_PROXY_TYPE)
+                    value=value, candidates=(dict, frozendict, _MAPPING_PROXY_TYPE)
                 ):
                     msg = (
                         "Cannot durably fingerprint custom Mapping semantic value "
@@ -2770,7 +2772,7 @@ def _matches_semantic_default(*, value: _Reachable, default: _Reachable) -> bool
         return False
     if _has_exact_type(value=default, candidates=(str, int)):
         return cast("str | int", value) == default
-    if _has_exact_type(value=default, candidates=(tuple, frozenset, MappingProxyType)):
+    if _has_exact_type(value=default, candidates=(tuple, frozenset, frozendict)):
         original = cast("Sized", default)
         restored = cast("Sized", value)
         return len(original) == 0 and len(restored) == 0
@@ -2784,7 +2786,7 @@ def _is_solver_instance(value: _Reachable) -> TypeIs[_SolverInstance]:
     return isinstance(value, Solver)
 
 
-def _slot_state(value: _Reachable) -> MappingProxyType[str, _Reachable]:
+def _slot_state(value: _Reachable) -> frozendict[str, _Reachable]:
     """Read inherited slot state without invoking arbitrary properties."""
     result: dict[str, _Reachable] = {}
     for owner in type(value).__mro__:
@@ -2802,7 +2804,7 @@ def _slot_state(value: _Reachable) -> MappingProxyType[str, _Reachable]:
                 result[raw_name] = object.__getattribute__(value, name)
             except AttributeError:
                 continue
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _contains_identity[Candidate](
@@ -2959,7 +2961,7 @@ def _dependency_versions() -> Mapping[str, str]:
                 versions[module] = (
                     f"{distribution}=={importlib.metadata.version(distribution)}"
                 )
-    return MappingProxyType(versions)
+    return frozendict(versions)
 
 
 def _normalized_distribution(name: str) -> str:
@@ -3069,7 +3071,15 @@ def _is_closed_terminal_reference(  # noqa: C901, PLR0911, PLR0912
         and not isinstance(value, functools.partial)
         and not _has_exact_type(
             value=value,
-            candidates=(tuple, list, frozenset, set, dict, _MAPPING_PROXY_TYPE),
+            candidates=(
+                tuple,
+                list,
+                frozenset,
+                set,
+                dict,
+                frozendict,
+                _MAPPING_PROXY_TYPE,
+            ),
         )
     ):
         return False
@@ -3444,7 +3454,7 @@ def _referenced_closure_attribute_paths(  # noqa: C901
     *,
     code: types.CodeType,
     ignore_beartype_guards: bool = False,
-) -> MappingProxyType[str, frozenset[tuple[str, ...]]]:
+) -> frozendict[str, frozenset[tuple[str, ...]]]:
     """Collect static attribute chains rooted at closure-cell loads."""
     collected: dict[str, set[tuple[str, ...]]] = {}
     instructions = tuple(dis.get_instructions(code))
@@ -3483,9 +3493,7 @@ def _referenced_closure_attribute_paths(  # noqa: C901
         )
         for name, paths in nested.items():
             collected.setdefault(name, set()).update(paths)
-    return MappingProxyType(
-        {name: frozenset(paths) for name, paths in collected.items()}
-    )
+    return frozendict({name: frozenset(paths) for name, paths in collected.items()})
 
 
 def _receiver_paths_from_instructions(
@@ -3543,7 +3551,7 @@ def _referenced_global_attribute_paths(  # noqa: C901
     *,
     code: types.CodeType,
     ignore_beartype_guards: bool = False,
-) -> MappingProxyType[str, frozenset[tuple[str, ...]]]:
+) -> frozendict[str, frozenset[tuple[str, ...]]]:
     """Collect each global plus consecutive module attribute chains it reads."""
     collected: dict[str, set[tuple[str, ...]]] = {}
     instructions = tuple(dis.get_instructions(code))
@@ -3579,9 +3587,7 @@ def _referenced_global_attribute_paths(  # noqa: C901
         for name, paths in nested.items():
             collected.setdefault(name, set()).update(paths)
 
-    return MappingProxyType(
-        {name: frozenset(paths) for name, paths in collected.items()}
-    )
+    return frozendict({name: frozenset(paths) for name, paths in collected.items()})
 
 
 def _semantic_sort_key(value: _Reachable) -> tuple[str, str]:

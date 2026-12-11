@@ -3,7 +3,6 @@
 import dataclasses
 import inspect
 from collections.abc import Callable, Mapping, Sequence
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -152,7 +151,7 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
                 ),
             ),
             roles=(
-                MappingProxyType(
+                frozendict(
                     dict.fromkeys(
                         (
                             read.inner_action_name,
@@ -173,9 +172,9 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
         )
     programs = dataclasses.replace(
         previous,
-        decision=MappingProxyType(ranking),
-        policy_prepare=MappingProxyType(preparation),
-        policy_rank=MappingProxyType(ranking),
+        decision=frozendict(ranking),
+        policy_prepare=frozendict(preparation),
+        policy_rank=frozendict(ranking),
     )
     return dataclasses.replace(
         regime, simulation=dataclasses.replace(regime.simulation, programs=programs)
@@ -303,7 +302,7 @@ class _Rank:
             candidate_outer=bank[1][:, None],
             candidate_value=bank[2][:, None],
             represented=bank[3][:, None],
-            optimal_actions=MappingProxyType({}),
+            optimal_actions=frozendict({}),
             regime=self.regime,
             sim_policy=payload.restore(),
             flat_params=cast("FlatRegimeParams", arguments.pop("params")),
@@ -312,7 +311,7 @@ class _Rank:
             canonical_states=jax.tree.map(lambda value: value[None], states),
             action_names=self.regime.simulation.action_names,
             next_regime_to_V_arr=cast(
-                "MappingProxyType[RegimeName, FloatND]",
+                "frozendict[RegimeName, FloatND]",
                 arguments.pop("next_regime_to_V_arr"),
             ),
             # What remains after the pops are the declared reference channels.
@@ -320,7 +319,7 @@ class _Rank:
             bound_summary=True,
         )
         actions, values = cast(
-            "tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND]",
+            "tuple[frozendict[ActionName, FloatND | IntND], FloatND]",
             ranked.output if type(ranked) is BoundedResult else ranked,
         )
         output = (
@@ -330,7 +329,7 @@ class _Rank:
         )
         return (
             BoundedResult[
-                tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND, BoolND]
+                tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]
             ](output=output, bound_status=ranked.bound_status)
             if type(ranked) is BoundedResult
             else output

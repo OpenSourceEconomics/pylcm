@@ -25,7 +25,6 @@ derive continuation targets from state-law-bundle keys.
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from enum import IntEnum
-from types import MappingProxyType
 from typing import Literal
 
 from _lcm.time import TimeAxis, landing_step
@@ -63,8 +62,8 @@ class PhaseReachability:
 
     n_steps: int
     active_regimes_by_period: tuple[frozenset[RegimeName], ...]
-    candidate_targets_by_source: MappingProxyType[RegimeName, tuple[RegimeName, ...]]
-    targets_by_period: tuple[MappingProxyType[RegimeName, tuple[RegimeName, ...]], ...]
+    candidate_targets_by_source: frozendict[RegimeName, tuple[RegimeName, ...]]
+    targets_by_period: tuple[frozendict[RegimeName, tuple[RegimeName, ...]], ...]
 
     def __hash__(self) -> int:
         """Return a structural hash independent of mapping insertion order."""
@@ -231,7 +230,7 @@ def build_phase_reachability(
         )
 
     terminal = frozenset(terminal_regimes)
-    candidates = MappingProxyType(
+    candidates = frozendict(
         {
             source: tuple(
                 sorted({target for targets in by_period.values() for target in targets})
@@ -244,7 +243,7 @@ def build_phase_reachability(
         for step in range(n_steps)
     )
 
-    target_maps: list[MappingProxyType[RegimeName, tuple[RegimeName, ...]]] = []
+    target_maps: list[frozendict[RegimeName, tuple[RegimeName, ...]]] = []
     for step in range(n_steps - 1):
         period_targets: dict[RegimeName, tuple[RegimeName, ...]] = {}
         for source in sorted(regimes):
@@ -258,7 +257,7 @@ def build_phase_reachability(
             )
             if retained:
                 period_targets[source] = retained
-        target_maps.append(MappingProxyType(period_targets))
+        target_maps.append(frozendict(period_targets))
 
     return PhaseReachability(
         n_steps=n_steps,

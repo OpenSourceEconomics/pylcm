@@ -15,7 +15,6 @@ import inspect
 from collections.abc import Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, cast
 
 import dags.tree as dt
@@ -109,9 +108,7 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
     law: RegimeLaw,
     other_regime_state_names: frozenset[StateName] = frozenset(),
     regime_name: RegimeName | None = None,
-    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (
-        MappingProxyType({})
-    ),
+    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (frozendict({})),
     declared_variables: frozenset[ReferenceName] = frozenset(),
     current_iid_helpers: frozenset[FunctionName] = frozenset(),
     composition_action_function_paths: Mapping[
@@ -362,11 +359,11 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
         variable_owners=variable_owners,
     )
 
-    return MappingProxyType(
+    return frozendict(
         {
-            **{k: MappingProxyType(v) for k, v in function_params.items()},
+            **{k: frozendict(v) for k, v in function_params.items()},
             **{
-                target_regime_name: MappingProxyType(
+                target_regime_name: frozendict(
                     {k: _freeze_template_node(v) for k, v in target_params.items()}
                 )
                 for target_regime_name, target_params in per_target_params.items()
@@ -513,7 +510,7 @@ class EdgeVocabulary:
     a gate or projection reads off the target grid, plus named physical inputs
     and their helpers when the declared current-shock namespace is supplied."""
 
-    categoricals: MappingProxyType[ReferenceName, DiscreteGrid]
+    categoricals: frozendict[ReferenceName, DiscreteGrid]
     """Its discrete state and action grids, which label the levels of a Series
     indexed by them; a carried state by its simulate grid."""
 
@@ -521,15 +518,15 @@ class EdgeVocabulary:
         return EdgeVocabulary(
             variables=self.variables | other.variables,
             states=self.states | other.states,
-            categoricals=MappingProxyType({**other.categoricals, **self.categoricals}),
+            categoricals=frozendict({**other.categoricals, **self.categoricals}),
         )
 
 
 def create_edge_vocabulary(
     *,
     user_regimes: Mapping[RegimeName, UserRegime],
-    shocks: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
-) -> MappingProxyType[RegimeName, EdgeVocabulary]:
+    shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
+) -> frozendict[RegimeName, EdgeVocabulary]:
     """Return the edge vocabulary of each regime.
 
     Args:
@@ -541,7 +538,7 @@ def create_edge_vocabulary(
         discrete grids.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: EdgeVocabulary(
                 variables=frozenset(_wired_names(regime)),
@@ -568,7 +565,7 @@ def create_edge_vocabulary(
 
 def create_variable_owners(
     *, user_regimes: Mapping[RegimeName, UserRegime]
-) -> MappingProxyType[ReferenceName, tuple[RegimeName, ...]]:
+) -> frozendict[ReferenceName, tuple[RegimeName, ...]]:
     """Return the regimes declaring each state or action of the model.
 
     Args:
@@ -583,7 +580,7 @@ def create_variable_owners(
     for regime_name, regime in user_regimes.items():
         for name in dict.fromkeys((*regime.states, *regime.actions)):
             owners.setdefault(name, []).append(regime_name)
-    return MappingProxyType({name: tuple(names) for name, names in owners.items()})
+    return frozendict({name: tuple(names) for name, names in owners.items()})
 
 
 def _physical_edge_names(
@@ -623,13 +620,13 @@ def _physical_edge_names(
 
 def _declared_categoricals(
     regime: UserRegime,
-) -> MappingProxyType[ReferenceName, DiscreteGrid]:
+) -> frozendict[ReferenceName, DiscreteGrid]:
     """Return a regime's discrete state and action grids, keyed by name."""
     states = {
         name: spec.simulate if isinstance(spec, Phased) else spec
         for name, spec in regime.states.items()
     }
-    return MappingProxyType(
+    return frozendict(
         {
             name: grid
             for name, grid in {**states, **regime.actions}.items()
@@ -656,9 +653,7 @@ def create_edge_params_template(
     declared_transitions: tuple[Transition, ...],
     demanded_laws: tuple[_LawNode, ...],
     vocabulary_by_regime: Mapping[RegimeName, EdgeVocabulary],
-    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (
-        MappingProxyType({})
-    ),
+    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (frozendict({})),
 ) -> EdgeParamsTemplate:
     """Create a source regime's branch of the `edges` parameter template.
 
@@ -1015,7 +1010,7 @@ def _wired_names(user_regime: UserRegime) -> frozenset[ReferenceName]:
 def _record_params(
     *,
     name: FunctionName | TransitionFunctionName,
-    params: MappingProxyType[str, str],
+    params: frozendict[str, str],
     function_params: dict[FunctionName, dict[str, str]],
     per_target_params: dict[RegimeName, dict[str, _TemplateBranch]],
 ) -> None:
@@ -1050,7 +1045,7 @@ def _record_params(
 def _freeze_template_node(value: _TemplateNode) -> RegimeParamsTemplateNode:
     """Recursively freeze a parameter-template branch."""
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {name: _freeze_template_node(member) for name, member in value.items()}
         )
     return value
@@ -1143,7 +1138,7 @@ def _joint_transition_node_names(user_regime: UserRegime) -> frozenset[str]:
 
 def _union_callable_params(
     *, functions: Sequence[UserFunction], non_params: AbstractSet[str]
-) -> MappingProxyType[str, str]:
+) -> frozendict[str, str]:
     """Union signature-derived parameters over one role's phase variants."""
     tree: dict[str, str] = {}
     for index, func in enumerate(functions):
@@ -1174,13 +1169,13 @@ def _annotated_input_types(
     )
 
 
-def _input_types(functions: Mapping[str, UserFunction]) -> MappingProxyType[str, str]:
+def _input_types(functions: Mapping[str, UserFunction]) -> frozendict[str, str]:
     """Return argument name to type annotation for the arguments of `functions`.
 
     Every key of `functions` is a flat, unqualified name, so dags returns a flat
     mapping whose values are annotation strings.
     """
-    return MappingProxyType(
+    return frozendict(
         cast("dict[str, str]", dict(dt.create_tree_with_input_types(functions)))
     )
 
@@ -1191,7 +1186,7 @@ def _discovered_params(
     func: UserFunction | Phased,
     non_params: AbstractSet[str],
     kind: str | None = None,
-) -> MappingProxyType[str, str]:
+) -> frozendict[str, str]:
     """Return the parameters one collected template entry contributes.
 
     Args:
@@ -1267,7 +1262,7 @@ def _discovered_params(
 
 def _annotate_temporal_params(
     *, params: dict[str, str], functions: Sequence[UserFunction], name: str
-) -> MappingProxyType[str, str]:
+) -> frozendict[str, str]:
     """Expose managed time slots consistently across ordinary and joint roles."""
     temporal = validate_temporal_variants(functions=functions, name=name)
     if conflicts := temporal - params.keys():
@@ -1275,7 +1270,7 @@ def _annotate_temporal_params(
             f"{name}: temporal markers {sorted(conflicts)} must name parameter "
             "arguments, not engine-wired inputs."
         )
-    return MappingProxyType(
+    return frozendict(
         {
             param: TemplateAnnotation(
                 f"TimeVarying[{annotation}] or scalar", role=role_of_leaf(annotation)
@@ -1430,7 +1425,7 @@ def _joint_nodes_reachable_from(
     functions: Mapping[FunctionName, UserFunction | Phased | None],
     phase: Literal["solve", "simulate"],
     joint_node_names: frozenset[str],
-) -> MappingProxyType[str, tuple[FunctionName, ...]]:
+) -> frozendict[str, tuple[FunctionName, ...]]:
     """Return joint-node names reachable from one consumer, with helper routes."""
     reached: dict[str, tuple[FunctionName, ...]] = {}
     walked: set[FunctionName] = set()
@@ -1449,7 +1444,7 @@ def _joint_nodes_reachable_from(
                     (variant, (*chain, arg_name))
                     for variant in _callables_in(value=functions[arg_name], phase=phase)
                 )
-    return MappingProxyType(reached)
+    return frozendict(reached)
 
 
 def _fail_if_a_joint_node_is_read(
@@ -1548,7 +1543,7 @@ def _next_names_reachable_from(
     func: UserFunction | Phased,
     functions: Mapping[FunctionName, UserFunction | Phased | None],
     phase: Literal["solve", "simulate"],
-) -> MappingProxyType[str, tuple[FunctionName, ...]]:
+) -> frozendict[str, tuple[FunctionName, ...]]:
     """Return every `next_`-prefixed argument reachable from `func`, with its route.
 
     Args:
@@ -1579,7 +1574,7 @@ def _next_names_reachable_from(
                     (variant, (*chain, arg_name))
                     for variant in _callables_in(value=functions[arg_name], phase=phase)
                 )
-    return MappingProxyType(reached)
+    return frozendict(reached)
 
 
 def _fail_if_a_next_name_is_read(
@@ -1974,7 +1969,7 @@ def _collect_all_functions_for_template(
     user_regime: UserRegime,
     *,
     law: RegimeLaw,
-) -> MappingProxyType[FunctionName | TransitionFunctionName, UserFunction | Phased]:
+) -> frozendict[FunctionName | TransitionFunctionName, UserFunction | Phased]:
     """Collect all regime functions evaluated on this regime's domain.
 
     The law runs on the source grid and is collected; a gated edge's callables
@@ -2018,7 +2013,7 @@ def _collect_all_functions_for_template(
             joint_output_names=joint_output_names,
         )
         result |= _regime_transition_entries(law.decomposed_transition)
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _fail_if_a_gated_edge_reads_a_next_name(law: RegimeLaw) -> None:
@@ -2040,7 +2035,7 @@ def _fail_if_a_gated_edge_reads_a_next_name(law: RegimeLaw) -> None:
         )
 
 
-def _gated_edge_entries(law: RegimeLaw) -> MappingProxyType[FunctionName, UserFunction]:
+def _gated_edge_entries(law: RegimeLaw) -> frozendict[FunctionName, UserFunction]:
     """Key every gated-edge callable of a regime for the `next_` read check.
 
     A gated edge is declared with three kinds of user callable, each an ordinary
@@ -2075,7 +2070,7 @@ def _gated_edge_entries(law: RegimeLaw) -> MappingProxyType[FunctionName, UserFu
                     entries[qname_from_tree_path((key, target_regime_name))] = (
                         projection
                     )
-    return MappingProxyType(entries)
+    return frozendict(entries)
 
 
 def _fallbacks_by_phase(
@@ -2135,9 +2130,9 @@ def _gated_edge_wired_names(
 def _drop_engine_provided_args(
     *,
     name: FunctionName,
-    params: MappingProxyType[str, str],
+    params: frozendict[str, str],
     user_regime: UserRegime,
-) -> MappingProxyType[str, str]:
+) -> frozendict[str, str]:
     """Return a function's discovered params without its engine-supplied arguments.
 
     In a continuation-based (Euler-inversion) regime the inversion function
@@ -2151,7 +2146,7 @@ def _drop_engine_provided_args(
         name == "inverse_marginal_utility"
         and user_regime.solver.required_continuation_keys
     ):
-        return MappingProxyType(
+        return frozendict(
             {
                 param: annotation
                 for param, annotation in params.items()
@@ -2163,7 +2158,7 @@ def _drop_engine_provided_args(
 
 def _regime_transition_entries(
     transition: DecomposedTransition,
-) -> MappingProxyType[TransitionFunctionName, UserFunction | Phased]:
+) -> frozendict[TransitionFunctionName, UserFunction | Phased]:
     """Key the regime transition for the read checks.
 
     The entries let the checks walk what the law reads and keep it out of the
@@ -2181,7 +2176,7 @@ def _regime_transition_entries(
     if isinstance(transition, Phased) and isinstance(transition.solve, Mapping):
         solve_cells = cast("Mapping[RegimeName, UserFunction]", transition.solve)
         simulate_cells = cast("Mapping[RegimeName, UserFunction]", transition.simulate)
-        return MappingProxyType(
+        return frozendict(
             {
                 f"next_regime__{target_regime_name}": Phased(
                     solve=solve_cells.get(target_regime_name),
@@ -2192,13 +2187,13 @@ def _regime_transition_entries(
         )
     if isinstance(transition, Mapping):
         cells = cast("Mapping[RegimeName, UserFunction]", transition)
-        return MappingProxyType(
+        return frozendict(
             {
                 f"next_regime__{target_regime_name}": cell
                 for target_regime_name, cell in cells.items()
             }
         )
-    return MappingProxyType({"next_regime": cast("UserFunction | Phased", transition)})
+    return frozendict({"next_regime": cast("UserFunction | Phased", transition)})
 
 
 def _fail_if_an_argument_names_another_regimes_variable(

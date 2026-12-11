@@ -4,7 +4,6 @@ import functools
 from collections.abc import Iterable
 from dataclasses import dataclass, fields, replace
 from enum import IntEnum
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -94,9 +93,9 @@ class EGMQueryData:
                 "Query data requires exactly one complete corner representation."
             )
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], NumericQueryLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
         """Expose original array objects under their declared nested field paths."""
-        return MappingProxyType(dict(_query_record_leaves(record=self, prefix=())))
+        return frozendict(dict(_query_record_leaves(record=self, prefix=())))
 
 
 type QueryRecord = EGMQueryData | EGMLiquidCornerData

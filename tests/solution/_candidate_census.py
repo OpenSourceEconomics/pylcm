@@ -19,7 +19,6 @@ it labelled a fallback carries no donating candidate.
 import dataclasses
 import logging
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -70,20 +69,20 @@ class _ResidencyKwargs(TypedDict):
 
 
 class _CompilationKwargs(TypedDict):
-    regimes: MappingProxyType[backward_induction.RegimeName, backward_induction.Regime]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
         Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     enable_jit: bool
@@ -194,7 +193,7 @@ class Census:
 def donor_pair_model(
     *,
     device_memory_bytes: int | None,
-    axis_widths: Mapping[str, int] = MappingProxyType({}),
+    axis_widths: Mapping[str, int] = frozendict({}),
 ) -> Model:
     """Build the donor-pair fixture under one budget and one width constraint."""
     return nbegm_ride_along_toy.build_model(

@@ -3,7 +3,6 @@
 import dataclasses
 import math
 from collections.abc import Iterator, Mapping
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import jax
@@ -65,7 +64,7 @@ def place_simulation_arguments[T: _OperandValue](
     live_footprint: DeviceBufferFootprint | None = None,
     argument_footprint: DeviceBufferFootprint | None = None,
     budget_devices: tuple[jax.Device, ...] = (),
-) -> MappingProxyType[str, T]:
+) -> frozendict[str, T]:
     """Share scalars/grids/params and shard agents on the declared device order.
 
     Addressed value leaves are already supplied by the period's value owner and
@@ -116,7 +115,7 @@ def place_simulation_arguments[T: _OperandValue](
             ),
             budget_devices=budget_devices,
         )
-    placed = MappingProxyType(
+    placed = frozendict(
         {
             name: _place_operand_tree(
                 tree=value,
@@ -134,7 +133,7 @@ def place_simulation_arguments[T: _OperandValue](
         # outstanding scratch from these operand copies.
         jax.block_until_ready(placed)
     # Rebuilding a container keeps its structure and places its leaves.
-    return cast("MappingProxyType[str, T]", placed)
+    return cast("frozendict[str, T]", placed)
 
 
 def _require_operand_headroom(
@@ -268,7 +267,7 @@ def _place_operand_tree(
     if () in protected:
         return tree
     if isinstance(tree, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 key: _place_operand_tree(
                     tree=value,

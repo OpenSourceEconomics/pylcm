@@ -73,7 +73,7 @@ def check_composite(metadata, *, missing_code, check=lambda: None):
         raise ValueError('Composite union is not a sorted distinct member-width domain')
     support = set()
     nodes = reader.doc['records'][fields['by_node'][1]]
-    if nodes[0] != 'mappingproxy': raise ValueError('Typed node inventory missing')
+    if nodes[0] != 'frozendict': raise ValueError('Typed node inventory missing')
     for owner, rows in nodes[1]:
         check()
         period, regime = reader.read(owner)

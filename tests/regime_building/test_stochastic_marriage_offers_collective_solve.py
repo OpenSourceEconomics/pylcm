@@ -38,8 +38,6 @@ correctness/expressibility on small grids, not performance at EKL's actual
 scale.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -268,18 +266,18 @@ def _solve_offer_regimes(
         ),
         user_regimes=finalized,
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {name: jnp.int32(i) for i, name in enumerate(user_regimes)}
         ),
         enable_jit=enable_jit,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict({}),
+            "married_terminal": frozendict({}),
         }
     )
     with recorded_dissolution_flags() as dissolution_flags:
@@ -477,18 +475,18 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
         ),
         user_regimes=finalized,
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {n: jnp.int32(i) for i, n in enumerate(regimes)}
         ),
         enable_jit=False,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict({}),
+            "married_terminal": frozendict({}),
         }
     )
     with pytest.raises(KeyError) as error:

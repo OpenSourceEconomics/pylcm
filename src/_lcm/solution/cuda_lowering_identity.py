@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Mapping
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 
 import jax
 
@@ -26,7 +26,7 @@ _NVIDIA_SMI_FIELD_COUNT = 5
 #: CUDA package digests per installed inventory of `(name, version, location)`.
 _CUDA_PACKAGE_DIGESTS: dict[
     tuple[tuple[str, str, str], ...],
-    tuple[MappingProxyType[str, tuple[tuple[str, str], ...]], frozenset[Path]],
+    tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]],
 ] = {}
 
 
@@ -62,7 +62,7 @@ def capture_cuda_lowering_identity(
         inputs = manifest["inputs"]
         if not isinstance(inputs, Mapping):
             raise ExecutionPlanningError("Native build inputs are not a mapping.")
-        return MappingProxyType(
+        return frozendict(
             {
                 "gpu_identity": _capture_cuda_runtime(
                     native_directory=native_directory
@@ -154,7 +154,7 @@ def _capture_cuda_runtime(*, native_directory: Path) -> Mapping[str, JSONValue]:
     kernel_version = Path("/proc/driver/nvidia/version").read_text()
     if not kernel_version.strip():
         raise ExecutionPlanningError("NVIDIA kernel driver identity is empty.")
-    return MappingProxyType(
+    return frozendict(
         {
             "profile": "cuda12-source-checkout-v1",
             "package_files": package_bytes,
@@ -231,7 +231,7 @@ def _capture_cuda_packages() -> tuple[
 
 def _hash_cuda_packages(
     *, packages: tuple[Distribution, ...]
-) -> tuple[MappingProxyType[str, tuple[tuple[str, str], ...]], frozenset[Path]]:
+) -> tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]]:
     """Hash the files of the installed CUDA packages."""
     digests = {}
     pjrt_libraries = set()
@@ -266,4 +266,4 @@ def _hash_cuda_packages(
         for name in digests
     ):
         raise ExecutionPlanningError("Lowering requires the CUDA12 plugin profile.")
-    return MappingProxyType(digests), frozenset(pjrt_libraries)
+    return frozendict(digests), frozenset(pjrt_libraries)

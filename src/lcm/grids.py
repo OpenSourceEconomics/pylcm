@@ -14,7 +14,6 @@ validators and the coordinate helpers live in `_lcm.grids`.
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -489,7 +488,7 @@ class ConditionalAction(ContinuousGrid):
     grid: ContinuousGrid
     """The grid the action ranges over where it is active."""
 
-    active_when: MappingProxyType[ActionName, frozenset[DiscreteGridValue]]
+    active_when: frozendict[ActionName, frozenset[DiscreteGridValue]]
     """Mapping of discrete action names to the values that activate the action.
 
     The action is active where every named discrete action takes one of its listed

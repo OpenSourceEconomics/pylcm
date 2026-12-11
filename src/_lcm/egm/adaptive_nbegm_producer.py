@@ -3,7 +3,6 @@
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -71,9 +70,7 @@ class PreparedFloorArguments:
         self, context: CoreBuildContext
     ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
         """Use one signature for lowering and the invocation-local runtime bank."""
-        return MappingProxyType(
-            {**self.inner(context), NESTED_FLOOR_INPUT: self.template}
-        )
+        return frozendict({**self.inner(context), NESTED_FLOOR_INPUT: self.template})
 
 
 def with_keeper_floor(
@@ -177,8 +174,8 @@ def prepare_nested_inner_kernels(
             ),
         )
     return (
-        replace(keeper, _core_programs=MappingProxyType(keeper_programs)),
-        replace(adjuster, _core_programs=MappingProxyType(adjuster_programs)),
+        replace(keeper, _core_programs=frozendict(keeper_programs)),
+        replace(adjuster, _core_programs=frozendict(adjuster_programs)),
     )
 
 

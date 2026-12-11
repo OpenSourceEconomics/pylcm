@@ -13,7 +13,6 @@ preserved within the sharded and unsharded parts of each group.
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 from _lcm.engine import VariableInfo, Variables
@@ -54,16 +53,14 @@ def from_regime(
     ordered_names = _ordered_state_action_names(
         info=raw_info, sharded_state_names=sharded_state_names
     )
-    return Variables(
-        info=MappingProxyType({name: raw_info[name] for name in ordered_names})
-    )
+    return Variables(info=frozendict({name: raw_info[name] for name in ordered_names}))
 
 
 def get_grids(
     *,
     user_regime: UserRegime,
     sharded_state_names: frozenset[StateName] = frozenset(),
-) -> MappingProxyType[StateOrActionName, Grid]:
+) -> frozendict[StateOrActionName, Grid]:
     """Create a mapping of grid objects for each variable in the regime.
 
     Args:
@@ -80,7 +77,7 @@ def get_grids(
         user_regime=user_regime, sharded_state_names=sharded_state_names
     )
     raw_variables = _grid_states(user_regime) | dict(user_regime.actions)
-    return MappingProxyType(
+    return frozendict(
         {name: grid for name in variables if (grid := raw_variables[name]) is not None}
     )
 
@@ -105,7 +102,7 @@ def simulate_variables_from_regime(
         )
         for name, grid in carried_state_grids(user_regime).items()
     }
-    return Variables(info=MappingProxyType({**solve_variables.info, **carried_info}))
+    return Variables(info=frozendict({**solve_variables.info, **carried_info}))
 
 
 def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:

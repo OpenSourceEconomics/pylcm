@@ -7,13 +7,13 @@
   is no `metal` pixi environment, so Apple-Silicon GPU acceleration is not installable
   from this project
 - Functions are JIT-compiled during Model initialization for performance
-- `MappingProxyType` is registered as a JAX pytree for use in JIT-compiled functions
+- `frozendict` is a JAX pytree; JAX flattens it in sorted key order, like a `dict`
 
 ### Immutability
 
-- Internal data structures use `MappingProxyType` instead of `dict` for immutability
+- Internal data structures use `frozendict` instead of `dict` for immutability
 - Type annotations use `Mapping` for read-only dict-like interfaces
-- User-provided dicts in `Regime` are automatically wrapped in `MappingProxyType`
+- User-provided dicts in `Regime` are automatically wrapped in `frozendict`
 
 ### Type System
 
@@ -59,7 +59,7 @@ The shared pieces live in `_lcm/input_validation.py`:
   execution records `ValueError`.
 
 Every entry of a mapping or tuple field is validated. A record then copies its mappings
-into read-only `MappingProxyType`s in `__post_init__`, so the caller's later mutation
+into read-only `frozendict`s in `__post_init__`, so the caller's later mutation
 cannot reach it, and checks relations between fields there by raising `ValueError`.
 A grid, policy or other configured object is held with `InstanceOf[...]`: it keeps its
 identity and is never rebuilt from a dictionary.
@@ -195,10 +195,10 @@ Code structure should be self-evident from function names and ordering.
   `regime_transition_probs=regime_transition_probs` not `probs=regime_transition_probs`.
 - **Docstrings must match type annotations.** Use the type name from the annotation:
   - `Mapping[...]` → "Mapping of ..." in docstrings
-  - `MappingProxyType[...]` → "Immutable mapping of ..." in docstrings
+  - `frozendict[...]` → "Immutable mapping of ..." in docstrings
   - `tuple[...]` → "Tuple of ..." in docstrings
   - `list[...]` → "List of ..." in docstrings
-  - Never write "Dict" when the annotation is `Mapping` or `MappingProxyType`
+  - Never write "Dict" when the annotation is `Mapping` or `frozendict`
 - **Consistent naming across a file.** When multiple functions in the same file use the
   same concept (e.g., `arg_names`), use the same parameter name everywhere — don't
   introduce synonyms like `parameters`.

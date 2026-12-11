@@ -2,7 +2,6 @@
 
 import logging
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -91,7 +90,7 @@ def _simulation_runtime(*, budget: int) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(jax.devices()[0].id,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=True,
@@ -175,13 +174,13 @@ def _compile_solve_read(
     resolved = ResolvedCoreProgram(
         name="main",
         function=_shape_only_solve,
-        arguments=MappingProxyType({"next_regime_to_V_arr": {"done": source}}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({"next_regime_to_V_arr": {"done": source}}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=(),
     )

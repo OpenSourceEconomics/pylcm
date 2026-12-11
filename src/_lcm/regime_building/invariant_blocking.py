@@ -17,7 +17,6 @@ agents by the state's code; otherwise it keeps the ungrouped route.
 
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from _lcm.engine import Regime
 from _lcm.reachability import ModelReachability
@@ -231,7 +230,7 @@ def admit_invariant_blocking(
     fixed_component_splits: Mapping[StateName, FixedComponentSplit],
     block_widths: Mapping[StateName, int],
     schedule: InvariantBlockSchedule = InvariantBlockSchedule.PERIOD_MAJOR,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Refuse an unsafe solve-phase request and group simulation where certified.
 
     Nothing is analysed when no state is blocked. Forward simulation groups
@@ -249,7 +248,7 @@ def admit_invariant_blocking(
 
     """
     if not block_widths:
-        return MappingProxyType(dict(regimes))
+        return frozendict(dict(regimes))
     if schedule is InvariantBlockSchedule.BLOCK_MAJOR:
         _fail_if_a_regime_drops_the_component_state(
             regimes=regimes, block_widths=block_widths
@@ -275,13 +274,13 @@ def admit_invariant_blocking(
         or regime.simulation.external_replay_route is not None
         for regime in regimes.values()
     ):
-        return MappingProxyType(dict(regimes))
+        return frozendict(dict(regimes))
     route = AgentGroupingRoute(
         state_name=state_name,
         codes=component.codes,
         value_axis_names=_value_axis_names(regimes=regimes),
     )
-    return MappingProxyType(
+    return frozendict(
         {
             name: dataclasses.replace(
                 regime,

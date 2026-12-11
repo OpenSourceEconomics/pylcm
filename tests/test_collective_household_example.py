@@ -7,7 +7,6 @@ off the published frame.
 """
 
 from collections import Counter
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -223,7 +222,7 @@ def test_each_query_action_problem_is_traced_once_per_solve(
 
     def counted(
         self: Q_and_F._CollectiveQAndF,
-        *args: MappingProxyType[RegimeName, FloatND],
+        *args: frozendict[RegimeName, FloatND],
         **kwargs: Q_and_F.QAndFArg,
     ) -> Q_and_F.EvaluatedQAndF:
         traces[id(self)] += 1

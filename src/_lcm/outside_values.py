@@ -24,7 +24,6 @@ table at its projected cell and at the nodes its caller's rows name.
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -408,7 +407,7 @@ class OutsideValueTable:
                     period=node.read.period,
                     fixed=fixed,
                     projection_operands=projection,
-                    information_arguments=MappingProxyType({}),
+                    information_arguments=frozendict({}),
                     row_batch=self.row_batch,
                     kept=self.kept,
                 )(live=live, source=point, dependencies={})
@@ -846,11 +845,11 @@ class _TableArguments:
     def __call__(
         self, context: CoreBuildContext
     ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
-        return MappingProxyType(
+        return frozendict(
             {
                 "states": self.builder.node.context.state_action_space.states,
                 _QUERY_ARGUMENTS: cast(
-                    "PytreeValue", MappingProxyType({self.key: self.builder(context)})
+                    "PytreeValue", frozendict({self.key: self.builder(context)})
                 ),
             }
         )

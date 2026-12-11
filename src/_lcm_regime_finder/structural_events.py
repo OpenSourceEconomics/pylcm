@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 import struct
 import sys
-from types import MappingProxyType
 
 from .structural_check import scalar, sort_key, encoded
 
@@ -89,8 +88,8 @@ class SourceEvents:
             return ('object', id(value)), b'native-array' + encoded(metadata), (_SourceBuffer(base, flavor),)
         if kind is bytearray:
             return ('object', id(value)), b'bytearray' + encoded([len(value), hashlib.sha256(value).hexdigest()]), ()
-        if kind in (dict, MappingProxyType):
-            label = b'dict' if kind is dict else b'mappingproxy'
+        if kind in (dict, frozendict):
+            label = b'dict' if kind is dict else b'frozendict'
             return ('object', id(value)), label + encoded(len(value)), (v for pair in value.items() for v in pair)
         if is_dataclass(value) and not isinstance(value, type):
             cls = type(value)
@@ -139,7 +138,7 @@ class WireEvents:
         if kind == 'bytearray':
             data = reader.blob(record[1])
             return ('object', identity), b'bytearray' + encoded([len(data), hashlib.sha256(data).hexdigest()]), ()
-        if kind in ('dict', 'mappingproxy'):
+        if kind in ('dict', 'frozendict'):
             return ('object', identity), kind.encode() + encoded(len(record[1])), (v for pair in record[1] for v in pair)
         if kind == 'native-dataclass':
             return ('object', identity), b'native-dataclass' + encoded(record[1]), (ref for name, ref in record[2])

@@ -15,7 +15,6 @@ re-measured conservatively on every snapshot.
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -50,7 +49,7 @@ _HELD_PREFIX = "held:"
 type _Footprint = DeviceBufferFootprint
 
 # Shared immutable metadata for an owner set holding no device payload.
-_EMPTY_FOOTPRINT = DeviceBufferFootprint(spans=MappingProxyType({}))
+_EMPTY_FOOTPRINT = DeviceBufferFootprint(spans=frozendict({}))
 
 
 def _is_empty(*, tree: PytreeValue) -> bool:
@@ -71,14 +70,12 @@ class SimulationMemory:
         default_factory=ProfiledSimulationOperations, repr=False
     )
     """Executables of user-law producers; a Model passes its own owner."""
-    axis_widths: MappingProxyType[str, int] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    axis_widths: frozendict[str, int] = field(default_factory=lambda: frozendict({}))
     outputs: DeviceBufferFootprint = field(
-        default_factory=lambda: DeviceBufferFootprint(spans=MappingProxyType({}))
+        default_factory=lambda: DeviceBufferFootprint(spans=frozendict({}))
     )
     chunk_inputs: DeviceBufferFootprint = field(
-        default_factory=lambda: DeviceBufferFootprint(spans=MappingProxyType({}))
+        default_factory=lambda: DeviceBufferFootprint(spans=frozendict({}))
     )
     unit_inputs: ArrayTree = ()
     derived: PytreeValue = ()
@@ -235,7 +232,7 @@ class SimulationMemory:
         function: Callable[..., T],
         arguments: Mapping[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> T:
         """Profile one pure host operation and own its ready result for this unit."""
@@ -290,7 +287,7 @@ def run_simulation_operation[T: PytreeValue](
     function: Callable[..., T],
     arguments: Mapping[ReferenceName, PytreeValue],
     agent_arg_names: tuple[ReferenceName, ...] = (),
-    static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+    static_arguments: Mapping[str, StaticArgument] = frozendict({}),
     agent_outputs: bool = False,
 ) -> T:
     """Execute a pure operation under the current optional workspace budget.

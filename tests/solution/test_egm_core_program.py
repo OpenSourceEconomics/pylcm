@@ -12,7 +12,6 @@ import functools
 import logging
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -161,9 +160,7 @@ def test_the_builder_refuses_a_law_falling_in_savings() -> None:
 def test_with_fixed_params_rebinds_the_program_and_its_builder() -> None:
     kernel, context = _kernel()
     program = core_program_graph(kernel=kernel)["main"]
-    fixed = MappingProxyType(
-        {_REGIME: MappingProxyType({"crra": jax.numpy.asarray(2.0)})}
-    )
+    fixed = frozendict({_REGIME: frozendict({"crra": jax.numpy.asarray(2.0)})})
 
     bound = kernel.with_fixed_params(fixed_flat_params=fixed)
     bound_program = core_program_graph(kernel=bound)["main"]
@@ -197,7 +194,7 @@ def test_with_fixed_params_rebinds_the_program_and_its_builder() -> None:
         ),
     ).arguments
     assert "crra" not in free_arguments
-    assert kernel.with_fixed_params(fixed_flat_params=MappingProxyType({})) is kernel
+    assert kernel.with_fixed_params(fixed_flat_params=frozendict({})) is kernel
 
 
 def _flat_params(
@@ -209,16 +206,16 @@ def _flat_params(
         if namespace == "edges":
             edges: dict[str, FlatRegimeParams] = {}
             for name, value in params.items():
-                assert isinstance(value, MappingProxyType)
+                assert isinstance(value, frozendict)
                 edges[name] = value
-            frozen[namespace] = MappingProxyType(edges)
+            frozen[namespace] = frozendict(edges)
         else:
             leaves: dict[str, ParamsLeaf] = {}
             for name, value in params.items():
-                assert not isinstance(value, MappingProxyType)
+                assert not isinstance(value, frozendict)
                 leaves[name] = value
-            frozen[namespace] = MappingProxyType(leaves)
-    return MappingProxyType(frozen)
+            frozen[namespace] = frozendict(leaves)
+    return frozendict(frozen)
 
 
 def test_a_replay_lowers_the_program_the_solve_ran(
@@ -234,7 +231,7 @@ def test_a_replay_lowers_the_program_the_solve_ran(
 
     def record_graph(
         *, kernel: PeriodKernel | CoreProgramGraphAware
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         graph = real_graph(kernel=kernel)
         dispositions.extend(program.disposition for program in graph.values())
         return graph

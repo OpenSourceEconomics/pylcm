@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from functools import partialmethod
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -47,7 +46,7 @@ def _runtime(*, budget: int, device: jax.Device) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(device.id,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=True,

@@ -11,7 +11,6 @@ and `dags` see the function they stand in for.
 import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TypeIs, TypeVar, cast
 
 import jax.numpy as jnp
@@ -144,7 +143,7 @@ def _split_bound_arguments[T](
     n_positional: int,
     original_signature: inspect.Signature,
     adapted_signature: inspect.Signature,
-) -> tuple[tuple[T, ...], MappingProxyType[ReferenceName, T]]:
+) -> tuple[tuple[T, ...], frozendict[ReferenceName, T]]:
     """Preserve how positional-or-keyword values reached the adapter."""
     positional_origins: set[str] = set()
     remaining_positional = n_positional
@@ -177,7 +176,7 @@ def _split_bound_arguments[T](
         else:
             forwarded_kwargs[name] = value
 
-    return tuple(forwarded_args), MappingProxyType(forwarded_kwargs)
+    return tuple(forwarded_args), frozendict(forwarded_kwargs)
 
 
 def allow_args(func: Callable[..., ReturnType]) -> Callable[..., ReturnType]:
@@ -308,7 +307,7 @@ def all_as_kwargs[T](
     args: tuple[T, ...],
     kwargs: dict[ReferenceName, T],
     arg_names: list[ReferenceName],
-) -> MappingProxyType[ReferenceName, T]:
+) -> frozendict[ReferenceName, T]:
     """Return kwargs dictionary containing all arguments.
 
     Args:
@@ -320,9 +319,7 @@ def all_as_kwargs[T](
         A dictionary of all arguments.
 
     """
-    return MappingProxyType(
-        dict(zip(arg_names[: len(args)], args, strict=True)) | kwargs
-    )
+    return frozendict(dict(zip(arg_names[: len(args)], args, strict=True)) | kwargs)
 
 
 def convert_kwargs_to_args[T](

@@ -9,7 +9,6 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn
 
 import jax
@@ -214,7 +213,7 @@ def capture_public_entry(
         regime.gated_edges and kernel_kwargs["next_edge_to_V_arr"]
     ):
         raise ValueError("Unsupported continuation or edge inputs in period capture.")
-    kernel_kwargs = {**kernel_kwargs, "next_edge_to_V_arr": MappingProxyType({})}
+    kernel_kwargs = {**kernel_kwargs, "next_edge_to_V_arr": frozendict({})}
     if kernel_kwargs["selected_artifact_keys"] or any(
         core.donated_arguments for core in compiled_cores.values()
     ):
@@ -315,7 +314,7 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
             raise ValueError("Invalid completed reference timing.")
         reference.flags.writeable = False
     return PeriodCaptureRecord(
-        metadata=MappingProxyType(metadata),
+        metadata=frozendict(metadata),
         reference=reference,
         in_context_seconds=seconds,
     )

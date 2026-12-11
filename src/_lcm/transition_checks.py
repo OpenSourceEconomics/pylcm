@@ -38,7 +38,6 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from math import prod
-from types import MappingProxyType
 from typing import Literal, NotRequired, TypedDict, cast, no_type_check
 
 import jax
@@ -176,9 +175,9 @@ _OFF_GRID_BLOCK_ROWS = 1 << 14
 # if large budgets ever need wider blocks.
 _OFF_GRID_MAX_BLOCK_ROWS = 1 << 22
 
-_NO_EXTRA_GRIDS: Mapping[StateOrActionName, FloatND | IntND] = MappingProxyType({})
-_NO_FUNCTIONS: EconFunctionsMapping = MappingProxyType({})
-_NO_FUNCTION_PARAMS: FlatRegimeParams = MappingProxyType({})
+_NO_EXTRA_GRIDS: Mapping[StateOrActionName, FloatND | IntND] = frozendict({})
+_NO_FUNCTIONS: EconFunctionsMapping = frozendict({})
+_NO_FUNCTION_PARAMS: FlatRegimeParams = frozendict({})
 _CURRENT_IID_ROW = "__off_grid_current_row"
 _CURRENT_IID_SUPPORT = "__off_grid_current_support"
 
@@ -243,7 +242,7 @@ class _OffGridCellInputs(TypedDict):
 
     functions: EconFunctionsMapping
     constraints: ConstraintFunctionsMapping
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction]
+    bundle: frozendict[TransitionFunctionName, TransitionFunction]
     transition_plans: TargetTransitionPlans
     target: RegimeName
     law: RegimeTransitionFunction
@@ -345,7 +344,7 @@ class _ValidationSummary:
         *,
         function: Callable[..., jax.Array],
         arguments: Mapping[str, ArrayTree],
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
     ) -> None:
         """Admit and retain only one check's reduced output."""
         self.flags.append(
@@ -468,7 +467,7 @@ def _support_finiteness_flags(*, leaves: tuple[jax.Array, ...]) -> jax.Array:
 
 def validate_transitions(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -566,7 +565,7 @@ def _validate_off_grid_under(
     *,
     memory: SimulationMemory | None,
     producers: ProfiledSimulationOperations | None,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -593,7 +592,7 @@ def _validate_off_grid_under(
 
 def validate_off_grid_transitions(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -822,7 +821,7 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
                 CURRENT_IID_ROWS_ARGUMENT: current_plan.indices,
             }
         )
-    scalar_kwargs = MappingProxyType(scalar_inputs)
+    scalar_kwargs = frozendict(scalar_inputs)
     if memory is None:
         owner = None if summary is None else summary.producers
         n_rows = prod(jnp.shape(axis)[0] for axis in available.values())
@@ -924,7 +923,7 @@ def _build_unbudgeted_off_grid_count(
     grid_names: tuple[StateOrActionName, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     target: RegimeName,
     law: RegimeTransitionFunction,
@@ -961,7 +960,7 @@ def _build_off_grid_cell(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     target: RegimeName,
     law: RegimeTransitionFunction,
@@ -980,7 +979,7 @@ def _build_off_grid_cell(
     )
     plan = transition_plans[target]
     lotteries = tuple(plan.lotteries)
-    support_names = MappingProxyType(
+    support_names = frozendict(
         {
             name: lottery.support_provider_name
             for name, lottery in plan.lotteries.items()
@@ -999,8 +998,8 @@ def _build_off_grid_cell(
         functions=functions,
         stochastic_names=lotteries,
         draw_dependent_names=tuple(f"next_{name}" for name in states),
-        node_values=MappingProxyType({}),
-        support_provider_names=MappingProxyType(
+        node_values=frozendict({}),
+        support_provider_names=frozendict(
             {
                 name: support_names.get(name, f"__off_grid_nodes_{name}")
                 for name in lotteries
@@ -1372,7 +1371,7 @@ class _CurrentIIDOffGridCell:
 
 def _validate_transition_sequence(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -1462,12 +1461,12 @@ def _params_callable_for_state_transition(
             and parts[1] == law_name
         }
         if granular:
-            return MappingProxyType(granular)
+            return frozendict(granular)
 
         # A law with no temporally retained carrying target keeps its original
         # template-qualified binding. It may still be checked as a user declaration.
         prefix = f"{law_name}__"
-        return MappingProxyType(
+        return frozendict(
             {
                 name.removeprefix(prefix): value
                 for name, value in merged.items()
@@ -1476,7 +1475,7 @@ def _params_callable_for_state_transition(
         )
 
     prefix = f"{transition.target_regime_name}__next_{transition.state_name}__"
-    return MappingProxyType(
+    return frozendict(
         {
             name.removeprefix(prefix): value
             for name, value in merged.items()
@@ -1487,7 +1486,7 @@ def _params_callable_for_state_transition(
 
 def validate_regime_selection(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -1517,7 +1516,7 @@ def validate_regime_selection(
 
 def validate_regime_transition_probs_all_periods(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger | None,
@@ -1612,7 +1611,7 @@ def _regime_laws_at_period(
 
 def _validate_regime_transition_single(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_params: FlatRegimeParams,
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
@@ -1667,10 +1666,10 @@ def _validate_regime_transition_single(
     )
     regime_transition_probs, point = _evaluate_regime_probability_law(
         func=cast("Callable[..., Mapping[RegimeName, FloatND]]", law),
-        grid_args=MappingProxyType(
+        grid_args=frozendict(
             {k: v for k, v in available_grids.items() if k in law_names}
         ),
-        scalar_kwargs=MappingProxyType(
+        scalar_kwargs=frozendict(
             {k: v for k, v in regime_params.items() if k in law_names} | period_kwargs
         ),
         memory=current_memory,
@@ -1695,13 +1694,11 @@ def _validate_regime_transition_single(
         _validate_regime_law_on_feasible_rows(
             law=cast("Callable[..., Mapping[RegimeName, FloatND]]", law),
             phase=phase,
-            available_grids=MappingProxyType(available_grids),
+            available_grids=frozendict(available_grids),
             # The feasibility pools are not partialled over fixed params, while
             # `regime_params` holds only the free ones: bind both.
-            regime_params=MappingProxyType(
-                {**regime.resolved_fixed_params, **regime_params}
-            ),
-            scalar_kwargs=MappingProxyType(period_kwargs),
+            regime_params=frozendict({**regime.resolved_fixed_params, **regime_params}),
+            scalar_kwargs=frozendict(period_kwargs),
             active_regimes_next_period=active_regimes_next_period,
             regime_name=regime_name,
             period=period,
@@ -1745,7 +1742,7 @@ def _validate_regime_law_on_feasible_rows(
     try:
         _validate_regime_transition_probs(
             regime_transition_probs=cast(
-                "MappingProxyType[RegimeName, FloatND]", regime_transition_probs
+                "frozendict[RegimeName, FloatND]", regime_transition_probs
             ),
             active_regimes_next_period=active_regimes_next_period,
             regime_name=regime_name,
@@ -1768,9 +1765,7 @@ def _state_action_space_for_period(
     period_states = None if axes is None else axes.get(period)
     if not period_states:
         return base
-    return base.replace(
-        states=MappingProxyType(dict(base.states) | dict(period_states))
-    )
+    return base.replace(states=frozendict(dict(base.states) | dict(period_states)))
 
 
 def _evaluate_feasible_rows(
@@ -1783,7 +1778,7 @@ def _evaluate_feasible_rows(
 ) -> tuple[
     _FeasibleRowsLawOutput,
     Bool1D,
-    MappingProxyType[StateOrActionName, FloatND | IntND],
+    frozendict[StateOrActionName, FloatND | IntND],
 ]:
     """Admit one regime law and the regime's feasibility on one shared grid."""
     function = partial(
@@ -1792,9 +1787,7 @@ def _evaluate_feasible_rows(
         law=law,
         feasibility=feasibility,
     )
-    arguments = MappingProxyType(
-        {"grid_args": grid_args, "scalar_kwargs": scalar_kwargs}
-    )
+    arguments = frozendict({"grid_args": grid_args, "scalar_kwargs": scalar_kwargs})
     produced = (
         function(grid_args=grid_args, scalar_kwargs=scalar_kwargs)
         if memory is None
@@ -1804,9 +1797,9 @@ def _evaluate_feasible_rows(
     )
     probabilities, feasible, point = cast("_FeasibleRowsOutput", produced)
     return (
-        MappingProxyType(probabilities),
+        frozendict(probabilities),
         jnp.atleast_1d(feasible),
-        MappingProxyType(point),
+        frozendict(point),
     )
 
 
@@ -1845,8 +1838,8 @@ def _evaluate_regime_probability_law(
     scalar_kwargs: EconFunctionKwargs,
     memory: SimulationMemory | None,
 ) -> tuple[
-    MappingProxyType[RegimeName, FloatND],
-    MappingProxyType[StateOrActionName, FloatND | IntND],
+    frozendict[RegimeName, FloatND],
+    frozendict[StateOrActionName, FloatND | IntND],
 ]:
     """Admit one regime-law mapping and its diagnostic grid coordinates."""
     function = partial(
@@ -1854,9 +1847,7 @@ def _evaluate_regime_probability_law(
         grid_names=tuple(grid_args),
         func=func,
     )
-    arguments = MappingProxyType(
-        {"grid_args": grid_args, "scalar_kwargs": scalar_kwargs}
-    )
+    arguments = frozendict({"grid_args": grid_args, "scalar_kwargs": scalar_kwargs})
     produced = (
         function(grid_args=grid_args, scalar_kwargs=scalar_kwargs)
         if memory is None
@@ -1867,7 +1858,7 @@ def _evaluate_regime_probability_law(
         )
     )
     probabilities, point = cast("_RegimeProbabilityOutput", produced)
-    return MappingProxyType(probabilities), MappingProxyType(point)
+    return frozendict(probabilities), frozendict(point)
 
 
 def _regime_probability_law(
@@ -1890,13 +1881,13 @@ def _regime_probability_law(
 
 def _check_and_release_regime_probability(
     *,
-    regime_transition_probs: MappingProxyType[RegimeName, FloatND],
+    regime_transition_probs: frozendict[RegimeName, FloatND],
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
     age: float | ScalarInt | ScalarFloat,
     next_age: float | ScalarInt | ScalarFloat,
     period: int,
-    state_action_values: MappingProxyType[StateOrActionName, FloatND | IntND],
+    state_action_values: frozendict[StateOrActionName, FloatND | IntND],
     summary: _ValidationSummary | None,
     memory: SimulationMemory | None,
 ) -> None:
@@ -1922,14 +1913,13 @@ def _check_and_release_regime_probability(
 
 def _validate_regime_transition_probs(
     *,
-    regime_transition_probs: MappingProxyType[RegimeName, FloatND],
+    regime_transition_probs: frozendict[RegimeName, FloatND],
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
     age: float | ScalarInt | ScalarFloat,
     next_age: float | ScalarInt | ScalarFloat | None,
     period: int | None = None,
-    state_action_values: MappingProxyType[StateOrActionName, FloatND | IntND]
-    | None = None,
+    state_action_values: frozendict[StateOrActionName, FloatND | IntND] | None = None,
     summary: _ValidationSummary | None = None,
     memory: SimulationMemory | None = None,
     rows: Bool1D | None = None,
@@ -2056,7 +2046,7 @@ def _validate_regime_transition_probs(
 
 def validate_realized_regime_transition_probs(
     *,
-    regime_transition_probs: MappingProxyType[RegimeName, FloatND],
+    regime_transition_probs: frozendict[RegimeName, FloatND],
     rows: Bool1D,
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
@@ -2091,8 +2081,7 @@ def validate_realized_regime_transition_probs(
 def _format_sum_violation(
     *,
     sum_all: FloatND,
-    state_action_values: MappingProxyType[StateOrActionName, FloatND | IntND]
-    | None = None,
+    state_action_values: frozendict[StateOrActionName, FloatND | IntND] | None = None,
 ) -> str:
     """Format a human-readable description of probability sum violations.
 
@@ -2107,7 +2096,7 @@ def _format_sum_violation(
     """
     sum_all = jnp.atleast_1d(sum_all)
     if state_action_values is not None:
-        state_action_values = MappingProxyType(
+        state_action_values = frozendict(
             {name: jnp.atleast_1d(arr) for name, arr in state_action_values.items()}
         )
     failing_mask = _unit_mass_violations(sum_all)
@@ -2132,7 +2121,7 @@ def _format_sum_violation(
 
 def validate_state_transitions_all_periods(  # noqa: C901
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -2202,7 +2191,7 @@ def validate_state_transitions_all_periods(  # noqa: C901
             age = ages.values[step]  # noqa: PD011
             # The regime functions a law may read are evaluated as the solve
             # does: not partialled over fixed params, so bind both.
-            function_params = MappingProxyType(
+            function_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
                     **regime_kernel_params(flat_params, regime_name=regime_name),
@@ -2246,7 +2235,7 @@ def validate_state_transitions_all_periods(  # noqa: C901
 
 def validate_discrete_state_laws_all_periods(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -2315,7 +2304,7 @@ def validate_discrete_state_laws_all_periods(
                     ages=ages,
                     age=ages.values[step],  # noqa: PD011
                     state_action_space=state_action_space,
-                    params=MappingProxyType(
+                    params=frozendict(
                         {**regime.resolved_fixed_params, **regime_params}
                     ),
                     memory=current_memory,
@@ -2333,7 +2322,7 @@ def validate_discrete_state_laws_all_periods(
 
 def _validate_discrete_state_laws(  # noqa: C901
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_name: RegimeName,
     period: int,
     ages: TimeAxis,
@@ -2381,7 +2370,7 @@ def _validate_discrete_state_laws(  # noqa: C901
                 if side == "simulate"
                 else regimes[target].solution
             )
-            transitions = phase.transitions.get(target, MappingProxyType({}))
+            transitions = phase.transitions.get(target, frozendict({}))
             plan = phase.transition_plans.get(target)
             lotteries = (
                 set()
@@ -2433,7 +2422,7 @@ def _validate_discrete_state_laws(  # noqa: C901
             if not target_grids:
                 continue
             laws = get_next_state_function_for_solution(
-                transitions=MappingProxyType(
+                transitions=frozendict(
                     {
                         k: v
                         for k, v in transitions.items()
@@ -2626,7 +2615,7 @@ def _build_single_discrete_law(
 ) -> Callable[..., _FeasibleRowsLawOutput]:
     """Cache per-output composition against the original immutable phase pools."""
     return get_next_state_function_for_solution(
-        transitions=MappingProxyType(
+        transitions=frozendict(
             {key: value for key, value in transitions.items() if key not in excluded}
         ),
         functions=functions,
@@ -2949,7 +2938,7 @@ def _evaluate_on_feasible_rows(
 ) -> tuple[
     _FeasibleRowsLawOutput,
     Bool1D,
-    MappingProxyType[StateOrActionName, FloatND | IntND],
+    frozendict[StateOrActionName, FloatND | IntND],
 ]:
     """Evaluate `law` and the phase's feasibility at `period` on one shared grid.
 
@@ -2971,8 +2960,8 @@ def _evaluate_on_feasible_rows(
     return _evaluate_feasible_rows(
         law=_NamedArgumentsCall(func=law, names=law_names),
         feasibility=_NamedArgumentsCall(func=feasibility, names=feasibility_names),
-        grid_args=MappingProxyType({k: v for k, v in grids.items() if k in read_names}),
-        scalar_kwargs=MappingProxyType(
+        grid_args=frozendict({k: v for k, v in grids.items() if k in read_names}),
+        scalar_kwargs=frozendict(
             {k: v for k, v in scalar_kwargs.items() if k in read_names}
         ),
         memory=memory,
@@ -3030,7 +3019,7 @@ def _cell_label(*, code: FloatND | IntND, grid: Grid | None) -> int | float | st
 
 def validate_joint_transitions_all_periods(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -3061,7 +3050,7 @@ def validate_joint_transitions_all_periods(
             # The weight and support DAGs are built here, not partialled over
             # fixed params, while the kernel params hold only the free ones: bind
             # both.
-            joint_params = MappingProxyType(
+            joint_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
                     **regime_kernel_params(flat_params, regime_name=regime_name),
@@ -3086,7 +3075,7 @@ def validate_joint_transitions_all_periods(
             # A carried state has no solve grid axis, so a simulate-phase law
             # reading one is not resolvable on the solution state-action space.
             # Sweep its simulate-phase domain alongside the solve grids instead.
-            carried_only_grids = MappingProxyType(
+            carried_only_grids = frozendict(
                 {
                     name: regime.simulation.grids[name].to_jax()
                     for name in sorted(regime.simulation.carried_only_state_names)
@@ -3358,7 +3347,7 @@ def _evaluate_joint_support(
         return func(**kwargs)
     return _evaluate_admitted_transition_producer(
         function=func,
-        arguments=MappingProxyType(kwargs),
+        arguments=frozendict(kwargs),
         memory=memory,
     )
 
@@ -3557,10 +3546,10 @@ def _evaluate_joint_weights(
         grid_names=tuple(grid_args),
         func=func,
     )
-    arguments = MappingProxyType(
+    arguments = frozendict(
         {
-            "grid_args": MappingProxyType(grid_args),
-            "scalar_kwargs": MappingProxyType(scalar_kwargs),
+            "grid_args": frozendict(grid_args),
+            "scalar_kwargs": frozendict(scalar_kwargs),
         }
     )
     produced = (
@@ -3574,7 +3563,7 @@ def _evaluate_joint_weights(
     )
     weights = cast("Mapping[str, FloatND | IntND]", produced)
     n_cells = prod(array.size for array in grid_args.values()) if grid_args else None
-    return MappingProxyType(weights), n_cells
+    return frozendict(weights), n_cells
 
 
 def _joint_weight_law(
@@ -3829,8 +3818,8 @@ def _validate_state_transition_single(
     )
     probs = _evaluate_state_probability_law(
         func=func,
-        grid_args=MappingProxyType(grid_args),
-        scalar_kwargs=MappingProxyType(scalar_kwargs),
+        grid_args=frozendict(grid_args),
+        scalar_kwargs=frozendict(scalar_kwargs),
         memory=current_memory,
     )
     _check_and_release_state_probability(
@@ -3867,7 +3856,7 @@ def _through_functions(
         return transition, regime_params
     return (
         replace(transition, func=law),
-        MappingProxyType({**function_params, **regime_params}),
+        frozendict({**function_params, **regime_params}),
     )
 
 
@@ -3928,7 +3917,7 @@ def _phase_extra_grids(
     """The simulate grids of carried states, which the solve space lacks."""
     if phase != "simulate":
         return _NO_EXTRA_GRIDS
-    return MappingProxyType(
+    return frozendict(
         {
             name: regime.simulation.grids[name].to_jax()
             for name in sorted(regime.simulation.carried_only_state_names)
@@ -3951,14 +3940,14 @@ def _as_declared_law(
     """
     declared = declared_law_over_codes(transition.func)
     if declared is None:
-        return transition, MappingProxyType({}), None
+        return transition, frozendict({}), None
     layout, func = declared
     n_codes = len(layout.fixed_of_code)
     return (
         replace(
             transition, func=func, state_name=layout.state_name, n_outcomes=n_codes
         ),
-        MappingProxyType({layout.state_name: jnp.arange(n_codes, dtype=jnp.int32)}),
+        frozendict({layout.state_name: jnp.arange(n_codes, dtype=jnp.int32)}),
         layout.fixed_of_code,
     )
 
@@ -4008,9 +3997,7 @@ def _evaluate_state_probability_law(
             grid_names=tuple(grid_args),
             func=func,
         )
-    arguments = MappingProxyType(
-        {"grid_args": grid_args, "scalar_kwargs": scalar_kwargs}
-    )
+    arguments = frozendict({"grid_args": grid_args, "scalar_kwargs": scalar_kwargs})
     placed = place_simulation_arguments(
         arguments=arguments,
         agent_arg_names=(),

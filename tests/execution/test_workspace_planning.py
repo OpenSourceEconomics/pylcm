@@ -1,7 +1,7 @@
 """Tests for compile-only workspace-frontier selection."""
 
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal, Never, cast
 
 import jax
@@ -890,7 +890,7 @@ def test_budgeted_frontier_is_enumerated_once_per_axis_declaration(
 
     def record(
         *, axes: tuple[ReducedAxis | TiledOutputAxis, ...], values: tuple[int, ...]
-    ) -> MappingProxyType[str, int]:
+    ) -> frozendict[str, int]:
         built.append(values)
         return width_mapping(axes=axes, values=values)
 

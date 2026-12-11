@@ -6,7 +6,6 @@ so the leaf has an identity of its own for liveness and for transfer planning.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -62,7 +61,7 @@ class _Builder:
     def __call__(self, context: CoreBuildContext) -> Mapping[str, PytreeValue]:
         """Return the fixed arguments, ignoring the build context."""
         del context
-        return MappingProxyType(dict(self.arguments))
+        return frozendict(dict(self.arguments))
 
 
 def _core[Ignored](**_kwargs: Ignored) -> jax.Array:
@@ -74,9 +73,9 @@ def _context() -> CoreBuildContext:
     """A build context with every channel empty."""
     return CoreBuildContext(
         state_action_space=None,
-        next_regime_to_V_arr=MappingProxyType({}),
-        next_regime_to_continuation=MappingProxyType({}),
-        flat_params=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({}),
         period=3,
         ages=None,
     )
@@ -123,7 +122,7 @@ def _resolve(
 def _carry_arguments() -> Mapping[str, PytreeValue]:
     """The continuation channel holding `retired`'s five-row carry template."""
     return {
-        ValueInputChannel.CONTINUATION_LEAF.value: MappingProxyType(
+        ValueInputChannel.CONTINUATION_LEAF.value: frozendict(
             {"retired": build_template_egm_carry(n_rows=5)}
         )
     }
@@ -250,9 +249,7 @@ def test_a_mapping_channel_read_resolves_a_carry_attribute_leaf(
     program = _materialize(
         reads=(read,),
         arguments={
-            ValueInputChannel.CONTINUATION_LEAF.value: MappingProxyType(
-                {"retired": carry}
-            )
+            ValueInputChannel.CONTINUATION_LEAF.value: frozendict({"retired": carry})
         },
     )
 

@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -339,7 +338,7 @@ def _with_corner_only_support(
         **context,
         "next_regime_to_continuation": cast(
             "Mapping[RegimeName, ContinuationPayload]",
-            MappingProxyType({**carries, "child": changed}),
+            frozendict({**carries, "child": changed}),
         ),
     }
 

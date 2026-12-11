@@ -12,7 +12,6 @@ of that period and the setup of the next one, where it is read.
 
 import logging
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -111,8 +110,7 @@ def test_a_held_reroute_outcome_measures_every_array_field(
     )
     assert observed
     assert all(
-        explicit != MappingProxyType({}) and held == explicit
-        for held, explicit in observed
+        explicit != frozendict({}) and held == explicit for held, explicit in observed
     )
 
 
@@ -153,7 +151,7 @@ def _record_entry_operations(
         function: Callable[..., T],
         arguments: Mapping[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> T:
         result = original_run(

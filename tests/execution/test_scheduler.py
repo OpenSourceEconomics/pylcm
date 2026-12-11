@@ -7,7 +7,6 @@ is kept, and says so on its own log-record attribute.
 
 import gc
 import logging
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -93,7 +92,7 @@ def test_release_deletes_a_buffer_whose_only_key_closed() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("x",),
-        arrays_by_artifact=MappingProxyType({"x": array}),
+        arrays_by_artifact=frozendict({"x": array}),
         pending_outputs=(),
         closing_dispatch="node",
         logger=_logger(),
@@ -114,7 +113,7 @@ def test_release_returns_one_record_per_released_key() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("x",),
-        arrays_by_artifact=MappingProxyType({"x": array}),
+        arrays_by_artifact=frozendict({"x": array}),
         pending_outputs=(),
         closing_dispatch="node",
         logger=_logger(),
@@ -136,7 +135,7 @@ def test_release_of_an_artifact_with_a_remaining_consumer_is_refused() -> None:
             ledger=ledger,
             registry=registry,
             artifacts=("x",),
-            arrays_by_artifact=MappingProxyType({"x": array}),
+            arrays_by_artifact=frozendict({"x": array}),
             pending_outputs=(),
             closing_dispatch="first",
             logger=_logger(),
@@ -158,7 +157,7 @@ def test_a_buffer_shared_with_an_open_key_survives_its_closed_key() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("leaf",),
-        arrays_by_artifact=MappingProxyType({"leaf": array}),
+        arrays_by_artifact=frozendict({"leaf": array}),
         pending_outputs=(),
         closing_dispatch="node",
         logger=_logger(),
@@ -180,7 +179,7 @@ def test_release_blocks_on_the_pending_outputs_before_deleting() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("x",),
-        arrays_by_artifact=MappingProxyType({"x": array}),
+        arrays_by_artifact=frozendict({"x": array}),
         pending_outputs=(output,),
         closing_dispatch="node",
         logger=_logger(),
@@ -207,7 +206,7 @@ def test_release_logs_the_artifact_key_and_the_closing_dispatch() -> None:
             ledger=ledger,
             registry=registry,
             artifacts=("x",),
-            arrays_by_artifact=MappingProxyType({"x": array}),
+            arrays_by_artifact=frozendict({"x": array}),
             pending_outputs=(),
             closing_dispatch="node",
             logger=logger,
@@ -227,7 +226,7 @@ def test_replace_leaf_by_identity_swaps_exactly_the_named_leaf() -> None:
     """Only the leaf that is the old object is replaced; equal values stay."""
     old = jnp.zeros(2)
     equal_but_other = jnp.zeros(2)
-    tree = MappingProxyType({"a": old, "b": equal_but_other})
+    tree = frozendict({"a": old, "b": equal_but_other})
     new = jnp.ones(2)
 
     replaced = replace_leaf_by_identity(tree=tree, old=old, new=new)
@@ -239,7 +238,7 @@ def test_replace_leaf_by_identity_refuses_a_leaf_that_is_not_in_the_tree() -> No
     """A substitution that would change nothing is a caller error."""
     with pytest.raises(ValueError, match="not a leaf"):
         replace_leaf_by_identity(
-            tree=MappingProxyType({"a": jnp.zeros(2)}),
+            tree=frozendict({"a": jnp.zeros(2)}),
             old=jnp.zeros(2),
             new=jnp.ones(2),
         )
@@ -276,7 +275,7 @@ def test_a_declared_foreign_buffer_survives_a_closed_key() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("x",),
-        arrays_by_artifact=MappingProxyType({"x": array}),
+        arrays_by_artifact=frozendict({"x": array}),
         pending_outputs=(),
         closing_dispatch="node",
         logger=_logger(),
@@ -298,7 +297,7 @@ def test_a_kept_buffer_yields_no_release_record() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("x",),
-        arrays_by_artifact=MappingProxyType({"x": array}),
+        arrays_by_artifact=frozendict({"x": array}),
         pending_outputs=(),
         closing_dispatch="node",
         logger=_logger(),
@@ -325,7 +324,7 @@ def test_a_kept_buffer_is_logged_under_its_own_record_attribute() -> None:
             ledger=ledger,
             registry=registry,
             artifacts=("x",),
-            arrays_by_artifact=MappingProxyType({"x": array}),
+            arrays_by_artifact=frozendict({"x": array}),
             pending_outputs=(),
             closing_dispatch="node",
             logger=logger,
@@ -383,7 +382,7 @@ def test_a_same_period_value_handed_on_is_marked_unproduced() -> None:
     period_solution = {"reference": reference_value}
 
     registry.declare_passed_through(
-        inputs=(MappingProxyType({}), period_solution),
+        inputs=(frozendict({}), period_solution),
         outputs=(jnp.asarray(reference_value),),
     )
 
@@ -394,7 +393,7 @@ def test_an_unfolded_edge_carried_forward_is_marked_unproduced() -> None:
     """An edge the fold left alone keeps the buffer it already had."""
     registry = BufferRegistry()
     carried = jnp.arange(4.0)
-    edges = MappingProxyType({("source", "target"): carried})
+    edges = frozendict({("source", "target"): carried})
 
     registry.declare_passed_through(inputs=(edges,), outputs=(dict(edges),))
 
@@ -517,7 +516,7 @@ def test_units_sharing_a_device_dispatch_in_separate_waves() -> None:
     """Concurrency needs disjoint submeshes; a shared device serializes."""
     waves = plan_period_waves(
         nodes=(_node(regime="a"), _node(regime="b")),
-        device_sets=MappingProxyType({"a": frozenset({0, 1}), "b": frozenset({1})}),
+        device_sets=frozendict({"a": frozenset({0, 1}), "b": frozenset({1})}),
     )
 
     assert [tuple(unit.regime for unit in wave) for wave in waves] == [
@@ -533,7 +532,7 @@ def test_the_programs_of_one_kernel_form_one_unit_in_topological_order() -> None
             _node(regime="a", program="keeper"),
             _node(regime="a", program="sweep"),
         ),
-        device_sets=MappingProxyType({"a": frozenset({0})}),
+        device_sets=frozendict({"a": frozenset({0})}),
     )
 
     assert waves == (
@@ -546,7 +545,7 @@ def test_a_regime_missing_from_device_sets_is_refused_by_name() -> None:
     with pytest.raises(ExecutionPlanningError, match="b"):
         plan_period_waves(
             nodes=(_node(regime="a"), _node(regime="b")),
-            device_sets=MappingProxyType({"a": frozenset({0})}),
+            device_sets=frozendict({"a": frozenset({0})}),
         )
 
 
@@ -558,7 +557,7 @@ def test_nodes_of_two_periods_are_refused() -> None:
                 _node(regime="a"),
                 ScheduledNode(period=2, regime="b", program="main"),
             ),
-            device_sets=MappingProxyType({"a": frozenset({0}), "b": frozenset({1})}),
+            device_sets=frozendict({"a": frozenset({0}), "b": frozenset({1})}),
         )
 
 

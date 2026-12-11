@@ -12,7 +12,6 @@ import logging
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from fractions import Fraction
 from functools import cache, partial
-from types import MappingProxyType
 from typing import Literal, Never, NotRequired, Unpack
 
 import jax
@@ -758,7 +757,7 @@ def _observe_agent_programs(*, monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     def observe_place(
         **call: Unpack[_PlacementArguments],
-    ) -> MappingProxyType[str, _OperandValue]:
+    ) -> frozendict[str, _OperandValue]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):
@@ -1201,20 +1200,20 @@ def test_public_state_rename_and_reversed_device_selection_preserve_solve_and_rn
             log_level="off",
         )
         assert result.n_agents == renamed_result.n_agents == 17
-        assert isinstance(result.raw_results, MappingProxyType)
-        assert isinstance(renamed_result.raw_results, MappingProxyType)
+        assert isinstance(result.raw_results, frozendict)
+        assert isinstance(renamed_result.raw_results, frozendict)
         assert tuple(renamed_result.raw_results) == tuple(result.raw_results)
         for regime, periods in renamed_result.raw_results.items():
-            assert isinstance(periods, MappingProxyType)
-            assert isinstance(result.raw_results[regime], MappingProxyType)
+            assert isinstance(periods, frozendict)
+            assert isinstance(result.raw_results[regime], frozendict)
             assert tuple(periods) == tuple(result.raw_results[regime])
-        normalized = MappingProxyType(
+        normalized = frozendict(
             {
-                regime: MappingProxyType(
+                regime: frozendict(
                     {
                         period: dataclasses.replace(
                             data,
-                            states=MappingProxyType(
+                            states=frozendict(
                                 {
                                     "assets" if name == "liquid" else name: array
                                     for name, array in data.states.items()

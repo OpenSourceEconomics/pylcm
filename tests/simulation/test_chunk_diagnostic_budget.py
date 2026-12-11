@@ -4,7 +4,6 @@ import dataclasses
 import inspect
 import logging
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -285,7 +284,7 @@ def test_profiled_transition_counts_keep_exact_sorted_messages(
 ) -> None:
     previous = jnp.asarray([5, -1, 2, 5, 2], dtype=jnp.int32)
     current = jnp.asarray([2, 2, 5, 5, 2], dtype=jnp.int32)
-    names = MappingProxyType({5: "five", 2: "two"})
+    names = frozendict({5: "five", 2: "two"})
     memory = _memory(inputs=(previous, current), budget=1_000_000)
     counts = diagnostics.profiled_transition_counts(
         memory=memory,
@@ -333,8 +332,8 @@ def test_period_diagnostic_levels_and_error_order_are_preserved(
             name,
             PeriodRegimeSimulationData(
                 V_arr=value,
-                actions=MappingProxyType({}),
-                states=MappingProxyType({}),
+                actions=frozendict({}),
+                states=frozendict({}),
                 in_regime=mask,
                 own_member=jnp.full(3, -1, dtype=jnp.int32),
                 nested_policy_fallback=jnp.zeros(3, dtype=bool),
@@ -383,7 +382,7 @@ def test_period_diagnostic_levels_and_error_order_are_preserved(
 def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    payload = MappingProxyType({})
+    payload = frozendict({})
     seen: list[InvalidValueFunctionError] = []
 
     def enrich(**arguments: Unpack[DiagnosticEnrichment]) -> None:
@@ -403,9 +402,9 @@ def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
             entered_process_names=("z", "a"),
             compute_intermediates=dict,
             state_action_space=simulation.StateActionSpace(
-                states=MappingProxyType({}),
-                discrete_actions=MappingProxyType({}),
-                continuous_actions=MappingProxyType({}),
+                states=frozendict({}),
+                discrete_actions=frozendict({}),
+                continuous_actions=frozendict({}),
                 state_and_discrete_action_names=(),
             ),
         )
@@ -482,6 +481,6 @@ def test_diagnostic_bindings_lower_actual_operations_without_allocating(
     with pytest.raises(ExecutionPlanningError, match="abstract"):
         diagnostics.DiagnosticBinding(
             function=diagnostics.owned_value_nan_count,
-            arguments=MappingProxyType({"value": value, "in_regime": mask}),
+            arguments=frozendict({"value": value, "in_regime": mask}),
             agent_arg_names=("value", "in_regime"),
         )

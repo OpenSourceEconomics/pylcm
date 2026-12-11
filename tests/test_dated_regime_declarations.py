@@ -3,7 +3,6 @@
 import inspect
 from collections.abc import Callable, Mapping
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -447,4 +446,4 @@ def test_period_by_age_maps_each_exact_age_to_its_period() -> None:
 
 def test_period_by_age_is_read_only() -> None:
     """The age-to-period lookup cannot be changed once it is built."""
-    assert isinstance(_period_by_age(ANNUAL), MappingProxyType)
+    assert isinstance(_period_by_age(ANNUAL), frozendict)

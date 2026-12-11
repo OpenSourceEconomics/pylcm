@@ -1,6 +1,5 @@
 """Integer dtypes are pinned to int32 across pylcm regardless of x64 mode."""
 
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -87,17 +86,11 @@ def test_advance_states_for_agents_keeps_same_dtype_round_trip() -> None:
     function does not defend against transitions that violate the canonical-
     dtype invariant.
     """
-    states_per_regime = MappingProxyType(
-        {
-            "work": MappingProxyType(
-                {"health": jnp.asarray([0, 1, 0, 1], dtype=jnp.int32)}
-            )
-        }
+    states_per_regime = frozendict(
+        {"work": frozendict({"health": jnp.asarray([0, 1, 0, 1], dtype=jnp.int32)})}
     )
     next_values = jnp.asarray([1, 1, 1, 1], dtype=jnp.int32)
-    next_states_per_regime = MappingProxyType(
-        {"work": MappingProxyType({"health": next_values})}
-    )
+    next_states_per_regime = frozendict({"work": frozendict({"health": next_values})})
     agents = jnp.asarray([True, False, True, False])
 
     next_states = _advance_states_for_agents(

@@ -9,7 +9,6 @@ when the owner has only a device-transfer budget callback.
 import logging
 from collections.abc import Hashable, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -82,7 +81,7 @@ class PeriodSimulationReads:
         self._grouping = grouping
         self._code = code
         self._stored_codes = stored_codes
-        self._reads_by_unit = MappingProxyType(
+        self._reads_by_unit = frozendict(
             {unit: tuple(reads) for unit, reads in reads_by_unit.items()}
         )
         for unit, reads in self._reads_by_unit.items():

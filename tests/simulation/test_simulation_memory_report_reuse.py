@@ -11,7 +11,6 @@ operations (see `host_operations._operation_memory`).
 from collections import Counter
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -187,7 +186,7 @@ def test_malformed_memory_lookup_fails_loud() -> None:
     """A `None` cached record (uncompiled candidate) raises rather than reusing 0."""
     program = runtime.CompiledSimulationProgram(
         executable=lambda **kwargs: kwargs,
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         memory=None,
     )
     with pytest.raises(ExecutionPlanningError, match="compiled executable"):
@@ -201,7 +200,7 @@ def test_cached_memory_is_returned_without_recomputation(
     memory = synthetic_memory(2**20)
     program = runtime.CompiledSimulationProgram(
         executable=lambda **kwargs: kwargs,
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         memory=memory,
     )
 

@@ -6,7 +6,6 @@ precision, and (for the distributed row) CPU topology first.
 """
 
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from benchmarks.asv import _gpu_mem
@@ -54,7 +53,7 @@ class ScenarioSpec:
     aca_consumption_n_points: int | None = None
 
 
-SCENARIOS = MappingProxyType(
+SCENARIOS = frozendict(
     {
         "singleton-hard-max": ScenarioSpec(
             name="singleton-hard-max",

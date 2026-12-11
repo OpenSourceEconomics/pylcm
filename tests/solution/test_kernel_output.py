@@ -13,7 +13,6 @@ import dataclasses
 import inspect
 import itertools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Unpack, cast, get_args, get_type_hints
 
 import jax
@@ -146,10 +145,10 @@ def test_kernel_output_is_public_dependency_safe_and_defensively_immutable() -> 
     source.clear()
 
     assert output.continuations == {key: "payload"}
-    assert isinstance(output.continuations, MappingProxyType)
-    assert isinstance(output.solve_time_artifacts, MappingProxyType)
-    assert isinstance(output.replay, MappingProxyType)
-    assert isinstance(output.auxiliary, MappingProxyType)
+    assert isinstance(output.continuations, frozendict)
+    assert isinstance(output.solve_time_artifacts, frozendict)
+    assert isinstance(output.replay, frozendict)
+    assert isinstance(output.auxiliary, frozendict)
     with pytest.raises(TypeError):
         output.continuations[key] = "changed"  # ty: ignore[invalid-assignment]
 

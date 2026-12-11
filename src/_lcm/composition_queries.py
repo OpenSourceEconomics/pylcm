@@ -6,7 +6,6 @@ import math
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from itertools import product
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -143,7 +142,7 @@ class _CompositionReducer:
                 "Composition action alternatives must fit stable int32 IDs."
             )
         for name in ("targets", "adjustments"):
-            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+            object.__setattr__(self, name, frozendict(dict(getattr(self, name))))
 
     def composition_actions(
         self,
@@ -692,7 +691,7 @@ class _QueryGraphBuilder:
             plan = context.current_iid_plans.get(occurrence)
             context = replace(
                 context,
-                current_iid_plans=MappingProxyType(
+                current_iid_plans=frozendict(
                     {} if plan is None else {occurrence: plan}
                 ),
             )
@@ -807,7 +806,7 @@ class _QueryGraphBuilder:
                 )
             )
             context = replace(
-                context, current_iid_plans=MappingProxyType({self.period: plan})
+                context, current_iid_plans=frozendict({self.period: plan})
             )
         inputs, reducer = self._expand_composition_action(
             kind=kind,
@@ -1326,9 +1325,9 @@ class _QueryGraphBuilder:
                     key = f"_lcm_transfer_{index}_{member}"
                     inputs[key] = reads[operand]
                     node[member] = (key, slot)
-            node_targets.append(MappingProxyType(node))
+            node_targets.append(frozendict(node))
             node_adjustments.append(
-                MappingProxyType(
+                frozendict(
                     {
                         member: _bind_transfer(
                             function=adjustment,
@@ -1448,7 +1447,7 @@ def bind_composition_query_graph(
             if value_periods_by_regime is None
             else value_periods_by_regime,
         )
-    return MappingProxyType(builder.nodes), root_key
+    return frozendict(builder.nodes), root_key
 
 
 def _bind_outside_reads(
@@ -1552,7 +1551,7 @@ def acting_kinds(
                 "its composition action, and by another decision on the composition, "
                 "which reads it without."
             )
-    return MappingProxyType(
+    return frozendict(
         {
             key: QueryKind.PARTICIPATING
             if QueryKind.PARTICIPATING in kinds
@@ -1625,7 +1624,7 @@ def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
         )
         context = replace(
             context,
-            current_iid_plans=MappingProxyType(
+            current_iid_plans=frozendict(
                 {node.read.period: replace(plan, indices=indices)}
             ),
         )
@@ -1740,7 +1739,7 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
         node,
         context=replace(
             node.context,
-            current_iid_plans=MappingProxyType(
+            current_iid_plans=frozendict(
                 {node.read.period: replace(plan, indices=indices)}
             ),
         ),
@@ -1822,8 +1821,8 @@ def _bind_observation_sources(
             )
         nodes[key] = replace(
             node,
-            observation_sources=MappingProxyType(sources),
-            observation_aliases=MappingProxyType(
+            observation_sources=frozendict(sources),
+            observation_aliases=frozendict(
                 {group: tuple(producers) for group, producers in aliases.items()}
             ),
             observation_counts=tuple(counts.values()),
@@ -2178,10 +2177,10 @@ def lower_composition_queries(
         chunk_size=root_context.axis_widths.get(
             "query_cell", default_chunk_size(definitions=nodes)
         ),
-        outside_tables=MappingProxyType(tables),
+        outside_tables=frozendict(tables),
     )
     return kernel.with_fixed_params(
-        fixed_flat_params=MappingProxyType(
+        fixed_flat_params=frozendict(
             {
                 owner: regime.solution.resolved_fixed_params
                 for owner, regime in canonical_regimes.items()
@@ -2195,7 +2194,7 @@ def install_composition_policy_queries(
     canonical_regimes: Mapping[RegimeName, Regime],
     contexts: Mapping[RegimeName, SolverBuildContext],
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Install Full roots for the periods of regimes that declare a composition action.
 
     Periods of one regime whose query graphs trace the same programs run the
@@ -2253,18 +2252,18 @@ def install_composition_policy_queries(
                 canonical_regimes[owner],
                 solution=replace(
                     solution,
-                    period_kernels=MappingProxyType(kernels),
+                    period_kernels=frozendict(kernels),
                     # Grid search, the one solver a query admits, keys each period
                     # with a law plan apart. A query kernel takes the plan's nodes
                     # as operands and its structure holds the rest of the plan, so
                     # the group shares one key.
-                    solver_period_group_keys=MappingProxyType(
+                    solver_period_group_keys=frozendict(
                         {
                             period: solver_keys[traced_at.get(period, period)]
                             for period in solver_keys
                         }
                     ),
-                    period_signatures=MappingProxyType(
+                    period_signatures=frozendict(
                         {
                             period: (
                                 signature,
@@ -2282,7 +2281,7 @@ def install_composition_policy_queries(
                     ),
                 ),
             )
-    return MappingProxyType(updated)
+    return frozendict(updated)
 
 
 type _Structure = tuple[object, ...]  # noqa: PAN001 - a query node's fields share only object

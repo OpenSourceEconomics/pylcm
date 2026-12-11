@@ -1,7 +1,6 @@
 """CPU assembly admits all retained chunks and every published record field."""
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import jax._src.core
@@ -24,10 +23,8 @@ from tests.simulation.test_population_allocation_budget import (
 def _record(*, start: int) -> PeriodRegimeSimulationData:
     return PeriodRegimeSimulationData(
         V_arr=jnp.asarray([[start, -0.0], [start + 1, jnp.nan]]),
-        actions=MappingProxyType({"action": jnp.asarray([start, start + 1.0])}),
-        states=MappingProxyType(
-            {"state": jnp.asarray([start, start + 1], dtype=jnp.int32)}
-        ),
+        actions=frozendict({"action": jnp.asarray([start, start + 1.0])}),
+        states=frozendict({"state": jnp.asarray([start, start + 1], dtype=jnp.int32)}),
         in_regime=jnp.asarray([True, False]),
         own_member=jnp.asarray([0, 1], dtype=jnp.int32),
         nested_policy_fallback=jnp.asarray([False, True]),
@@ -50,7 +47,7 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
     second = _record(start=2)
     originals = (_leaves(first), _leaves(second))
     chunks = [{"alive": {0: first}}, {"alive": {0: second}}]
-    raw = MappingProxyType({"alive": MappingProxyType({0: first})})
+    raw = frozendict({"alive": frozendict({0: first})})
     regimes = _stateful_target_model()._regimes
     low = _memory(inputs=originals, budget=1)
     with monkeypatch.context() as guard:

@@ -1,5 +1,4 @@
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -65,7 +64,7 @@ def test_inert_metadata_comparison_is_false_for_a_value_of_another_exact_type(
     assert _same_inert_pytree_metadata(actual=actual, expected=expected) is False
 
 
-_NODES: MappingProxyType[str, FloatND | IntND] = MappingProxyType(
+_NODES: frozendict[str, FloatND | IntND] = frozendict(
     {"wealth": jnp.asarray([0.0, 1.0])}
 )
 
@@ -79,4 +78,4 @@ def test_placed_build_context_nodes_stay_read_only_mappings() -> None:
         devices=(jax.devices()[0],),
     )
 
-    assert type(placed["state_nodes"]) is MappingProxyType
+    assert type(placed["state_nodes"]) is frozendict

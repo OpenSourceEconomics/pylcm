@@ -13,7 +13,6 @@ release them.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from _lcm.continuation import ContinuationSpec
 from _lcm.engine import Regime
@@ -23,9 +22,9 @@ from _lcm.typing import RegimeName
 from lcm.solver_api import EGM_CONTINUATION, ArtifactKey
 
 # Leaf paths a shipped argument builder reads on the host, by artifact key.
-HOST_READ_CONTINUATION_LEAVES: MappingProxyType[
-    ArtifactKey, tuple[tuple[str, ...], ...]
-] = MappingProxyType({EGM_CONTINUATION: (("breakpoints",),)})
+HOST_READ_CONTINUATION_LEAVES: frozendict[ArtifactKey, tuple[tuple[str, ...], ...]] = (
+    frozendict({EGM_CONTINUATION: (("breakpoints",),)})
+)
 
 
 def undeclared_read_pins(
@@ -71,9 +70,9 @@ def undeclared_read_pins(
 
 def _continuation_specs(
     *, regimes: Mapping[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, ContinuationSpec]:
+) -> frozendict[RegimeName, ContinuationSpec]:
     """Return the continuation spec of every regime that publishes one."""
-    return MappingProxyType(
+    return frozendict(
         {
             regime_name: regime.solution.continuation_spec
             for regime_name, regime in regimes.items()

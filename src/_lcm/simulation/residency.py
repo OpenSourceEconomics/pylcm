@@ -24,7 +24,6 @@ lifetime, and no pointer survives the call that measured it.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 
@@ -39,7 +38,7 @@ type _Spans = tuple[tuple[int, int], ...]
 class DeviceBufferFootprint:
     """A union of half-open payload address intervals on each actual device."""
 
-    spans: MappingProxyType[jax.Device, _Spans]
+    spans: frozendict[jax.Device, _Spans]
     """Merged address intervals; CPU0 and GPU0 remain different device keys."""
 
     def __post_init__(self) -> None:
@@ -47,7 +46,7 @@ class DeviceBufferFootprint:
         object.__setattr__(
             self,
             "spans",
-            MappingProxyType(
+            frozendict(
                 {
                     device: _merge_spans(spans=tuple(spans))
                     for device, spans in self.spans.items()
@@ -75,7 +74,7 @@ def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
         for leaf in (node,) if view_copies is None else view_copies:
             _add_spans(leaf=leaf, spans_by_device=spans_by_device)
     return DeviceBufferFootprint(
-        spans=MappingProxyType(
+        spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
     )
@@ -120,7 +119,7 @@ def union_buffer_footprints(
             spans = footprint.spans.get(device, ())
             spans_by_device.setdefault(device, []).extend(spans)
     return DeviceBufferFootprint(
-        spans=MappingProxyType(
+        spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
     )
@@ -155,14 +154,14 @@ def resident_bytes_by_device(
     live: DeviceBufferFootprint,
     arguments: DeviceBufferFootprint,
     devices: tuple[jax.Device, ...],
-) -> MappingProxyType[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Count live bytes outside the actual arguments already in compiler peaks.
 
     Subtract only each argument's covered address range on the same actual device.
     A source array whose copied destination is an argument remains charged, and a
     larger source sharing a smaller argument's start retains its uncovered bytes.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             device: _uncovered_bytes(
                 live=live.spans.get(device, ()),
@@ -203,7 +202,7 @@ def require_transfer_headroom(
             )
     resident = resident_bytes_by_device(
         live=live,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     for device in devices:

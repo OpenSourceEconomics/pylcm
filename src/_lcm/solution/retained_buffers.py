@@ -22,7 +22,6 @@ metadata contains no payload arrays. Host NumPy storage is not JAX device storag
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -180,9 +179,7 @@ class _RetainedBuffers:
         elif (lazy_entries := lazy_entries_of_view(view_id=id(value))) is not None:
             # Reading an entry would load it; the stored entries are what it holds.
             self.collect(lazy_entries)
-        elif type(value) in (dict, MappingProxyType) and isinstance(
-            value, dict | MappingProxyType
-        ):
+        elif type(value) in (dict, frozendict) and isinstance(value, dict | frozendict):
             for child in value.values():
                 self.collect(child)
         elif type(value) in (tuple, list) and isinstance(value, tuple | list):

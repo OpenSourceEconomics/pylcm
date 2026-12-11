@@ -9,7 +9,6 @@ draw before dispatching the numerical kernels.
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import pytest
@@ -180,7 +179,7 @@ def test_param_check_failure_surfaces_from_solve() -> None:
 
 def test_solver_publishing_no_check_leaves_the_seam_empty() -> None:
     """Kernels default to no parameter-dependent preconditions."""
-    kernels = SolutionKernels(period_kernels=MappingProxyType({}))
+    kernels = SolutionKernels(period_kernels=frozendict({}))
 
     assert kernels.param_checks == ()
 
@@ -188,9 +187,7 @@ def test_solver_publishing_no_check_leaves_the_seam_empty() -> None:
 def test_param_checks_are_a_mapping_free_tuple() -> None:
     """The published checks are an ordered tuple, so the engine runs them in order."""
     check = _RecordingCheck()
-    kernels = SolutionKernels(
-        period_kernels=MappingProxyType({}), param_checks=(check,)
-    )
+    kernels = SolutionKernels(period_kernels=frozendict({}), param_checks=(check,))
 
     assert isinstance(kernels.param_checks, tuple)
     assert not isinstance(kernels.param_checks, Mapping)

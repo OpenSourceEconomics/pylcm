@@ -18,8 +18,6 @@ to the brute solver's consumption-grid resolution; the value-parity test that
 asserts this is GPU-gated like the solve above.
 """
 
-from types import MappingProxyType
-
 import numpy as np
 import pytest
 
@@ -45,12 +43,10 @@ def _next_regime_code() -> int:
 
 _NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
 
-_KEEPER_LAWS = MappingProxyType(
-    {"keeper": _NON_TERMINAL_LAW, "dead": _NON_TERMINAL_LAW}
-)
+_KEEPER_LAWS = frozendict({"keeper": _NON_TERMINAL_LAW, "dead": _NON_TERMINAL_LAW})
 
 
-def _finalized_keeper_regimes() -> MappingProxyType[RegimeName, FinalizedUserRegime]:
+def _finalized_keeper_regimes() -> frozendict[RegimeName, FinalizedUserRegime]:
     """Finalize the keeper regimes as the model build does, without solving.
 
     Finalization injects the default Bellman aggregator `H` and validates
@@ -60,7 +56,7 @@ def _finalized_keeper_regimes() -> MappingProxyType[RegimeName, FinalizedUserReg
     return finalize_regimes(
         user_regimes={"keeper": build_working_regime(), "dead": dead},
         laws=_KEEPER_LAWS,
-        derived_categoricals=MappingProxyType({}),
+        derived_categoricals=frozendict({}),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )

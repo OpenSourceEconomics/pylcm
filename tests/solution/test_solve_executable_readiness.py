@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NotRequired, Self, TypedDict, Unpack, cast
 
 import jax
@@ -53,7 +52,7 @@ from tests.test_solver_api_out_of_tree import RegimeId as CounterRegimeId
 
 
 class _BindKwargs(TypedDict):
-    cores: MappingProxyType[str, backward_induction.PlannedCore]
+    cores: frozendict[str, backward_induction.PlannedCore]
     cache: backward_induction.PeriodTransferCache
     pending_work: NotRequired[backward_induction.PendingSolveWork | None]
 
@@ -61,9 +60,7 @@ class _BindKwargs(TypedDict):
 class _ExtraKernelKwargs(TypedDict):
     regime_name: NotRequired[RegimeName]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: NotRequired[
-        MappingProxyType[backward_induction._EdgeKey, FloatND]
-    ]
+    next_edge_to_V_arr: NotRequired[frozendict[backward_induction._EdgeKey, FloatND]]
     period_solution: NotRequired[Mapping[RegimeName, FloatND]]
     retain_replay: NotRequired[bool]
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
@@ -213,7 +210,7 @@ class _TwoProgramSolver(Solver):
             disposition_reason="fixed_matrix_fixture",
         )
         kernel = _TwoProgramKernel(
-            programs=MappingProxyType({"producer": producer, "consumer": consumer})
+            programs=frozendict({"producer": producer, "consumer": consumer})
         )
         return SolutionKernels(
             period_kernels=dict.fromkeys(
@@ -284,7 +281,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
 
     def bind(
         **kwargs: Unpack[_BindKwargs],
-    ) -> MappingProxyType[str, backward_induction.PlannedCore]:
+    ) -> frozendict[str, backward_induction.PlannedCore]:
         cores = original_bind(**kwargs)
         names.update({id(core.compiled): name for name, core in cores.items()})
         return cores
@@ -359,7 +356,7 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
 
     def observe_bind(
         **kwargs: Unpack[_BindKwargs],
-    ) -> MappingProxyType[str, backward_induction.PlannedCore]:
+    ) -> frozendict[str, backward_induction.PlannedCore]:
         # Cached declarations never receive this solve's concrete owner.
         assert all(core.pending_work is None for core in kwargs["cores"].values())
         cores = bind(**kwargs)

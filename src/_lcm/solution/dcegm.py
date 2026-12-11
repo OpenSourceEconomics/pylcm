@@ -18,7 +18,6 @@ import logging
 import math
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import Annotated, cast
 
 import jax
@@ -605,7 +604,7 @@ class DCEGM(OneMarginSolver):
         # programs. The values variant drops the optional policy inside the
         # traced body so XLA can eliminate policy assembly when no selected
         # retention authority needs it.
-        programs_by_core: dict[int, MappingProxyType[str, CoreProgram]] = {}
+        programs_by_core: dict[int, frozendict[str, CoreProgram]] = {}
         period_kernels: dict[int, PeriodKernel] = {}
         period_group_keys: dict[int, Hashable] = {}
         own_bound_specs = () if query_model is None else (query_model.authority.bound,)
@@ -702,7 +701,7 @@ class DCEGM(OneMarginSolver):
                     replay_roles = _with_nested_feasibility_role(
                         roles=replay_roles, current_role=current_role
                     )
-                programs_by_core[id(core)] = MappingProxyType(
+                programs_by_core[id(core)] = frozendict(
                     {
                         "main": CoreProgram(
                             name="main",
@@ -770,8 +769,8 @@ class DCEGM(OneMarginSolver):
         return SolutionKernels(
             continuation_reader_capabilities=reader_capabilities or None,
             query_input_authorities=query_slots_by_period or None,
-            period_kernels=MappingProxyType(period_kernels),
-            period_group_keys=MappingProxyType(period_group_keys),
+            period_kernels=frozendict(period_kernels),
+            period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
                 template=context.place_on_regime_devices(template=build.carry_template),
                 layout=(
@@ -837,7 +836,7 @@ EULER_POINT_AXIS = "euler_point"
 
 _STOCHASTIC_NODE_WIDTH_KEYWORD = "_lcm_stochastic_node_width"
 
-_TILED_AXIS_WIDTH_KEYWORDS = MappingProxyType(
+_TILED_AXIS_WIDTH_KEYWORDS = frozendict(
     {
         CELL_AXIS: "_lcm_cell_width",
         SAVINGS_POINT_AXIS: "_lcm_savings_point_width",
@@ -874,7 +873,7 @@ def _dcegm_query_slots_and_capabilities(
     own_slot = tuple((regime_name, period, bound) for bound in own_bound_specs)
     query_slots = (*child_slots, *own_slot) or None
     capabilities = (
-        MappingProxyType(
+        frozendict(
             {
                 target: child_queries[target].capabilities
                 for target in plan.query_targets
@@ -980,10 +979,10 @@ def _stochastic_node_axis(
 class EGMStepBuild:
     """What one regime's DC-EGM step build hands its period kernels."""
 
-    steps: MappingProxyType[int, EGMStepFunction[_DCEGMStepOutput]]
+    steps: frozendict[int, EGMStepFunction[_DCEGMStepOutput]]
     """Per-period step function; periods sharing a configuration share one."""
 
-    step_group_keys: MappingProxyType[int, Hashable]
+    step_group_keys: frozendict[int, Hashable]
     """Per-period key of the configuration group whose step the period got.
 
     Built from continuation targets and declared signatures alone, so two
@@ -1001,9 +1000,7 @@ class EGMStepBuild:
     row_discrete_state_names: tuple[StateName, ...]
     """Discrete states leading every carry and policy row, in row order."""
 
-    stochastic_node_axes_by_period: MappingProxyType[
-        int, tuple[tuple[StateName, int], ...]
-    ]
+    stochastic_node_axes_by_period: frozendict[int, tuple[tuple[StateName, int], ...]]
     """Each period core's actual child stochastic mesh, as state names and counts."""
 
     row_passive_state_names: tuple[StateName, ...]
@@ -1227,7 +1224,7 @@ def declare_dcegm_carry_reads(
     """
     return replace(
         kernels,
-        period_kernels=MappingProxyType(
+        period_kernels=frozendict(
             {
                 period: dcegm_kernel_with_declared_reads(
                     kernel=kernel, context=context, period=period
@@ -1280,7 +1277,7 @@ def dcegm_kernel_with_declared_reads(
             core_key="main",
         )
     )
-    programs = MappingProxyType(
+    programs = frozendict(
         {
             key: replace(
                 program,
@@ -1354,7 +1351,7 @@ class _DCEGMArgumentBuilder:
         """Read original nonclock inputs before the supplied original clock stage."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
         flat_params = cast("FlatParams", context.flat_params)
-        return MappingProxyType(
+        return frozendict(
             {
                 **dict(state_action_space.states),
                 "next_regime_to_continuation": _carry_subset(
@@ -1418,7 +1415,7 @@ class _DCEGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require the two retention-scoped variants."""
-        programs = MappingProxyType(dict(self._core_programs))
+        programs = frozendict(dict(self._core_programs))
         if tuple(programs) != ("main", "replay"):
             msg = (
                 "A DC-EGM kernel publishes exactly 'main' and 'replay'; got "
@@ -1448,7 +1445,7 @@ class _DCEGMPeriodKernel:
             return self
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: bind_core_program_fixed_params(
                         program=program, params=egm_fixed
@@ -1616,7 +1613,7 @@ def _carry_subset(
     *,
     next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
     stateful_targets: frozenset[RegimeName],
-) -> MappingProxyType[RegimeName, EGMCarry]:
+) -> frozendict[RegimeName, EGMCarry]:
     """Return the carries a regime's EGM core actually reads.
 
     Each core only ever indexes `next_regime_to_continuation[target]` for its
@@ -1629,7 +1626,7 @@ def _carry_subset(
     filtered pytree structure matches between lowering and call. Membership is
     tested defensively because a target need not publish a carry in every model.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: _typed_child_carry(payload=next_regime_to_continuation[name])
             for name in next_regime_to_continuation

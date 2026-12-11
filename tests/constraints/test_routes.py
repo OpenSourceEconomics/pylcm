@@ -17,7 +17,6 @@ disposed of alike.
 # A compiled payload the planner carries without reading it.
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import pytest
 
@@ -58,15 +57,15 @@ def _spendable(*, wealth: FloatND, consumption: FloatND) -> FloatND:
     return wealth - consumption
 
 
-def _pool() -> MappingProxyType[FunctionName, Callable[..., FloatND]]:
-    return MappingProxyType({"spendable": _spendable})
+def _pool() -> frozendict[FunctionName, Callable[..., FloatND]]:
+    return frozendict({"spendable": _spendable})
 
 
 def _site(
     *,
     stage: str = "state_action",
     available_names: frozenset[str] | None = None,
-    pool: MappingProxyType[FunctionName, Callable[..., FloatND]] | None = None,
+    pool: frozendict[FunctionName, Callable[..., FloatND]] | None = None,
     structural_proofs: tuple[StructuralProof, ...] = (),
     boundary_compilers: tuple[BoundaryCompiler, ...] = (),
 ) -> ConstraintSite:
@@ -106,13 +105,13 @@ def _context(*, phase: str = "solve") -> ConstraintContext:
     return ConstraintContext(
         regime_name="working",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=MappingProxyType({}),
+        grids=frozendict({}),
         function_names=frozenset({"spendable"}),
         param_names=frozenset(),
     )
 
 
-def _borrowing() -> MappingProxyType[str, ProcessedConstraint]:
+def _borrowing() -> frozendict[str, ProcessedConstraint]:
     """`spendable >= 0`, which names a helper rather than the helper's leaves."""
     return normalize_constraints(constraints={"borrowing": ref("spendable") >= 0.0})
 
@@ -455,7 +454,7 @@ def test_every_declared_constraint_is_disposed_of_whatever_its_shape() -> None:
 def test_declaring_no_constraints_plans_to_nothing() -> None:
     """An empty pool is nothing to decide, not an error."""
     plan = plan_constraints(
-        constraints=MappingProxyType({}), routes=(_route(_site()),), context=_context()
+        constraints=frozendict({}), routes=(_route(_site()),), context=_context()
     )
 
     assert plan.entries == ()

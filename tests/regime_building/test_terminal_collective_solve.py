@@ -12,8 +12,6 @@ household's joint argmax differs from either member's own preferred action
 high wage her working wins jointly).
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 
@@ -78,13 +76,13 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
             laws=laws,
         ),
         ages=ages,
-        regime_names_to_ids=MappingProxyType({"couple": jnp.int32(0)}),
+        regime_names_to_ids=frozendict({"couple": jnp.int32(0)}),
         enable_jit=False,
     )
 
     _bi_result = solve(
         program_fingerprint="test_terminal_collective_solve",
-        flat_params=MappingProxyType({"couple": MappingProxyType({})}),
+        flat_params=frozendict({"couple": frozendict({})}),
         ages=ages,
         regimes=regimes,
         logger=get_logger(log_level="off"),

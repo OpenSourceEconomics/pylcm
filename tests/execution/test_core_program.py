@@ -4,7 +4,6 @@ import functools
 import inspect
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -126,7 +125,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=_hard_max_core,
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(dict(arguments)),
         requirements=CoreExecutionRequirements(
             reduced_axes=(_axis() if axis is None else axis,)
         ),
@@ -240,7 +239,7 @@ def _value_consumer_program(
     return MaterializedCoreProgram(
         name="main",
         function=_unused_value_consumer_core,
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(dict(arguments)),
         requirements=CoreExecutionRequirements(value_reads=accesses),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
@@ -396,7 +395,7 @@ class _Provider:
     program: CoreProgram
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
-        return MappingProxyType({"main": self.program})
+        return frozendict({"main": self.program})
 
 
 def test_core_program_graph_is_the_native_structural_seam() -> None:
@@ -456,7 +455,7 @@ def test_explicit_value_program_rejects_wrong_lowered_metadata_before_compile(
     program = MaterializedCoreProgram(
         name="main",
         function=function,
-        arguments=MappingProxyType({"value": template}),
+        arguments=frozendict({"value": template}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -531,7 +530,7 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
 
     assert program.disposition is CoreExecutionDisposition.PLANNED
     assert program.disposition_reason is None
-    assert isinstance(materialized.arguments, MappingProxyType)
+    assert isinstance(materialized.arguments, frozendict)
     assert tuple(materialized.arguments) == (
         "liquid",
         "consumption",
@@ -747,7 +746,7 @@ def test_an_unplanned_program_refuses_a_resolved_input_transfer_plan(
     program = MaterializedCoreProgram(
         name="main",
         function=_unused_value_consumer_core,
-        arguments=MappingProxyType({}),
+        arguments=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=disposition,
@@ -971,9 +970,9 @@ def test_resolver_rejects_reduction_with_an_unhashable_semantic_key() -> None:
 
 def _zero_values(
     *, templates: Mapping[RegimeName, jax.ShapeDtypeStruct]
-) -> MappingProxyType[RegimeName, FloatND]:
+) -> frozendict[RegimeName, FloatND]:
     """Return a zero array, laid out like each abstract V template, per regime."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: jax.device_put(jnp.zeros(t.shape, t.dtype), t.sharding)
             for name, t in templates.items()

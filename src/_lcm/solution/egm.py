@@ -12,7 +12,6 @@ import inspect
 import logging
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, NamedTuple, cast, overload
 
 import jax
@@ -768,7 +767,7 @@ class EGM(OneMarginSolver):
                     child_capabilities[group_key] = core.next_dc_query.capabilities
             period_group_keys[period] = group_key
             if group_key in child_capabilities:
-                reader_capabilities[period] = MappingProxyType(
+                reader_capabilities[period] = frozendict(
                     {target: child_capabilities[group_key]}
                 )
             query_slots = (
@@ -817,8 +816,8 @@ class EGM(OneMarginSolver):
         kernels = SolutionKernels(
             query_input_authorities=query_slots_by_period or None,
             continuation_reader_capabilities=reader_capabilities or None,
-            period_kernels=MappingProxyType(period_kernels),
-            period_group_keys=MappingProxyType(period_group_keys),
+            period_kernels=frozendict(period_kernels),
+            period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
                 template=replace(
                     _build_one_asset_carry_template(liquid_grid=liquid_grid),
@@ -870,7 +869,7 @@ class _BoundEGM(EGM):
 
 # The carry rows `_EGMArgumentBuilder.__call__` flattens into named program
 # arguments, keyed by the leaf path each row occupies in the target's payload.
-_EGM_ARGUMENT_BY_LEAF: MappingProxyType[tuple[str, ...], str] = MappingProxyType(
+_EGM_ARGUMENT_BY_LEAF: frozendict[tuple[str, ...], str] = frozendict(
     {
         ("endog_grid",): "next_liquid_grid",
         ("value",): "next_value",
@@ -893,7 +892,7 @@ def declare_egm_carry_reads(
     """
     return replace(
         kernels,
-        period_kernels=MappingProxyType(
+        period_kernels=frozendict(
             {
                 period: _with_declared_carry_reads(
                     kernel=kernel, context=context, period=period
@@ -1167,7 +1166,7 @@ def _build_egm_period_kernel(
         ),
     )
     return _EGMPeriodKernel(
-        _core_programs=MappingProxyType({"main": program}),
+        _core_programs=frozendict({"main": program}),
         regime_name=regime_name,
         continuation_target=continuation_target,
         liquid_state=liquid_state,
@@ -1217,7 +1216,7 @@ class _EGMArgumentBuilder:
     compute_regime_transition_probs: RegimeTransitionFunction | None
     """The regime's transition probabilities, possibly periodized by age."""
 
-    bound_params: Mapping[QualifiedName, ParamsLeaf] = MappingProxyType({})
+    bound_params: Mapping[QualifiedName, ParamsLeaf] = frozendict({})
     """Fixed params bound into the core, kept so the law can read them too."""
     current_query: ScalarEGMQuery | None = None
     """Installed source floor evaluator, absent on literal and legacy adapters."""
@@ -1280,7 +1279,7 @@ class _EGMArgumentBuilder:
         if self.has_child_query:
             prefix = f"{self.continuation_target}__"
             child_args = {
-                "next_query_pool": MappingProxyType(
+                "next_query_pool": frozendict(
                     {
                         **{
                             name.removeprefix(prefix): value
@@ -1298,7 +1297,7 @@ class _EGMArgumentBuilder:
             child_args["next_resource_age"] = cast("TimeAxis", context.ages).values[
                 self.literal_dc_resources.target_period
             ]
-        return MappingProxyType(
+        return frozendict(
             {
                 "liquid": state_action_space.states[self.liquid_state],
                 "next_liquid_grid": leaves[("endog_grid",)],
@@ -1564,7 +1563,7 @@ class _EGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the `main` program."""
-        programs = MappingProxyType(dict(self._core_programs))
+        programs = frozendict(dict(self._core_programs))
         if tuple(programs) != ("main",):
             msg = (
                 "An EGM kernel publishes exactly the program 'main'; got "
@@ -1594,13 +1593,13 @@ class _EGMPeriodKernel:
         argument_builder = cast("_EGMArgumentBuilder", program.argument_builder)
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     "main": replace(
                         bind_core_program_fixed_params(program=program, params=bound),
                         argument_builder=replace(
                             argument_builder,
-                            bound_params=MappingProxyType(
+                            bound_params=frozendict(
                                 {**argument_builder.bound_params, **bound}
                             ),
                         ),

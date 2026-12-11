@@ -18,7 +18,6 @@ bind from the union of the regime's own parameters and its edges' parameters
 """
 
 from collections.abc import Iterator
-from types import MappingProxyType
 from typing import cast
 
 from dags.tree import tree_path_from_qname
@@ -38,7 +37,7 @@ FALLBACK = "fallback"
 # A predicate or route slot sits at least at `<target>__<entry>__<param>`.
 _MIN_GATED_SLOT_DEPTH = 3
 
-_EMPTY: FlatRegimeParams = MappingProxyType({})
+_EMPTY: FlatRegimeParams = frozendict({})
 
 
 # keyword-only-exempt: primary-argument=flat_params
@@ -91,7 +90,7 @@ def regime_kernel_params(
     if not edges:
         return own
     _fail_if_own_and_edge_keys_collide(own=own, edges=edges, regime_name=regime_name)
-    return MappingProxyType({**own, **edges})
+    return frozendict({**own, **edges})
 
 
 def _fail_if_own_and_edge_keys_collide(

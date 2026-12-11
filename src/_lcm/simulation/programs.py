@@ -34,7 +34,6 @@ import dataclasses
 import inspect
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import ClassVar, TypedDict, cast
 
 import jax
@@ -158,19 +157,17 @@ type ActionPartsDecisionOutput = tuple[
 def build_simulation_programs(
     *,
     context: SolverBuildContext,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
-    per_agent_decisions: MappingProxyType[int, Callable[..., PytreeValue]],
-    per_agent_transitions: MappingProxyType[int, _PerAgentFunction],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
+    per_agent_decisions: frozendict[int, Callable[..., PytreeValue]],
+    per_agent_transitions: frozendict[int, _PerAgentFunction],
     per_agent_route: _PerAgentFunction | None,
     simulation_state_names: tuple[StateOrActionName, ...],
     active_periods: tuple[int, ...],
     has_gated_edges: bool,
-    type_local_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = (
-        MappingProxyType({})
-    ),
-    type_local_per_agent_decisions: MappingProxyType[
+    type_local_Q_and_F_functions: frozendict[int, QAndFFunction] = (frozendict({})),
+    type_local_per_agent_decisions: frozendict[
         int, Callable[..., PytreeValue]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> SimulationPrograms:
     """Declare one regime's decision, transition, and route programs.
 
@@ -346,19 +343,19 @@ def build_simulation_programs(
             )
 
     return SimulationPrograms(
-        decision=MappingProxyType(decision),
-        transition=MappingProxyType(transition),
-        route=MappingProxyType(route),
-        type_local_decision=MappingProxyType(type_local_decision),
-        action_values=MappingProxyType(action_values),
+        decision=frozendict(decision),
+        transition=frozendict(transition),
+        route=frozendict(route),
+        type_local_decision=frozendict(type_local_decision),
+        action_values=frozendict(action_values),
     )
 
 
 def _decision_programs(
     *,
     context: SolverBuildContext,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
-    per_agent_decisions: MappingProxyType[int, Callable[..., PytreeValue]],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
+    per_agent_decisions: frozendict[int, Callable[..., PytreeValue]],
     simulation_state_names: tuple[StateOrActionName, ...],
     active_periods: tuple[int, ...],
     streams_actions: bool,
@@ -485,7 +482,7 @@ def attach_gated_simulation_programs(
                     program_name=GATE_FOLD_PROGRAM
                 ),
                 requirements=CoreExecutionRequirements(),
-                output_roles=MappingProxyType(
+                output_roles=frozendict(
                     dict.fromkeys(folded_targets, GATED_CONTINUATION)
                 ),
                 disposition=CoreExecutionDisposition.PLANNED,
@@ -506,14 +503,14 @@ def attach_gated_simulation_programs(
                     tiled_axes=(agent_axis(state_names=regime.simulation.state_names),)
                 ),
                 output_roles=(
-                    MappingProxyType(
+                    frozendict(
                         {
-                            target: MappingProxyType(
+                            target: frozendict(
                                 {
                                     "closed": GATED_ROUTE_MASK,
-                                    "projected": MappingProxyType(
+                                    "projected": frozendict(
                                         {
-                                            fallback: MappingProxyType(
+                                            fallback: frozendict(
                                                 dict.fromkeys(
                                                     regimes[
                                                         fallback
@@ -546,8 +543,8 @@ def attach_gated_simulation_programs(
                 regime.simulation,
                 programs=dataclasses.replace(
                     regime.simulation.programs,
-                    gate_fold=MappingProxyType(fold),
-                    gate_route=MappingProxyType(route),
+                    gate_fold=frozendict(fold),
+                    gate_route=frozendict(route),
                 ),
             ),
         )
@@ -609,7 +606,7 @@ def gated_simulation_programs_ready(
 
 def forward_regimes_by_period(
     *, regimes: Mapping[RegimeName, Regime], n_steps: int
-) -> tuple[MappingProxyType[RegimeName, Regime], ...]:
+) -> tuple[frozendict[RegimeName, Regime], ...]:
     """Return, per period, the regimes whose forward programs simulation runs.
 
     A `(period, regime)` pair is forward work only when an agent can occupy it:
@@ -638,7 +635,7 @@ def forward_regimes_by_period(
 
 def order_targets_before_fallbacks(
     *, active: Mapping[RegimeName, Regime], regimes: Mapping[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Order a period's regimes so each gated target runs before its fallbacks.
 
     An agent rerouted out of a gated target acts in a fallback regime in the
@@ -669,7 +666,7 @@ def order_targets_before_fallbacks(
             waiting[0],
         )
         ordered[ready] = active[ready]
-    return MappingProxyType(ordered)
+    return frozendict(ordered)
 
 
 class _GateFoldArguments(TypedDict):
@@ -737,13 +734,13 @@ class _GateFoldBody:
             regimes=self.regimes,
             period=self.period,
             next_regime_to_V_arr=arguments["next_regime_to_V_arr"],
-            base_state_action_spaces=MappingProxyType({}),
+            base_state_action_spaces=frozendict({}),
             target_states_by_target=arguments["target_states_by_target"],
             edge_values=arguments["edge_values"],
             flat_params=arguments["flat_params"],
             fold_age=arguments["fold_age"],
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 target: folded[target]
                 for target in self.regime.gated_edges

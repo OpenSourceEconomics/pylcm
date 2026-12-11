@@ -2,7 +2,6 @@
 
 import inspect
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -362,13 +361,13 @@ def test_actual_utility_feasibility_and_validity_share_one_floor_evaluation(
     evaluate = cast(
         "q_and_f_module._BoundUtilitiesAndF",
         builder(
-            functions=MappingProxyType(
+            functions=frozendict(
                 {
                     "floor": cast("EconFunction", floor),
                     "utility": cast("EconFunction", utility),
                 }
             ),
-            constraints=MappingProxyType(
+            constraints=frozendict(
                 {"borrowing": cast("ConstraintFunction", borrowing)}
             ),
             bound_specs=(_bound(),),
@@ -430,8 +429,8 @@ def test_terminal_action_evaluation_keeps_bound_status_separate_from_F(
         "q_and_f_module._TerminalCollectiveQAndF",
         q_and_f_module.get_Q_and_F_terminal_collective(
             flat_param_names=frozenset(),
-            functions=MappingProxyType(functions),
-            constraints=MappingProxyType(
+            functions=frozendict(functions),
+            constraints=frozendict(
                 {"borrowing": cast("ConstraintFunction", borrowing)}
             ),
             members=regime_members,
@@ -439,7 +438,7 @@ def test_terminal_action_evaluation_keeps_bound_status_separate_from_F(
         ),
     )
     evaluated = jax.jit(kernel.evaluated)(
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
         income=jnp.asarray(jnp.nan if invalid else 0.0),
         consumption=jnp.asarray(1.0),
     )
@@ -475,8 +474,8 @@ def test_nonterminal_action_evaluation_shares_flow_before_continuation(
 
     def continuation(
         **_kwargs: QAndFArg,
-    ) -> tuple[FloatND, MappingProxyType[RegimeName, FloatND]]:
-        return jnp.asarray(1.0), MappingProxyType({})
+    ) -> tuple[FloatND, frozendict[RegimeName, FloatND]]:
+        return jnp.asarray(1.0), frozendict({})
 
     def W(*, utility: FloatND, CE: FloatND) -> FloatND:
         return utility + CE
@@ -486,15 +485,13 @@ def test_nonterminal_action_evaluation_shares_flow_before_continuation(
 
     utility_name = member_name(base="utility", member=regime_members[0])
     flow = q_and_f_module._get_U_and_F(
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "floor": cast("EconFunction", floor),
                 utility_name: cast("EconFunction", utility),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         utility_names=(utility_name,),
         bound_specs=(_bound(),),
     )
@@ -510,7 +507,7 @@ def test_nonterminal_action_evaluation_shares_flow_before_continuation(
         "Actual action evaluation needs bound transport."
     )
     evaluated = jax.jit(kernel.evaluated)(
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
         income=jnp.asarray(jnp.nan if invalid else 0.0),
         consumption=jnp.asarray(1.0),
     )
@@ -543,8 +540,8 @@ def test_private_flow_transport_does_not_shadow_user_inputs(*, evaluated: bool) 
 
     def continuation(
         **_kwargs: QAndFArg,
-    ) -> tuple[FloatND, MappingProxyType[RegimeName, FloatND]]:
-        return jnp.asarray(1.0), MappingProxyType({})
+    ) -> tuple[FloatND, frozendict[RegimeName, FloatND]]:
+        return jnp.asarray(1.0), frozendict({})
 
     def W(*, utility: FloatND, CE: FloatND) -> FloatND:
         return utility + CE
@@ -553,15 +550,13 @@ def test_private_flow_transport_does_not_shadow_user_inputs(*, evaluated: bool) 
         return {}
 
     flow = q_and_f_module._get_U_and_F(
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "floor": cast("EconFunction", floor),
                 "utility": cast("EconFunction", utility),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     kernel = q_and_f_module._CollectiveQAndF(
@@ -573,7 +568,7 @@ def test_private_flow_transport_does_not_shadow_user_inputs(*, evaluated: bool) 
         continuation_reads=frozenset(),
     )
     result = jax.jit(kernel.evaluated if evaluated else kernel)(
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
         income=jnp.asarray(0.0),
         utilities_and_F=jnp.asarray(3.0),
     )
@@ -621,10 +616,8 @@ def test_literal_floors_keep_the_feature_free_utility_feasibility_path() -> None
         return savings >= 0.0
 
     evaluate = q_and_f_module._get_U_and_F(
-        functions=MappingProxyType({"utility": cast("EconFunction", utility)}),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        functions=frozendict({"utility": cast("EconFunction", utility)}),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(bound,),
     )
     assert not hasattr(evaluate, "evaluated"), (

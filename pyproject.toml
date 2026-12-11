@@ -466,7 +466,7 @@ rules.invalid-ignore-comment = "error"
 rules.invalid-legacy-positional-parameter = "error"
 rules.redundant-cast = "error"
 rules.unknown-rule-in-ignore-comment = "error"
-rules.unused-awaitable = "error"
+rules.unused-coroutine = "error"
 rules.unused-ignore-comment = "error"
 
 [tool.pytest]

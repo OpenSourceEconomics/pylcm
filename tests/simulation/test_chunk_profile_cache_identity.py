@@ -12,7 +12,7 @@ import threading
 import weakref
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from functools import partial
-from types import CodeType, MappingProxyType
+from types import CodeType
 from typing import Never, Unpack
 
 import jax
@@ -141,7 +141,7 @@ def test_repeated_call_same_metadata_reuses_profile_and_reruns_admission(
         profile: SimulationChunkProfile,
         resident: Mapping[jax.Device, int],
         devices: tuple[jax.Device, ...],
-    ) -> MappingProxyType[jax.Device, int]:
+    ) -> frozendict[jax.Device, int]:
         admission_calls.append(1)
         return original_required(profile=profile, resident=resident, devices=devices)
 
@@ -198,8 +198,8 @@ def _key_for_initial_conditions(
         regimes=regimes,
         call_inputs=SimulationCallInputs(
             devices=runtime.agent_devices,
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
         values={},
         policies=None,
@@ -330,8 +330,8 @@ def test_key_is_stable_and_versioned() -> None:
         "regimes": regimes,
         "call_inputs": SimulationCallInputs(
             devices=(jax.devices()[0],),
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
         "values": {},
         "policies": None,

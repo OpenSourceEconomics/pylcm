@@ -4,7 +4,6 @@ import dataclasses
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -186,7 +185,7 @@ def _squared_shock(eps: FloatND) -> FloatND:
     return eps * eps
 
 
-def _runtime_scale_model(*, fixed_params: UserParams = MappingProxyType({})) -> Model:
+def _runtime_scale_model(*, fixed_params: UserParams = frozendict({})) -> Model:
     return Model(
         regimes={
             "alive": Regime(
@@ -964,7 +963,7 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
                 regime=regime,
                 flat_params={},
                 keys={"eps": keys},
-                overrides=MappingProxyType({}),
+                overrides=frozendict({}),
             ),
             "period": jnp.int32(0),
             "age": jnp.int32(0),
@@ -1412,7 +1411,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
     devices = tuple(profile.output_reservation)
     resident = resident_bytes_by_device(
         live=measure_buffer_footprint(tree=()),
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     full = _required_bytes(profile=profile, resident=resident, devices=devices)
@@ -1426,7 +1425,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
     )
     omitted = replace(
         profile,
-        output_reservation=MappingProxyType(
+        output_reservation=frozendict(
             {
                 device: amount - physical_bytes // len(devices)
                 for device, amount in profile.output_reservation.items()

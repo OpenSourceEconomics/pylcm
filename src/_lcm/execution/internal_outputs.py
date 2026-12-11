@@ -9,7 +9,6 @@ the exact shapes, dtypes and weak typing it will receive instead of a stand-in.
 import dataclasses
 import functools
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -61,10 +60,10 @@ class ResolvedProducer:
     function: Callable[..., PytreeValue]
     """The exact callable the engine lowers for this program."""
 
-    internal_input_templates: MappingProxyType[ReferenceName, ShapeDtypePytree]
+    internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree]
     """Abstract subtrees the program reads from its own producers."""
 
-    static_kwargs: MappingProxyType[str, int]
+    static_kwargs: frozendict[str, int]
     """Planner-owned width bindings, passed to JAX as static keyword arguments."""
 
     internal_outputs: tuple[InternalOutputSpec, ...]
@@ -98,8 +97,8 @@ def resolve_producer(
     return ResolvedProducer(
         name=program.name,
         function=program.function,
-        internal_input_templates=MappingProxyType(dict(templates)),
-        static_kwargs=MappingProxyType(dict(program.static_kwargs)),
+        internal_input_templates=frozendict(dict(templates)),
+        static_kwargs=frozendict(dict(program.static_kwargs)),
         internal_outputs=program.internal_outputs,
         abstract_output=jax.eval_shape(invocation, **program.arguments, **templates),
     )
@@ -109,7 +108,7 @@ def internal_input_templates(
     *,
     program: MaterializedCoreProgram,
     producers: Mapping[str, Mapping[Hashable, ResolvedProducer]],
-) -> MappingProxyType[ReferenceName, ShapeDtypePytree]:
+) -> frozendict[ReferenceName, ShapeDtypePytree]:
     """Return abstract templates for one program's internal inputs.
 
     Each template is the subtree of the producer's abstract output that the
@@ -140,7 +139,7 @@ def internal_input_templates(
             producer_name=ref.producer,
             label=ref.label,
         )
-    return MappingProxyType(templates)
+    return frozendict(templates)
 
 
 def assert_internal_inputs(

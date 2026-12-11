@@ -6,7 +6,6 @@ can address every regime's parameters.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import overload
 
 from dags.tree import flatten_to_qnames, unflatten_from_qnames
@@ -32,21 +31,21 @@ class ParamsQnameDepth:
 @overload
 def flatten_regime_namespace(
     d: ParamsTemplate,
-) -> MappingProxyType[QualifiedName, str]: ...
+) -> frozendict[QualifiedName, str]: ...
 @overload
 def flatten_regime_namespace(
     d: UserParams,
-) -> MappingProxyType[QualifiedName, UserParamsLeaf]: ...
+) -> frozendict[QualifiedName, UserParamsLeaf]: ...
 @overload
 def flatten_regime_namespace[Leaf](
     d: Mapping[RegimeName, Mapping[str, Leaf]],
-) -> MappingProxyType[QualifiedName, Leaf]: ...
+) -> frozendict[QualifiedName, Leaf]: ...
 def flatten_regime_namespace[Leaf](
     d: ParamsTemplate | UserParams | Mapping[RegimeName, Mapping[str, Leaf]],
 ) -> (
-    MappingProxyType[QualifiedName, str]
-    | MappingProxyType[QualifiedName, UserParamsLeaf]
-    | MappingProxyType[QualifiedName, Leaf]
+    frozendict[QualifiedName, str]
+    | frozendict[QualifiedName, UserParamsLeaf]
+    | frozendict[QualifiedName, Leaf]
 ):
     """Flatten a nested regime-keyed mapping to qualified names.
 
@@ -61,7 +60,7 @@ def flatten_regime_namespace[Leaf](
         Immutable mapping with keys like `"regime__variable"`.
 
     """
-    return MappingProxyType(flatten_to_qnames(d))
+    return frozendict(flatten_to_qnames(d))
 
 
 def unflatten_regime_namespace[Leaf](

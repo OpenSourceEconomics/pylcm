@@ -1,7 +1,6 @@
 """Address destination taste draws by original agent row and period."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -112,9 +111,9 @@ def build_taste_stream_addresses(
     *,
     ages: TimeAxis,
     discrete_actions_by_regime: Mapping[RegimeName, Mapping[ActionName, DiscreteGrid]],
-) -> MappingProxyType[tuple[int, RegimeName], tuple[int, ...]]:
+) -> frozendict[tuple[int, RegimeName], tuple[int, ...]]:
     """Name each destination's taste stream independently of mutable action grids."""
-    return MappingProxyType(
+    return frozendict(
         {
             (step, regime): RandomAddress(kind="taste", name=regime).words()
             for step in range(step_count(ages))

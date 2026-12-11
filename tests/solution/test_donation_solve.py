@@ -8,7 +8,6 @@ non-donating twin publishes.
 import dataclasses
 import re
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -85,9 +84,9 @@ class _ReadableCounter:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
 def _counting_value(
@@ -162,11 +161,11 @@ class _CounterSolver(Solver):
                 donation_candidates=self.donation_candidates,
             )
             kernels[period] = _GraphKernel(
-                programs=MappingProxyType({"main": program}),
+                programs=frozendict({"main": program}),
                 continuation_key=_COUNTER,
             )
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=template, artifact_key=_COUNTER
             ),
@@ -280,15 +279,15 @@ def _donation(*, argument: str = "next_value") -> ResolvedDonation:
 def _mappings(*, value: FloatND) -> SolveInputMappings:
     """Rolling input mappings holding one regime value and nothing else."""
     return SolveInputMappings(
-        next_regime_to_V_arr=MappingProxyType({"alive": value}),
-        next_regime_to_continuation=MappingProxyType({}),
-        next_edge_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({"alive": value}),
+        next_regime_to_continuation=frozendict({}),
+        next_edge_to_V_arr=frozendict({}),
     )
 
 
 def _locate_donated(
     *,
-    donations: MappingProxyType[tuple[str, int, str], tuple[ResolvedDonation, ...]],
+    donations: frozendict[tuple[str, int, str], tuple[ResolvedDonation, ...]],
     programs: tuple[str, ...],
     value: FloatND,
     template: FloatND,
@@ -308,7 +307,7 @@ def test_two_programs_of_one_unit_may_not_donate_one_artifact() -> None:
     """One buffer is handed over once, whichever program of the unit names it."""
     with pytest.raises(ExecutionPlanningError, match="lowered two programs to donate"):
         _locate_donated(
-            donations=MappingProxyType(
+            donations=frozendict(
                 {
                     ("alive", 0, "main"): (_donation(),),
                     ("alive", 0, "second"): (_donation(argument="also_next"),),
@@ -327,7 +326,7 @@ def test_an_artifact_standing_at_its_template_is_not_donated() -> None:
 
     with pytest.raises(ExecutionPlanningError, match="not a solve input of its own"):
         _locate_donated(
-            donations=MappingProxyType({("alive", 0, "main"): (_donation(),)}),
+            donations=frozendict({("alive", 0, "main"): (_donation(),)}),
             programs=("main",),
             value=template,
             template=template,
@@ -343,7 +342,7 @@ def test_a_buffer_no_executable_produced_is_not_donated() -> None:
 
     with pytest.raises(ExecutionPlanningError, match="no compiled executable produced"):
         _locate_donated(
-            donations=MappingProxyType({("alive", 0, "main"): (_donation(),)}),
+            donations=frozendict({("alive", 0, "main"): (_donation(),)}),
             programs=("main",),
             value=value,
             template=jnp.zeros(3),
@@ -359,7 +358,7 @@ def test_a_buffer_a_second_key_still_names_is_not_donated() -> None:
 
     with pytest.raises(ExecutionPlanningError, match="still name"):
         _locate_donated(
-            donations=MappingProxyType({("alive", 0, "main"): (_donation(),)}),
+            donations=frozendict({("alive", 0, "main"): (_donation(),)}),
             programs=("main",),
             value=value,
             template=jnp.zeros(3),
@@ -411,7 +410,7 @@ def test_the_donation_set_is_part_of_the_lowering_key() -> None:
 
 def _plan_donations(
     *,
-    donations: MappingProxyType[
+    donations: frozendict[
         tuple[tuple[str, int, str], tuple[tuple[str, int], ...]],
         tuple[ResolvedDonation, ...],
     ],
@@ -424,7 +423,7 @@ def test_a_plan_donating_one_artifact_from_two_programs_is_refused() -> None:
     """A plan handing one buffer over twice names it before anything compiles."""
     with pytest.raises(ExecutionPlanningError, match=re.escape(repr(_VALUE))):
         _plan_donations(
-            donations=MappingProxyType(
+            donations=frozendict(
                 {
                     (("alive", 0, "main"), ()): (_donation(),),
                     (("alive", 0, "second"), ()): (_donation(argument="also_next"),),
@@ -439,7 +438,7 @@ def test_a_plan_donating_one_artifact_at_two_widths_of_one_program_is_accepted()
     """Two widths of one core are alternatives, so only one of them is dispatched."""
     assert (
         _plan_donations(
-            donations=MappingProxyType(
+            donations=frozendict(
                 {
                     (("alive", 0, "main"), ()): (_donation(),),
                     (("alive", 0, "main"), (("consumption", 4),)): (_donation(),),

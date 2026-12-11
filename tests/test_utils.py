@@ -1,5 +1,3 @@
-from types import MappingProxyType
-
 from _lcm.utils.containers import (
     ensure_containers_are_immutable,
     find_duplicates,
@@ -7,20 +5,20 @@ from _lcm.utils.containers import (
 
 
 def test_ensure_containers_are_immutable_simple_dict() -> None:
-    """Test conversion of a simple dict to MappingProxyType."""
+    """Test conversion of a simple dict to frozendict."""
     data = {"a": 1, "b": 2}
     result = ensure_containers_are_immutable(data)
-    assert isinstance(result, MappingProxyType)
+    assert isinstance(result, frozendict)
     assert result["a"] == 1
     assert result["b"] == 2
 
 
 def test_ensure_containers_are_immutable_nested_dict() -> None:
-    """Test conversion of nested dicts to MappingProxyType."""
+    """Test conversion of nested dicts to frozendict."""
     data = {"outer": {"inner": 1}}
     result = ensure_containers_are_immutable(data)
-    assert isinstance(result, MappingProxyType)
-    assert isinstance(result["outer"], MappingProxyType)
+    assert isinstance(result, frozendict)
+    assert isinstance(result["outer"], frozendict)
     assert result["outer"]["inner"] == 1
 
 
@@ -51,9 +49,9 @@ def test_ensure_containers_are_immutable_set_to_frozenset() -> None:
 
 def test_ensure_containers_are_immutable_already_immutable() -> None:
     """Test that already immutable containers are preserved."""
-    data = MappingProxyType({"a": (1, 2), "b": frozenset({3, 4})})
+    data = frozendict({"a": (1, 2), "b": frozenset({3, 4})})
     result = ensure_containers_are_immutable(data)
-    assert isinstance(result, MappingProxyType)
+    assert isinstance(result, frozendict)
     assert isinstance(result["a"], tuple)
     assert isinstance(result["b"], frozenset)
 
@@ -67,8 +65,8 @@ def test_ensure_containers_are_immutable_mixed() -> None:
         "scalar": 5,
     }
     result = ensure_containers_are_immutable(data)
-    assert isinstance(result, MappingProxyType)
-    assert isinstance(result["dict"], MappingProxyType)
+    assert isinstance(result, frozendict)
+    assert isinstance(result["dict"], frozendict)
     assert isinstance(result["list"], tuple)
     assert isinstance(result["set"], frozenset)
     assert result["scalar"] == 5

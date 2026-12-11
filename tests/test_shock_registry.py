@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import cloudpickle
 import jax.numpy as jnp
@@ -67,7 +66,7 @@ def test_model_shocks_snapshot_mapping() -> None:
     declarations = {"earnings": group}
     model = _model(shocks=declarations)
     declarations.clear()
-    assert model.shocks == MappingProxyType({"earnings": group})
+    assert model.shocks == frozendict({"earnings": group})
 
 
 @pytest.mark.parametrize("group_name", ["alive", "edges", "a__b", "group_", "_group"])

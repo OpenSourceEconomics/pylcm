@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
 from functools import partial, singledispatch
-from types import CodeType, FunctionType, MappingProxyType, ModuleType, SimpleNamespace
+from types import CodeType, FunctionType, ModuleType, SimpleNamespace
 from typing import NotRequired, TypeAliasType, TypedDict, Unpack, cast
 
 import dags.exceptions as dags_exceptions
@@ -1043,7 +1043,7 @@ def _phased_regime_declaration(
     *,
     slot: str,
     simulate: Callable[[int], int],
-) -> MappingProxyType[str, str | MappingProxyType[str, fingerprints._Reachable]]:
+) -> frozendict[str, str | frozendict[str, fingerprints._Reachable]]:
     """Project a regime whose `slot` varies by phase only in its simulate member."""
     phased = Phased(solve=_solve_law, simulate=simulate)
     law = phased if slot == "transition" else _solve_law
@@ -1166,7 +1166,7 @@ def test_trusted_frozen_dependencies_bind_their_semantic_state(
         LinSpacedGrid,
         np.dtype,
         partial,
-        MappingProxyType,
+        frozendict,
         inspect.Signature.empty,
         And,
         dags_exceptions.InvalidFunctionArgumentsError,
@@ -1786,7 +1786,7 @@ def test_dataclasses_missing_terminal_support_is_identity_sealed(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     genuine_missing = dataclasses.MISSING
-    nominal_missing = type(genuine_missing)()
+    nominal_missing = sentinel("MISSING")
     baseline = fingerprints._semantic_fingerprint(genuine_missing)
 
     with pytest.raises(TypeError, match="opaque semantic value"):
@@ -1876,8 +1876,8 @@ def _fingerprint_space(
     )
 
 
-_ALIVE_LAWS = MappingProxyType({"alive": _NON_TERMINAL_LAW})
-_ALIVE_AND_DEAD_LAWS = MappingProxyType(
+_ALIVE_LAWS = frozendict({"alive": _NON_TERMINAL_LAW})
+_ALIVE_AND_DEAD_LAWS = frozendict(
     {"alive": _NON_TERMINAL_LAW, "dead": _NON_TERMINAL_LAW}
 )
 
@@ -1889,7 +1889,7 @@ def _fingerprint_regime(
 ) -> EngineRegime:
     """Build a minimal canonical-regime shape with age-specific state support."""
     solution = SimpleNamespace(
-        current_iid_plans=MappingProxyType({}),
+        current_iid_plans=frozendict({}),
         state_names=("wealth",),
         action_names=(),
         functions={},
@@ -1921,7 +1921,7 @@ def _fingerprint_regime(
             ),
         ),
         "members": ("self",),
-        "resolved_fixed_params": MappingProxyType({}),
+        "resolved_fixed_params": frozendict({}),
     }.items():
         object.__setattr__(regime, name, value)
     return regime
@@ -1931,7 +1931,7 @@ def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
     """Equal representative grids cannot hide a later period's moved nodes."""
     solver = SimpleNamespace(identity=("test-solver", 1))
     user_regimes = {"alive": SimpleNamespace(solver=solver)}
-    flat_params = cast("FlatParams", MappingProxyType({"alive": MappingProxyType({})}))
+    flat_params = cast("FlatParams", frozendict({"alive": frozendict({})}))
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
     baseline = _fingerprint_model_for_test(
@@ -1939,7 +1939,7 @@ def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
         regimes={"alive": _fingerprint_regime(second_period_nodes=(2.0, 3.0))},
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
-        regime_names_to_ids=MappingProxyType({"alive": jnp.int32(0)}),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
         flat_params=flat_params,
     )
     moved = _fingerprint_model_for_test(
@@ -1947,7 +1947,7 @@ def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
         regimes={"alive": _fingerprint_regime(second_period_nodes=(2.0, 4.0))},
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
-        regime_names_to_ids=MappingProxyType({"alive": jnp.int32(0)}),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
         flat_params=flat_params,
     )
 
@@ -1962,8 +1962,8 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
     right_authority = SimpleNamespace(descriptor=("right", 1))
     solver = SimpleNamespace(identity=("test-solver", 1))
     user_regimes = {"alive": SimpleNamespace(solver=solver)}
-    flat_params = cast("FlatParams", MappingProxyType({"alive": MappingProxyType({})}))
-    regime_names_to_ids = MappingProxyType({"alive": jnp.int32(0)})
+    flat_params = cast("FlatParams", frozendict({"alive": frozendict({})}))
+    regime_names_to_ids = frozendict({"alive": jnp.int32(0)})
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
     forward = _fingerprint_model_for_test(
@@ -2012,7 +2012,7 @@ def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
     user_regimes = {name: SimpleNamespace(solver=solver) for name in ("alive", "dead")}
     flat_params = cast(
         "FlatParams",
-        MappingProxyType({name: MappingProxyType({}) for name in ("alive", "dead")}),
+        frozendict({name: frozendict({}) for name in ("alive", "dead")}),
     )
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
@@ -2021,9 +2021,7 @@ def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
         regimes=regimes,
         user_regimes=user_regimes,
         laws=_ALIVE_AND_DEAD_LAWS,
-        regime_names_to_ids=MappingProxyType(
-            {"alive": jnp.int32(0), "dead": jnp.int32(1)}
-        ),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(0), "dead": jnp.int32(1)}),
         flat_params=flat_params,
     )
     swapped = _fingerprint_model_for_test(
@@ -2031,9 +2029,7 @@ def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
         regimes=regimes,
         user_regimes=user_regimes,
         laws=_ALIVE_AND_DEAD_LAWS,
-        regime_names_to_ids=MappingProxyType(
-            {"alive": jnp.int32(1), "dead": jnp.int32(0)}
-        ),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(1), "dead": jnp.int32(0)}),
         flat_params=flat_params,
     )
 
@@ -2047,7 +2043,7 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
     )
     utility = _callable_with_params("helper__current_value")
     solution = SimpleNamespace(
-        current_iid_plans=MappingProxyType({}),
+        current_iid_plans=frozendict({}),
         functions={"nested": {"utility": utility}},
         continuation_functions={},
         constraints={},
@@ -2062,9 +2058,9 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
     regimes = {"alive": SimpleNamespace(solution=solution, simulation=simulation)}
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                "alive": MappingProxyType(
+                "alive": frozendict(
                     {
                         "next_stock__belief": 1,
                         "next_stock__truth": 2,
@@ -2357,7 +2353,7 @@ def _closure_reading_attribute_paths() -> CodeType:
 
 def test_slot_state_is_a_read_only_mapping() -> None:
     """The slot values the hasher reads come back as a read-only mapping."""
-    assert isinstance(fingerprints._slot_state(_SlottedCounter()), MappingProxyType)
+    assert isinstance(fingerprints._slot_state(_SlottedCounter()), frozendict)
 
 
 def test_referenced_global_attribute_paths_is_a_read_only_mapping() -> None:
@@ -2365,7 +2361,7 @@ def test_referenced_global_attribute_paths_is_a_read_only_mapping() -> None:
     paths = fingerprints._referenced_global_attribute_paths(
         code=_reads_attribute_paths.__code__
     )
-    assert isinstance(paths, MappingProxyType)
+    assert isinstance(paths, frozendict)
 
 
 def test_referenced_closure_attribute_paths_is_a_read_only_mapping() -> None:
@@ -2373,7 +2369,7 @@ def test_referenced_closure_attribute_paths_is_a_read_only_mapping() -> None:
     paths = fingerprints._referenced_closure_attribute_paths(
         code=_closure_reading_attribute_paths()
     )
-    assert isinstance(paths, MappingProxyType)
+    assert isinstance(paths, frozendict)
 
 
 def test_execution_declaration_enums_have_distinct_durable_fingerprints() -> None:
@@ -2528,7 +2524,7 @@ def test_default_omission_preserves_types_nondefaults_and_arrays() -> None:
 @dataclass(frozen=True)
 class _EmptyOmissionDefaults:
     mapping: Mapping[str, int] = dataclasses.field(
-        default=MappingProxyType({}), metadata={"fingerprint_omit_if_default": True}
+        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     sequence: tuple[int, ...] = dataclasses.field(
         default=(), metadata={"fingerprint_omit_if_default": True}
@@ -2541,13 +2537,13 @@ class _EmptyOmissionDefaults:
 def test_exact_empty_default_containers_keep_semantic_fingerprints() -> None:
     original = _EmptyOmissionDefaults()
     restored = _EmptyOmissionDefaults(
-        mapping=MappingProxyType({}), sequence=(), frozen=frozenset()
+        mapping=frozendict({}), sequence=(), frozen=frozenset()
     )
     assert original.mapping is not restored.mapping
     baseline = fingerprints._semantic_fingerprint(original)
     assert baseline == fingerprints._semantic_fingerprint(restored)
     for changed in (
-        dataclasses.replace(original, mapping=MappingProxyType({"x": 1})),
+        dataclasses.replace(original, mapping=frozendict({"x": 1})),
         dataclasses.replace(original, sequence=(1,)),
         dataclasses.replace(original, frozen=frozenset({1})),
         dataclasses.replace(original, mapping={}),

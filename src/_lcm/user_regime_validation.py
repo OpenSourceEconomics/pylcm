@@ -16,7 +16,7 @@ import math
 import textwrap
 from collections import Counter
 from collections.abc import Iterator, Mapping
-from types import MappingProxyType, UnionType
+from types import UnionType
 from typing import TYPE_CHECKING, cast
 
 from beartype import beartype
@@ -1601,7 +1601,7 @@ def _validate_function_output_grid_indexing(
 
 def _function_input_names(
     functions: Mapping[FunctionName, UserFunction | Phased],
-) -> MappingProxyType[FunctionName, frozenset[str]]:
+) -> frozendict[FunctionName, frozenset[str]]:
     """Return each regime function's input-parameter names.
 
     A `Phased` contributes the union of both variants' parameters;
@@ -1616,7 +1616,7 @@ def _function_input_names(
             except ValueError, TypeError:
                 continue
         result[name] = frozenset(params)
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 # keyword-only-exempt: primary-argument=regime

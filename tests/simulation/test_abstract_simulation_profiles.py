@@ -1,7 +1,6 @@
 """Prewarming uses declared abstract operands without allocating a population."""
 
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import Never, Unpack, cast
 
 import jax
@@ -143,7 +142,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     """Action decoding shares its actual dispatch executable with abstract planning."""
     arguments = {
         "flat_indices": jnp.asarray([0, 2, 1], dtype=jnp.int32),
-        "grids": MappingProxyType({"consumption": jnp.asarray([1.0, 3.0, 7.0])}),
+        "grids": frozendict({"consumption": jnp.asarray([1.0, 3.0, 7.0])}),
     }
     expected = _lookup_values_from_indices(**arguments)
     operations = ProfiledSimulationOperations()
@@ -176,7 +175,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     )
     assert len(operations.cache) == 1
     assert next(iter(operations.cache.values())) is profile
-    assert isinstance(actual, dict | MappingProxyType)
+    assert isinstance(actual, dict | frozendict)
     np.testing.assert_array_equal(actual["consumption"], expected["consumption"])
 
 
@@ -211,7 +210,7 @@ def test_abstract_host_operands_cannot_bypass_placement_guards(
                 function=_lookup_values_from_indices,
                 arguments={
                     "flat_indices": value,
-                    "grids": MappingProxyType(
+                    "grids": frozendict(
                         {
                             "consumption": jax.ShapeDtypeStruct(
                                 (3,), jnp.float32, sharding=sharding
@@ -280,11 +279,9 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
         arguments = produce_arguments(self, context)
         information = arguments.get("_lcm_query_information")
         if information is not None:
-            assert isinstance(information, MappingProxyType)
+            assert isinstance(information, frozendict)
             assert information
-            assert all(
-                isinstance(row, MappingProxyType) for row in information.values()
-            )
+            assert all(isinstance(row, frozendict) for row in information.values())
             assert jax.tree.leaves(information)
             abstract = abstract_tree(
                 tree=information,

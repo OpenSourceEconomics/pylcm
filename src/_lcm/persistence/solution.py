@@ -26,7 +26,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple, cast
 
 import h5py
@@ -107,8 +106,8 @@ if TYPE_CHECKING:
     type _SolutionResultBoundary = SolutionResult
     type _ValueStoreBoundary = ValueStore
     type _ArtifactStoreBoundary = ArtifactStore
-    type _OmissionsBoundary = MappingProxyType[ArtifactRef, OmissionReason]
-    type _AuthoritiesBoundary = MappingProxyType[ArtifactRef, ArtifactAuthority]
+    type _OmissionsBoundary = frozendict[ArtifactRef, OmissionReason]
+    type _AuthoritiesBoundary = frozendict[ArtifactRef, ArtifactAuthority]
     type _StoreTupleBoundary = tuple[
         tuple[ArtifactChannel, _ArtifactStoreBoundary], ...
     ]
@@ -278,7 +277,7 @@ class _EntryCache:
 class _PreparedPayload:
     """One payload copied into a stable numerical representation before writing."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, JSONValue]
     payload_kind: str
     leaf_paths: tuple[tuple[str, ...], ...]
     leaves: tuple[np.ndarray, ...]
@@ -288,7 +287,7 @@ class _PreparedPayload:
 class _SaveSnapshot:
     """Complete immutable-by-ownership snapshot consumed by the archive writer."""
 
-    metadata: MappingProxyType[str, JSONValue]
+    metadata: frozendict[str, JSONValue]
     values: tuple[_PreparedPayload, ...]
     artifacts: tuple[_PreparedPayload, ...]
     omissions: tuple[tuple[ArtifactRef, OmissionReason], ...]
@@ -315,8 +314,8 @@ class _LazyHdf5Entry(_LazyEntry):
     address: str
     label: str
     payload_kind: str
-    identity: MappingProxyType[str, JSONValue]
-    leaves: tuple[MappingProxyType[str, JSONValue], ...]
+    identity: frozendict[str, JSONValue]
+    leaves: tuple[frozendict[str, JSONValue], ...]
     standard_template_snapshot: _CanonicalArtifactTemplate | None = None
     """Reconstruction plan of a pylcm-owned payload whose layout its descriptor
     fixes completely, so it reads back without a model; `None` for every
@@ -875,7 +874,7 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         raise SolutionIntegrityError(
             "Solution archive contains an omission with no artifact descriptor."
         )
-    omissions = MappingProxyType(omission_entries)
+    omissions = frozendict(omission_entries)
     result = SolutionResult(
         values=values,
         metadata=replace(metadata, source=SolutionSource.PERSISTED),
@@ -925,9 +924,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
     *,
     solution: _SolutionResultBoundary,
     written_values: Mapping[tuple[int, RegimeName], jax.ShapeDtypeStruct] | None = None,
-    written_artifacts: Mapping[ArtifactRef, Mapping[str, JSONValue]] = (
-        MappingProxyType({})
-    ),
+    written_artifacts: Mapping[ArtifactRef, Mapping[str, JSONValue]] = (frozendict({})),
 ) -> _SaveSnapshot:
     """Validate and copy one complete result before the archive writer runs.
 
@@ -1027,7 +1024,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
             descriptors=descriptors,
         )
         return _SaveSnapshot(
-            metadata=MappingProxyType(metadata_manifest),
+            metadata=frozendict(metadata_manifest),
             values=tuple(prepared_values),
             artifacts=prepared_artifacts,
             omissions=persisted_omissions,
@@ -1164,7 +1161,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
         )
 
     return _SaveSnapshot(
-        metadata=MappingProxyType(metadata_manifest),
+        metadata=frozendict(metadata_manifest),
         values=tuple(prepared_values),
         artifacts=tuple(prepared_artifacts),
         omissions=tuple(sorted(omission_entries.items())),
@@ -1284,7 +1281,7 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
                 copy.flags.writeable = False
                 copies.append(copy)
             prepared = _PreparedPayload(
-                identity=MappingProxyType(identity),
+                identity=frozendict(identity),
                 payload_kind=entry.payload_kind,
                 leaf_paths=tuple(
                     cast("tuple[str, ...]", leaf["path"]) for leaf in entry.leaves
@@ -1320,18 +1317,18 @@ def _snapshot_solution_for_save(  # noqa: C901
     if type(supplied_metadata) is not SolutionMetadata:
         raise TypeError("SolutionResult.metadata must be exact SolutionMetadata.")
     _require_save_compatibility(metadata=supplied_metadata)
-    if type(supplied_values._entries) is not MappingProxyType:  # noqa: SLF001
+    if type(supplied_values._entries) is not frozendict:  # noqa: SLF001
         raise TypeError("SolutionResult value entries must be immutable.")
     for _channel, store in supplied_stores:
         if type(store) is not ArtifactStore:
             raise TypeError(
                 "SolutionResult artifact stores must be exact ArtifactStore objects."
             )
-        if type(store._entries) is not MappingProxyType:  # noqa: SLF001
+        if type(store._entries) is not frozendict:  # noqa: SLF001
             raise TypeError("SolutionResult artifact entries must be immutable.")
-    if type(supplied_omissions) is not MappingProxyType:
+    if type(supplied_omissions) is not frozendict:
         raise TypeError("SolutionResult omissions must be an immutable exact mapping.")
-    if type(supplied_authorities) is not MappingProxyType:
+    if type(supplied_authorities) is not frozendict:
         raise TypeError(
             "SolutionResult artifact authority must be an immutable exact mapping."
         )
@@ -1342,7 +1339,7 @@ def _snapshot_solution_for_save(  # noqa: C901
         supplied_metadata.replay_routes,
         supplied_metadata.artifact_descriptors,
     )
-    if any(type(mapping) is not MappingProxyType for mapping in metadata_mappings):
+    if any(type(mapping) is not frozendict for mapping in metadata_mappings):
         raise TypeError("SolutionResult metadata mappings must be immutable and exact.")
 
     try:
@@ -1431,7 +1428,7 @@ def _prepare_payload(
         array.flags.writeable = False
         arrays.append(array)
     return _PreparedPayload(
-        identity=MappingProxyType(dict(identity)),
+        identity=frozendict(dict(identity)),
         payload_kind=(
             "array" if tree.num_leaves == 1 and tuple(leaf_paths) == ((),) else "pytree"
         ),
@@ -1468,7 +1465,7 @@ def _prepare_canonical_artifact_payload(
         array.flags.writeable = False
         arrays.append(array)
     return _PreparedPayload(
-        identity=MappingProxyType(dict(identity)),
+        identity=frozendict(dict(identity)),
         payload_kind=canonical.payload_kind,
         leaf_paths=canonical.leaf_paths,
         leaves=tuple(arrays),
@@ -1792,7 +1789,7 @@ def _lazy_entry(  # noqa: C901, PLR0912
         raw_leaves = _require_exact_list(
             value=entry.get("leaves"), label=f"{label} leaves"
         )
-        leaves: list[MappingProxyType[str, JSONValue]] = []
+        leaves: list[frozendict[str, JSONValue]] = []
         for index, raw_leaf in enumerate(raw_leaves):
             if type(raw_leaf) is not dict:
                 raise TypeError("leaf is not an object")
@@ -1844,13 +1841,13 @@ def _lazy_entry(  # noqa: C901, PLR0912
                 value=leaf.get("sha256"), label=f"{label} leaf {index} checksum"
             )
             leaves.append(
-                MappingProxyType(
+                frozendict(
                     {
                         "dataset": expected_dataset,
                         "path": leaf_path,
                         "shape": tuple(cast("list[int]", shape)),
                         "dtype": dtype,
-                        "identity": MappingProxyType(expected_leaf_identity),
+                        "identity": frozendict(expected_leaf_identity),
                         "sha256": checksum,
                     }
                 )
@@ -1872,7 +1869,7 @@ def _lazy_entry(  # noqa: C901, PLR0912
             address=address,
             label=label,
             payload_kind=payload_kind,
-            identity=MappingProxyType(dict(identity)),
+            identity=frozendict(dict(identity)),
             leaves=tuple(leaves),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -1886,8 +1883,8 @@ def _read_and_verify_leaves(
     path: Path,
     label: str,
     address: str,
-    identity: MappingProxyType[str, JSONValue],
-    leaves: tuple[MappingProxyType[str, JSONValue], ...],
+    identity: frozendict[str, JSONValue],
+    leaves: tuple[frozendict[str, JSONValue], ...],
 ) -> tuple[np.ndarray, ...]:
     """Read and verify all leaves of one independently addressed payload."""
     arrays: list[np.ndarray] = []
@@ -1938,7 +1935,7 @@ def _read_and_verify_leaves(
             }
             if (
                 dataset_name != expected_dataset
-                or dict(cast("MappingProxyType[str, JSONValue]", leaf["identity"]))
+                or dict(cast("frozendict[str, JSONValue]", leaf["identity"]))
                 != expected_identity
             ):
                 raise SolutionIntegrityError(
@@ -2133,10 +2130,10 @@ def _array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str
 
 
 def _array_checksum_from_leaf_metadata(
-    *, leaf: MappingProxyType[str, JSONValue], array: np.ndarray
+    *, leaf: frozendict[str, JSONValue], array: np.ndarray
 ) -> str:
     """Recompute a leaf checksum from the identity stored in its manifest entry."""
-    identity = dict(cast("MappingProxyType[str, JSONValue]", leaf["identity"]))
+    identity = dict(cast("frozendict[str, JSONValue]", leaf["identity"]))
     return _array_checksum(identity=identity, array=array)
 
 
@@ -2365,7 +2362,7 @@ def _axis_descriptors_from_manifest(value: JSONValue) -> tuple[AxisDescriptor, .
 
 def _categorical_domains_from_manifest(
     value: JSONValue,
-) -> MappingProxyType[str, CategoryDomain]:
+) -> frozendict[str, CategoryDomain]:
     """Decode exact categorical labels, integer codes, and order."""
     result: dict[str, CategoryDomain] = {}
     for name, raw_domain in _require_exact_dict(
@@ -2405,7 +2402,7 @@ def _categorical_domains_from_manifest(
                 label=f"artifact categorical domain {name!r} ordering",
             ),
         )
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _required_routes_from_manifest(value: JSONValue) -> frozenset[ReplayRouteIdentity]:
@@ -2882,7 +2879,7 @@ class DiskValueEntry(_LazyEntry):
     dataset: str
     """Path of the value's dataset in the archive."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, JSONValue]
     """The identity the value's checksum covers."""
 
     sha256: str
@@ -2985,7 +2982,7 @@ class DiskPolicyEntry(_LazyEntry):
     tree: jax.tree_util.PyTreeDef
     """Structure of the policy, rebuilt around the leaves read back."""
 
-    leaves: tuple[MappingProxyType[str, JSONValue], ...]
+    leaves: tuple[frozendict[str, JSONValue], ...]
     """Manifest entry of each leaf: its dataset, identity and checksum."""
 
     shardings: tuple[jax.sharding.Sharding, ...]
@@ -3181,9 +3178,7 @@ class _SolutionArchiveFile:
         solution: _SolutionResultBoundary,
         value_entries: list[JSONValue],
         written: Mapping[tuple[int, RegimeName], jax.ShapeDtypeStruct],
-        artifact_entries: Mapping[ArtifactRef, dict[str, JSONValue]] = (
-            MappingProxyType({})
-        ),
+        artifact_entries: Mapping[ArtifactRef, dict[str, JSONValue]] = (frozendict({})),
     ) -> Path:
         """Add the result's artifacts and manifest beside written payloads; publish.
 
@@ -3191,8 +3186,8 @@ class _SolutionArchiveFile:
         """
         snapshot = _prepare_solution_for_save(
             solution=solution,
-            written_values=MappingProxyType(dict(written)),
-            written_artifacts=MappingProxyType(dict(artifact_entries)),
+            written_values=frozendict(dict(written)),
+            written_artifacts=frozendict(dict(artifact_entries)),
         )
         with self._file.lock:
             # A written artifact the result does not persist leaves the file, so
@@ -3278,7 +3273,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         return DiskValueEntry(
             file=self._file,
             dataset=cast("str", leaf["dataset"]),
-            identity=MappingProxyType(cast("dict[str, JSONValue]", leaf["identity"])),
+            identity=frozendict(cast("dict[str, JSONValue]", leaf["identity"])),
             sha256=cast("str", leaf["sha256"]),
             sharding=sharding,
             shape=value.shape,
@@ -3315,7 +3310,7 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
             file=self._file,
             tree=tree,
             leaves=tuple(
-                MappingProxyType(leaf)
+                frozendict(leaf)
                 for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"])
             ),
             shardings=tuple(leaf.sharding for leaf in leaves),
@@ -3566,8 +3561,8 @@ class WrittenPeriod(NamedTuple):
     """One period a writer has put in the archive, with the entries reading it."""
 
     period: int
-    values: MappingProxyType[RegimeName, DiskValueEntry]
-    policies: MappingProxyType[RegimeName, DiskPolicyEntry]
+    values: frozendict[RegimeName, DiskValueEntry]
+    policies: frozendict[RegimeName, DiskPolicyEntry]
 
 
 class PeriodValueWriter:
@@ -3604,7 +3599,7 @@ class PeriodValueWriter:
         *,
         period: int,
         values: Mapping[RegimeName, jax.Array],
-        policies: Mapping[RegimeName, SimulationPolicy] = MappingProxyType({}),
+        policies: Mapping[RegimeName, SimulationPolicy] = frozendict({}),
     ) -> tuple[WrittenPeriod, ...]:
         """Queue one period's host copies; return the periods now written."""
         self._pending.append(
@@ -3684,8 +3679,8 @@ class PeriodValueWriter:
         self._archive.mark_period_written(period=period)
         return WrittenPeriod(
             period=period,
-            values=MappingProxyType(entries),
-            policies=MappingProxyType(policy_entries),
+            values=frozendict(entries),
+            policies=frozendict(policy_entries),
         )
 
     @contextlib.contextmanager

@@ -4,7 +4,6 @@ import copy
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import ClassVar, Never, Self, cast
 
 import cloudpickle
@@ -554,7 +553,7 @@ def _replace_first_value_with_counter(
 def test_metadata_snapshot_consumes_one_exact_item_stream() -> None:
     metadata = _minimal_metadata()
     backing = _OneShotMapping({"working": "example.GridSearch"})
-    object.__setattr__(metadata, "solver_types", MappingProxyType(backing))
+    object.__setattr__(metadata, "solver_types", frozendict(backing))
 
     copied = snapshot_solution_metadata(metadata)
 
@@ -568,11 +567,11 @@ def test_result_envelope_owns_each_mapping_once_without_loading() -> None:
     object.__setattr__(
         result.metadata,
         "solver_types",
-        MappingProxyType(metadata_backing),
+        frozendict(metadata_backing),
     )
     values = cast("ValueStore", result.values)
     value_backing = _OneShotMapping({(0, "working"): lazy})
-    object.__setattr__(values, "_entries", MappingProxyType(value_backing))
+    object.__setattr__(values, "_entries", frozendict(value_backing))
 
     store_backings: list[_OneShotMapping] = []
     for field_name in (
@@ -583,10 +582,10 @@ def test_result_envelope_owns_each_mapping_once_without_loading() -> None:
     ):
         store = cast("ArtifactStore", getattr(result, field_name))
         backing = _OneShotMapping({})
-        object.__setattr__(store, "_entries", MappingProxyType(backing))
+        object.__setattr__(store, "_entries", frozendict(backing))
         store_backings.append(backing)
     omission_backing = _OneShotMapping({})
-    object.__setattr__(result, "omissions", MappingProxyType(omission_backing))
+    object.__setattr__(result, "omissions", frozendict(omission_backing))
 
     copied = Model._snapshot_solution_envelope(solution=result)
 
@@ -626,7 +625,7 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
         state_roles=("status",),
         categorical_domains=cast(
             "Mapping[str, CategoryDomain]",
-            MappingProxyType(descriptor_categories),
+            frozendict(descriptor_categories),
         ),
     )
     containers = _OneShotMapping({(): _CountingTree})
@@ -638,16 +637,16 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
         template=_CountingTree(jnp.asarray(1.0, dtype=jnp.float32)),
         container_runtime_types=cast(
             "Mapping[tuple[str, ...], type[ArtifactPayload]]",
-            MappingProxyType(containers),
+            frozendict(containers),
         ),
         leaves=cast(
             "Mapping[tuple[str, ...], LeafAuthority]",
-            MappingProxyType(leaves),
+            frozendict(leaves),
         ),
         state_roles=("status",),
         categorical_domains=cast(
             "Mapping[str, CategoryDomain]",
-            MappingProxyType(authority_categories),
+            frozendict(authority_categories),
         ),
     )
     outer = _OneShotMapping({ref: authority})
@@ -655,7 +654,7 @@ def test_descriptor_and_authority_mappings_are_each_captured_once() -> None:
 
     supplied = cast(
         "Mapping[ArtifactRef, ArtifactAuthority]",
-        MappingProxyType(outer),
+        frozendict(outer),
     )
     copied = snapshot_artifact_authorities(supplied)
 
@@ -738,9 +737,9 @@ def test_public_and_engine_authorities_observe_each_template_exactly_once() -> N
     )
     regime = next(iter(model._regimes.values()))
     state_action_space = StateActionSpace(
-        states=MappingProxyType({}),
-        discrete_actions=MappingProxyType({}),
-        continuous_actions=MappingProxyType({}),
+        states=frozendict({}),
+        discrete_actions=frozendict({}),
+        continuous_actions=frozendict({}),
         state_and_discrete_action_names=(),
     )
     bound = model_authority_module._bind_model_owned_artifact_facts(
@@ -755,7 +754,7 @@ def test_public_and_engine_authorities_observe_each_template_exactly_once() -> N
         regime="working",
         key=public.descriptor.key,
     )
-    copied = snapshot_artifact_authorities(MappingProxyType({public_ref: public}))
+    copied = snapshot_artifact_authorities(frozendict({public_ref: public}))
     assert copied[public_ref].template is not public.template
     assert snapshot_artifact_template_declaration(bound) is not None
     assert _CountingTree.flatten_count == 1
@@ -859,7 +858,7 @@ def test_authority_post_init_reentry_fails_before_mapping_or_template_callback()
     object.__setattr__(
         authority,
         "container_runtime_types",
-        MappingProxyType(hostile),
+        frozendict(hostile),
     )
     _CountingTree.flatten_count = 0
 
@@ -959,7 +958,7 @@ def test_container_types_from_tree_returns_a_read_only_mapping() -> None:
         tree=tree, leaf_paths=paths
     )
 
-    assert (type(containers), dict(containers)) == (MappingProxyType, {(): tuple})
+    assert (type(containers), dict(containers)) == (frozendict, {(): tuple})
 
 
 def test_template_snapshot_returns_read_only_container_types() -> None:
@@ -969,7 +968,7 @@ def test_template_snapshot_returns_read_only_container_types() -> None:
         payload_runtime_type=tuple,
     )
 
-    assert (type(containers), dict(containers)) == (MappingProxyType, {(): tuple})
+    assert (type(containers), dict(containers)) == (frozendict, {(): tuple})
 
 
 @dataclass(frozen=True, slots=True)
@@ -982,7 +981,7 @@ def test_frozen_dataclass_layout_returns_read_only_slot_descriptors() -> None:
     layout = authority_module._frozen_dataclass_layout(_SlottedRecord)
     slot_descriptors = None if layout is None else layout[3]
 
-    assert type(slot_descriptors) is MappingProxyType
+    assert type(slot_descriptors) is frozendict
 
 
 def test_root_array_authority_owns_public_private_and_fresh_buffers() -> None:
@@ -1294,7 +1293,7 @@ def test_simulate_normalizes_mapping_failure_before_lazy_load() -> None:
     malformed, lazy = _replace_first_value_with_counter(solution)
     metadata = replace(solution.metadata)
     backing = _RaisingMapping({})
-    object.__setattr__(metadata, "solver_types", MappingProxyType(backing))
+    object.__setattr__(metadata, "solver_types", frozendict(backing))
     object.__setattr__(malformed, "metadata", metadata)
 
     with pytest.raises(InvalidSimulationInputError, match="cannot be snapshotted"):
@@ -1322,7 +1321,7 @@ def test_save_normalizes_mapping_failure_before_lazy_load(tmp_path: Path) -> Non
     object.__setattr__(
         result.metadata,
         "solver_types",
-        MappingProxyType(backing),
+        frozendict(backing),
     )
     destination = tmp_path / "solution.h5"
 
@@ -1337,9 +1336,9 @@ def test_save_normalizes_mapping_failure_before_lazy_load(tmp_path: Path) -> Non
 def test_captured_mapping_copy_is_read_only() -> None:
     """The owned copy of a captured mapping is itself read-only."""
     copied = capture_exact_mapping(
-        MappingProxyType({"a": 1}),
+        frozendict({"a": 1}),
         label="example",
         snapshot_key=str,
         snapshot_value=int,
     )
-    assert type(copied) is MappingProxyType
+    assert type(copied) is frozendict

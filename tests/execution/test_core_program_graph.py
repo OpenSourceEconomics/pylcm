@@ -5,7 +5,6 @@ import dataclasses
 import inspect
 import textwrap
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -49,9 +48,9 @@ def _double(*, value: PytreeValue) -> PytreeValue:
 def _context() -> CoreBuildContext:
     return CoreBuildContext(
         state_action_space=None,
-        next_regime_to_V_arr=MappingProxyType({}),
-        next_regime_to_continuation=MappingProxyType({}),
-        flat_params=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({}),
         period=0,
         ages=None,
     )
@@ -100,7 +99,7 @@ def _native_program(
     return CoreProgram(
         name=name,
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -356,7 +355,7 @@ def test_native_graph_rejects_incoherent_disposition_reason(
     program = CoreProgram(
         name="main",
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=disposition,
@@ -381,7 +380,7 @@ def test_materialization_rejects_unknown_donation_candidate() -> None:
     declaration = CoreProgram(
         name="main",
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -405,7 +404,7 @@ def _scoped_program(
     return CoreProgram(
         name=name,
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,

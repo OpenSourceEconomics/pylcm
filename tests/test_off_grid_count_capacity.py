@@ -9,7 +9,6 @@ many", which the diagnostic says explicitly and which still refuses a
 import logging
 import os
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -92,7 +91,7 @@ def _preflight_total(*, parts: tuple[int, ...], compiled: bool) -> int:
 
     counts = (jax.jit(run) if compiled else run)(
         grid_args={"row": jnp.arange(len(parts), dtype=jnp.int32)},
-        scalar_kwargs=MappingProxyType(
+        scalar_kwargs=frozendict(
             {"partial_counts": jnp.asarray(parts, dtype=jnp.int32)}
         ),
     )
@@ -126,7 +125,7 @@ def test_bounded_outer_counts_accept_eager_integer_indices(
     with jax.disable_jit(disabled):
         result = transition_checks._off_grid_counts_law(
             grid_args={"row": jnp.arange(3, dtype=jnp.int32)},
-            scalar_kwargs=MappingProxyType({}),
+            scalar_kwargs=frozendict({}),
             grid_names=("row",),
             func=point,
             block_rows=block_rows,
@@ -400,9 +399,7 @@ def test_omitted_axis_multiplicity_preserves_saturated_counts_and_status() -> No
                 multiplicity=multiplicity,
             )
         )
-        repeated = run(
-            grid_args={}, scalar_kwargs=MappingProxyType({"counts": supplied})
-        )
+        repeated = run(grid_args={}, scalar_kwargs=frozendict({"counts": supplied}))
         assert isinstance(repeated, transition_checks._CurrentIIDOffGridCounts)
         assert isinstance(repeated.counts, BoundedResult)
         expected = [

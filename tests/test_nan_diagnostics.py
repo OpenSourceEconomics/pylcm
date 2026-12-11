@@ -1,7 +1,6 @@
 """Tests for lazy NaN diagnostic enrichment in validate_V."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import NoReturn, cast
 
 import jax.numpy as jnp
@@ -35,11 +34,11 @@ def _make_state_action_space(
 ) -> StateActionSpace:
     """Build a minimal `StateActionSpace` used across diagnostic tests."""
     return StateActionSpace(
-        states=MappingProxyType(
+        states=frozendict(
             {"wealth": jnp.linspace(1.0, 5.0, n_wealth)},
         ),
-        discrete_actions=MappingProxyType({}),
-        continuous_actions=MappingProxyType(
+        discrete_actions=frozendict({}),
+        continuous_actions=frozendict(
             {"consumption": jnp.linspace(0.1, 2.0, n_consumption)},
         ),
         state_and_discrete_action_names=("wealth",),
@@ -72,7 +71,7 @@ def test_diagnostic_arrays_have_state_action_grid_shape() -> None:
             "F_feasible_overall": jnp.array(1.0),
             "F_feasible_by_wealth": jnp.ones(n_wealth),
             "F_feasible_by_consumption": jnp.ones(n_consumption),
-            "regime_probs": MappingProxyType({"alive": jnp.array(1.0)}),
+            "regime_probs": frozendict({"alive": jnp.array(1.0)}),
         }
 
     with pytest.raises(InvalidValueFunctionError) as exc_info:
@@ -80,13 +79,13 @@ def test_diagnostic_arrays_have_state_action_grid_shape() -> None:
             V_arr=_make_nan_V(3),
             age=0.0,
             regime_name="alive",
-            partial_solution=MappingProxyType({}),
+            partial_solution=frozendict({}),
             compute_intermediates=mock_compute_intermediates,
             state_action_space=sas,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {"alive": jnp.zeros(3)},
             ),
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
         )
 
     exc = exc_info.value
@@ -307,13 +306,13 @@ def test_diagnostic_failure_preserves_original_error() -> None:
             V_arr=_make_nan_V(),
             age=0.0,
             regime_name="test",
-            partial_solution=MappingProxyType({}),
+            partial_solution=frozendict({}),
             compute_intermediates=broken_compute_intermediates,
             state_action_space=sas,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {"test": jnp.zeros(3)},
             ),
-            flat_params=MappingProxyType({}),
+            flat_params=frozendict({}),
         )
 
 

@@ -5,7 +5,6 @@ import threading
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -352,7 +351,7 @@ def _runtime(
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({} if width is None else {"agent": width}),
+            axis_widths=frozendict({} if width is None else {"agent": width}),
             device_memory_bytes=budget,
         ),
         enable_jit=enable_jit,
@@ -487,7 +486,7 @@ def test_dispatch_executes_the_exact_planner_selection(
         return dataclasses.replace(
             plan,
             compiled=CompiledSimulationProgram(
-                executable=execute, static_kwargs=MappingProxyType({})
+                executable=execute, static_kwargs=frozendict({})
             ),
         )
 

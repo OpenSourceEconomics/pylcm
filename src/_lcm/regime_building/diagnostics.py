@@ -11,7 +11,6 @@ The fused output is consumed by `_enrich_with_diagnostics` in
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import no_type_check
 
 import jax
@@ -26,17 +25,15 @@ from lcm.typing import BoolND, FloatND, IntND
 # The NaN and feasibility reductions of one period's intermediates:
 # `{Y}_overall` scalars and `{Y}_by_{name}` vectors, plus `regime_probs`, the mean
 # transition probability of each target regime.
-type DiagnosticReductions = MappingProxyType[
-    str, FloatND | MappingProxyType[RegimeName, FloatND]
-]
+type DiagnosticReductions = frozendict[str, FloatND | frozendict[RegimeName, FloatND]]
 
 
 def _build_compute_intermediates_per_period(
     *,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
     state_action_space: StateActionSpace,
     enable_jit: bool,
-) -> MappingProxyType[int, Callable[..., DiagnosticReductions]]:
+) -> frozendict[int, Callable[..., DiagnosticReductions]]:
     """Build diagnostic intermediate closures for each period of a non-terminal regime.
 
     Each closure fuses a productmap of the period's kernel intermediates over the
@@ -71,7 +68,7 @@ def _build_compute_intermediates_per_period(
         )
         fused = _wrap_with_reduction(func=mapped, variable_names=variable_names)
         built[id(kernel)] = jax.jit(fused) if enable_jit else fused
-    return MappingProxyType(
+    return frozendict(
         {period: built[id(kernel)] for period, kernel in Q_and_F_functions.items()}
     )
 
@@ -129,7 +126,7 @@ class _ReducedIntermediates:
     @no_type_check
     def __call__(
         self,
-        **kwargs: MappingProxyType[RegimeName, FloatND] | FloatND | IntND | BoolND,
+        **kwargs: frozendict[RegimeName, FloatND] | FloatND | IntND | BoolND,
     ) -> DiagnosticReductions:
         U_arr, F_arr, CE, Q_arr, regime_probs = self.func(**kwargs)
         F_float = jnp.asarray(F_arr, dtype=float)
@@ -143,7 +140,7 @@ class _ReducedIntermediates:
             "Q_nan": _nan_at_cell(values=Q_arr, mask=F_float) * F_float,
         }
 
-        out: dict[str, FloatND | MappingProxyType[RegimeName, FloatND]] = {}
+        out: dict[str, FloatND | frozendict[RegimeName, FloatND]] = {}
         F_total = jnp.maximum(jnp.sum(F_float), 1.0)
         for key, arr in nan_arrays.items():
             out[f"{key}_overall"] = jnp.sum(arr) / F_total
@@ -161,10 +158,10 @@ class _ReducedIntermediates:
                 axes = tuple(j for j in range(F_float.ndim) if j != i)
                 out[f"F_feasible_by_{name}"] = jnp.mean(F_float, axis=axes)
 
-        out["regime_probs"] = MappingProxyType(
+        out["regime_probs"] = frozendict(
             {k: jnp.mean(v) for k, v in regime_probs.items()}
         )
-        return MappingProxyType(out)
+        return frozendict(out)
 
 
 def _nan_at_cell(*, values: FloatND, mask: FloatND) -> FloatND:

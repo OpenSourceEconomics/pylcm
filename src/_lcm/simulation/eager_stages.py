@@ -6,7 +6,6 @@ or independent memory policy.
 """
 
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -51,7 +50,7 @@ def run_eager_stage[T: PytreeValue](
     *,
     function: Callable[..., T],
     arguments: Mapping[ReferenceName, _OperandValue],
-    static_arguments: MappingProxyType[ReferenceName, StaticArgument],
+    static_arguments: frozendict[ReferenceName, StaticArgument],
     operations: ProfiledSimulationOperations,
     devices: tuple[jax.Device, ...],
     required: jax.sharding.Sharding,

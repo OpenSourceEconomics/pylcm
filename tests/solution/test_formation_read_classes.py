@@ -18,7 +18,6 @@ from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -747,7 +746,7 @@ def test_stay_reads_are_the_stay_problem_s_shocks() -> None:
 class _ContinuationKwargs(TypedDict):
     """Arguments of one continuation evaluation."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     zero: FloatND
     states_actions_params: QAndFKwargs
 

@@ -152,8 +152,8 @@ def _native_wrapper(
         "UserFunction",
         ValueAdapter(
             func=_native_history_code_input if code_alias else _native_history_input,
-            decoded=MappingProxyType({}),
-            codes=MappingProxyType({"history_code": "history"} if code_alias else {}),
+            decoded=frozendict({}),
+            codes=frozendict({"history_code": "history"} if code_alias else {}),
             encode=None,
         ),
     )
@@ -168,7 +168,7 @@ def _capture_native_wrapper(
         if declared:
             function = getattr(wrapper, "func", None)
             declared_functions = (wrapper,) if function is None else (wrapper, function)
-            session.declaration_interfaces = MappingProxyType(
+            session.declaration_interfaces = frozendict(
                 {
                     id(item): FunctionDeclaration(
                         function=item, signature=inspect.signature(item)
@@ -247,7 +247,7 @@ def test_native_value_wrapper_rejects_changed_forwarding_fields(field: str) -> N
     if field == "_reads":
         object.__setattr__(wrapper, "_reads", ())
     elif field == "codes":
-        object.__setattr__(wrapper, "codes", MappingProxyType({"history": "x"}))
+        object.__setattr__(wrapper, "codes", frozendict({"history": "x"}))
     else:
         object.__setattr__(wrapper, "func", _native_history_code_input)
     original, native = _native_wrapper_source(wrapper)
@@ -268,7 +268,7 @@ def test_native_wrapper_rejects_a_subclass_that_copies_the_native_name() -> None
         "ValueAdapter", (ValueAdapter,), {"__module__": ValueAdapter.__module__}
     )
     wrapper = copied_name(
-        func=_native_history_input, decoded=MappingProxyType({}), encode=None
+        func=_native_history_input, decoded=frozendict({}), encode=None
     )
     original, native = _native_wrapper_source(wrapper)
     answer = SourceProof(
@@ -909,7 +909,7 @@ def test_native_schedule_wire_retains_actual_value_adapter_grid_and_mapping_form
     grid = DiscreteGrid(values=np.array([1.0, 2.0]))
     wrapper = ValueAdapter(
         func=_native_history_input,
-        decoded=MappingProxyType({"history": grid}),
+        decoded=frozendict({"history": grid}),
         encode=grid,
     )
     _, native, records, _ = _schedule_answer(wrapper)
@@ -930,7 +930,7 @@ def test_native_schedule_wire_grid_type_and_payload_spelling_must_agree() -> Non
     grid = DiscreteGrid(values=np.array([1.0, 2.0]))
     wrapper = ValueAdapter(
         func=_native_history_input,
-        decoded=MappingProxyType({"history": grid}),
+        decoded=frozendict({"history": grid}),
         encode=grid,
     )
     _, native, records, _ = _schedule_answer(wrapper)
@@ -1023,7 +1023,7 @@ def test_native_wrapper_rejects_a_forwarded_function_with_an_unreconciled_signat
             "UserFunction",
             ValueAdapter(
                 func=_native_spoofed_input,
-                decoded=MappingProxyType({}),
+                decoded=frozendict({}),
                 encode=None,
             ),
         )
@@ -1244,7 +1244,7 @@ def test_native_value_adapter_accepts_an_authenticated_temporal_free_interface()
         "UserFunction",
         ValueAdapter(
             func=_temporal_wrapper(),
-            decoded=MappingProxyType({}),
+            decoded=frozendict({}),
             encode=None,
         ),
     )
@@ -2631,7 +2631,7 @@ def test_native_wire_rejects_mutated_categorical_field_keys_without_hashing(
     grid = DiscreteGrid(values=np.array([1.0, 2.0]))
     wrapper = ValueAdapter(
         func=_native_history_input,
-        decoded=MappingProxyType({"history": grid}),
+        decoded=frozendict({"history": grid}),
         encode=grid,
     )
     _, native, records, _ = _schedule_answer(wrapper)
@@ -2889,7 +2889,7 @@ def test_native_wrapper_contract_restores_all_effective_inputs_when_child_reads_
             "UserFunction",
             ValueAdapter(
                 func=_native_ignored_history_input,
-                decoded=MappingProxyType({}),
+                decoded=frozendict({}),
                 encode=None,
             ),
         )

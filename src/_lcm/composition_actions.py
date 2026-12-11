@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.output_roles import OutputRole, in_role
@@ -75,7 +74,7 @@ def composition_action_functions(
     """Name every callable by its public declaration path for binding and demand."""
     declaration = composition_action_for_phase(declaration=declaration, phase=phase)
     if declaration is None:
-        return MappingProxyType({})
+        return frozendict({})
     functions = {}
     if declaration.available is not None:
         functions["composition_action", "available"] = in_role(
@@ -115,7 +114,7 @@ def composition_action_functions(
             role=OutputRole.FLOAT,
             kind="Transfer default, function",
         )
-    return MappingProxyType(functions)
+    return frozendict(functions)
 
 
 def composition_action_without_pruned_states(

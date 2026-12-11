@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -272,44 +271,44 @@ def test_checked_mapped_entry_uses_model_admission_and_preserves_budget_refusal(
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
 def test_mapped_query_params_merge_fixed_and_runtime_edge_leaves() -> None:
     """A runtime edge slot must preserve other fixed slots of its source."""
-    fixed: FlatParams = MappingProxyType(
+    fixed: FlatParams = frozendict(
         {
-            "source": MappingProxyType(
+            "source": frozendict(
                 {
                     "utility__fixed": jnp.asarray(2.0),
                     "utility__shared": jnp.asarray(3.0),
                 }
             ),
-            "edges": MappingProxyType(
+            "edges": frozendict(
                 {
-                    "source": MappingProxyType(
+                    "source": frozendict(
                         {
                             "target__fixed": jnp.asarray(4.0),
                             "target__shared": jnp.asarray(5.0),
                         }
                     ),
-                    "fixed_only": MappingProxyType({"rate": jnp.asarray(6.0)}),
+                    "fixed_only": frozendict({"rate": jnp.asarray(6.0)}),
                 }
             ),
         }
     )
-    runtime: FlatParams = MappingProxyType(
+    runtime: FlatParams = frozendict(
         {
-            "source": MappingProxyType(
+            "source": frozendict(
                 {
                     "utility__runtime": jnp.asarray(7.0),
                     "utility__shared": jnp.asarray(8.0),
                 }
             ),
-            "edges": MappingProxyType(
+            "edges": frozendict(
                 {
-                    "source": MappingProxyType(
+                    "source": frozendict(
                         {
                             "target__runtime": jnp.asarray(9.0),
                             "target__shared": jnp.asarray(10.0),
                         }
                     ),
-                    "runtime_only": MappingProxyType({"rate": jnp.asarray(11.0)}),
+                    "runtime_only": frozendict({"rate": jnp.asarray(11.0)}),
                 }
             ),
         }

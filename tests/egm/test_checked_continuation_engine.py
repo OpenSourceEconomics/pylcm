@@ -3,7 +3,6 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import (
     Literal,
     NamedTuple,
@@ -155,7 +154,7 @@ class _StepCall(Protocol):
         step: _EGMStep,
         /,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,
@@ -350,7 +349,7 @@ def _make_step_observer(
     def step(
         self: _EGMStep,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,

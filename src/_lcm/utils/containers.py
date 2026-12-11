@@ -9,7 +9,6 @@ lookups several build stages share.
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from itertools import chain
-from types import MappingProxyType
 from typing import TypeVar, cast, overload
 
 from _lcm.params.mapping_leaf import LeafEntry
@@ -25,26 +24,26 @@ type _ContainerValue = object  # noqa: PAN001 - callers nest any leaf, and the c
 
 def ensure_containers_are_immutable[K, V](
     value: Mapping[K, V],
-) -> MappingProxyType[K, V]:
+) -> frozendict[K, V]:
     """Recursively convert mutable containers to immutable equivalents.
 
     Conversions:
-        - dict/Mapping -> MappingProxyType
+        - dict/Mapping -> frozendict
         - list -> tuple
         - set -> frozenset
 
     This utility ensures deep immutability of nested data structures. Values that
-    are already immutable (MappingProxyType, tuple, frozenset) are returned as-is.
+    are already immutable (frozendict, tuple, frozenset) are returned as-is.
 
     Args:
         value: Any Mapping to convert.
 
     Returns:
-        A MappingProxyType containing the mapping's items, with all nested containers
+        A frozendict containing the mapping's items, with all nested containers
         converted to their immutable equivalents.
 
     """
-    return cast("MappingProxyType[K, V]", _make_immutable(value))
+    return cast("frozendict[K, V]", _make_immutable(value))
 
 
 def find_duplicates(*containers: Iterable[T]) -> set[T]:
@@ -56,7 +55,7 @@ def find_duplicates(*containers: Iterable[T]) -> set[T]:
 
 def invert_regime_ids[K](
     mapping: Mapping[K, ScalarInt],
-) -> MappingProxyType[int, K]:
+) -> frozendict[int, K]:
     """Return the inverse of a regime-name → id mapping, with Python-`int` keys.
 
     `@categorical` assigns `jnp.int32` scalars to class attributes, so
@@ -66,7 +65,7 @@ def invert_regime_ids[K](
     (`id → name`) is usable wherever JAX promotion isn't already
     happening.
     """
-    return MappingProxyType({int(v): k for k, v in mapping.items()})
+    return frozendict({int(v): k for k, v in mapping.items()})
 
 
 def first_non_none(*args: T | None) -> T:
@@ -96,14 +95,14 @@ def _make_immutable(value: _ContainerValue) -> _ContainerValue:
     """Recursively convert a value to its immutable equivalent.
 
     A frozen params leaf entry is again a leaf entry: mappings become
-    `MappingProxyType`, lists become tuples, and leaves are returned as they are.
+    `frozendict`, lists become tuples, and leaves are returned as they are.
     """
     if isinstance(value, (UserMappingLeaf, UserSequenceLeaf)):
         return value  # already immutable by construction
-    if isinstance(value, (MappingProxyType, tuple, frozenset)):
+    if isinstance(value, (frozendict, tuple, frozenset)):
         return value
     if isinstance(value, Mapping):
-        return MappingProxyType({k: _make_immutable(v) for k, v in value.items()})
+        return frozendict({k: _make_immutable(v) for k, v in value.items()})
     if isinstance(value, set):
         return frozenset(_make_immutable(v) for v in value)
     if isinstance(value, list):

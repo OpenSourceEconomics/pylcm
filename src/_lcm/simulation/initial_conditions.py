@@ -10,7 +10,6 @@ import dataclasses
 import functools
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from types import MappingProxyType
 from typing import NoReturn, NotRequired, TypedDict, cast
 
 import jax
@@ -162,7 +161,7 @@ class _InitialCohorts:
 def validate_simulation_inputs(  # noqa: C901
     *,
     initial_conditions: InitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     ages: TimeAxis,
@@ -358,7 +357,7 @@ def transition_preflight_memory(
     execution: ResolvedExecution | None,
     producers: ProfiledSimulationOperations,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
 ) -> SimulationMemory | None:
@@ -387,7 +386,7 @@ def _preflight_memory(
     producers: ProfiledSimulationOperations | None = None,
     initial_conditions: InitialConditions,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
     supplied_frames: SuppliedEntryFrames | None = None,
@@ -440,7 +439,7 @@ def _preflight_memory(
 
 
 def _discrete_initial_specs(
-    *, regimes: MappingProxyType[RegimeName, Regime], names: tuple[RegimeName, ...]
+    *, regimes: frozendict[RegimeName, Regime], names: tuple[RegimeName, ...]
 ) -> tuple[_DiscreteInitialSpec, ...]:
     """Describe the legacy code unions without converting scalar regime IDs."""
     info: dict[str, tuple[set[int], set[int]]] = {}
@@ -487,7 +486,7 @@ def _pack_initial_summary(
 def _read_initial_cohorts(
     *,
     initial_conditions: InitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
     memory: SimulationMemory | None,
@@ -569,7 +568,7 @@ def _read_initial_cohorts(
         or host[age_stop:].any()
     ):
         raise _SerialValidationRequired
-    return _InitialCohorts(indices=MappingProxyType(indices), periods=periods)
+    return _InitialCohorts(indices=frozendict(indices), periods=periods)
 
 
 def resolve_initial_periods(
@@ -615,7 +614,7 @@ def resolve_initial_periods(
 def canonicalize_initial_conditions(
     *,
     initial_conditions: UserInitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     array_writer: CanonicalArrayWriter | None = None,
     ages: TimeAxis | None = None,
     unread_names: frozenset[str] = frozenset(),
@@ -679,13 +678,13 @@ def canonicalize_initial_conditions(
             canonical[name] = safe_to_float_dtype(
                 value=value, name=name, array_writer=array_writer
             )
-    return MappingProxyType(canonical)
+    return frozendict(canonical)
 
 
 def build_initial_states(
     *,
     initial_states: Mapping[StateName, Float1D | Int1D],
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...] = (),
     memory: SimulationMemory | None = None,
 ) -> StatesPerRegime:
@@ -712,9 +711,7 @@ def build_initial_states(
             initial_states=initial_states, regimes=regimes, memory=memory
         )
     n_agents = len(next(iter(initial_states.values())))
-    states_per_regime: dict[
-        RegimeName, MappingProxyType[StateName, Float1D | Int1D]
-    ] = {}
+    states_per_regime: dict[RegimeName, frozendict[StateName, Float1D | Int1D]] = {}
 
     sharding = agent_array_sharding(
         regimes=regimes, n_agents=n_agents, device_ids=device_ids
@@ -751,9 +748,9 @@ def build_initial_states(
             regime_states[state_name] = jax.device_put(
                 regime_states[state_name], device=sharding
             )
-        states_per_regime[regime_name] = MappingProxyType(regime_states)
+        states_per_regime[regime_name] = frozendict(regime_states)
 
-    return MappingProxyType(states_per_regime)
+    return frozendict(states_per_regime)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -779,7 +776,7 @@ class _CarrierWriter:
 def _build_admitted_initial_states(
     *,
     initial_states: Mapping[StateName, Float1D | Int1D],
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     memory: SimulationMemory,
 ) -> StatesPerRegime:
     """Build only after known owners fit; each fill/cast has its actual profile."""
@@ -819,8 +816,8 @@ def _build_admitted_initial_states(
                     array_writer=writer,
                 )
             columns[name] = column
-        states_per_regime[regime_name] = MappingProxyType(columns)
-    return MappingProxyType(states_per_regime)
+        states_per_regime[regime_name] = frozendict(columns)
+    return frozendict(states_per_regime)
 
 
 def _cast_carrier(*, value: jax.Array, dtype: str) -> jax.Array:
@@ -881,17 +878,15 @@ def pad_initial_conditions_to_multiple(
         # Duplicate the last agent's row `pad` times along the leading axis.
         pad_block = jnp.repeat(arr[-1:], pad, axis=0)
         padded[name] = jnp.concatenate([arr, pad_block], axis=0)
-    return cast("InitialConditions", MappingProxyType(padded)), original_n_agents
+    return cast("InitialConditions", frozendict(padded)), original_n_agents
 
 
 def trim_pad_from_raw_results(
     *,
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
     original_n_agents: int,
     memory: SimulationMemory | None = None,
-) -> MappingProxyType[RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]]:
+) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
     """Slice every per-agent array in `raw_results` back to `original_n_agents`.
 
     The simulate dispatch runs against a padded leading axis (see
@@ -920,7 +915,7 @@ def trim_pad_from_raw_results(
         without editing this function.
 
     """
-    trimmed: dict[RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]] = {}
+    trimmed: dict[RegimeName, frozendict[int, PeriodRegimeSimulationData]] = {}
     field_names = [f.name for f in dataclasses.fields(PeriodRegimeSimulationData)]
     for regime_name, periods in raw_results.items():
         new_periods: dict[int, PeriodRegimeSimulationData] = {}
@@ -928,13 +923,13 @@ def trim_pad_from_raw_results(
             if data.V_arr.shape[0] == original_n_agents:
                 new_periods[period] = data
                 continue
-            sliced: dict[str, ValueND | MappingProxyType[str, ValueND]] = {}
+            sliced: dict[str, ValueND | frozendict[str, ValueND]] = {}
             for name in field_names:
                 value = getattr(data, name)
                 # `actions` and `states` are name -> array mappings; every other
                 # field is a per-agent array with agents on the leading axis.
                 if isinstance(value, Mapping):
-                    sliced[name] = MappingProxyType(
+                    sliced[name] = frozendict(
                         {
                             k: slice_array(
                                 array=v,
@@ -950,13 +945,13 @@ def trim_pad_from_raw_results(
                         array=value, start=0, stop=original_n_agents, memory=memory
                     )
             new_periods[period] = dataclasses.replace(data, **sliced)
-        trimmed[regime_name] = MappingProxyType(new_periods)
-    return MappingProxyType(trimmed)
+        trimmed[regime_name] = frozendict(new_periods)
+    return frozendict(trimmed)
 
 
 def agent_array_sharding(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     n_agents: int,
     device_ids: tuple[int, ...] = (),
 ) -> jax.sharding.Sharding:
@@ -1007,7 +1002,7 @@ def agent_array_sharding(
 def validate_initial_conditions(
     *,
     initial_conditions: InitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     ages: TimeAxis,
@@ -1075,7 +1070,7 @@ def validate_initial_conditions(
 def initial_conditions_feasibility_mask(
     *,
     initial_conditions: InitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     ages: TimeAxis,
@@ -1159,7 +1154,7 @@ def initial_conditions_feasibility_mask(
 def _admitted_initial_states(
     *,
     initial_conditions: InitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
 ) -> tuple[Mapping[StateName, FloatND | IntND], Int1D]:
@@ -1263,7 +1258,7 @@ def _regimes_reachable_from(
 def _initial_own_member(
     *,
     initial_conditions: InitialConditions,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     memory: SimulationMemory | None = None,
 ) -> Int1D:
@@ -1306,7 +1301,7 @@ def _initial_own_member(
     regime_ids = initial_conditions["regime_id"]
     role_ids = next(
         (regime.member_names_to_ids for regime in regimes.values()),
-        MappingProxyType({}),
+        frozendict({}),
     )
     # The member `"self"` occupies no role: a row of a regime whose only member
     # is `"self"` carries `NO_ROLE`, the code an unseeded row already has, so
@@ -1474,7 +1469,7 @@ def _collect_state_name_errors(
     initial_states: Mapping[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     valid_regime_names: set[RegimeName],
 ) -> list[str]:
     """Collect errors about missing or unknown state names.
@@ -1535,7 +1530,7 @@ def _collect_structural_errors(
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
     regime_names_to_ids: RegimeNamesToIds,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
 ) -> list[str]:
     """Collect errors about regime names, state names, age values, and array shapes.
@@ -1628,7 +1623,7 @@ def _collect_feasibility_errors(
     initial_states: Mapping[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
@@ -1710,7 +1705,7 @@ def _collect_feasibility_errors(
 def _validate_discrete_state_values(
     *,
     initial_states: Mapping[StateName, FloatND | IntND],
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
 ) -> None:
@@ -2156,7 +2151,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     # substituted. The base grid's `to_jax()` raises for runtime-supplied
     # `IrregSpacedGrid`s declared with `pass_points_at_runtime=True`, so the
     # validator must read points from `state_action_space(regime_params=...)`.
-    flat_regime_params = MappingProxyType(dict(regime_params))
+    flat_regime_params = frozendict(dict(regime_params))
     state_action_space = (
         regime.solution.state_action_space(
             regime_params=flat_regime_params,
@@ -2175,12 +2170,12 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         flat_actions: Mapping[ActionName, FloatND | IntND] = {}
     elif action_grid_resolver is None:
         flat_actions = _build_flat_action_grid(
-            action_names=action_names, grids=MappingProxyType(action_grids)
+            action_names=action_names, grids=frozendict(action_grids)
         )
     else:
         flat_actions = action_grid_resolver.resolve(
             action_names=tuple(action_names),
-            grids=MappingProxyType(action_grids),
+            grids=frozendict(action_grids),
             retained_arrays=(state_action_space.states, state_action_space.actions),
         )
 
@@ -2580,7 +2575,7 @@ def _per_constraint_feasibility(
             "ConstraintFunction",
             _get_feasibility(
                 functions=functions,
-                constraints=MappingProxyType({name: constraint_func}),
+                constraints=frozendict({name: constraint_func}),
             ),
         )
         accepted = get_union_of_args([single_feasibility])
@@ -2802,7 +2797,7 @@ def _format_infeasibility_message(
 def _build_flat_action_grid(
     *,
     action_names: Sequence[ActionName],
-    grids: MappingProxyType[str, FloatND | IntND],
+    grids: frozendict[str, FloatND | IntND],
 ) -> dict[str, FloatND | IntND]:
     """Build a flat array of all action combinations from action grids.
 

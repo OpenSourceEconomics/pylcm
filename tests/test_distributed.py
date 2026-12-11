@@ -6,7 +6,6 @@ import sys
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -680,7 +679,7 @@ def _compiled_solve_kernel_hlo(
     templates = {
         name: _build_V_arr_template(topology=topo) for name, topo in topology.items()
     }
-    next_regime_to_V_arr = MappingProxyType(
+    next_regime_to_V_arr = frozendict(
         {
             name: jnp.zeros(t.shape, dtype=t.dtype, device=t.sharding)
             for name, t in templates.items()
@@ -702,7 +701,7 @@ def _compiled_solve_kernel_hlo(
                     )
                 ),
                 next_regime_to_V_arr=next_regime_to_V_arr,
-                next_regime_to_continuation=MappingProxyType({}),
+                next_regime_to_continuation=frozendict({}),
                 flat_params=flat_params,
                 period=period,
                 ages=model.ages,
@@ -1863,12 +1862,8 @@ def _disjoint_device_shared_transfer() -> tuple[
     )
     key = (transfer.target, transfer.source_sharding)
     registry = BufferRegistry()
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 2})
-    )
-    arguments = MappingProxyType(
-        {"next_regime_to_V_arr": MappingProxyType({"target": stored})}
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
+    arguments = frozendict({"next_regime_to_V_arr": frozendict({"target": stored})})
     apply_value_transfer_plan(arguments=arguments, plan=(transfer,), cache=cache)
     copy = cache.get(transfer=transfer)
     if copy is None:
@@ -2002,7 +1997,7 @@ def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
         ledger=ledger,
         registry=registry,
         artifacts=order,
-        arrays_by_artifact=MappingProxyType({"stored": stored, "wider": wider}),
+        arrays_by_artifact=frozendict({"stored": stored, "wider": wider}),
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),
@@ -2025,7 +2020,7 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
         ledger=ledger,
         registry=registry,
         artifacts=("stored", "wider"),
-        arrays_by_artifact=MappingProxyType({"stored": stored, "wider": wider}),
+        arrays_by_artifact=frozendict({"stored": stored, "wider": wider}),
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),

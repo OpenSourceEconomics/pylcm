@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -298,7 +297,7 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     continuation = bind_continuation(
         plan=plan,
         combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType({"alive": child}),
+        next_regime_to_continuation=frozendict({"alive": child}),
         dtype=child.value.dtype,
     )
     # The ordinary source rows use the owned Hermite value and their separately

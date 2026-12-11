@@ -12,7 +12,6 @@ producer-side artifact without its engine reader cannot ship.
 
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -79,13 +78,13 @@ class ConsumedKernelOutput:
     diagnostics: SolverDiagnostics | None
     """The solver's numerical self-report, when it measures anything."""
 
-    continuation_artifacts: MappingProxyType[ArtifactKey, ArtifactPayload]
+    continuation_artifacts: frozendict[ArtifactKey, ArtifactPayload]
     """Declared continuation payloads retained independently after rolling."""
 
-    replay_artifacts: MappingProxyType[ArtifactKey, ArtifactPayload]
+    replay_artifacts: frozendict[ArtifactKey, ArtifactPayload]
     """Every declared replay payload, including custom plugin artifacts."""
 
-    auxiliary_artifacts: MappingProxyType[ArtifactKey, ArtifactPayload]
+    auxiliary_artifacts: frozendict[ArtifactKey, ArtifactPayload]
     """Declared solver outputs retained only for inspection or persistence."""
 
     bound_status: tuple[BoundInputStatus, ...] = ()
@@ -104,9 +103,7 @@ def consume_kernel_output(
     continuation_key: ArtifactKey | None,
     regime_name: RegimeName,
     period: int,
-    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = (
-        MappingProxyType({})
-    ),
+    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = (frozendict({})),
 ) -> ConsumedKernelOutput:
     """Read one kernel's output by declared key; refuse anything without a reader.
 
@@ -244,7 +241,7 @@ def consume_kernel_output(
         simulation_policy=simulation_policy,
         generated_replay_authority=generated_replay_authority,
         diagnostics=diagnostics,
-        continuation_artifacts=MappingProxyType(published_continuations),
+        continuation_artifacts=frozendict(published_continuations),
         replay_artifacts=published_replay,
         auxiliary_artifacts=declared_auxiliary,
         bound_status=(
@@ -278,7 +275,7 @@ def _consume_declared_artifacts(
     authorities: Mapping[ArtifactKey, ArtifactAuthority],
     regime_name: RegimeName,
     period: int,
-) -> MappingProxyType[ArtifactKey, ArtifactPayload]:
+) -> frozendict[ArtifactKey, ArtifactPayload]:
     """Canonicalize extension artifacts once and return those exact snapshots."""
     canonical: dict[ArtifactKey, ArtifactPayload] = {}
     for key in tuple(artifacts):
@@ -300,7 +297,7 @@ def _consume_declared_artifacts(
         regime_name=regime_name,
         period=period,
     )
-    return MappingProxyType(canonical)
+    return frozendict(canonical)
 
 
 def _canonicalize_declared_artifact(

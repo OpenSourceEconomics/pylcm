@@ -230,7 +230,7 @@ def analyze_production(original, *, facts_backend, limits=None, recommendation=N
     from .semantic_check import check_semantics
     captured_original = original if isinstance(original, dict) else declarations.get('original', original)
     phase_started = time.perf_counter()
-    semantic = check_semantics(captured_original, declarations, analysis,
+    semantic = check_semantics(captured_original, declarations, analysis,  # ty: ignore[invalid-argument-type]
                                facts=metadata.facts)
     phase_timings['source_check_seconds'] = time.perf_counter() - phase_started
     if checkpoint:

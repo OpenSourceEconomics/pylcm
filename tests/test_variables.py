@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import FrozenInstanceError
-from types import MappingProxyType
 
 import pytest
 
@@ -19,7 +18,7 @@ from tests.mock_regime import MockRegime
 def _variables() -> Variables:
     """Variables covering every kind/topology combination, including one shock."""
     return Variables(
-        info=MappingProxyType(
+        info=frozendict(
             {
                 "edu": VariableInfo(
                     kind="state", topology="discrete", is_process=False

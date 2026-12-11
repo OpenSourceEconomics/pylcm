@@ -6,7 +6,7 @@ producer-swap map per (predicate, side) case — the specialized smooth DAG NBEG
 runs EGM on.
 """
 
-from types import MappingProxyType, MethodType
+from types import MethodType
 from typing import cast
 
 import pytest
@@ -110,7 +110,7 @@ def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> No
     def oop_high(medical_expense: FloatND) -> FloatND:
         return 0.9 * medical_expense
 
-    pool = MappingProxyType(
+    pool = frozendict(
         {"eligible": literal_boundary, "oop_low": oop_low, "oop_high": oop_high}
     )
     recipe = build_nbegm_interval_recipe(

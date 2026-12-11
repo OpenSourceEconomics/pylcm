@@ -1,7 +1,6 @@
 """Addressed, period-local materialization of stored simulation replay payloads."""
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -196,9 +195,7 @@ class PreparedReplayReader:
             state_nodes=nodes["state_nodes"],
             action_nodes=nodes["action_nodes"],
         )
-        snapshot = dataclasses.replace(
-            self.snapshot, artifacts=MappingProxyType(payloads)
-        )
+        snapshot = dataclasses.replace(self.snapshot, artifacts=frozendict(payloads))
         try:
             self.route.validate(snapshot=snapshot, context=context)
         except InvalidSimulationInputError:

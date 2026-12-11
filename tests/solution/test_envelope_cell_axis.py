@@ -54,9 +54,7 @@ class _LoweringKeysKwargs(TypedDict):
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
-    regimes: backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.Regime
-    ]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     argument_keys: NotRequired[dict[backward_induction._CoreTriple, Hashable] | None]
 

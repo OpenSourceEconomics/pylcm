@@ -13,7 +13,6 @@ no policy read. The regime stores no axis for it.
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
 import jax.numpy as jnp
@@ -47,8 +46,8 @@ from lcm.typing import (
     UserFunction,
 )
 
-type PostDecisionShocks = MappingProxyType[
-    RegimeName, MappingProxyType[ShockName, PostDecisionShock]
+type PostDecisionShocks = frozendict[
+    RegimeName, frozendict[ShockName, PostDecisionShock]
 ]
 
 
@@ -57,7 +56,7 @@ def lower_post_decision_shocks(
     regimes: Mapping[RegimeName, Regime],
     laws: RegimeLaws,
     groups: Mapping[ShockGroupName, ShockGroup],
-) -> tuple[MappingProxyType[RegimeName, Regime], PostDecisionShocks]:
+) -> tuple[frozendict[RegimeName, Regime], PostDecisionShocks]:
     """Take every group a regime reads only as its draw out of `Regime.shocks`.
 
     Returns:
@@ -96,9 +95,9 @@ def lower_post_decision_shocks(
         else regime
         for name, regime in regimes.items()
     }
-    return MappingProxyType(stripped), MappingProxyType(
+    return frozendict(stripped), frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     shock: process
                     for group_name in names
@@ -232,7 +231,7 @@ class PostDecisionShock(_IIDProcess):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],  # noqa: ARG002
+        params: frozendict[str, ScalarFloat],  # noqa: ARG002
         key: PRNGKeyND,
     ) -> ScalarFloat:
         ((name, law),) = self.group.shocks.items()

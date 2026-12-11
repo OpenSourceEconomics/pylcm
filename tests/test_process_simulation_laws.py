@@ -5,7 +5,6 @@ import itertools
 import math
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -96,7 +95,7 @@ def _draw(process: _ContinuousStochasticProcess) -> StochasticNextFunction:
     return _create_continuous_stochastic_next_func(
         target_regime_name="alive",
         next_state_name="next_income",
-        all_grids=MappingProxyType({"alive": MappingProxyType({"income": process})}),
+        all_grids=frozendict({"alive": frozendict({"income": process})}),
     )
 
 
@@ -1128,7 +1127,7 @@ def _build_literal_process_corners(
     corners = []
     for choices in itertools.product((False, True), repeat=len(edges)):
         corner = build(
-            functions=MappingProxyType(
+            functions=frozendict(
                 dict(functions)
                 | {
                     name: rows.neighbour
@@ -1287,7 +1286,7 @@ def test_linear_process_edges_read_only_each_targets_local_corners(
     _fork_model(
         certainty_equivalent=certainty_equivalent, two_coordinates=two_coordinates
     )
-    values = MappingProxyType(
+    values = frozendict(
         {
             "left": jnp.asarray(
                 [[5.0, 3.0], [3.0, 5.0]] if two_coordinates else [1.0, 2.0]
@@ -1302,7 +1301,7 @@ def test_linear_process_edges_read_only_each_targets_local_corners(
         captured[0](
             next_regime_to_V_arr=values,
             zero=jnp.asarray(0.0),
-            states_actions_params=MappingProxyType(
+            states_actions_params=frozendict(
                 {
                     "income": jnp.asarray(3.0),
                     **({"wage": jnp.asarray(3.0)} if two_coordinates else {}),
@@ -1372,7 +1371,7 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
         np.testing.assert_array_equal(rows, np.eye(2, dtype=dtype))
         left = [-np.inf, 1.0] if case == "negative-inf" else [-0.0, 0.0]
         right = [2.0, 2.0] if case == "negative-inf" else [0.0, -0.0]
-    values = MappingProxyType(
+    values = frozendict(
         {
             "left": jnp.asarray(left, dtype=dtype)[..., None],
             "right": jnp.asarray(right, dtype=dtype)[..., None],
@@ -1380,11 +1379,11 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
     )
 
     def evaluate(corner: q_and_f._ComputeCE) -> NDArray[np.float32 | np.float64]:
-        def read(next_values: MappingProxyType[RegimeName, FloatND]) -> FloatND:
+        def read(next_values: frozendict[RegimeName, FloatND]) -> FloatND:
             aggregate = corner(
                 next_regime_to_V_arr=next_values,
                 zero=jnp.asarray(0.0, dtype=dtype),
-                states_actions_params=MappingProxyType({"income": 3.0 * nodes[-1]}),
+                states_actions_params=frozendict({"income": 3.0 * nodes[-1]}),
             )
             assert isinstance(aggregate, tuple)
             return aggregate[0][..., 0]
@@ -1478,7 +1477,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
     extension = compute.edge_extension
     assert extension is not None
     assert len(literal_corners) == (16 if two_coordinates else 4)
-    values = MappingProxyType(
+    values = frozendict(
         {
             "left": jnp.asarray(
                 [[5.0, 3.0], [3.0, 5.0]] if two_coordinates else [1.0, 2.0]
@@ -1488,7 +1487,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
             )[..., None],
         }
     )
-    states = MappingProxyType(
+    states = frozendict(
         {
             "income": jnp.asarray(3.0),
             **({"wage": jnp.asarray(3.0)} if two_coordinates else {}),
@@ -1526,7 +1525,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
         ):
             # keyword-only-exempt: library-callback=jax.jvp
             def evaluate(
-                next_values: MappingProxyType[RegimeName, FloatND],
+                next_values: frozendict[RegimeName, FloatND],
                 *,
                 read: Callable[..., q_and_f.ContinuationAggregate] = read,
             ) -> FloatND:
@@ -1634,7 +1633,7 @@ def test_process_edge_program_observes_another_targets_row(
                 replace(rows, neighbour=left_neighbour),
                 raising=False,
             )
-            functions = MappingProxyType(
+            functions = frozendict(
                 dict(functions) | {"weight_left__next_income": left_row}
             )
             result = functools.partial(func, *args, **kwargs)(functions=functions)
@@ -1662,14 +1661,14 @@ def test_process_edge_program_observes_another_targets_row(
             else functools.partial(extension.read_corner, index=index)
         )
         result = read(
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {
                     "left": jnp.asarray([[1.0], [2.0]]),
                     "right": jnp.asarray([[1.0], [4.0]]),
                 }
             ),
             zero=jnp.asarray(0.0),
-            states_actions_params=MappingProxyType({"income": jnp.asarray(3.0)}),
+            states_actions_params=frozendict({"income": jnp.asarray(3.0)}),
         )
         assert isinstance(result, tuple)
         return result[0][..., 0]

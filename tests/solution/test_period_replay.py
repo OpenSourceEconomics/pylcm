@@ -16,7 +16,6 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Never, NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -348,7 +347,7 @@ def test_replay_lowers_the_scope_the_solve_dispatched(
 
     def record_select(
         **kwargs: Unpack[_SelectProgramsKwargs],
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         observed.append((kwargs["retain_replay"], kwargs["selected_artifact_keys"]))
         return real_select(**kwargs)
 
@@ -1037,8 +1036,8 @@ def test_captured_admission_records_round_trip_as_read_only_views(
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(records), type(rebuilt), dict(rebuilt)) == (
-        MappingProxyType,
-        MappingProxyType,
+        frozendict,
+        frozendict,
         dict(records),
     )
 

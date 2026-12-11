@@ -12,7 +12,6 @@ orchestration that maps it over the discrete-combo product.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -259,12 +258,12 @@ def _get_solve_one_combo(
     pieces: _EgmKernelPieces,
     pool: EconFunctionKwargs,
     state_grid: Float1D,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     euler_point_width: int | None,
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _ComboRows | BoundedResult[_ConditionalComboRows],
@@ -332,7 +331,7 @@ class _SolveOneCombo:
     state_grid: Float1D
     """The regime's exogenous Euler-state grid."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries."""
 
     savings_point_width: int | None
@@ -1038,10 +1037,10 @@ def _get_compute_node(
     combo_pool: EconFunctionKwargs,
     discount_factor: ScalarFloat,
     utility_of_action: Callable[[ScalarFloat], ScalarFloat],
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
     economic_continuation: Callable[
         [ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]
     ]

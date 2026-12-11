@@ -10,7 +10,6 @@ the solver resolves the collected registry into its per-case specification.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from _lcm.typing import FunctionName
 from lcm.case_piece import CaseBoundary, PieceMeta, PiecewiseAffineMeta
@@ -37,7 +36,7 @@ class PieceSet:
 class NBEGMRegistry:
     """Collected case-piece metadata of one regime's function pool."""
 
-    boundaries: MappingProxyType[FunctionName, CaseBoundary]
+    boundaries: frozendict[FunctionName, CaseBoundary]
     """Immutable mapping of predicate name to its structured comparison."""
     piece_sets: tuple[PieceSet, ...]
     """Tuple of fully-covered split outputs, one per (output, predicate)."""
@@ -73,7 +72,7 @@ def collect_nbegm_metadata(
     piece_sets = _collect_piece_sets(functions=resolved, boundaries=boundaries)
     schedules = _collect_piecewise_affine_schedules(resolved)
     return NBEGMRegistry(
-        boundaries=MappingProxyType(boundaries),
+        boundaries=frozendict(boundaries),
         piece_sets=piece_sets,
         piecewise_affine_schedules=schedules,
     )

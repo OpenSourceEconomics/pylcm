@@ -3,7 +3,6 @@
 import pytest
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 import tempfile
 import importlib.util
 
@@ -18,7 +17,7 @@ from _lcm_regime_finder.structural_composite import check_composite
 @dataclass(frozen=True)
 class ReachableFixture:
     state_names: tuple[StateName, ...]
-    by_node: MappingProxyType[tuple[int, str], frozenset[tuple[int, ...]]]
+    by_node: frozendict[tuple[int, str], frozenset[tuple[int, ...]]]
     union: tuple[tuple[int, ...], ...]
     carriers: frozenset[str]
 
@@ -35,7 +34,7 @@ def _capture(
     union = ((0, 0), (1, 2))
     reach = ReachableFixture(
         ("a", "b"),
-        MappingProxyType(
+        frozendict(
             {
                 (0, "work"): frozenset({union[0]}),
                 (1, "work"): frozenset(union),

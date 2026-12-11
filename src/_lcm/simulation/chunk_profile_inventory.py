@@ -10,7 +10,6 @@ import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
-from types import MappingProxyType
 
 import jax
 
@@ -97,7 +96,7 @@ class ChunkProfileInventory:
         function: Callable[..., PytreeValue],
         arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
         devices: tuple[jax.Device, ...] | None = None,
     ) -> ShapeDtypePytree:

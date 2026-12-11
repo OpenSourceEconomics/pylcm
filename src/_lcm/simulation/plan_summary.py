@@ -12,7 +12,6 @@ admission decision.
 import dataclasses
 import math
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 
@@ -103,7 +102,7 @@ class SimulationPlanSummary:
 
 def build_simulation_plan_summary(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     agent_devices: tuple[jax.Device, ...],
     n_agents: int,
     batch_size: int,
@@ -134,7 +133,7 @@ def build_simulation_plan_summary(
             route="legacy",
             agent_device_ids=tuple(device.id for device in agent_devices),
             agent_backend=(agent_devices[0].platform if agent_devices else ""),
-            axis_widths_by_regime=MappingProxyType({}),
+            axis_widths_by_regime=frozendict({}),
             outer_chunk_count=math.ceil(n_agents / batch_size) if batch_size else 1,
             admitted_chunk_widths=(batch_size,)
             * (math.ceil(n_agents / batch_size) if batch_size else 1),
@@ -143,13 +142,13 @@ def build_simulation_plan_summary(
         )
     execution = runtime.execution
     chunk_override = (
-        MappingProxyType({})
+        frozendict({})
         if prepared_chunks is None
         else prepared_chunks.plan.profile.axis_widths
     )
-    axis_widths_by_regime = MappingProxyType(
+    axis_widths_by_regime = frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {**execution.widths_for(regime_name=regime_name), **chunk_override}
             )
             for regime_name in regimes

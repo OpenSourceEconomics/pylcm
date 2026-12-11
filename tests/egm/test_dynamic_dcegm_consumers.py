@@ -4,7 +4,6 @@ import logging
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -349,12 +348,10 @@ def _with_invalid_child_floor(
         np.testing.assert_array_equal(np.diff(shifted), np.zeros(offsets.size - 1))
     return {
         **context,
-        "flat_params": MappingProxyType(
+        "flat_params": frozendict(
             {
                 **context["flat_params"],
-                "child": MappingProxyType(
-                    {**child_params, "borrowing_lower__floor": floor}
-                ),
+                "child": frozendict({**child_params, "borrowing_lower__floor": floor}),
             }
         ),
     }
@@ -416,7 +413,7 @@ def test_actual_child_failure_survives_literal_source_with_optional_checks_off(
             **context,
             "next_regime_to_continuation": cast(
                 "Mapping[RegimeName, ContinuationPayload]",
-                MappingProxyType(
+                frozendict(
                     {**carries, "child": _without_child_support(carry=child_carry)}
                 ),
             ),

@@ -18,7 +18,6 @@ import math
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -370,9 +369,9 @@ def _respecify_processed_params(
     ) -> FlatParams:
         flat_params = process(params, **kwargs)
         memo: dict[int, jax.Array] = {}
-        respecified = MappingProxyType(
+        respecified = frozendict(
             {
-                regime: MappingProxyType(
+                regime: frozendict(
                     {
                         name: memo.setdefault(id(leaf), respecify(leaf))
                         for name, leaf in leaves.items()
@@ -513,7 +512,7 @@ def _walk(
         return
     seen.add(id(value))
     yield value
-    if isinstance(value, Mapping | MappingProxyType):
+    if isinstance(value, Mapping | frozendict):
         for key, child in value.items():
             yield from _walk(value=key, seen=seen)
             yield from _walk(value=child, seen=seen)

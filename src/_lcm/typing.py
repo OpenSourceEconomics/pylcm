@@ -9,7 +9,6 @@ they are re-exported here so engine-internal code can import everything from
 
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import Field
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     ClassVar,
@@ -75,23 +74,23 @@ type LandingCheck = tuple[RegimeName, StateName] | QueryLandingCheck
 # `ParameterName` names one parameter on its own.
 type QualifiedName = str
 
-type RegimeNamesToIds = MappingProxyType[RegimeName, ScalarInt]
-type RegimeIdsToNames = MappingProxyType[int, RegimeName]
+type RegimeNamesToIds = frozendict[RegimeName, ScalarInt]
+type RegimeIdsToNames = frozendict[int, RegimeName]
 
-type EconFunctionsMapping = MappingProxyType[FunctionName, EconFunction]
-type ConstraintFunctionsMapping = MappingProxyType[FunctionName, ConstraintFunction]
+type EconFunctionsMapping = frozendict[FunctionName, EconFunction]
+type ConstraintFunctionsMapping = frozendict[FunctionName, ConstraintFunction]
 
-type TransitionFunctionsMapping = MappingProxyType[
-    RegimeName, MappingProxyType[TransitionFunctionName, TransitionFunction]
+type TransitionFunctionsMapping = frozendict[
+    RegimeName, frozendict[TransitionFunctionName, TransitionFunction]
 ]
 
-type RegimeStates = MappingProxyType[StateName, Float1D | Int1D]
-type StatesPerRegime = MappingProxyType[RegimeName, RegimeStates]
+type RegimeStates = frozendict[StateName, Float1D | Int1D]
+type StatesPerRegime = frozendict[RegimeName, RegimeStates]
 
 # Post-canonicalization form — emitted by `canonicalize_initial_conditions`
 # and consumed by `validate_initial_conditions`, `simulate`, and persistence.
 # Read-protocol typing so callers don't have to wrap a dict in
-# `MappingProxyType` before passing it in; pylcm producers still wrap on
+# `frozendict` before passing it in; pylcm producers still wrap on
 # the way out to preserve immutability at runtime. Values are 1-D arrays
 # of length `n_agents`; the validator checks the rank-1 invariant.
 type InitialConditions = Mapping[
@@ -398,7 +397,7 @@ type LoweringDescriptor = (
     | bytes
     | tuple[LoweringDescriptor, ...]
     | frozenset[LoweringDescriptor]
-    | MappingProxyType[LoweringDescriptor, LoweringDescriptor]
+    | frozendict[LoweringDescriptor, LoweringDescriptor]
     | None
 )
 
@@ -425,16 +424,16 @@ type Params = Mapping[
 # Keys are always function-qualified (e.g., "utility__risk_aversion",
 # "koopmans_aggregator__discount_factor"). Values are canonical-dtype JAX arrays or
 # canonical-narrow container leaves.
-type FlatRegimeParams = MappingProxyType[
+type FlatRegimeParams = frozendict[
     QualifiedName, FloatND | IntND | BoolND | MappingLeaf | SequenceLeaf
 ]
 # The `edges` level of the internal params: per source regime, the flat params of
 # the callables its edges declare, keyed by their declaration path below
 # `params["edges"][source]` joined by the qname delimiter.
-type FlatEdgeParams = MappingProxyType[RegimeName, FlatRegimeParams]
+type FlatEdgeParams = frozendict[RegimeName, FlatRegimeParams]
 # Every regime's own flat params under its name, and the edge level under
 # `"edges"`.
-type FlatParams = MappingProxyType[RegimeName, FlatRegimeParams | FlatEdgeParams]
+type FlatParams = frozendict[RegimeName, FlatRegimeParams | FlatEdgeParams]
 
 # Immutable templates, used internally. Within a regime, a key is either:
 # - a function name ⇒ that function's params (`{param: type-string}`)
@@ -442,20 +441,20 @@ type FlatParams = MappingProxyType[RegimeName, FlatRegimeParams | FlatEdgeParams
 #   laws nest one level deeper (`{next_state: {param: type-string}}`); a joint
 #   kernel additionally owns role branches for its support and probabilities
 #   (`{kernel: {support: {...}, probabilities: {...}}}`).
-type RegimeParamsTemplateNode = str | MappingProxyType[str, RegimeParamsTemplateNode]
-type RegimeParamsTemplate = MappingProxyType[
-    FunctionName | RegimeName, MappingProxyType[str, RegimeParamsTemplateNode]
+type RegimeParamsTemplateNode = str | frozendict[str, RegimeParamsTemplateNode]
+type RegimeParamsTemplate = frozendict[
+    FunctionName | RegimeName, frozendict[str, RegimeParamsTemplateNode]
 ]
 # One source's branch of the `edges` template: nested by declaration path below
 # `params["edges"][source]`, so its first level mixes parameters (a law over all
 # targets) and target names.
-type EdgeParamsTemplate = MappingProxyType[str, RegimeParamsTemplateNode]
+type EdgeParamsTemplate = frozendict[str, RegimeParamsTemplateNode]
 # One branch per regime, plus an `"edges"` branch mapping each source regime to
 # its `EdgeParamsTemplate` when any source's edges declare a parameter.
-type ParamsTemplate = MappingProxyType[RegimeName, RegimeParamsTemplate]
+type ParamsTemplate = frozendict[RegimeName, RegimeParamsTemplate]
 
 # Type aliases for value function arrays
-type PeriodToRegimeToVArr = MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]
+type PeriodToRegimeToVArr = frozendict[int, frozendict[RegimeName, FloatND]]
 # The payload classes the shipped replay routes declare. A regime's own
 # `SimulationPhase.replay_route` names which one it publishes and under which
 # `ReplayMode`; this alias only spells the union of those declarations.
@@ -465,8 +464,8 @@ type SimulationPolicy = (
 # Sparse over regimes: the inner mapping carries an entry only for regimes
 # whose kernels publish a simulation policy. Regimes that publish none are
 # absent — callers must not assume the full regime keyset.
-type PeriodToRegimeToSimulationPolicy = MappingProxyType[
-    int, MappingProxyType[RegimeName, SimulationPolicy]
+type PeriodToRegimeToSimulationPolicy = frozendict[
+    int, frozendict[RegimeName, SimulationPolicy]
 ]
 
 
@@ -549,7 +548,7 @@ class RegimeTransitionFunction(Protocol):
         self,
         *args: EconFunctionArg,
         **kwargs: EconFunctionArg,
-    ) -> MappingProxyType[RegimeName, FloatND]: ...
+    ) -> frozendict[RegimeName, FloatND]: ...
 
 
 @runtime_checkable
@@ -568,7 +567,7 @@ class VmappedRegimeTransitionFunction(Protocol):
         self,
         *args: EconFunctionArg,
         **kwargs: EconFunctionArg,
-    ) -> MappingProxyType[RegimeName, FloatND]: ...
+    ) -> frozendict[RegimeName, FloatND]: ...
 
 
 @runtime_checkable
@@ -584,7 +583,7 @@ class QAndFFunction[Output: PytreeValue = tuple[FloatND, BoolND]](Protocol):
 
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> Output: ...
 
@@ -606,7 +605,7 @@ class MaxQOverAFunction[
 
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> Output: ...
 
@@ -631,7 +630,7 @@ class EGMStepFunction[Output: PytreeValue = tuple[FloatND, EGMCarry, EGMSimPolic
     def __call__(
         self,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,
@@ -674,7 +673,7 @@ class ArgmaxQOverAFunction[Output: PytreeValue = tuple[IntND, FloatND]](Protocol
 
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> Output: ...
 
@@ -702,9 +701,7 @@ class NextStateSimulationFunction(Protocol):
     def __call__(
         self,
         **kwargs: FloatND | IntND | Period | Age | MappingLeaf | SequenceLeaf,
-    ) -> MappingProxyType[
-        RegimeName, MappingProxyType[str, DiscreteState | ContinuousState]
-    ]: ...
+    ) -> frozendict[RegimeName, frozendict[str, DiscreteState | ContinuousState]]: ...
 
 
 @runtime_checkable

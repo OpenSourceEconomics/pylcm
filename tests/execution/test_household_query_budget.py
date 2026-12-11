@@ -16,7 +16,7 @@ Compiler records are synthetic; unreported runtime storage remains outside this 
 import dataclasses
 import math
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal
 
 import jax
@@ -39,7 +39,7 @@ from lcm.execution import ExecutionConfig
 from lcm.typing import RegimeName
 from tests.execution.test_compiler_allocation_reservation import memory_stats
 
-_LOCAL_DIMENSIONS = MappingProxyType(
+_LOCAL_DIMENSIONS = frozendict(
     {
         "education_f": 5,
         "education_m": 5,
@@ -62,7 +62,7 @@ _LOCAL_DIMENSIONS = MappingProxyType(
 _NODES = math.prod((3, 3, 3, 2))
 _CHUNK_CEILING = 4096
 _HYPOTHETICAL_POOL_BYTES = 80 * 2**30
-_CHUNK_TOTALS = MappingProxyType(
+_CHUNK_TOTALS = frozendict(
     {
         (233_280_000, 4): 3_867_213_824,
         (233_280_000, 8): 7_712_972_800,

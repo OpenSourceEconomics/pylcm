@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -298,7 +297,7 @@ class SuppliedEntryFrames:
                     f"Invalid mapped entry frame for {regime_name!r} at period "
                     f"{period}; original rows {original}."
                 )
-        return MappingProxyType(
+        return frozendict(
             {name: value for name, value in local.items() if name in needed}
         )
 
@@ -318,7 +317,7 @@ class SuppliedEntryFrames:
         plan = regime.simulation.current_iid_draw_plan
         entries = self.entries
         if plan is None:
-            return MappingProxyType({})
+            return frozendict({})
         required = needed & frozenset(plan.physical_names)
         if missing := required - entries.keys():
             raise UnsupportedOperationError(
@@ -391,7 +390,7 @@ class SuppliedEntryFrames:
             result.update(
                 {name: value for name, value in physical.items() if name in needed}
             )
-        return MappingProxyType(result)
+        return frozendict(result)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -456,7 +455,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
                 memory=memory,
             )
         if plan is None:
-            return MappingProxyType({})
+            return frozendict({})
         gathered = run_simulation_operation(
             memory=memory,
             function=_gather_entry_values,
@@ -474,7 +473,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
             if self.overrides is not None
             else CurrentIIDOverrides(
                 entries=self.entries,
-                paths=MappingProxyType({}),
+                paths=frozendict({}),
                 starts=np.asarray(periods, dtype=np.int32),
             ),
             names=plan.physical_names,
@@ -512,7 +511,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
                 f"Invalid seeded entry frame for regime {regime_name!r}; "
                 f"original rows {indices}."
             )
-        return MappingProxyType(
+        return frozendict(
             {name: value for name, value in physical.items() if name in needed}
         )
 
@@ -743,12 +742,12 @@ def _mapped_entry_frames(
     root = queries.definitions[queries.root]
     selected = replace(
         queries,
-        definitions=MappingProxyType(
+        definitions=frozendict(
             {
                 **queries.definitions,
                 queries.root: replace(
                     root,
-                    observation_sources=MappingProxyType(
+                    observation_sources=frozendict(
                         {group: root.observation_sources[group] for group in groups}
                     ),
                 ),
@@ -815,4 +814,4 @@ def _mapped_entry_work(
                     f"{period} cannot select the first hidden producer of "
                     f"{sorted(unresolved)} without a policy decision."
                 )
-    return MappingProxyType(work)
+    return frozendict(work)

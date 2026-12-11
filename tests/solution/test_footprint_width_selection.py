@@ -16,7 +16,6 @@ import dataclasses
 import math
 import re
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -235,7 +234,7 @@ def _selected_width_products(
 def _resident_bytes(
     *,
     monkeypatch: pytest.MonkeyPatch,
-    extra_cores: Mapping[tuple[str, int], str] = MappingProxyType({}),
+    extra_cores: Mapping[tuple[str, int], str] = frozendict({}),
 ) -> Mapping[tuple[str, int, str], int]:
     """Predict every core triple's resident bytes from one unbudgeted solve.
 
@@ -259,10 +258,10 @@ def _resident_bytes(
             next_regime_to_continuation=kwargs["next_regime_to_continuation"],
             next_edge_to_V_arr=kwargs["next_edge_to_V_arr"],
         ),
-        program_metadata=MappingProxyType(metadata),
+        program_metadata=frozendict(metadata),
         device_ids=kwargs["execution"].device_ids,
     )
-    return MappingProxyType(
+    return frozendict(
         {triple: position.resident_bytes() for triple, position in inventory.items()}
     )
 
@@ -274,7 +273,7 @@ def test_two_cores_of_one_regime_form_a_single_dispatch_unit() -> None:
             ScheduledNode(period=0, regime="acting", program="main"),
             ScheduledNode(period=0, regime="acting", program="replay"),
         ),
-        device_sets=MappingProxyType({"acting": frozenset({0})}),
+        device_sets=frozendict({"acting": frozenset({0})}),
     )
 
     assert waves == (
@@ -314,7 +313,7 @@ def test_every_core_of_one_cell_sees_the_same_resident_bytes(
     """A cell's cores share its schedule position, so they share its number."""
     resident = _resident_bytes(
         monkeypatch=monkeypatch,
-        extra_cores=MappingProxyType({("acting", 1): "replay"}),
+        extra_cores=frozendict({("acting", 1): "replay"}),
     )
 
     assert resident[("acting", 1, "replay")] == resident[("acting", 1, "main")]
@@ -326,7 +325,7 @@ def test_a_second_core_of_one_cell_is_not_counted_as_a_concurrent_peer(
     """A kernel's own cores share one allocation window, not two."""
     resident = _resident_bytes(
         monkeypatch=monkeypatch,
-        extra_cores=MappingProxyType({("acting", 1): "replay"}),
+        extra_cores=frozendict({("acting", 1): "replay"}),
     )
 
     assert resident[("acting", 1, "main")] == _value_bytes() + _counter_bytes()
@@ -382,7 +381,7 @@ def test_a_solve_without_a_budget_does_not_walk_the_schedule(
 
     def record(
         **kwargs: Unpack[_InventoryKwargs],
-    ) -> MappingProxyType[
+    ) -> frozendict[
         tuple[int, backward_induction.RegimeName], footprint.ResidentInventory
     ]:
         walks.append(kwargs)
@@ -407,7 +406,7 @@ def test_a_cell_the_budget_cannot_host_never_enters_a_compilation_wave(
 
     def record(
         *, lowering_keys: Mapping[backward_induction._CoreCandidate, Hashable]
-    ) -> MappingProxyType[Hashable, int]:
+    ) -> frozendict[Hashable, int]:
         lowered.update((triple[0], triple[1]) for triple, _width in lowering_keys)
         return original(lowering_keys=lowering_keys)
 
@@ -484,7 +483,7 @@ def test_a_solve_with_a_budget_walks_the_schedule(
 
     def record(
         **kwargs: Unpack[_InventoryKwargs],
-    ) -> MappingProxyType[
+    ) -> frozendict[
         tuple[int, backward_induction.RegimeName], footprint.ResidentInventory
     ]:
         walks.append(kwargs)
@@ -505,7 +504,7 @@ def test_a_cell_the_budget_can_host_enters_a_compilation_wave(
 
     def record(
         *, lowering_keys: Mapping[backward_induction._CoreCandidate, Hashable]
-    ) -> MappingProxyType[Hashable, int]:
+    ) -> frozendict[Hashable, int]:
         lowered.update((triple[0], triple[1]) for triple, _width in lowering_keys)
         return original(lowering_keys=lowering_keys)
 

@@ -38,7 +38,6 @@ from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import jax
@@ -86,9 +85,7 @@ from lcm._solver_api.stores import ArtifactStore, ValueStore, _ValueStoreBoundar
 from lcm.exceptions import ExecutionPlanningError
 
 if TYPE_CHECKING:
-    type _ComponentBlocks = MappingProxyType[
-        int, MappingProxyType[RegimeName, jax.Array]
-    ]
+    type _ComponentBlocks = frozendict[int, frozendict[RegimeName, jax.Array]]
 else:
     # A component's blocks are read and deleted by the schedule itself; the
     # runtime annotation check must not walk them while they are being retired.
@@ -145,7 +142,7 @@ type _Coordinate = tuple[int, RegimeName]
 # or an addressed artifact store.
 type _PublishedChannel = (
     PeriodToRegimeToSimulationPolicy
-    | MappingProxyType[int, MappingProxyType[RegimeName, SolverDiagnostics]]
+    | frozendict[int, frozendict[RegimeName, SolverDiagnostics]]
     | ArtifactStore
 )
 
@@ -198,7 +195,7 @@ def invariant_components(
 
 def component_regimes(
     *, regimes: Mapping[RegimeName, Regime], component: InvariantComponent
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Return the regimes as one component solves them.
 
     Each regime's grid of the state holds the component's code alone, built on
@@ -212,7 +209,7 @@ def component_regimes(
             kernel, or holds no program for the code.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: dataclasses.replace(
                 regime,
@@ -222,7 +219,7 @@ def component_regimes(
                         space=regime.solution._base_state_action_space,  # noqa: SLF001
                         binding=_component_binding(component=component),
                     ),
-                    period_kernels=MappingProxyType(
+                    period_kernels=frozendict(
                         {
                             period: _component_kernel(
                                 kernel=kernel, component=component, regime_name=name
@@ -277,7 +274,7 @@ def _component_kernel(
             f"exactly one. {_REMEDY}"
         )
         raise ExecutionPlanningError(msg)
-    return dataclasses.replace(kernel, _core_programs=MappingProxyType(selected))
+    return dataclasses.replace(kernel, _core_programs=frozendict(selected))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -369,7 +366,7 @@ class ComponentRetentionRecord:
     codes: tuple[int, ...]
     """Codes retained, in grid order."""
 
-    host_bytes_by_code: MappingProxyType[int, int]
+    host_bytes_by_code: frozendict[int, int]
     """Host bytes each code's retained values occupy."""
 
     device_to_host_bytes: int
@@ -378,7 +375,7 @@ class ComponentRetentionRecord:
     host_to_device_bytes: int
     """Bytes placed back on devices for simulation, summed over every upload."""
 
-    full_value_bytes_by_device: MappingProxyType[int, int]
+    full_value_bytes_by_device: frozendict[int, int]
     """Bytes every complete value would occupy on each device at once."""
 
     def to_json(self) -> str:
@@ -427,12 +424,12 @@ class RetainedComponentValues:
         self._coverage = ComponentCoverage(
             state_name=state_name, codes=codes, entries=frozenset(layouts)
         )
-        self._layouts = MappingProxyType(dict(layouts))
+        self._layouts = frozendict(dict(layouts))
         self._coordinates: tuple[_Coordinate, ...] = ()
         self._budget_bytes = budget_bytes
         # A block is a NumPy array, or a pinned host array when the solve kept
         # its values with host storage.
-        self._blocks: dict[int, MappingProxyType[_Coordinate, _HostBlock]] = {}
+        self._blocks: dict[int, frozendict[_Coordinate, _HostBlock]] = {}
         self._device_to_host_bytes = 0
         self._host_to_device_bytes = 0
         self._archive = archive
@@ -450,7 +447,7 @@ class RetainedComponentValues:
         return self._coverage
 
     @property
-    def layouts(self) -> MappingProxyType[_Coordinate, ValueLayout]:
+    def layouts(self) -> frozendict[_Coordinate, ValueLayout]:
         """Return the published layout of every solved value."""
         return self._layouts
 
@@ -580,10 +577,10 @@ class RetainedComponentValues:
 
     def host_blocks(
         self, *, code: int
-    ) -> MappingProxyType[_Coordinate, np.ndarray | jax.Array]:
+    ) -> frozendict[_Coordinate, np.ndarray | jax.Array]:
         """Return one retained component's host blocks in publication order."""
         blocks = self._blocks[code]
-        return MappingProxyType(
+        return frozendict(
             {
                 coordinate: _block_array(blocks[coordinate])
                 for coordinate in self._coordinates
@@ -611,7 +608,7 @@ class RetainedComponentValues:
                     f"{array.shape}, not the component shape {expected}."
                 )
                 raise ExecutionPlanningError(msg)
-        self._blocks[code] = MappingProxyType(
+        self._blocks[code] = frozendict(
             {
                 coordinate: (
                     array
@@ -678,7 +675,7 @@ class RetainedComponentValues:
 
     def upload(
         self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
         """Place one retained component back on the devices it was solved on.
 
         Raises:
@@ -753,13 +750,13 @@ class RetainedComponentValues:
 
     def _over_budget(
         self, *, coordinates: tuple[_Coordinate, ...]
-    ) -> MappingProxyType[int, int]:
+    ) -> frozendict[int, int]:
         """Return each device whose bytes for `coordinates` exceed the budget."""
         need = _bytes_by_device(
             layouts=tuple(self._layouts[coordinate] for coordinate in coordinates),
             item_bytes=self._item_bytes(),
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 device: count
                 for device, count in need.items()
@@ -772,7 +769,7 @@ class RetainedComponentValues:
         return ComponentRetentionRecord(
             state_name=self._coverage.state_name,
             codes=tuple(code for code in self._coverage.codes if code in self._blocks),
-            host_bytes_by_code=MappingProxyType(
+            host_bytes_by_code=frozendict(
                 {
                     code: sum(array.nbytes for array in self._blocks[code].values())
                     for code in self._coverage.codes
@@ -797,7 +794,7 @@ class RetainedComponentValues:
 
 def _bytes_by_device(
     *, layouts: tuple[ValueLayout, ...], item_bytes: int
-) -> MappingProxyType[int, int]:
+) -> frozendict[int, int]:
     """Sum the per-device bytes of complete values on their layouts."""
     totals: dict[int, int] = {}
     for layout in layouts:
@@ -806,7 +803,7 @@ def _bytes_by_device(
         )
         for device in footprint.device_ids:
             totals[device] = totals.get(device, 0) + footprint.bytes_per_device
-    return MappingProxyType(totals)
+    return frozendict(totals)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -871,13 +868,13 @@ def delete_blocks(*, blocks: _ComponentBlocks) -> None:
 
 def _nested(
     *, flat: Mapping[_Coordinate, jax.Array]
-) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
     """Return `(period, regime) -> array` as `period -> regime -> array`."""
     nested: dict[int, dict[RegimeName, jax.Array]] = {}
     for (period, regime), array in sorted(flat.items()):
         nested.setdefault(period, {})[regime] = array
-    return MappingProxyType(
-        {period: MappingProxyType(regimes) for period, regimes in nested.items()}
+    return frozendict(
+        {period: frozendict(regimes) for period, regimes in nested.items()}
     )
 
 
@@ -894,7 +891,7 @@ class ComponentSchedule:
     def __init__(
         self,
         *,
-        regimes: MappingProxyType[RegimeName, Regime],
+        regimes: frozendict[RegimeName, Regime],
         state_name: StateName,
         flat_params: FlatParams,
         device_ids: tuple[int, ...],
@@ -989,7 +986,7 @@ class ComponentSchedule:
 
     def solve_component(
         self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
         """Run one component through every period; its values stay on the device.
 
         Raises:
@@ -1100,9 +1097,7 @@ class SolvingComponentValues:
     def __init__(self, *, schedule: ComponentSchedule) -> None:
         """Wrap a schedule whose components have not been solved."""
         self._schedule = schedule
-        self._live: dict[
-            int, MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]
-        ] = {}
+        self._live: dict[int, frozendict[int, frozendict[RegimeName, jax.Array]]] = {}
         # Codes retained at acquisition, whose live values are uploaded copies.
         self._read_back: set[int] = set()
 
@@ -1123,7 +1118,7 @@ class SolvingComponentValues:
 
     def acquire(
         self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
         """Solve the code's component and return its values on the device.
 
         Under host storage the solve has already moved the values to the host,
@@ -1180,9 +1175,7 @@ class UploadedComponentValues:
         retained.coverage.fail_if_incomplete()
         self._retained = retained
         self._store = store
-        self._live: dict[
-            int, MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]
-        ] = {}
+        self._live: dict[int, frozendict[int, frozendict[RegimeName, jax.Array]]] = {}
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1196,7 +1189,7 @@ class UploadedComponentValues:
 
     def acquire(
         self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
         """Upload the code's retained values onto their solve layout."""
         values = self._retained.upload(code=code)
         self._live[code] = values
@@ -1287,7 +1280,7 @@ def value_layouts(
     regimes: Mapping[RegimeName, Regime],
     state_name: StateName,
     topology: Mapping[RegimeName, _RegimeVTopology],
-) -> MappingProxyType[_Coordinate, ValueLayout]:
+) -> frozendict[_Coordinate, ValueLayout]:
     """Return the published layout of every value the solve publishes.
 
     A regime publishes a value in every period it is active, as the
@@ -1301,7 +1294,7 @@ def value_layouts(
 
     """
     axes = backward_induction._value_axis_names(regimes=regimes)  # noqa: SLF001
-    return MappingProxyType(
+    return frozendict(
         {
             (period, name): ValueLayout(
                 shape=tuple(topology[name].shape),

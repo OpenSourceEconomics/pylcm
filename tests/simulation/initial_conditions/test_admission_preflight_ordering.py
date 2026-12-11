@@ -5,7 +5,6 @@ future implementation helper serves as the expected-result oracle.
 """
 
 import dataclasses
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -208,11 +207,11 @@ def test_changed_transition_params_are_validated_again_on_the_same_model() -> No
         probability: FloatND,
         age: float | ScalarInt | ScalarFloat,
         period: int | ScalarInt,
-    ) -> MappingProxyType[RegimeName, FloatND]:
+    ) -> frozendict[RegimeName, FloatND]:
         del age, period
-        return MappingProxyType({"terminal": probability})
+        return frozendict({"terminal": probability})
 
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             **model._regimes,
             "alive": dataclasses.replace(
@@ -227,16 +226,16 @@ def test_changed_transition_params_are_validated_again_on_the_same_model() -> No
         params={"discount_factor": 0.95}, params_template=model._params_template
     )
     alive_params = regime_kernel_params(params, regime_name="alive")
-    valid = MappingProxyType(
+    valid = frozendict(
         {
             **params,
-            "alive": MappingProxyType({**alive_params, "probability": jnp.array(1.0)}),
+            "alive": frozendict({**alive_params, "probability": jnp.array(1.0)}),
         }
     )
-    invalid = MappingProxyType(
+    invalid = frozendict(
         {
             **params,
-            "alive": MappingProxyType({**alive_params, "probability": jnp.array(-1.0)}),
+            "alive": frozendict({**alive_params, "probability": jnp.array(-1.0)}),
         }
     )
     logger = get_logger(log_level="debug")
@@ -379,13 +378,13 @@ def test_earlier_transition_failure_precedes_a_later_python_exception(
 
     def invalid_regime_probs(
         *, age: float | ScalarInt | ScalarFloat, period: int | ScalarInt
-    ) -> MappingProxyType[RegimeName, FloatND]:
+    ) -> frozendict[RegimeName, FloatND]:
         del age, period
-        return MappingProxyType({"terminal": jnp.array(-1.0)})
+        return frozendict({"terminal": jnp.array(-1.0)})
 
     # Inject a known malformed canonical probability array at its real producer.
     # The actual validator, error classes and policy dispatch remain unchanged.
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             **model._regimes,
             "alive": dataclasses.replace(

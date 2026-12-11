@@ -3,7 +3,6 @@
 import hashlib
 import logging
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.regime_building.processing import Regime
@@ -38,7 +37,7 @@ from lcm.typing import RegimeName
 def lower_period_candidate(
     *,
     candidate: PeriodCandidate,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     execution: ResolvedExecution,
@@ -122,7 +121,7 @@ def lower_period_candidate(
             )
         ),
         "continuation": describe_lowering_value(
-            resolved.arguments.get(MARGINAL_ARGUMENT, MappingProxyType({}))
+            resolved.arguments.get(MARGINAL_ARGUMENT, frozendict({}))
         ),
         "requirements": describe_lowering_value(resolved.requirements),
         "specialization": describe_lowering_value(resolved.specialization_key),
@@ -157,7 +156,7 @@ def lower_period_candidate(
     )
     stablehlo = str(lowered.compiler_ir(dialect="stablehlo")).encode("utf-8")
     return LoweredPeriodCandidate(
-        manifest=MappingProxyType(
+        manifest=frozendict(
             {
                 **context,
                 "ir_sha256": hashlib.sha256(stablehlo).hexdigest(),

@@ -1,6 +1,5 @@
 """Projected residency preserves byte accounting without revisiting other devices."""
 
-from types import MappingProxyType
 from typing import cast
 from unittest.mock import Mock
 
@@ -57,10 +56,10 @@ def test_projected_union_matches_independent_byte_oracle(seed: int) -> None:
             spans[device] = tuple((int(min(a, b)), int(max(a, b))) for a, b in bounds)
         sources.append(spans)
     footprints = tuple(
-        residency.DeviceBufferFootprint(spans=MappingProxyType(s)) for s in sources
+        residency.DeviceBufferFootprint(spans=frozendict(s)) for s in sources
     )
     arguments = residency.DeviceBufferFootprint(
-        spans=MappingProxyType(dict.fromkeys(devices, ((10, 35), (30, 50))))
+        spans=frozendict(dict.fromkeys(devices, ((10, 35), (30, 50))))
     )
     for selected in ((), devices[:1], devices[1:], devices):
         projected = residency.union_buffer_footprints(
@@ -86,9 +85,7 @@ def test_budget_projection_keeps_foreign_gpu_and_full_cpu_inventory() -> None:
     gpu = _device(platform="gpu", index=0)
     other_gpu = _device(platform="gpu", index=1)
     live = residency.DeviceBufferFootprint(
-        spans=MappingProxyType(
-            {cpu: ((0, 200),), gpu: ((0, 30),), other_gpu: ((0, 50),)}
-        )
+        spans=frozendict({cpu: ((0, 200),), gpu: ((0, 30),), other_gpu: ((0, 50),)})
     )
     budget_devices = residency.resolve_budget_devices(
         execution_devices=(gpu,), live=live
@@ -109,10 +106,10 @@ def test_budget_snapshot_interval_work_excludes_unselected_history(
     """Count normalized intervals instead of asserting noisy wall-clock speed."""
     cpu = _device(platform="cpu", index=0)
     gpu = _device(platform="gpu", index=0)
-    live = residency.DeviceBufferFootprint(spans=MappingProxyType({gpu: ((10, 20),)}))
+    live = residency.DeviceBufferFootprint(spans=frozendict({gpu: ((10, 20),)}))
     scope = _scope(devices=(gpu,), inputs=live)
     scope.outputs = residency.DeviceBufferFootprint(
-        spans=MappingProxyType({cpu: tuple((i * 4, i * 4 + 2) for i in range(history))})
+        spans=frozendict({cpu: tuple((i * 4, i * 4 + 2) for i in range(history))})
     )
     merge = Mock(wraps=residency._merge_spans)
     monkeypatch.setattr(residency, "_merge_spans", merge)
@@ -129,7 +126,7 @@ def test_budget_snapshot_rereads_live_roots_after_previous_snapshot() -> None:
     device = jax.devices()[0]
     scope = _scope(
         devices=(device,),
-        inputs=residency.DeviceBufferFootprint(spans=MappingProxyType({})),
+        inputs=residency.DeviceBufferFootprint(spans=frozendict({})),
     )
     first = jnp.arange(2, dtype=jnp.int32)
     scope.hold(tree=first)
@@ -138,7 +135,7 @@ def test_budget_snapshot_rereads_live_roots_after_previous_snapshot() -> None:
     second = jnp.arange(5, dtype=jnp.int32)
     scope.hold(tree=second)
     current = scope.budget_snapshot()
-    empty = residency.DeviceBufferFootprint(spans=MappingProxyType({}))
+    empty = residency.DeviceBufferFootprint(spans=frozendict({}))
     assert dict(
         residency.resident_bytes_by_device(
             live=previous, arguments=empty, devices=(device,)
@@ -158,7 +155,7 @@ def test_run_passes_projected_live_callback_to_host_operations(
     cpu = _device(platform="cpu", index=0)
     gpu = _device(platform="gpu", index=0)
     live = residency.DeviceBufferFootprint(
-        spans=MappingProxyType({cpu: ((0, 200),), gpu: ((0, 30),)})
+        spans=frozendict({cpu: ((0, 200),), gpu: ((0, 30),)})
     )
     scope = _scope(devices=(gpu,), inputs=live)
     dispatch = Mock(return_value=None)

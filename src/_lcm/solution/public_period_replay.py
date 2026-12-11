@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType, NoneType
+from types import NoneType
 from typing import TypedDict, TypeGuard, cast, get_args
 
 import jax
@@ -51,7 +51,7 @@ from lcm.period_capture import CapturedPeriodReplay
 class _HostKernelKwargs(PeriodKernelContext):
     """Period kernel arguments whose value arrays are still host NumPy arrays."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, HostArray | jax.ShapeDtypeStruct]
+    next_regime_to_V_arr: frozendict[RegimeName, HostArray | jax.ShapeDtypeStruct]
     """Next period's persisted value array per regime the period reads.
 
     Every other regime keeps its place as its template, so it never reaches the
@@ -156,7 +156,7 @@ def replay_public_period(
     *,
     directory: Path,
     flat_params: FlatParams,
-    regimes: MappingProxyType[str, Regime],
+    regimes: frozendict[str, Regime],
     ages: TimeAxis,
     execution: ResolvedExecution,
     enable_jit: bool,
@@ -287,7 +287,7 @@ def replay_public_period(
 def _restore_public_inputs(
     *,
     arrays: Mapping[str, np.ndarray],
-    regimes: MappingProxyType[str, Regime],
+    regimes: frozendict[str, Regime],
     flat_params: FlatParams,
     execution: ResolvedExecution,
     name: str,
@@ -327,9 +327,9 @@ def _restore_public_inputs(
         )[name],
         "flat_params": flat_params,
         "ages": ages,
-        # MappingProxyType's pytree children retain insertion order. The archive
+        # frozendict's pytree children retain insertion order. The archive
         # sorts JSON keys, so reconstruct the production topology's order here.
-        "next_regime_to_V_arr": MappingProxyType(
+        "next_regime_to_V_arr": frozendict(
             {
                 key: values["next_regime_to_V_arr"][key]
                 if key in read
@@ -340,8 +340,8 @@ def _restore_public_inputs(
                 for key in topology
             }
         ),
-        "next_regime_to_continuation": MappingProxyType({}),
-        "next_edge_to_V_arr": MappingProxyType({}),
+        "next_regime_to_continuation": frozendict({}),
+        "next_edge_to_V_arr": frozendict({}),
         "period_solution": values["period_solution"],
         "logger": get_logger(
             log_level=call_policy["log_level"],
@@ -735,7 +735,7 @@ def _decode_layouts(raw: _LayoutsRecord) -> PeriodLayouts:
         route=raw["route"],
         device_ids=tuple(raw["device_ids"]),
         leaves=tuple(_decode_leaf(leaf) for leaf in raw["leaves"]),
-        cores=MappingProxyType(
+        cores=frozendict(
             {
                 name: None if core is None else _decode_core(core)
                 for name, core in raw["cores"].items()

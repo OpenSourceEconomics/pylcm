@@ -1,7 +1,6 @@
 """Static donation resolution: which candidate arguments a dispatch may donate."""
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -86,13 +85,13 @@ def _program(
     return ResolvedCoreProgram(
         name="main",
         function=_function,
-        arguments=MappingProxyType({"count": count}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({"count": count}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=None,
         disposition=CoreExecutionDisposition.DENSE,
         donation_candidates=("count",),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=("test",),
         input_transfer_plan=(
             ResolvedValueTransfer(

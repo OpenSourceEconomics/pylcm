@@ -2,7 +2,7 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from unittest.mock import patch
 
 import h5py
@@ -184,21 +184,19 @@ def _save_cpu_checkpoint(
     model, _params = _build_tiny_model(enable_jit=False)
     raw = PeriodRegimeSimulationData(
         V_arr=values,
-        actions=MappingProxyType({"consumption": jax.device_put(jnp.ones(2), cpu)}),
-        states=MappingProxyType({"wealth": jax.device_put(jnp.array([2.0, 3.0]), cpu)}),
+        actions=frozendict({"consumption": jax.device_put(jnp.ones(2), cpu)}),
+        states=frozendict({"wealth": jax.device_put(jnp.array([2.0, 3.0]), cpu)}),
         in_regime=jax.device_put(jnp.array([True, True]), cpu),
         own_member=jax.device_put(jnp.array([-1, -1], dtype=jnp.int32), cpu),
         nested_policy_fallback=jax.device_put(jnp.array([False, False]), cpu),
     )
     result = _PublicSimulationResult(
-        raw_results=MappingProxyType(
-            {"working": MappingProxyType({0: raw}), "retired": MappingProxyType({})}
+        raw_results=frozendict(
+            {"working": frozendict({0: raw}), "retired": frozendict({})}
         ),
         regimes=model._regimes,
-        flat_params=MappingProxyType({"working": MappingProxyType({})}),
-        step_to_regime_to_V_arr=MappingProxyType(
-            {0: MappingProxyType({"working": values})}
-        ),
+        flat_params=frozendict({"working": frozendict({})}),
+        step_to_regime_to_V_arr=frozendict({0: frozendict({"working": values})}),
         ages=model.ages,  # ty: ignore[invalid-argument-type]
         simulation_output_dtypes={},
     )

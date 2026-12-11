@@ -33,7 +33,6 @@ identity.
 import inspect
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, TypedDict, cast, no_type_check
 
 from dags import get_ancestors
@@ -94,7 +93,7 @@ from lcm.transition import (
 from lcm.typing import UserFunction
 
 # Which `Phased` side each `PhasedRegimeSpec` slice is built from.
-_PHASE_OF_SLICE: Mapping[PhaseName, Literal["solve", "simulate"]] = MappingProxyType(
+_PHASE_OF_SLICE: Mapping[PhaseName, Literal["solve", "simulate"]] = frozendict(
     {"solution": "solve", "simulation": "simulate"}
 )
 
@@ -121,8 +120,8 @@ def merge_model_slots(
     model_slots: ModelSlots,
     output_only_functions: tuple[FunctionName, ...] = (),
 ) -> tuple[
-    MappingProxyType[RegimeName, UserRegime],
-    MappingProxyType[RegimeName, frozenset[StateOrActionName]],
+    frozendict[RegimeName, UserRegime],
+    frozendict[RegimeName, frozenset[StateOrActionName]],
 ]:
     """Merge model-level slots into every regime.
 
@@ -273,14 +272,14 @@ def merge_model_slots(
             "by any regime."
         )
 
-    return MappingProxyType(merged_regimes), MappingProxyType(broadcast_variables)
+    return frozendict(merged_regimes), frozendict(broadcast_variables)
 
 
 def prune_broadcast_variables(
     *,
-    current_iid_state_inputs: Mapping[
-        RegimeName, frozenset[StateName]
-    ] = MappingProxyType({}),
+    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+        {}
+    ),
     user_regimes: Mapping[RegimeName, UserRegime],
     laws: RegimeLaws,
     broadcast_variables: Mapping[RegimeName, frozenset[StateOrActionName]],
@@ -290,8 +289,8 @@ def prune_broadcast_variables(
     visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
     discrete_names: frozenset[str] = frozenset(),
 ) -> tuple[
-    MappingProxyType[RegimeName, UserRegime],
-    MappingProxyType[RegimeName, frozenset[StateOrActionName]],
+    frozendict[RegimeName, UserRegime],
+    frozendict[RegimeName, frozenset[StateOrActionName]],
 ]:
     """Weed broadcast states and actions per regime by DAG reachability.
 
@@ -401,14 +400,14 @@ def prune_broadcast_variables(
             state_transitions=state_transitions,
         )
 
-    return MappingProxyType(pruned_regimes), MappingProxyType(pruned_variables)
+    return frozendict(pruned_regimes), frozendict(pruned_variables)
 
 
 def compute_kept_variables(
     *,
-    current_iid_state_inputs: Mapping[
-        RegimeName, frozenset[StateName]
-    ] = MappingProxyType({}),
+    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+        {}
+    ),
     user_regimes: Mapping[RegimeName, UserRegime],
     laws: RegimeLaws,
     candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
@@ -419,7 +418,7 @@ def compute_kept_variables(
     targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
     | None = None,
     discrete_names: frozenset[str] = frozenset(),
-) -> MappingProxyType[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Close each regime's kept states and actions under use.
 
     Every declared variable that is not a candidate is kept. A candidate is kept
@@ -500,7 +499,7 @@ def compute_kept_variables(
 
 def _reachable_targets(
     *, user_regimes: Mapping[RegimeName, UserRegime], laws: RegimeLaws
-) -> MappingProxyType[RegimeName, frozenset[RegimeName]]:
+) -> frozendict[RegimeName, frozenset[RegimeName]]:
     """Collect each regime's candidate targets, in either phase slice.
 
     The candidates are read off each phase slice's lowered regime transition.
@@ -508,7 +507,7 @@ def _reachable_targets(
     any other callable names every regime.
     """
     all_regime_names = frozenset(user_regimes)
-    return MappingProxyType(
+    return frozendict(
         {
             regime_name: frozenset(
                 target
@@ -535,8 +534,8 @@ def split_post_decision_states(
     ages: TimeAxis | None = None,
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
 ) -> tuple[
-    MappingProxyType[RegimeName, UserRegime],
-    MappingProxyType[RegimeName, MappingProxyType[StateName, _IIDProcess]],
+    frozendict[RegimeName, UserRegime],
+    frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
 ]:
     """Take IID process states that only a transition reads out of the state space.
 
@@ -623,11 +622,8 @@ def split_post_decision_states(
         else regime
         for name, regime in user_regimes.items()
     }
-    return MappingProxyType(regimes), MappingProxyType(
-        {
-            name: MappingProxyType(shocks)
-            for name, shocks in post_decision_states.items()
-        }
+    return frozendict(regimes), frozendict(
+        {name: frozendict(shocks) for name, shocks in post_decision_states.items()}
     )
 
 
@@ -638,7 +634,7 @@ def root_functions(
     laws: RegimeLaws,
     phase: Literal["solve", "simulate"],
     koopmans_aggregator: UserFunction | None = None,
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Collect one regime's root computations, keyed under reserved names.
 
     A root is a computation the model evaluates on *this* regime's grid, so
@@ -683,7 +679,7 @@ def root_functions(
         Immutable mapping of reserved root name to the callable it roots.
 
     """
-    return MappingProxyType(
+    return frozendict(
         _valuation_roots(
             regime=regime,
             law=laws[regime_name],
@@ -723,7 +719,7 @@ def _valuation_roots(
     law: RegimeLaw,
     phase: Literal["solve", "simulate"],
     koopmans_aggregator: UserFunction | None,
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key the payoff side of the regime — utility, categoricals, constraints, W."""
     functions = {
         name: cast("UserFunction", _for_phase(value=func, phase=phase))
@@ -765,12 +761,12 @@ def _valuation_roots(
         objective = regime.get_objective_aggregator(phase=phase)
         if objective is not None:
             roots["__koopmans_aggregator__objective"] = objective
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
 def _transition_roots(
     *, regime: UserRegime, law: RegimeLaw, phase: Literal["solve", "simulate"]
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key regime routing plus every edge-local joint probability and output law."""
     roots: dict[str, UserFunction] = {}
     transition = _for_phase(value=law.decomposed_transition, phase=phase)
@@ -792,18 +788,18 @@ def _transition_roots(
                 f"__joint_output__{target_name}__{state_name}": output
                 for state_name, output in kernel.outputs.items()
             }
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
-def _pareto_weight_roots(*, regime: UserRegime) -> MappingProxyType[str, UserFunction]:
+def _pareto_weight_roots(*, regime: UserRegime) -> frozendict[str, UserFunction]:
     """Key a collective regime's Pareto weights declared as functions.
 
     A weight is evaluated on this regime's grid at every cell, so a state it
     reads is as much an input of the regime as one the utility reads.
     """
     if regime.pareto_objective is None:
-        return MappingProxyType({})
-    return MappingProxyType(
+        return frozendict({})
+    return frozendict(
         {
             f"__pareto_weight__{name}": cast("UserFunction", weight)
             for name, weight in regime.pareto_objective.weights.items()
@@ -814,7 +810,7 @@ def _pareto_weight_roots(*, regime: UserRegime) -> MappingProxyType[str, UserFun
 
 def _incoming_edge_roots(
     *, regime_name: RegimeName, laws: RegimeLaws
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key the gated-edge functions other regimes evaluate on this regime's grid."""
     roots: dict[str, UserFunction] = {}
     for source_name, law in laws.items():
@@ -836,7 +832,7 @@ def _incoming_edge_roots(
             )
             for state_name, projection in ref.projection.items()
         }
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
 def _for_phase[T](*, value: T | Phased[T, T], phase: Literal["solve", "simulate"]) -> T:
@@ -862,7 +858,7 @@ def _joint_phase_closure(
     | None,
     phase_order: tuple[PhaseName, ...] = ("solution", "simulation"),
     discrete_names: frozenset[str] = frozenset(),
-) -> MappingProxyType[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Grow the kept-sets to the least fixed point of both phase operators.
 
     The two phase slices feed each other: a target that keeps a state only
@@ -876,7 +872,7 @@ def _joint_phase_closure(
     Being the least fixed point of both operators, the result is the same for
     either `phase_order`.
     """
-    grown = MappingProxyType(dict(kept))
+    grown = frozendict(dict(kept))
     while True:
         before = grown
         for phase_name in phase_order:
@@ -915,7 +911,7 @@ def _phase_fixed_point(
     targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
     | None,
     discrete_names: frozenset[str] = frozenset(),
-) -> MappingProxyType[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Grow the kept-sets to this phase slice's least fixed point.
 
     Per iteration, each regime's needed-set is the DAG ancestry of its root
@@ -990,7 +986,7 @@ def _phase_fixed_point(
                 grown[regime_name] = grown[regime_name] | newly_kept
                 changed = True
         if not changed:
-            return MappingProxyType(grown)
+            return frozendict(grown)
 
 
 def _without_joint_outputs(
@@ -1234,7 +1230,7 @@ def _needed_names(
 
 def _draw_law_roots(
     *, phase_slice: RegimePhaseSpec, regime: UserRegime, reads: Collection[str]
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key the Markov laws whose draws `reads` contains as pruning roots.
 
     A draw toward a target that does not carry the state is taken from the
@@ -1242,7 +1238,7 @@ def _draw_law_roots(
     values, so every name that law reads is read here. A per-target law cell
     feeds only a target carrying the state; `_law_roots` roots it there.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             f"__draw_law_{name}": cast("UserFunction", law)
             for name in states_read_through_their_draw(regime=regime, reads=reads)
@@ -1255,7 +1251,7 @@ def _draw_law_roots(
 
 def _code_edges(
     *, discrete_names: frozenset[str], pool: Mapping[str, UserFunction]
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Supply the edge from each discrete variable's code `<name>_code` to `<name>`.
 
     Model finalization adapts every user function to receive `<name>_code` as
@@ -1265,7 +1261,7 @@ def _code_edges(
     derived categorical read only through its code. Like the composed
     resources, the stub carries the argument name and no body.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             code: cast("UserFunction", _ArgumentEdge(reads=(name,), name="code"))
             for name in sorted(discrete_names)
@@ -1276,7 +1272,7 @@ def _code_edges(
 
 def _composed_resources_edge(
     *, user_regime: UserRegime, pool: Mapping[str, UserFunction]
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Supply the resources node a `NetOfAdjustmentCost` regime composes later.
 
     Model finalization installs `<resources> = <before_cost> - <cost>`, but
@@ -1288,9 +1284,9 @@ def _composed_resources_edge(
     """
     resources = getattr(getattr(user_regime, "liquid", None), "resources", None)
     if not isinstance(resources, NetOfAdjustmentCost) or resources.output in pool:
-        return MappingProxyType({})
+        return frozendict({})
 
-    return MappingProxyType(
+    return frozendict(
         {
             resources.output: cast(
                 "UserFunction",
@@ -1385,7 +1381,7 @@ def _law_roots(
     phase_slice: RegimePhaseSpec,
     candidate_targets: frozenset[RegimeName],
     kept: Mapping[RegimeName, frozenset[StateOrActionName]],
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key the laws of motion that rescue a state as pruning roots.
 
     A law counts only toward a candidate target that currently keeps the
@@ -1408,7 +1404,7 @@ def _law_roots(
                 roots[f"__law_{state_name}_{target_regime_name}"] = cast(
                     "UserFunction", law
                 )
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
 def _merged_slot[V: SlotEntry](

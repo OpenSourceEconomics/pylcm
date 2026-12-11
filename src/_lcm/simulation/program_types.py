@@ -12,7 +12,6 @@ role names what that position publishes.
 
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
-from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
 from _lcm.execution.core_program import CoreBuildContext, CoreProgram, TiledOutputAxis
@@ -73,7 +72,7 @@ UNRESOLVED_AGENT_EXTENT = 1
 class SimulationBuildContext(CoreBuildContext):
     """Complete dynamic arguments for one forward program invocation."""
 
-    call_arguments: MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]
+    call_arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     """Agent states, action operands, parameters, keys and addressed value reads."""
 
 
@@ -111,46 +110,46 @@ class _PerAgentFunction:
 class SimulationPrograms:
     """The programs one regime dispatches per period group."""
 
-    decision: MappingProxyType[int, CoreProgram]
+    decision: frozendict[int, CoreProgram]
     """Period to the selected decision: grid maximization or finite-bank ranking."""
 
-    transition: MappingProxyType[int, CoreProgram]
+    transition: frozendict[int, CoreProgram]
     """Period to the next-state program that period dispatches, over exactly the
     periods the regime publishes a law of motion for."""
 
-    route: MappingProxyType[int, CoreProgram]
+    route: frozendict[int, CoreProgram]
     """Period to the regime-transition program that period dispatches; empty
     where the regime draws no successor, which is every terminal regime."""
 
-    gate_fold: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    gate_fold: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Period to the target-grid gated-continuation fold."""
 
-    gate_route: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    gate_route: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Period to realized-state gate evaluation and fallback projection."""
 
-    policy_prepare: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    policy_prepare: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Finite candidate reconstruction, before the host diagnostic."""
 
-    policy_rank: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    policy_rank: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Canonical ranking of the represented finite candidate bank."""
 
-    type_local_decision: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    type_local_decision: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Period to the decision that reads each continuation carrying the blocked
     state through one code's block, without that axis; empty unless a blocked
     state is carried."""
 
-    action_values: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    action_values: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Period to the dense decision that also publishes, from the one kernel
     evaluation it maximizes over, the action values, their feasibility, the flow
@@ -161,13 +160,13 @@ class SimulationPrograms:
     members and without taste shocks.
     Compiled only when dispatched."""
 
-    exit_full: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    exit_full: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Original occupants' Full choices and held current-period draw frames."""
 
-    exit_participating: MappingProxyType[int, CoreProgram] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({})
+    exit_participating: frozendict[int, CoreProgram] = dataclasses.field(
+        default_factory=lambda: frozendict({})
     )
     """Final actors' Participating decisions after once-only routing/revelation."""
 
@@ -178,7 +177,7 @@ class SimulationPrograms:
     """Call-local lowering and dispatch owner, absent from model declarations."""
 
     @property
-    def forward_decision(self) -> MappingProxyType[int, CoreProgram]:
+    def forward_decision(self) -> frozendict[int, CoreProgram]:
         """Return the decision forward simulation dispatches at each period.
 
         On the grouped route every agent of a dispatch holds one code of the
@@ -187,7 +186,7 @@ class SimulationPrograms:
         """
         if self.grouping is None or not self.type_local_decision:
             return self.decision
-        return MappingProxyType({**self.decision, **self.type_local_decision})
+        return frozendict({**self.decision, **self.type_local_decision})
 
 
 def transition_output_roles(
@@ -206,14 +205,14 @@ def transition_output_roles(
 
 def route_output_roles(
     *, target_regime_names: Sequence[RegimeName]
-) -> MappingProxyType[RegimeName, str]:
+) -> frozendict[RegimeName, str]:
     """Declare the role of every leaf a regime-transition body publishes.
 
     The body returns one probability per regime it can draw, as an immutable
     mapping whose key order is part of its pytree identity, so the role tree
     repeats that order.
     """
-    return MappingProxyType(dict.fromkeys(target_regime_names, REGIME_TRANSITION_PROB))
+    return frozendict(dict.fromkeys(target_regime_names, REGIME_TRANSITION_PROB))
 
 
 def agent_axis(*, state_names: tuple[StateOrActionName, ...]) -> TiledOutputAxis:

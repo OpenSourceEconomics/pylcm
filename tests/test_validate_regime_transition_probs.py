@@ -1,5 +1,3 @@
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -40,7 +38,7 @@ def test_valid_probs_accept_boundary_inputs() -> None:
     accumulate. The validator must accept both.
     """
     eps = float(jnp.finfo(canonical_float_dtype()).eps)
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([1.0, 0.5 - 4 * eps]),
             "retirement": jnp.array([0.0, 0.5]),
@@ -61,7 +59,7 @@ def test_raises_for_mass_large_enough_to_reverse_an_argmax() -> None:
     At float32 that much excess mass is enough to flip a Bellman `argmax`,
     so it is a defect in the transition rather than accumulated rounding.
     """
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.500005]),
             "retirement": jnp.array([0.5]),
@@ -82,7 +80,7 @@ def test_raises_for_mass_large_enough_to_reverse_an_argmax() -> None:
 
 def test_valid_probs_with_undeclared_target_at_zero() -> None:
     """A target outside the declared support with zero probability passes validation."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.7, 0.6]),
             "retirement": jnp.array([0.3, 0.4]),
@@ -100,7 +98,7 @@ def test_valid_probs_with_undeclared_target_at_zero() -> None:
 
 def test_raises_for_probs_not_summing_to_one() -> None:
     """Per-agent probabilities that don't sum to 1 show a DataFrame summary."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.5, 0.6, 0.7]),
             "retirement": jnp.array([0.3, 0.3, 0.3]),
@@ -121,7 +119,7 @@ def test_raises_for_probs_not_summing_to_one() -> None:
 
 def test_raises_for_positive_probability_outside_the_declared_targets() -> None:
     """Positive probability outside the declared targets raises an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.7, 0.6]),
             "retirement": jnp.array([0.1, 0.2]),
@@ -143,7 +141,7 @@ def test_raises_for_positive_probability_outside_the_declared_targets() -> None:
 
 def test_raises_for_out_of_bounds_values() -> None:
     """Probabilities outside [0, 1] that sum to 1 raise an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([1.5, 0.8]),
             "retirement": jnp.array([-0.5, 0.2]),
@@ -164,7 +162,7 @@ def test_raises_for_out_of_bounds_values() -> None:
 
 def test_raises_for_nan_values() -> None:
     """NaN values in probabilities raise an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([jnp.nan, 0.5]),
             "retirement": jnp.array([jnp.nan, 0.5]),
@@ -185,7 +183,7 @@ def test_raises_for_nan_values() -> None:
 
 def test_raises_for_inf_values() -> None:
     """Inf values in probabilities raise an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([jnp.inf, 0.5]),
             "retirement": jnp.array([0.0, 0.5]),
@@ -214,7 +212,7 @@ def test_format_sum_violation_with_scalar_input_and_state_action_values() -> Non
     """0-d inputs for both sum_all and state_action_values work correctly."""
     result = _format_sum_violation(
         sum_all=jnp.array(0.5),
-        state_action_values=MappingProxyType({"wealth": jnp.array(10.0)}),
+        state_action_values=frozendict({"wealth": jnp.array(10.0)}),
     )
     assert "1 of 1 probability vectors do not sum to 1.0" in result
     assert "wealth" in result
@@ -405,7 +403,7 @@ def test_dual_invalid_regime_probs_report_sum_error_first() -> None:
     `next_regime` reports a stable, deterministic message regardless of
     which check would otherwise run first.
     """
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.5]),
             "dead": jnp.array([0.3]),
@@ -508,7 +506,7 @@ def test_validate_transitions_sweeps_every_action_and_matches_solve() -> None:
 def test_error_names_ages_as_integers_when_whole_else_two_decimals(
     *, age: ScalarInt | ScalarFloat, next_age: ScalarInt | ScalarFloat, span: str
 ) -> None:
-    probs = MappingProxyType({"working_life": jnp.array([1.5, -0.5])})
+    probs = frozendict({"working_life": jnp.array([1.5, -0.5])})
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError) as error:
         _validate_regime_transition_probs(
             regime_transition_probs=probs,

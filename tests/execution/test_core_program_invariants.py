@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -118,7 +117,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=function,
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(dict(arguments)),
         requirements=CoreExecutionRequirements(
             reduced_axes=(
                 ReducedAxis(
@@ -159,7 +158,7 @@ def _value_program(
     return MaterializedCoreProgram(
         name="main",
         function=_core_with_values,
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(dict(arguments)),
         requirements=CoreExecutionRequirements(
             reduced_axes=(
                 ReducedAxis(
@@ -434,7 +433,7 @@ def test_planned_core_applies_and_retains_its_absolute_input_transfer_plan() -> 
     planned = PlannedCore(
         compiled=compiled,
         layout=layout,
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         input_transfer_plan=(transfer,),
         name="main",
     )

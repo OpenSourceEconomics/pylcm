@@ -17,7 +17,6 @@ import dataclasses
 import functools
 import logging
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, Protocol, TypedDict, Unpack, cast
 
 import jax
@@ -132,9 +131,9 @@ class _ReadableCounter[Count: FloatND | StateAxesLeading]:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], Count]:
+    def leaves(self) -> frozendict[tuple[str, ...], Count]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
 def _utility(wealth: ScalarFloat) -> ScalarFloat:
@@ -186,7 +185,7 @@ class _GraphKernel:
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Expose the one program the engine compiles and dispatches."""
-        return MappingProxyType({"main": self.program})
+        return frozendict({"main": self.program})
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _GraphKernel:  # noqa: ARG002
         """Return itself: the fixture reads no fixed parameter."""
@@ -273,7 +272,7 @@ class _CounterSolver(Solver):
             )
             kernels[period] = _GraphKernel(program=program, regime_name=regime_name)
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=template, artifact_key=_COUNTER
             ),

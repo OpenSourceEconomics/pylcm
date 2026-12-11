@@ -10,7 +10,6 @@ import types
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -76,7 +75,7 @@ type _Static = (
 
 # None means a fixed equation-specific arity checked by check_jaxpr, not a
 # value-dependent number of inputs. No name-based fallback is permitted.
-_PRIMITIVE_ARITIES: Mapping[Primitive, int | None] = MappingProxyType(
+_PRIMITIVE_ARITIES: Mapping[Primitive, int | None] = frozendict(
     {
         primitive_objects.add_p: 2,
         primitive_objects.sub_p: 2,
@@ -549,7 +548,7 @@ def _stage(*, equation: JaxprEqn) -> ValidationStage:
     )
     return ValidationStage(
         primitive=primitive,
-        parameters=MappingProxyType(parameters),
+        parameters=frozendict(parameters),
         context=context,
         identity=(
             "original_validator_stage",

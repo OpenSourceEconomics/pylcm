@@ -18,7 +18,6 @@ The cases mutate the valid kinked-toy NEGM regime one rule at a time:
 
 import dataclasses
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -66,7 +65,7 @@ _NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
 
 _VALID = negm_kinked_toy.build_alive_regime()
 # The single regime's law: one no model has bound.
-_LAWS = MappingProxyType({"alive": _NON_TERMINAL_LAW})
+_LAWS = frozendict({"alive": _NON_TERMINAL_LAW})
 
 
 def _validate(regime: UserRegime) -> None:

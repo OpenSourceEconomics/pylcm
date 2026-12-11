@@ -8,8 +8,6 @@ it holds at `log_level="debug"`, which switches the value-function validation
 on, exactly as it does at every quieter level.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -51,7 +49,7 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType({_REGIME_NAME: MappingProxyType({})})
+    flat_params = frozendict({_REGIME_NAME: frozendict({})})
     solution = solve(
         program_fingerprint="test_stateless_collective_validation",
         flat_params=flat_params,
@@ -60,7 +58,7 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         logger=get_logger(log_level="off"),
         enable_jit=False,
     ).value_functions
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "age": jnp.zeros(_N_AGENTS),
             "regime_id": jnp.zeros(_N_AGENTS, dtype=jnp.int32),

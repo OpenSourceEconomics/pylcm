@@ -10,7 +10,6 @@ action a condition names is known.
 import inspect
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax.numpy as jnp
 from dags import get_annotations
@@ -281,7 +280,7 @@ def bind_specialized_annotations(
                 },
             }
         )
-    return MappingProxyType(bound)
+    return frozendict(bound)
 
 
 def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _SignedPin:

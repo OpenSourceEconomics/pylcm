@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping, Sequence
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -36,10 +35,8 @@ from lcm.typing import BoolND, FloatND, FunctionName, IntND
 
 def _create_flat_dataframe(
     *,
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
-    regimes: MappingProxyType[RegimeName, Regime],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     metadata: ResultMetadata,
     additional_targets: tuple[FunctionName, ...] | None,
@@ -59,9 +56,7 @@ def _create_flat_dataframe(
         _process_regime(
             regime_name=name,
             regime=regimes.get(name),
-            joint_normals=metadata.regime_to_joint_normals.get(
-                name, MappingProxyType({})
-            ),
+            joint_normals=metadata.regime_to_joint_normals.get(name, frozendict({})),
             regime_results=raw_results[name],
             regime_states=metadata.regime_to_states[name],
             regime_actions=metadata.regime_to_actions[name],
@@ -157,10 +152,8 @@ def _process_regime(
     *,
     regime_name: RegimeName,
     regime: Regime | None,
-    joint_normals: MappingProxyType[
-        ProcessName, JointNormalIIDProcess
-    ] = MappingProxyType({}),
-    regime_results: MappingProxyType[int, PeriodRegimeSimulationData],
+    joint_normals: frozendict[ProcessName, JointNormalIIDProcess] = frozendict({}),
+    regime_results: frozendict[int, PeriodRegimeSimulationData],
     regime_states: tuple[str, ...],
     regime_actions: tuple[str, ...],
     publishes_nested_policy: bool,
@@ -259,7 +252,7 @@ def _process_regime(
 def _project_joint_shocks(
     *,
     data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]],
-    joint_normals: MappingProxyType[ProcessName, JointNormalIIDProcess],
+    joint_normals: frozendict[ProcessName, JointNormalIIDProcess],
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None,
 ) -> None:

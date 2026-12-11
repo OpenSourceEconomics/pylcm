@@ -12,7 +12,7 @@ import itertools
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from fractions import Fraction
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Never, TypedDict
 
 import jax
@@ -109,7 +109,7 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
         row_discrete_state_names=(),
         row_passive_state_names=(),
         row_discrete_action_names=(),
-        row_axis_lengths_by_period=MappingProxyType({0: ()}),
+        row_axis_lengths_by_period=frozendict({0: ()}),
         float_dtype="float64",
     )
     regime = _StubRegime(
@@ -138,12 +138,12 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
     actions, value, accepted = _read_egm_policy_first(
         regime=regime,
         sim_policy=sim_policy,
-        states=MappingProxyType({"wealth": resources}),
-        canonical_states=MappingProxyType({"wealth": resources}),
+        states=frozendict({"wealth": resources}),
+        canonical_states=frozendict({"wealth": resources}),
         action_names=("consumption",),
         action_dtypes={"consumption": resources.dtype},
-        next_regime_to_V_arr=MappingProxyType({}),
-        flat_params=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
+        flat_params=frozendict({}),
         period=0,
         age=jnp.asarray(40.0),
         in_regime=jnp.ones(2, dtype=bool),
@@ -157,13 +157,13 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
 class _NestedDispatchInputs(TypedDict):
     regime: Regime
     sim_policy: NestedEGMSimPolicy
-    states: MappingProxyType[str, jax.Array]
-    flat_params: MappingProxyType[str, jax.Array]
+    states: frozendict[str, jax.Array]
+    flat_params: frozendict[str, jax.Array]
     period: int
     age: jax.Array
-    canonical_states: MappingProxyType[str, jax.Array]
+    canonical_states: frozendict[str, jax.Array]
     action_names: tuple[ActionName, ...]
-    next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array]
+    next_regime_to_V_arr: frozendict[RegimeName, jax.Array]
 
 
 def _nested_dispatch_inputs(*, n_agents: int) -> _NestedDispatchInputs:
@@ -171,13 +171,13 @@ def _nested_dispatch_inputs(*, n_agents: int) -> _NestedDispatchInputs:
     return {
         "regime": _StubRegime(simulation=SimpleNamespace(post_decision_bounds=())),
         "sim_policy": object.__new__(NestedEGMSimPolicy),
-        "states": MappingProxyType({"wealth": jnp.ones(n_agents)}),
-        "flat_params": MappingProxyType({}),
+        "states": frozendict({"wealth": jnp.ones(n_agents)}),
+        "flat_params": frozendict({}),
         "period": 0,
         "age": jnp.asarray(40.0),
-        "canonical_states": MappingProxyType({"wealth": jnp.ones(n_agents)}),
+        "canonical_states": frozendict({"wealth": jnp.ones(n_agents)}),
         "action_names": ("consumption", "investment"),
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
     }
 
 
@@ -189,10 +189,10 @@ def test_nested_policy_replay_emits_the_read_winner_over_a_better_grid_pair(
     The grid pair reports the higher value here; the nested read still owns the
     decision, and the reported value is canonical Q at the emitted pair.
     """
-    proposed_actions = MappingProxyType(
+    proposed_actions = frozendict(
         {"consumption": jnp.asarray([0.4]), "investment": jnp.asarray([0.5])}
     )
-    grid_actions = MappingProxyType(
+    grid_actions = frozendict(
         {"consumption": jnp.asarray([0.2]), "investment": jnp.asarray([0.0])}
     )
     monkeypatch.setattr(
@@ -235,10 +235,10 @@ def test_nested_policy_acceptance_truth_table(
     finite: bool,
 ) -> None:
     """A supported, feasible, finitely scored read is emitted; else the grid pair."""
-    nested_actions = MappingProxyType(
+    nested_actions = frozendict(
         {"consumption": jnp.asarray([0.7]), "investment": jnp.asarray([0.8])}
     )
-    grid_actions = MappingProxyType(
+    grid_actions = frozendict(
         {"consumption": jnp.asarray([0.1]), "investment": jnp.asarray([0.1])}
     )
     nested_value = 2.0 if finite else jnp.nan
@@ -341,11 +341,11 @@ def _read_with(
     *,
     payload: NestedEGMSimPolicy,
     functions: Mapping[FunctionName, Callable[..., FloatND]],
-) -> tuple[MappingProxyType[ActionName, FloatND | IntND], BoolND]:
+) -> tuple[frozendict[ActionName, FloatND | IntND], BoolND]:
     """Replay `payload` for one agent against the given simulate function pool."""
     return simulation_module._read_nested_policy(
         payload=payload,
-        optimal_actions=MappingProxyType(
+        optimal_actions=frozendict(
             {"consumption": jnp.array([1.0]), "investment": jnp.array([0.0])}
         ),
         regime=_StubRegime(
@@ -358,10 +358,8 @@ def _read_with(
                 post_decision_bounds=(),
             )
         ),
-        states=MappingProxyType(
-            {"wealth": jnp.array([2.0]), "illiquid": jnp.array([1.0])}
-        ),
-        flat_params=MappingProxyType({}),
+        states=frozendict({"wealth": jnp.array([2.0]), "illiquid": jnp.array([1.0])}),
+        flat_params=frozendict({}),
         period=0,
         age=jnp.asarray(40.0),
     )

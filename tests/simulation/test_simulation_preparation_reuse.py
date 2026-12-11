@@ -7,7 +7,6 @@ import weakref
 from collections import Counter
 from collections.abc import Callable, Generator, Hashable, Mapping, Sequence
 from contextlib import contextmanager
-from types import MappingProxyType
 from typing import Never, TypedDict
 
 import jax
@@ -197,7 +196,7 @@ def test_operand_low_budget_refuses_before_placement(
             value_reads=(),
             devices=(device,),
             budget_bytes=1,
-            live_footprint=DeviceBufferFootprint(spans=MappingProxyType({})),
+            live_footprint=DeviceBufferFootprint(spans=frozendict({})),
             budget_devices=(device,),
         )
     assert attempts == []
@@ -462,7 +461,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
     }
     first = operand_placement.place_simulation_arguments(
         **kwargs,
-        live_footprint=DeviceBufferFootprint(spans=MappingProxyType({})),
+        live_footprint=DeviceBufferFootprint(spans=frozendict({})),
     )
     np.testing.assert_array_equal(first["state"], value)
     assert len(attempts) == 1
@@ -486,7 +485,7 @@ def test_operand_admission_exact_boundary_and_occurrences(delta: int) -> None:
         "devices": (device,),
         "budget_bytes": required + delta,
         "budget_devices": (device,),
-        "live_footprint": DeviceBufferFootprint(spans=MappingProxyType({})),
+        "live_footprint": DeviceBufferFootprint(spans=frozendict({})),
     }
     if delta < 0:
         with pytest.raises(ExecutionPlanningError, match="before allocation"):

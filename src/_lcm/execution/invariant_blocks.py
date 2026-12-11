@@ -18,7 +18,6 @@ of these steps asks JAX for a program of its own except the block write.
 
 import dataclasses
 import functools
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -64,7 +63,7 @@ def block_state_action_space[SpaceT](
         raise TypeError(msg)
     return dataclasses.replace(
         space,  # ty: ignore[invalid-argument-type]
-        states=MappingProxyType(
+        states=frozendict(
             {
                 **states,
                 binding.state_name: jax.device_put(

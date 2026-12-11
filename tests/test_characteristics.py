@@ -1,7 +1,6 @@
 """Discrete variables whose categories are combinations of characteristics."""
 
 from collections.abc import Callable, Iterable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -748,7 +747,7 @@ def test_published_characteristics_appear_as_additional_targets() -> None:
     np.testing.assert_array_equal(frame["status_di_years"], np.array([0, 0, 1, 2]))
 
 
-def _float_characteristics() -> MappingProxyType[str, np.ndarray]:
+def _float_characteristics() -> frozendict[str, np.ndarray]:
     return characteristics(
         category_class=_Two,
         by_category={

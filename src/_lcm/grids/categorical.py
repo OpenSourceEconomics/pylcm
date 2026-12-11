@@ -9,7 +9,6 @@ auto-assigned `ScalarInt` codes; `validate_category_class` is the check
 import functools
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, is_dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeGuard, dataclass_transform
 
 import jax
@@ -206,7 +205,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
 
 def get_category_codes(
     category_class: type[DataclassInstance],
-) -> MappingProxyType[str, ScalarInt]:
+) -> frozendict[str, ScalarInt]:
     """Return the code of every category of a validated category class, in order.
 
     Only call it on a class that `validate_category_class` accepts, so that every
@@ -219,7 +218,7 @@ def get_category_codes(
         A read-only mapping from each category name to its code.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             category_field.name: getattr(category_class, category_field.name)
             for category_field in fields(category_class)

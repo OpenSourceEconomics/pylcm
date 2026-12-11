@@ -1,5 +1,4 @@
 from collections.abc import Sequence
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -25,7 +24,7 @@ def test_construction_from_tuple() -> None:
 
 def test_construction_freezes_nested_dicts() -> None:
     leaf = SequenceLeaf([{"a": 1}])
-    assert isinstance(leaf.data[0], MappingProxyType)
+    assert isinstance(leaf.data[0], frozendict)
 
 
 def test_construction_freezes_nested_lists() -> None:
@@ -102,7 +101,7 @@ def test_immutable_nested_dicts_inside_sequence_leaf() -> None:
     inner = result["leaf"]
     assert isinstance(inner, SequenceLeaf)
     assert isinstance(inner.data, tuple)
-    assert isinstance(inner.data[0], MappingProxyType)
+    assert isinstance(inner.data[0], frozendict)
 
 
 def test_immutable_sequence_leaf_nested_inside_larger_dict() -> None:

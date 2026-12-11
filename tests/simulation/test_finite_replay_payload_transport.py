@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -392,7 +391,7 @@ def test_actual_rank_program_keeps_first_tie_and_ignores_dropped_candidates(
         body.regime,
         simulation=replace(
             body.regime.simulation,
-            Q_and_F=MappingProxyType({0: _tied_q_and_f}),
+            Q_and_F=frozendict({0: _tied_q_and_f}),
         ),
     )
     call = replace(

@@ -7,7 +7,6 @@ import os
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import h5py
 import numpy as np
@@ -43,7 +42,7 @@ def write_period_archive(
                     payloads=payloads,
                     address=f"{index:08d}",
                     prepared=_PreparedPayload(
-                        identity=MappingProxyType({"name": name}),
+                        identity=frozendict({"name": name}),
                         payload_kind="array",
                         leaf_paths=((),),
                         leaves=(np.asarray(array),),

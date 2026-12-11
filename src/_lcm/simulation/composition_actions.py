@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 from inspect import signature
-from types import MappingProxyType
 from typing import TYPE_CHECKING, NamedTuple, Self, cast
 
 import jax
@@ -88,7 +87,7 @@ class CompositionSimulationPlan:
     """
     physical_names: tuple[str, ...] = ()
     """Own physical columns consumed by this actor's acting policy."""
-    fixed_flat_params: FlatParams = MappingProxyType({})
+    fixed_flat_params: FlatParams = frozendict({})
     """All bound query-context operands, retaining their canonical namespace."""
 
     @property
@@ -106,17 +105,15 @@ class CompositionSimulationPlan:
 
     def __post_init__(self) -> None:
         """Retain a stable destination roster independent of caller mutation."""
-        object.__setattr__(
-            self, "participating", MappingProxyType(dict(self.participating))
-        )
+        object.__setattr__(self, "participating", frozendict(dict(self.participating)))
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         """Bind target operands without assuming they are ordinary edge targets."""
         return replace(
             self,
-            fixed_flat_params=MappingProxyType(
+            fixed_flat_params=frozendict(
                 {
-                    owner: MappingProxyType(dict(values))
+                    owner: frozendict(dict(values))
                     for owner, values in fixed_flat_params.items()
                 }
             ),
@@ -128,7 +125,7 @@ def install_composition_simulation_queries(
     canonical_regimes: Mapping[RegimeName, Regime],
     contexts: Mapping[RegimeName, SolverBuildContext],
     original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Bind phase-correct agent queries after every canonical context exists.
 
     This builds genuine forward programs beside the ordinary actor programs. A
@@ -145,7 +142,7 @@ def install_composition_simulation_queries(
     contexts = {
         owner: replace(
             context,
-            current_iid_plans=MappingProxyType(
+            current_iid_plans=frozendict(
                 {
                     period: CurrentIIDPlan.create(
                         bindings=context.current_iid_draw_plan.bindings,
@@ -156,7 +153,7 @@ def install_composition_simulation_queries(
                 }
             )
             if context.current_iid_draw_plan is not None
-            else MappingProxyType({}),
+            else frozendict({}),
         )
         for owner, context in contexts.items()
     }
@@ -256,12 +253,12 @@ def install_composition_simulation_queries(
             regime,
             simulation=replace(
                 regime.simulation,
-                composition_queries=MappingProxyType(
+                composition_queries=frozendict(
                     {**regime.simulation.composition_queries, period: plan}
                 ),
                 programs=replace(
                     programs,
-                    exit_full=MappingProxyType(
+                    exit_full=frozendict(
                         {
                             **programs.exit_full,
                             **(
@@ -278,7 +275,7 @@ def install_composition_simulation_queries(
                             ),
                         }
                     ),
-                    exit_participating=MappingProxyType(
+                    exit_participating=frozendict(
                         {
                             **programs.exit_participating,
                             period: composition_policy_program(
@@ -292,7 +289,7 @@ def install_composition_simulation_queries(
                 ),
             ),
         )
-    return MappingProxyType(updated)
+    return frozendict(updated)
 
 
 def _query_draw(
@@ -331,8 +328,8 @@ def _realise_frame(
     group_params: Mapping[ShockGroupName, Mapping[ReferenceName, LawInput | BoolND]],
     arguments: Mapping[ReferenceName, PytreeValue],
     overrides: Mapping[ShockName, CurrentIIDOverride],
-    held_bases: Mapping[ShockName, FloatND] = MappingProxyType({}),
-    produced: Mapping[ShockName, BoolND] = MappingProxyType({}),
+    held_bases: Mapping[ShockName, FloatND] = frozendict({}),
+    produced: Mapping[ShockName, BoolND] = frozendict({}),
 ) -> CurrentIIDDrawFrame:
     """Apply gathered tags only until an original producing context owns the base."""
     selected = {
@@ -385,7 +382,7 @@ class OriginalCompositionDecision:
         group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
         query_arguments: Mapping[str, Mapping[str, PytreeValue]],
         _holders: BoolND,
-        overrides: Mapping[ShockName, CurrentIIDOverride] = MappingProxyType({}),
+        overrides: Mapping[ShockName, CurrentIIDOverride] = frozendict({}),
     ) -> OriginalCompositionOutput:
         """Publish the source frame and the destination coordinates replay validates."""
         fixed = query_arguments[self.queries.root]
@@ -570,7 +567,7 @@ def _observe_query_frame(
     keys: Mapping[str, jax.Array],
     group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
     overrides: Mapping[ShockName, CurrentIIDOverride],
-    produced: Mapping[ShockName, BoolND] = MappingProxyType({}),
+    produced: Mapping[ShockName, BoolND] = frozendict({}),
     supplied_only: bool = False,
 ) -> CurrentIIDDrawFrame:
     """Transform only explicit observations in their exact producing context."""
@@ -1020,7 +1017,7 @@ def route_original_agents(
 ) -> tuple[
     IntND,
     IntND,
-    MappingProxyType[RegimeName, MappingProxyType[str, FloatND | IntND]],
+    frozendict[RegimeName, frozendict[str, FloatND | IntND]],
     BoolND,
     FloatND,
 ]:
@@ -1059,9 +1056,7 @@ def route_original_agents(
     return (
         final_ids,
         final_roles,
-        MappingProxyType(
-            {name: MappingProxyType(values) for name, values in states.items()}
-        ),
+        frozendict({name: frozendict(values) for name, values in states.items()}),
         moved,
         paid,
     )
@@ -1072,13 +1067,13 @@ def apply_retained_state_updates(
     states: Mapping[StateName, FloatND | IntND],
     updates: Mapping[StateName, FloatND | IntND],
     holders: BoolND,
-) -> MappingProxyType[StateName, FloatND | IntND]:
+) -> frozendict[StateName, FloatND | IntND]:
     """Apply a final actor's selected coordinates only to its moving rows.
 
     The states keep their incoming order through compilation, as in
     `route_original_agents`.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: jnp.where(holders, updates[name], value) if name in updates else value
             for name, value in states.items()

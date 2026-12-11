@@ -9,8 +9,6 @@ A fixed population keeps each original agent and its own current role;
 settling a household does not create another agent for its other member.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -79,9 +77,9 @@ _BETA = 0.95
 
 type _Solved = tuple[
     AgeGrid,
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, FlatRegimeParams],
+    frozendict[RegimeName, FlatRegimeParams],
     PeriodToRegimeToVArr,
 ]
 
@@ -100,7 +98,7 @@ def _solve_and_process(
     laws: dict[RegimeName, RegimeLawDeclaration | Transition],
     ages: AgeGrid,
     regime_names: list[RegimeName],
-) -> tuple[MappingProxyType[RegimeName, EngineRegime], RegimeNamesToIds]:
+) -> tuple[frozendict[RegimeName, EngineRegime], RegimeNamesToIds]:
     """Shared build+solve harness (kernel-level, mirrors the solve-side tests).
 
     `laws` maps each regime to its law as `Model(edges=...)` would bind it;
@@ -108,7 +106,7 @@ def _solve_and_process(
     """
     # Regime codes follow `regimes_dict`, so the laws are bound in its order.
     bound_laws = bind_laws({name: laws[name] for name in regimes_dict})
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(i) for i, name in enumerate(regime_names)}
     )
     regimes = process_regimes(
@@ -223,12 +221,12 @@ def test_couple_simulates_recomputed_joint_argmax_two_periods() -> None:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "couple": MappingProxyType(
+            "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": MappingProxyType({}),
+            "couple_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -242,7 +240,7 @@ def test_couple_simulates_recomputed_joint_argmax_two_periods() -> None:
     solution = _bi_result.value_functions
     _sim_policies = _bi_result.simulation_policies
 
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -296,12 +294,12 @@ def test_couple_simulate_with_runtime_validation_enabled() -> None:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "couple": MappingProxyType(
+            "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": MappingProxyType({}),
+            "couple_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -314,7 +312,7 @@ def test_couple_simulate_with_runtime_validation_enabled() -> None:
     )
     solution = _bi_result.value_functions
     _sim_policies = _bi_result.simulation_policies
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -460,14 +458,14 @@ def _solve_consent() -> _Solved:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "single_m_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict({}),
+            "single_m_terminal": frozendict({}),
+            "married_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -491,7 +489,7 @@ def test_consent_routing_simulate_matches_gate_exactly() -> None:
     single value beats marriage -> she stays (both must consent).
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_consent()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([1.0, 2.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -538,7 +536,7 @@ def test_consent_routing_simulate_matches_gate_exactly() -> None:
 def test_consent_routing_never_populates_the_non_routed_target() -> None:
     """single_m_terminal has no source edge in this topology, so it stays empty."""
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_consent()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([1.0, 2.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -754,27 +752,27 @@ def _solve_dissolution() -> _Solved:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "married": MappingProxyType(
+            "married": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "married_ir": MappingProxyType(
+            "married_ir": frozendict(
                 {
                     "koopmans_aggregator__discount_factor": jnp.asarray(_BETA),
                     _COST_F: jnp.asarray(0.5),
                     _COST_M: jnp.asarray(0.2),
                 }
             ),
-            "married_terminal": MappingProxyType({}),
-            "single_f": MappingProxyType(
+            "married_terminal": frozendict({}),
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "single_m": MappingProxyType(
+            "single_f_terminal": frozendict({}),
+            "single_m": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_m_terminal": MappingProxyType({}),
+            "single_m_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -803,7 +801,7 @@ def test_dissolution_edge_routes_the_row_to_its_own_roles_single_regime() -> Non
         np.asarray(solution[1]["married_ir"])[1], [5.0, 0.8], rtol=1e-6
     )
 
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([1.0, 2.0, 3.0]),
             "age": jnp.array([0.0, 0.0, 0.0]),
@@ -858,7 +856,7 @@ def _simulate_directly_in_married_ir(*, wages: list[float]) -> SimulationResult:
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_dissolution()
     n_agents = len(wages)
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array(wages),
             "age": jnp.ones(n_agents),
@@ -1058,14 +1056,14 @@ def _solve_consent_discrete_axis() -> _Solved:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "single_m_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict({}),
+            "single_m_terminal": frozendict({}),
+            "married_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -1096,7 +1094,7 @@ def test_consent_routing_simulate_with_discrete_target_axis_routes_correctly() -
     ages, regimes, regime_names_to_ids, flat_params, solution = (
         _solve_consent_discrete_axis()
     )
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([1.0, 1.0, 2.0, 2.0]),
             "educ": jnp.array([0, 1, 0, 1], dtype=jnp.int32),
@@ -1230,7 +1228,7 @@ def test_public_model_simulate_routes_dissolution_edge_when_flags_supplied() -> 
     """
     model = _make_dissolution_model()
     solution = model.solve(params=_DISSOLUTION_PARAMS, log_level="debug")
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([1.0, 2.0, 3.0]),
             "age": jnp.array([0.0, 0.0, 0.0]),
@@ -1272,7 +1270,7 @@ def test_public_model_replays_the_households_composition_action_from_values_only
         log_level="debug",
         retention=ResultRetention.VALUES,
     )
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([2.0]),
             "age": jnp.array([0.0]),
@@ -1313,7 +1311,7 @@ def test_to_dataframe_splits_collective_value_into_per_member_columns() -> None:
     regime populates and NaN in the other regime kind's column(s).
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_consent()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([1.0, 2.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -1429,12 +1427,12 @@ def test_to_dataframe_singleton_only_value_column_is_unchanged() -> None:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "solo": MappingProxyType(
+            "solo": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "solo_terminal": MappingProxyType({}),
+            "solo_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -1447,7 +1445,7 @@ def test_to_dataframe_singleton_only_value_column_is_unchanged() -> None:
     )
     solution = _bi_result.value_functions
     _sim_policies = _bi_result.simulation_policies
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),

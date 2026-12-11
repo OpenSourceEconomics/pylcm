@@ -211,7 +211,7 @@ def _numerical_inputs(
 
 
 class RegimeLawInputs(TypedDict):
-    regime_transition_probs: transition_checks.MappingProxyType[
+    regime_transition_probs: frozendict[
         transition_checks.RegimeName, transition_checks.FloatND
     ]
     active_regimes_next_period: tuple[transition_checks.RegimeName, ...]
@@ -220,7 +220,7 @@ class RegimeLawInputs(TypedDict):
     next_age: float | transition_checks.ScalarInt | transition_checks.ScalarFloat | None
     period: NotRequired[int | None]
     state_action_values: NotRequired[
-        transition_checks.MappingProxyType[
+        frozendict[
             transition_checks.StateOrActionName,
             transition_checks.FloatND | transition_checks.IntND,
         ]

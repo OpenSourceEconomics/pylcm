@@ -3,7 +3,6 @@
 import importlib
 import importlib.util
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -87,7 +86,7 @@ def _adapter(*, singular: bool = False) -> DCEGMQuery:
     )
     functions = cast(
         "EconFunctionsMapping",
-        MappingProxyType(
+        frozendict(
             {
                 "lower": lower,
                 "resources": _resources,

@@ -8,7 +8,6 @@ Engine modules may import directly from here.
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax.numpy as jnp
 from beartype import beartype
@@ -136,7 +135,7 @@ class CertaintyEquivalent(ABC):
         raise NotImplementedError(msg)
 
     @property
-    def flat_param_names(self) -> MappingProxyType[str, str]:
+    def flat_param_names(self) -> frozendict[str, str]:
         """Immutable mapping of each runtime parameter to its flat params name.
 
         The parameters live under the pseudo-function name
@@ -144,7 +143,7 @@ class CertaintyEquivalent(ABC):
         closure can assemble `aggregate`'s `params` straight from
         `states_actions_params`.
         """
-        return MappingProxyType(
+        return frozendict(
             {arg: f"certainty_equivalent__{arg}" for arg in self.param_names}
         )
 

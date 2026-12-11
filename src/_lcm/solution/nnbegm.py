@@ -16,7 +16,6 @@ import inspect
 import logging
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, fields, replace
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -329,7 +328,7 @@ class NNBEGM(TwoMarginSolver):
         """
         return replace(
             kernels,
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
                     period: _with_declared_nested_reads(
                         kernel=kernel, context=context, period=period
@@ -782,7 +781,7 @@ class NNBEGM(TwoMarginSolver):
             )
             for period in adjuster_by_period
         }
-        period_kernels = MappingProxyType(
+        period_kernels = frozendict(
             {
                 period: build_kernel(
                     keeper_kernel=keeper_by_period[period],
@@ -864,7 +863,7 @@ class NNBEGM(TwoMarginSolver):
         )
         return SolutionKernels(
             period_kernels=period_kernels,
-            period_group_keys=MappingProxyType(period_group_keys),
+            period_group_keys=frozendict(period_group_keys),
             continuation_reader_capabilities=reader_capabilities or None,
             query_input_authorities=query_input_authorities or None,
             continuation_spec=(
@@ -1208,7 +1207,7 @@ class _NNBEGMPeriodKernel:
     values without it, and the kernel appends it to the collapsed value.
     """
 
-    _core_programs: MappingProxyType[str, CoreProgram] = field(
+    _core_programs: frozendict[str, CoreProgram] = field(
         init=False, repr=False, compare=False
     )
     """The republished graph, the keeper's programs then the adjuster's, each
@@ -1294,7 +1293,7 @@ class _NNBEGMPeriodKernel:
                 programs[graph_key] = with_member_axis(
                     program=programs[graph_key], members=self.members
                 )
-        object.__setattr__(self, "_core_programs", MappingProxyType(programs))
+        object.__setattr__(self, "_core_programs", frozendict(programs))
 
     @property
     def _published_policy_type(self) -> type[NNBEGMSimPolicy | NestedEGMSimPolicy]:
@@ -1402,7 +1401,7 @@ class _NNBEGMPeriodKernel:
     ) -> Mapping[str, Callable[..., PytreeValue]]:
         """Select one role's inner cores, each value read without the member axis."""
         cores = _subcores(compiled_cores=compiled_cores, role=role)
-        return MappingProxyType(
+        return frozendict(
             {
                 name: functools.partial(
                     _core_without_member_axis, core=core, members=self.members
@@ -2782,7 +2781,7 @@ def _subcores(
 ) -> Mapping[str, Callable[..., PytreeValue]]:
     """Select one role's inner cores, stripping the `role:` prefix."""
     token = f"{role}:"
-    return MappingProxyType(
+    return frozendict(
         {
             key.removeprefix(token): core
             for key, core in compiled_cores.items()
@@ -2817,9 +2816,7 @@ def _nnbegm_inner_action(
 def _outer_state_domain_at(
     *,
     period: int,
-    period_to_state_nodes: (
-        MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None
-    ),
+    period_to_state_nodes: (frozendict[int, frozendict[StateName, Float1D]] | None),
     outer_state: StateName,
     representative_outer_values: Float1D,
     materializer: DatedGenerationMaterializer | None = None,

@@ -16,7 +16,6 @@ those two evaluations apart, so only a non-elementwise one pins the contract.
 """
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -207,30 +206,28 @@ def _laws() -> RegimeLaws:
     )
 
 
-def _flat_params() -> MappingProxyType[
-    RegimeName, MappingProxyType[QualifiedName, FloatND]
-]:
-    return MappingProxyType(
+def _flat_params() -> frozendict[RegimeName, frozendict[QualifiedName, FloatND]]:
+    return frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
+            "target": frozendict({}),
+            "fallback": frozendict({}),
         }
     )
 
 
 def _solve_fixture() -> tuple[
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, MappingProxyType[QualifiedName, FloatND]],
+    frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
     PeriodToRegimeToVArr,
 ]:
     """Process and solve the three regimes, kernel-level."""
     regimes_dict = _make_regimes()
     laws = _laws()
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
     )
     finalized = finalize_regimes(
@@ -263,12 +260,10 @@ def _solve_fixture() -> tuple[
 
 def _fold_output(
     *,
-    regimes: MappingProxyType[RegimeName, EngineRegime],
-    flat_params: MappingProxyType[RegimeName, MappingProxyType[QualifiedName, FloatND]],
+    regimes: frozendict[RegimeName, EngineRegime],
+    flat_params: frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
     solution: PeriodToRegimeToVArr,
-) -> tuple[
-    FloatND, MappingProxyType[RegimeName, MappingProxyType[RegimeName, FloatND]]
-]:
+) -> tuple[FloatND, frozendict[RegimeName, frozendict[RegimeName, FloatND]]]:
     """The edge's `Wbar` at the target's own nodes, and the value mappings.
 
     The substituted leaf holds the edge's operand channels, which the source
@@ -298,7 +293,7 @@ def _fold_output(
     }
     engine_values = {
         **supplied,
-        EDGE_REF_V_ARG: MappingProxyType(dict(solution[1])),
+        EDGE_REF_V_ARG: frozendict(dict(solution[1])),
         EDGE_REF_PARAMS_ARG: flat_params,
     }
     edge_fold = edge.fold_at(period=1).combine
@@ -377,14 +372,12 @@ def test_router_writes_each_agent_its_own_projected_fallback_state() -> None:
     wbar, mappings = _fold_output(
         regimes=regimes, flat_params=flat_params, solution=solution
     )
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType(
+            "target": frozendict(
                 {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
             ),
-            "fallback": MappingProxyType(
-                {"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}
-            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
         }
     )
     states, _routed_ids, _routed_roles, _closed_masks = route_gated_edges(
@@ -421,14 +414,12 @@ def test_router_sends_every_dissolving_household_to_the_fallback_regime() -> Non
     _wbar, mappings = _fold_output(
         regimes=regimes, flat_params=flat_params, solution=solution
     )
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType(
+            "target": frozendict(
                 {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
             ),
-            "fallback": MappingProxyType(
-                {"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}
-            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
         }
     )
     _states, routed_ids, _routed_roles, _closed_masks = route_gated_edges(

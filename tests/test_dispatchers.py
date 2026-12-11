@@ -1,6 +1,5 @@
 import itertools
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -411,9 +410,9 @@ def test_vmap_1d() -> None:
 def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     """A co-mapped pytree argument is sliced along each leaf's leading axis in
     lockstep with the mapped variable, so the body sees only the matching slice."""
-    table = MappingProxyType({"r": jnp.arange(6).reshape(3, 2)})
+    table = frozendict({"r": jnp.arange(6).reshape(3, 2)})
 
-    def func(*, idx: IntND, table: MappingProxyType[str, IntND]) -> IntND:  # noqa: ARG001
+    def func(*, idx: IntND, table: frozendict[str, IntND]) -> IntND:  # noqa: ARG001
         # `table["r"]` is already the per-idx slice (shape (2,)); a leftover
         # leading axis would make this the full (3, 2) and break the stack.
         return table["r"]
@@ -421,7 +420,7 @@ def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     mapped = vmap_1d(
         func=func,
         variables=("idx",),
-        co_mapped_in_axes=MappingProxyType({"table": 0}),
+        co_mapped_in_axes=frozendict({"table": 0}),
     )
     got = mapped(idx=jnp.arange(3), table=table)
 

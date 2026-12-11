@@ -16,7 +16,6 @@ source, so it stays valid as the surrounding code changes.
 """
 
 import dataclasses
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax.numpy as jnp
@@ -65,9 +64,9 @@ class _TransitionPlanKwargs(TypedDict):
     source_regime_name: processing.RegimeName
     transitions: processing.TransitionFunctionsMapping
     processed_functions: processing.Mapping[str, processing.UserFunction]
-    all_grids: processing.MappingProxyType[
+    all_grids: frozendict[
         processing.RegimeName,
-        processing.MappingProxyType[processing.StateOrActionName, processing.Grid],
+        frozendict[processing.StateOrActionName, processing.Grid],
     ]
     entered_processes: frozenset[tuple[processing.RegimeName, processing.ProcessName]]
     explicit_entry_processes: frozenset[
@@ -167,7 +166,7 @@ def test_relabelling_the_declared_entry_as_a_draw_is_rejected(
             {
                 target: dataclasses.replace(
                     plan,
-                    outputs=MappingProxyType(
+                    outputs=frozendict(
                         {
                             state: dataclasses.replace(
                                 output,

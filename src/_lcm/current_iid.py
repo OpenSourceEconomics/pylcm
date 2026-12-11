@@ -10,7 +10,6 @@ from dataclasses import dataclass, fields, replace
 from fractions import Fraction
 from functools import partial
 from itertools import product
-from types import MappingProxyType
 from typing import Literal, NamedTuple, Self, cast
 
 import jax
@@ -93,7 +92,7 @@ def source_law_params(
     *, binding: ShockBinding, supplied: Mapping[ReferenceName, LawInput | BoolND]
 ) -> Mapping[ReferenceName, LawInput | BoolND]:
     """Retain the producing phase's law slots from shared group parameters."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: value
             for name, value in supplied.items()
@@ -117,7 +116,7 @@ class CurrentIIDDrawFrame(NamedTuple):
     source_inputs: Mapping[ShockGroupName, Mapping[ReferenceName, LawInput]]
     recovery_error: Mapping[ShockName, FloatND]
     valid: BoolND
-    information_available: Mapping[ShockName, BoolND] = MappingProxyType({})
+    information_available: Mapping[ShockName, BoolND] = frozendict({})
     """Active producing observation context, separate from I/J and informativeness.
 
     Empty means an ordinary produced frame. False entries accompany shape-only
@@ -152,9 +151,9 @@ class CurrentIIDDrawPlan:
         keys: Mapping[ShockName, PRNGKeyND],
         group_params: AdmittedGroupParams,
         arguments: Mapping[ReferenceName, PytreeValue],
-        overrides: Mapping[ShockName, ShockOverride] = MappingProxyType({}),
-        override_active: Mapping[ShockName, BoolND] = MappingProxyType({}),
-        held_bases: Mapping[ShockName, FloatND] = MappingProxyType({}),
+        overrides: Mapping[ShockName, ShockOverride] = frozendict({}),
+        override_active: Mapping[ShockName, BoolND] = frozendict({}),
+        held_bases: Mapping[ShockName, FloatND] = frozendict({}),
     ) -> CurrentIIDDrawFrame:
         """Produce one scalar cell, retaining its producing context and named bases.
 
@@ -235,7 +234,7 @@ class CurrentIIDDrawPlan:
             addressed_bases.update(addressed)
             resolved_bases.update(override.bases)
             source_params[name] = source_law_params(binding=binding, supplied=supplied)
-            source_inputs[name] = MappingProxyType(dict(inputs))
+            source_inputs[name] = frozendict(dict(inputs))
             base = jnp.stack(tuple(override.bases.values()))[None]
             realised, _ = binding.group._realise(  # noqa: SLF001 - shared internal law kernel
                 base_nodes=base,
@@ -270,12 +269,12 @@ class CurrentIIDDrawPlan:
                 & law_input_validity(binding=binding, inputs=inputs)
             )
         return CurrentIIDDrawFrame(
-            physical=MappingProxyType(physical),
-            addressed_bases=MappingProxyType(addressed_bases),
-            held_bases=MappingProxyType(resolved_bases),
-            source_params=MappingProxyType(source_params),
-            source_inputs=MappingProxyType(source_inputs),
-            recovery_error=MappingProxyType(recovery_error),
+            physical=frozendict(physical),
+            addressed_bases=frozendict(addressed_bases),
+            held_bases=frozendict(resolved_bases),
+            source_params=frozendict(source_params),
+            source_inputs=frozendict(source_inputs),
+            recovery_error=frozendict(recovery_error),
             valid=valid,
         )
 
@@ -397,7 +396,7 @@ def resolve_group_params(
     *,
     registry: ShockRegistry,
     params: UserParams,
-    fixed_params: UserParams = MappingProxyType({}),
+    fixed_params: UserParams = frozendict({}),
 ) -> Mapping[ShockGroupName, Mapping[ParameterName, UserParamsLeaf]]:
     """Resolve only explicitly named group slots, without regime broadcasting."""
     templates = registry.params_template
@@ -431,10 +430,10 @@ def resolve_group_params(
             raise InvalidParamsError(
                 f"Shock group {name!r} expects direct parameter leaves."
             )
-        resolved[name] = MappingProxyType(
+        resolved[name] = frozendict(
             cast("Mapping[ParameterName, UserParamsLeaf]", dict(supplied))
         )
-    return MappingProxyType(resolved)
+    return frozendict(resolved)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -488,9 +487,9 @@ class CurrentIIDPlan:
         self,
     ) -> Mapping[ShockGroupName, Mapping[str, FloatND | Mapping[ShockName, IntND]]]:
         """Expose every fixed bank as a native operand for ownership and admission."""
-        return MappingProxyType(
+        return frozendict(
             {
-                name: MappingProxyType(
+                name: frozendict(
                     {
                         "base": nodes.base_nodes,
                         "weights": nodes.weights,
@@ -570,7 +569,7 @@ class CurrentIIDPlan:
         indices: IntND,
         observation: CurrentIIDDrawFrame | None = None,
         observed: frozenset[ShockName] = frozenset(),
-        source_bindings: Mapping[ShockGroupName, ShockBinding] = MappingProxyType({}),
+        source_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
     ) -> tuple[CurrentIIDDrawFrame, FloatND]:
         """Project original hidden rows while fixing admitted physical information.
 
@@ -624,7 +623,7 @@ class CurrentIIDPlan:
                         params=law_parameters(params=observation.source_params[name]),
                         inputs=observation.source_inputs[name],
                     ),
-                    lambda source=source: MappingProxyType(
+                    lambda source=source: frozendict(
                         {shock: jnp.asarray(a=False) for shock in source.group.shocks}
                     ),
                 )
@@ -838,7 +837,7 @@ def _law_inputs(
                     for key in inspect.signature(function).parameters
                 }
             )
-    return MappingProxyType(inputs)
+    return frozendict(inputs)
 
 
 def law_informativeness(
@@ -874,4 +873,4 @@ def law_informativeness(
             informative[name] = jnp.asarray(a=True)
         else:
             raise TypeError(f"Unrepresented physical information for {name!r}.")
-    return MappingProxyType(informative)
+    return frozendict(informative)

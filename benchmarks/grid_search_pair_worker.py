@@ -716,7 +716,7 @@ def _flatten_arrays[Ref: _ReplayRef](
 
 
 def _block_result[Ref: _ReplayRef](result: _WorkerResult[Ref]) -> None:
-    """Wait for every published result leaf, including MappingProxyType trees."""
+    """Wait for every published result leaf, including frozendict trees."""
     for array in _flatten_arrays(result=result).values():
         array.block_until_ready()
 

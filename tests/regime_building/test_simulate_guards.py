@@ -29,8 +29,6 @@ matching-leg routing) is already carried by
 file focuses on the five guards themselves plus their negative controls.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -116,7 +114,7 @@ def test_target_absent_at_next_period_is_still_a_legitimate_no_op() -> None:
         period=0,
         next_regime_to_V_arr=solution[1],
         base_state_action_spaces=base_state_action_spaces,
-        period_to_regime_to_V_arr=MappingProxyType({}),  # period+1 wholly absent
+        period_to_regime_to_V_arr=frozendict({}),  # period+1 wholly absent
         flat_params=flat_params,
     )
     assert dict(gate_arrays) == {}
@@ -253,9 +251,9 @@ def test_two_legs_sharing_a_fallback_regime_is_rejected_at_construction() -> Non
 # read per row from the role the row carries.
 
 
-_ROLE_IDS = MappingProxyType({"f": 0, "m": 1})
+_ROLE_IDS = frozendict({"f": 0, "m": 1})
 
-_REGIME_IDS = MappingProxyType(
+_REGIME_IDS = frozendict(
     {
         "single_f": jnp.int32(0),
         "single_m": jnp.int32(1),
@@ -402,9 +400,9 @@ def _all_collective_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition
 
 def _solve_all_collective() -> tuple[
     AgeGrid,
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, FlatRegimeParams],
+    frozendict[RegimeName, FlatRegimeParams],
     PeriodToRegimeToVArr,
 ]:
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
@@ -415,12 +413,12 @@ def _solve_all_collective() -> tuple[
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "couple": MappingProxyType(
+            "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": MappingProxyType({}),
+            "couple_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -444,7 +442,7 @@ def test_to_dataframe_all_collective_result_has_no_scalar_value_column() -> None
     `to_dataframe()` returns `value_f`/`value_m` and no `value`.
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_all_collective()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -520,7 +518,7 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         ages=ages,
         regime_names=list(regimes_dict),
     )
-    flat_params = MappingProxyType({"stateless_couple": MappingProxyType({})})
+    flat_params = frozendict({"stateless_couple": frozendict({})})
     _bi_result = solve(
         program_fingerprint="test_simulate_guards",
         flat_params=flat_params,
@@ -534,7 +532,7 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
     assert solution[0]["stateless_couple"].shape == (2,)  # solve: no agent axis
 
     n_agents = 3
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "age": jnp.zeros(n_agents),
             "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
@@ -603,7 +601,7 @@ def test_stateful_collective_regime_simulate_shape_is_byte_identical() -> None:
     leaves it alone. Reuses `_make_all_collective_regimes` (has a `wage` state).
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_all_collective()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),

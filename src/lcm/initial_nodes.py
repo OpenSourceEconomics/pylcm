@@ -3,7 +3,6 @@
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 from beartype import beartype
@@ -32,11 +31,11 @@ class InitialNodes:
     when the model is built. These declarations carry no population weights.
     """
 
-    by_age: MappingProxyType[AgeSelector, tuple[RegimeName, ...]] | None = None
+    by_age: frozendict[AgeSelector, tuple[RegimeName, ...]] | None = None
     """Age selectors and sorted, unique regime names; absent in period mode."""
 
     by_period: (
-        MappingProxyType[
+        frozendict[
             int | tuple[int, ...] | range | PeriodRange | Periods,
             tuple[RegimeName, ...],
         ]
@@ -85,7 +84,7 @@ class InitialNodes:
             normalized[selector] = tuple(sorted(set(names)))
         object.__setattr__(self, "by_age", None)
         object.__setattr__(self, "by_period", None)
-        object.__setattr__(self, f"by_{kind}", MappingProxyType(normalized))
+        object.__setattr__(self, f"by_{kind}", frozendict(normalized))
 
     @classmethod
     def _from_pairs(

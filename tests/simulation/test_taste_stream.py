@@ -1,7 +1,6 @@
 """Common taste shocks follow semantic time/domain and global row addresses."""
 
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -36,8 +35,8 @@ class _LargerChoice:
     wait: ScalarInt
 
 
-def _domain() -> MappingProxyType[str, DiscreteGrid]:
-    return MappingProxyType({"enrollment": DiscreteGrid(category_class=_Choice)})
+def _domain() -> frozendict[str, DiscreteGrid]:
+    return frozendict({"enrollment": DiscreteGrid(category_class=_Choice)})
 
 
 def _words(value: int) -> np.ndarray:
@@ -77,7 +76,7 @@ def test_addresses_name_destination_taste_streams() -> None:
     assert short[(1, "student")] != long[(2, "counterfactual")]
     assert long[(2, "counterfactual")] != long[(2, "other")]
     assert short[(0, "student")] == short[(1, "student")]
-    assert isinstance(short, MappingProxyType)
+    assert isinstance(short, frozendict)
     assert len(short[(0, "student")]) == 8
 
 

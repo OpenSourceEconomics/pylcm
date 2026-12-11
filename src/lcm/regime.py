@@ -12,7 +12,6 @@ import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
-from types import MappingProxyType
 from typing import ClassVar, Literal, TypedDict, Unpack, cast
 
 from beartype import beartype
@@ -144,7 +143,7 @@ class Regime:
     _accepts_margin_solver: ClassVar[bool] = False
 
     states: Mapping[StateName, StateEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of state variable names to grids or phase-variant declarations.
 
@@ -166,7 +165,7 @@ class Regime:
     """
 
     state_transitions: Mapping[StateName, StateTransitionEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of state names to transition functions or per-target dicts.
 
@@ -183,7 +182,7 @@ class Regime:
     """
 
     joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition | Phased]] = (
-        field(default_factory=lambda: MappingProxyType({}))
+        field(default_factory=lambda: frozendict({}))
     )
     """Correlated finite-support transitions owned by explicit target edges.
 
@@ -204,12 +203,12 @@ class Regime:
     """
 
     actions: Mapping[ActionName, ActionEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of action variable names to grid objects."""
 
     functions: Mapping[FunctionName, FunctionEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of function names to callables; must include 'utility'.
 
@@ -220,7 +219,7 @@ class Regime:
     """
 
     constraints: Mapping[FunctionName, ConstraintEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of constraint names to constraints.
 
@@ -242,7 +241,7 @@ class Regime:
     """
 
     derived_categoricals: Mapping[FunctionName, DiscreteGrid] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Categorical grids for DAG function outputs not in states/actions."""
 
@@ -440,9 +439,7 @@ class Regime:
                 object.__setattr__(
                     self,
                     name,
-                    MappingProxyType(
-                        {member: declared[member] for member in self.members}
-                    ),
+                    frozendict({member: declared[member] for member in self.members}),
                 )
 
     def lower_joint_normal_processes(self) -> Regime:
@@ -571,12 +568,12 @@ class Regime:
                     functions[target] = get_floor_node(
                         function=producer, constraint_name=name
                     )
-        return MappingProxyType(functions)
+        return frozendict(functions)
 
     @property
     def decomposed_constraints(
         self,
-    ) -> MappingProxyType[FunctionName, ConstraintLike | Phased | None]:
+    ) -> frozendict[FunctionName, ConstraintLike | Phased | None]:
         """`constraints` in the form the engine evaluates.
 
         A post-decision lower bound whose bound is a function names the target
@@ -625,7 +622,7 @@ class Regime:
     def get_koopmans_aggregator(
         self,
         phase: Literal["solve", "simulate"] = "solve",
-    ) -> UserFunction | MappingProxyType[str, UserFunction] | None:
+    ) -> UserFunction | frozendict[str, UserFunction] | None:
         """Get the Bellman aggregator this phase runs.
 
         Args:
@@ -667,7 +664,7 @@ class Regime:
         phase: Literal["solve", "simulate"] = "solve",
         *,
         law: RegimeLaw | None = None,
-    ) -> MappingProxyType[str, UserFunction]:
+    ) -> frozendict[str, UserFunction]:
         """Get all regime functions including utility, constraints, and transitions.
 
         Collect functions from four sources:
@@ -755,7 +752,7 @@ class Regime:
                 constraint.declaration.lower_bound
             ):
                 result[name] = constraint.as_function(pool=result)
-        return MappingProxyType(result)
+        return frozendict(result)
 
     def _augment_phase_functions(
         self, functions: dict[FunctionName, UserFunction]
@@ -793,7 +790,7 @@ class Regime:
                 )
             ):
                 restored[name] = raw
-        return MappingProxyType(restored)
+        return frozendict(restored)
 
     def with_engine_functions(
         self,
@@ -843,7 +840,7 @@ class Regime:
                     f"Borrowing bound '{target.removesuffix('_lower')}' owns "
                     f"'{target}'; the engine mapping supplies a different producer."
                 )
-        engine_functions = MappingProxyType(
+        engine_functions = frozendict(
             {
                 name: func
                 for name, func in engine_functions.items()
@@ -881,9 +878,7 @@ class Regime:
             for name, func in self.functions.items()
             if name not in declared_bodies
         }
-        written = self.replace(
-            functions=MappingProxyType({**raw, **overlay}), **other_slots
-        )
+        written = self.replace(functions=frozendict({**raw, **overlay}), **other_slots)
         disagreement = sorted(
             expected_function_names ^ set(written.decomposed_functions)
         )
@@ -957,12 +952,12 @@ def decompose_functions(
                 )
             continue
         decomposed[entry] = cast("UserFunction | Phased | None", utility)
-    return MappingProxyType(decomposed)
+    return frozendict(decomposed)
 
 
 def decompose_constraints(
     constraints: Mapping[FunctionName, ConstraintEntry],
-) -> MappingProxyType[FunctionName, ConstraintLike | Phased | None]:
+) -> frozendict[FunctionName, ConstraintLike | Phased | None]:
     """Return a regime's constraints in the form the engine evaluates.
 
     Args:
@@ -972,7 +967,7 @@ def decompose_constraints(
         The same constraints, with every post-decision lower bound whose bound
         is a function naming the target `<name>_lower` that publishes it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 dataclasses.replace(constraint, lower_target=f"{name}_lower")

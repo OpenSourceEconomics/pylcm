@@ -315,7 +315,7 @@ _PROFILED_HELPER_MUTATIONS = {
     "simulation_entry:canonical_padding_inputs_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
         'self._stages["initial"] = initial_conditions',
-        'self._stages["initial"] = MappingProxyType({})',
+        'self._stages["initial"] = frozendict({})',
     ),
     "simulation_entry:padding_budget_bypassed": (
         "src/_lcm/simulation/entry_allocations.py",
@@ -714,7 +714,7 @@ _COMBINED_INPUT_MUTATIONS = {
             "                        independent_taste="
         ),
         (
-            "retained_footprint=DeviceBufferFootprint(spans=MappingProxyType({})),\n"
+            "retained_footprint=DeviceBufferFootprint(spans=frozendict({})),\n"
             "                        independent_taste="
         ),
     ),
@@ -726,7 +726,7 @@ _COMBINED_INPUT_MUTATIONS = {
     "chunk_admission:retained_values_ignored": (
         "src/_lcm/simulation/chunk_admission.py",
         "            retained_footprint,",
-        "            DeviceBufferFootprint(spans=MappingProxyType({})),",
+        "            DeviceBufferFootprint(spans=frozendict({})),",
     ),
     "chunk_admission:unpublished_reservation_fulfilled": (
         "src/_lcm/simulation/chunk_admission.py",
@@ -770,8 +770,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "chunk_profiles:outer_storage_omitted": (
         "src/_lcm/simulation/chunk_profiles.py",
-        "output_reservation=MappingProxyType(output_bank),",
-        "output_reservation=MappingProxyType({}),",
+        "output_reservation=frozendict(output_bank),",
+        "output_reservation=frozendict({}),",
     ),
     "chunk_dispatch:reserved_width_remaximized": (
         "src/_lcm/simulation/runtime.py",
@@ -786,7 +786,7 @@ _COMBINED_INPUT_MUTATIONS = {
     "chunk_dispatch:unit_width_handoff_omitted": (
         "src/_lcm/simulation/unit_executor.py",
         "axis_widths=self.axis_widths,",
-        "axis_widths=MappingProxyType({}),",
+        "axis_widths=frozendict({}),",
     ),
     "chunk_dispatch:readmission_before_slice_omitted": (
         "src/_lcm/simulation/simulate.py",

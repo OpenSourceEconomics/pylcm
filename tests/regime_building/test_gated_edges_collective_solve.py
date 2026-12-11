@@ -12,7 +12,6 @@ target or into that member's fallback::
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -260,7 +259,7 @@ def _solve_consent(
             laws=laws,
         ),
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {
                 "single_f": jnp.int32(0),
                 "single_f_terminal": jnp.int32(1),
@@ -270,14 +269,14 @@ def _solve_consent(
         ),
         enable_jit=enable_jit,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "single_m_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict({}),
+            "single_m_terminal": frozendict({}),
+            "married_terminal": frozendict({}),
         }
     )
     _bi_result = solve(
@@ -375,7 +374,7 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
                 laws=laws,
             ),
             ages=ages,
-            regime_names_to_ids=MappingProxyType(
+            regime_names_to_ids=frozendict(
                 {n: jnp.int32(i) for i, n in enumerate(regimes)}
             ),
             enable_jit=False,
@@ -772,7 +771,7 @@ def _edge_with_refs(*, fallback_regime: RegimeName) -> GatedEdge:
     """
     return GatedEdge(
         gate=_always_open_gate,
-        legs=MappingProxyType(
+        legs=frozendict(
             {
                 "f": MemberRoute(
                     fallback=ProjectedRegimeValue(
@@ -792,7 +791,7 @@ def test_gated_edge_reference_uncovered_in_consumed_period_is_rejected() -> None
     a stale later-period ``Wbar``.
     """
     edge = _edge_with_refs(fallback_regime="single_m_terminal")
-    regimes_to_active_periods = MappingProxyType(
+    regimes_to_active_periods = frozendict(
         {
             "single_f": (0,),  # source solved in period 0
             "married_terminal": (1,),  # target solved in period 1 -> consumed
@@ -819,7 +818,7 @@ def test_gated_edge_reference_uncovered_in_consumed_period_is_rejected() -> None
 def test_gated_edge_references_covered_in_every_consumed_period_pass() -> None:
     """A fallback covered in every consumed period passes the guard."""
     edge = _edge_with_refs(fallback_regime="single_m_terminal")
-    regimes_to_active_periods = MappingProxyType(
+    regimes_to_active_periods = frozendict(
         {
             "single_f": (0,),
             "married_terminal": (1,),
@@ -850,7 +849,7 @@ def test_gated_edge_reference_uncovered_at_unconsumed_boundary_passes() -> None:
     # fallback is solved in {1, 2}, i.e. not in target-solved period 0 — but
     # period 0's Wbar is unconsumed (no source at period -1), so it is legal.
     edge = _edge_with_refs(fallback_regime="src_fallback")
-    regimes_to_active_periods = MappingProxyType(
+    regimes_to_active_periods = frozendict(
         {
             "src": (0, 1),
             "src_fallback": (1, 2),

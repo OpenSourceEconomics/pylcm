@@ -1,7 +1,6 @@
 """Tests for process_params function."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import pytest
 
@@ -186,7 +185,7 @@ class MockRegime(Regime):
         object.__setattr__(
             self,
             "regime_params_template",
-            MappingProxyType(regime_params_template),
+            frozendict(regime_params_template),
         )
         object.__setattr__(self, "active_periods", (0,))
 
@@ -199,7 +198,7 @@ def test_function_params_no_qname_separator() -> None:
         ),
     }
     with pytest.raises(InvalidNameError):
-        create_params_template(regimes=MappingProxyType(regimes))
+        create_params_template(regimes=frozendict(regimes))
 
 
 def test_regime_name_no_qname_separator() -> None:
@@ -210,7 +209,7 @@ def test_regime_name_no_qname_separator() -> None:
         ),
     }
     with pytest.raises(InvalidNameError):
-        create_params_template(regimes=MappingProxyType(regimes))
+        create_params_template(regimes=frozendict(regimes))
 
 
 def test_function_name_no_qname_separator() -> None:
@@ -221,7 +220,7 @@ def test_function_name_no_qname_separator() -> None:
         ),
     }
     with pytest.raises(InvalidNameError):
-        create_params_template(regimes=MappingProxyType(regimes))
+        create_params_template(regimes=frozendict(regimes))
 
 
 def test_regime_function_names_disjoint() -> None:
@@ -233,7 +232,7 @@ def test_regime_function_names_disjoint() -> None:
         ),
     }
     with pytest.raises(InvalidNameError):
-        create_params_template(regimes=MappingProxyType(regimes))
+        create_params_template(regimes=frozendict(regimes))
 
 
 def test_regime_argument_names_disjoint() -> None:
@@ -245,7 +244,7 @@ def test_regime_argument_names_disjoint() -> None:
         ),
     }
     with pytest.raises(InvalidNameError):
-        create_params_template(regimes=MappingProxyType(regimes))
+        create_params_template(regimes=frozendict(regimes))
 
 
 def test_missing_parameter_raises_error(params_template: ParamsTemplate) -> None:

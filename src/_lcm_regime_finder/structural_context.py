@@ -36,7 +36,7 @@ def descriptor(reader, token):
     kind = record[0]
     if kind.startswith('rows_'): return {'type': kind[5:], 'length': record[3]}
     if kind.startswith('items_'): return {'type': kind[6:], 'length': record[2]}
-    if kind in ('list', 'tuple', 'set', 'frozenset', 'dict', 'mappingproxy'): return {'type': kind, 'length': len(record[1])}
+    if kind in ('list', 'tuple', 'set', 'frozenset', 'dict', 'frozendict'): return {'type': kind, 'length': len(record[1])}
     if kind == 'native-dataclass': return {'type': 'dataclass', 'native_type': record[1][0], 'fields': [row[0] for row in record[1][2]]}
     if kind == 'native-array': return {'type': 'array', 'shape': record[2], 'dtype': record[3]}
     if kind == 'bytearray': return {'type': 'bytearray', 'length': len(reader.blob(record[1]))}

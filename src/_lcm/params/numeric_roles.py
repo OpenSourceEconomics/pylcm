@@ -159,9 +159,9 @@ def role_of_leaf(leaf: str) -> NumericRole:
 
 def template_roles(
     template: ParamsTemplate,
-) -> types.MappingProxyType[QualifiedName, NumericRole]:
+) -> frozendict[QualifiedName, NumericRole]:
     """Return the role of every slot of a params template, keyed by qualified name."""
-    return types.MappingProxyType(
+    return frozendict(
         {
             qname: role_of_leaf(leaf)
             for qname, leaf in flatten_regime_namespace(template).items()

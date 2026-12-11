@@ -7,7 +7,6 @@ engine-internal continuation builder can both import it without an import cycle.
 
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import numpy as np
 
@@ -60,13 +59,11 @@ class AdditiveShockTransition:
         *,
         base: FunctionName,
         shock: FunctionName,
-        conditioners: Mapping[FunctionName, tuple[int | bool, ...]] = MappingProxyType(
-            {}
-        ),
+        conditioners: Mapping[FunctionName, tuple[int | bool, ...]] = frozendict({}),
     ) -> None:
         self.base = base
         self.shock = shock
-        self.conditioners = MappingProxyType(
+        self.conditioners = frozendict(
             {
                 name: tuple(
                     bool(value) if isinstance(value, bool | np.bool_) else int(value)

@@ -8,7 +8,6 @@ that rule by a superficially similar base-node rule.
 import inspect
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -139,7 +138,7 @@ class ShockRegistry:
     @property
     def discrete_grids(self) -> Mapping[ShockName, DiscreteGrid]:
         """Mark physical categorical codes for the ordinary user-function adapter."""
-        return MappingProxyType(
+        return frozendict(
             {
                 name: DiscreteGrid(law.categories)
                 for group in self.groups.values()
@@ -155,9 +154,7 @@ class ShockRegistry:
         for (_, _, name), binding in self.bindings.items():
             if binding.params_template:
                 groups.setdefault(name, {}).update(binding.params_template)
-        return MappingProxyType(
-            {name: MappingProxyType(slots) for name, slots in groups.items()}
-        )
+        return frozendict({name: frozendict(slots) for name, slots in groups.items()})
 
     @property
     def param_roles(
@@ -173,9 +170,7 @@ class ShockRegistry:
                     left=slots.get(slot, NumericRole.AS_GIVEN),
                     right=role,
                 )
-        return MappingProxyType(
-            {name: MappingProxyType(slots) for name, slots in groups.items()}
-        )
+        return frozendict({name: frozendict(slots) for name, slots in groups.items()})
 
     @property
     def state_inputs_by_regime(self) -> Mapping[RegimeName, frozenset[StateName]]:
@@ -183,7 +178,7 @@ class ShockRegistry:
         inputs: dict[RegimeName, frozenset[StateName]] = {}
         for (regime, _, _), binding in self.bindings.items():
             inputs[regime] = inputs.get(regime, frozenset()) | binding.state_inputs
-        return MappingProxyType(inputs)
+        return frozendict(inputs)
 
     @property
     def helper_inputs_by_regime(self) -> Mapping[RegimeName, frozenset[FunctionName]]:
@@ -193,7 +188,7 @@ class ShockRegistry:
             helpers[regime] = helpers.get(regime, frozenset()) | frozenset(
                 binding.functions
             )
-        return MappingProxyType(helpers)
+        return frozendict(helpers)
 
 
 def law_input_validity(
@@ -248,14 +243,14 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
     regimes: Mapping[RegimeName, Regime],
     legacy_regimes: Mapping[RegimeName, Regime],
     model_states: Mapping[StateName, StateEntry],
-    laws: RegimeLaws = MappingProxyType({}),
-    clock_grids: Mapping[str, StageClock] = MappingProxyType({}),
+    laws: RegimeLaws = frozendict({}),
+    clock_grids: Mapping[str, StageClock] = frozendict({}),
 ) -> ShockRegistry:
     """Validate explicit identity and bind merged, unpruned consumer dependencies.
 
     A law or helper that reads `period` reads it through `clock_grids`.
     """
-    groups = MappingProxyType(dict(shocks))
+    groups = frozendict(dict(shocks))
     names = (
         frozenset(
             name
@@ -367,17 +362,17 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                         grids={**state_grids, **clock_grids},
                     ),
                     state_inputs=state_inputs,
-                    state_domains=MappingProxyType(
+                    state_domains=frozendict(
                         {name: regime.states[name] for name in state_inputs}
                     ),
-                    categorical_domains=MappingProxyType(
+                    categorical_domains=frozendict(
                         {
                             name: grid
                             for name, grid in state_grids.items()
                             if name in state_inputs or name in helpers
                         }
                     ),
-                    functions=MappingProxyType(
+                    functions=frozendict(
                         {
                             name: cast(
                                 "LawCallable",
@@ -409,8 +404,8 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
             )
     return ShockRegistry(
         groups=groups,
-        innovations=MappingProxyType(innovations),
-        bindings=MappingProxyType(bindings),
+        innovations=frozendict(innovations),
+        bindings=frozendict(bindings),
         legacy=legacy,
     )
 
@@ -460,7 +455,7 @@ def _law_helpers(  # noqa: C901 - select helper closure while normalizing state-
             elif item.name != "categories" and callable(value):
                 for argument in _arguments(value):
                     visit(argument)
-    return MappingProxyType(selected)
+    return frozendict(selected)
 
 
 def _create_group_template(  # noqa: C901 - enumerate law slots and callable leaves
@@ -522,8 +517,8 @@ def _create_group_template(  # noqa: C901 - enumerate law slots and callable lea
         template["corr"] = "array"
         roles["corr"] = NumericRole.FLOAT
     return (
-        MappingProxyType(template),
-        MappingProxyType(roles),
+        frozendict(template),
+        frozendict(roles),
         frozenset(callable_parameters),
     )
 
@@ -531,7 +526,7 @@ def _create_group_template(  # noqa: C901 - enumerate law slots and callable lea
 def _phase_functions(
     *, regime: Regime, phase: Phase
 ) -> Mapping[FunctionName, LawCallable]:
-    return MappingProxyType(
+    return frozendict(
         {
             name: cast("LawCallable", selected)
             for name, value in {
@@ -579,7 +574,7 @@ def _create_legacy_adapters(
                         regime=regime_name,
                         name=name,
                     )
-    return MappingProxyType(records)
+    return frozendict(records)
 
 
 def _fail_if_a_group_is_observed_in_part(

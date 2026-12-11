@@ -3,7 +3,6 @@
 import logging
 from functools import partial
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -117,10 +116,10 @@ def test_nested_nonfinite_resources_survive_false_current_predicate(
     np.testing.assert_array_equal(resources[1:], [1.75, 2.25, 3.25])
     changed: OracleContext = {
         **context,
-        "flat_params": MappingProxyType(
+        "flat_params": frozendict(
             {
                 **context["flat_params"],
-                "child": MappingProxyType(
+                "child": frozendict(
                     {**actual, key: jnp.asarray(invalid_resource, dtype=dtype)}
                 ),
             }

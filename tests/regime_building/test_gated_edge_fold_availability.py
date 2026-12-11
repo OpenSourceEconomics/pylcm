@@ -14,7 +14,6 @@ period — because without it the rule collapses into the naive "every reference
 must always be solved", which rejects a model that is legal and solves.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 import pytest
@@ -69,7 +68,7 @@ def _edge(
         reference_regimes=tuple(
             name for name in dict.fromkeys(fallbacks) if name != target
         ),
-        folds_by_period=MappingProxyType(
+        folds_by_period=frozendict(
             dict.fromkeys(fold_periods, cast("CompiledEdgeFold", None))
         ),
     )

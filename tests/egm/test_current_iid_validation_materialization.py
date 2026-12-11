@@ -1,7 +1,6 @@
 """Original eager validator arithmetic and ownership under actual admission."""
 
 from functools import partial
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -335,7 +334,7 @@ def test_referenced_callback_array_survives_unrelated_publish(
         )
         np.testing.assert_array_equal(actual, np.full(4096, 1.25))
         del actual
-        owner.publish(stage="params", tree=MappingProxyType({}))
+        owner.publish(stage="params", tree=frozendict({}))
         assert any(root is bias for root in jax.tree.leaves(owner.solve_input_roots()))
         owner.budget_bytes = bias.nbytes - 1
         with pytest.raises(ExecutionPlanningError, match="before allocation"):

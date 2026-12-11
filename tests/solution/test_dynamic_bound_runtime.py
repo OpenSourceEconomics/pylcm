@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Never, TypedDict, Unpack, cast
 
 import jax
@@ -98,7 +97,7 @@ from tests.solution.test_dynamic_bound_authority import _bound
 
 class _StateOwnerKwargs(TypedDict, total=False):
     co_map_state_names: tuple[StateName, ...]
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...]
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...]
 
 
 class _TerminalKwargs(TypedDict):
@@ -484,15 +483,13 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     partitioned = build_partitioned_streaming_max_Q_over_a(
@@ -505,7 +502,7 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
         weights={"self": 1.0},
     )
     arguments = {
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
         "period": jnp.int32(0),
         "age": jnp.asarray(0.0),
         "income": jnp.asarray(jnp.nan if invalid else -3.0),
@@ -593,16 +590,14 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
 
     kernel = get_Q_and_F_terminal_collective(
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility_a": cast("EconFunction", utility_a),
                 "utility_b": cast("EconFunction", utility_b),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         members=("a", "b"),
         bound_specs=(_bound(),),
     )
@@ -622,7 +617,7 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan]),
@@ -651,15 +646,13 @@ def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset({"taste_shocks__scale"}),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     mapped = get_max_Q_over_a(
@@ -674,7 +667,7 @@ def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan]),
@@ -707,15 +700,13 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     mapped = (get_streaming_max_Q_over_a if streamed else get_max_Q_over_a)(
@@ -728,7 +719,7 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan]),
@@ -770,7 +761,7 @@ def test_supplied_actual_actions_cannot_drop_invalid_agent_floor(
                 "income": jnp.asarray([0.0, 0.5, 1.0]),
             },
             action_names=("consumption",),
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             flat_params=regime_kernel_params(
                 model._process_params({}, runtime_checks=False),
                 regime_name="done",
@@ -868,15 +859,13 @@ def test_agent_tiles_fold_flags_before_concatenating_ordinary_rows(
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     tiled = _AgentTiled(
@@ -886,7 +875,7 @@ def test_agent_tiles_fold_flags_before_concatenating_ordinary_rows(
     )
     result = jax.jit(
         lambda: tiled(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             age=jnp.asarray(0.0),
             period=jnp.int32(0),
             income=jnp.asarray([-1.0, jnp.nan, 0.0]),
@@ -943,21 +932,19 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
     owner_kwargs: _StateOwnerKwargs = {
         "co_map_state_names": ("income",),
-        "co_map_v_arr_in_axes": (MappingProxyType({"future": 0}),),
+        "co_map_v_arr_in_axes": (frozendict({"future": 0}),),
     }
     mapped = builder(
         Q_and_F=kernel,
@@ -970,7 +957,7 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({"future": jnp.asarray([0.0, 0.0])}),
+            next_regime_to_V_arr=frozendict({"future": jnp.asarray([0.0, 0.0])}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([0.0, jnp.nan]),
@@ -1006,15 +993,13 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
@@ -1028,7 +1013,7 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.asarray(0, dtype=jnp.int32),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan, 0.0]),
@@ -1151,7 +1136,7 @@ def _marked_stream(
         def run_partitioned(income: FloatND) -> _MarkedStreamResult:
             return jax.vmap(
                 lambda _: partitioned(
-                    next_regime_to_V_arr=MappingProxyType({}),
+                    next_regime_to_V_arr=frozendict({}),
                     period=jnp.int32(0),
                     age=jnp.asarray(0.0),
                     income=income,
@@ -1174,7 +1159,7 @@ def _marked_stream(
 
     def run(income: FloatND) -> _MarkedStreamResult:
         return stream(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=income,
@@ -1203,12 +1188,12 @@ def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
     def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
-    constraints = MappingProxyType({"borrowing": cast("ConstraintFunction", borrowing)})
+    constraints = frozendict({"borrowing": cast("ConstraintFunction", borrowing)})
     bound_specs = (_bound(),) if bounded else ()
     if route == "collective":
         return get_Q_and_F_terminal_collective(
             flat_param_names=frozenset(),
-            functions=MappingProxyType(
+            functions=frozendict(
                 {
                     "utility_a": cast("EconFunction", utility),
                     "utility_b": cast("EconFunction", utility_b),
@@ -1221,7 +1206,7 @@ def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
         )
     return get_Q_and_F_terminal_collective(
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
@@ -1274,7 +1259,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
     flat_params = regime_kernel_params(
         model._process_params({}, runtime_checks=False), regime_name="done"
     )
-    states = MappingProxyType(
+    states = frozendict(
         {
             "wealth": jnp.asarray([2.0, 2.0, 2.0]),
             "income": jnp.asarray([0.0, 0.5, 1.0]),
@@ -1297,7 +1282,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
             actions={"consumption": jnp.full_like(states["wealth"], 1.0)}
         )
 
-    def evaluate() -> tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND]:
+    def evaluate() -> tuple[frozendict[ActionName, FloatND | IntND], FloatND]:
         return _read_external_replay(
             reader=reader,
             regime_name="done",
@@ -1306,7 +1291,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
             age=jnp.asarray(0.0),
             states=states,
             state_action_space=space,
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             flat_params=flat_params,
             referenced_value_kwargs={},
             agent_ids_in_regime=holders,

@@ -9,8 +9,6 @@ Two contracts, promoted from the Pro-review counterexample RT1:
   specialized-transition compositions v1 does not support.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import pytest
 
@@ -268,10 +266,10 @@ def _nodes(*values: float) -> Float1D:
 
 def _table(
     mapping: dict[int, dict[str, Float1D]],
-) -> MappingProxyType[int, MappingProxyType[str, Float1D]]:
+) -> frozendict[int, frozendict[str, Float1D]]:
     """Return a per-period node table in the immutable form the phases carry."""
-    return MappingProxyType(
-        {period: MappingProxyType(states) for period, states in mapping.items()}
+    return frozendict(
+        {period: frozendict(states) for period, states in mapping.items()}
     )
 
 

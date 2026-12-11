@@ -13,7 +13,6 @@ so a model without an age-specialized state pays nothing and traces identically.
 """
 
 from collections.abc import Hashable
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from _lcm.typing import RegimeName
@@ -21,22 +20,20 @@ from _lcm.typing import RegimeName
 if TYPE_CHECKING:
     from _lcm.regime_building.V import VInterpolationInfo
 
-    type RegimeToVInterpolationInfo = MappingProxyType[RegimeName, VInterpolationInfo]
+    type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
 else:
     # `VInterpolationInfo`'s module imports `lcm.regime`, which closes a cycle
     # through the `lcm.solvers` façade and the solvers that call these helpers.
     # ty reads the precise element type above; at runtime the wider mapping is
     # all the annotation has to resolve to.
-    RegimeToVInterpolationInfo = MappingProxyType
+    RegimeToVInterpolationInfo = frozendict
 
 
 def continuation_v_interpolation_info(
     *,
     period: int,
     regime_to_v_interpolation_info: RegimeToVInterpolationInfo,
-    period_to_regime_v_interp: (
-        MappingProxyType[int, RegimeToVInterpolationInfo] | None
-    ),
+    period_to_regime_v_interp: (frozendict[int, RegimeToVInterpolationInfo] | None),
 ) -> RegimeToVInterpolationInfo:
     """Get all-regime interpolation info for `period`'s continuation `V_{t+1}`.
 
@@ -54,8 +51,8 @@ def continuation_v_interpolation_info(
     """
     if period_to_regime_v_interp is None:
         return regime_to_v_interpolation_info
-    at_target_period = period_to_regime_v_interp.get(period + 1, MappingProxyType({}))
-    return MappingProxyType(
+    at_target_period = period_to_regime_v_interp.get(period + 1, frozendict({}))
+    return frozendict(
         {
             target: at_target_period.get(target, info)
             for target, info in regime_to_v_interpolation_info.items()
@@ -68,7 +65,7 @@ def continuation_grid_signature(
     period: int,
     targets: tuple[RegimeName, ...],
     period_to_regime_grid_signature: (
-        MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None
+        frozendict[int, frozendict[RegimeName, Hashable]] | None
     ),
 ) -> Hashable:
     """Get the continuation targets' declared grid signatures at `period + 1`.

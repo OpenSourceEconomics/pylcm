@@ -16,7 +16,6 @@ it against its own savings grid.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 from _lcm.constraints.ir import Compare, Const, conjuncts, dependencies_of
 from _lcm.post_decision_bound import _PostDecisionLowerBound
@@ -30,7 +29,7 @@ type ConstraintLike = Condition | UserFunction
 # The form every consumer downstream of normalization reads. Lives here rather
 # than in `_lcm.typing` because that module is imported from here, and naming
 # the alias where the class is defined is what keeps the two out of a cycle.
-type ProcessedConstraintsMapping = MappingProxyType[FunctionName, ProcessedConstraint]
+type ProcessedConstraintsMapping = frozendict[FunctionName, ProcessedConstraint]
 
 
 @dataclass(frozen=True, eq=False)
@@ -118,7 +117,7 @@ class ProcessedConstraint:
 def normalize_constraints(
     *,
     constraints: Mapping[FunctionName, ConstraintLike],
-) -> MappingProxyType[FunctionName, ProcessedConstraint]:
+) -> frozendict[FunctionName, ProcessedConstraint]:
     """Bring every declared constraint into the form solvers consume.
 
     Args:
@@ -128,7 +127,7 @@ def normalize_constraints(
         Immutable mapping of constraint name to its normalized form.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: ProcessedConstraint(
                 name=name,

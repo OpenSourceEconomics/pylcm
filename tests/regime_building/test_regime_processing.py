@@ -2,7 +2,6 @@ import functools
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace as dataclasses_replace
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, cast
 
 import jax.numpy as jnp
@@ -179,7 +178,7 @@ def test_process_regimes() -> None:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
@@ -262,7 +261,7 @@ def test_variables_excludes_constraint_names() -> None:
 
 
 @pytest.fixture(name="two_non_terminal_regimes")
-def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
+def _two_non_terminal_regimes() -> frozendict[str, Regime]:
     """Two non-terminal regimes that share underlying user functions."""
 
     def next_x(x: ContinuousState) -> ContinuousState:
@@ -314,7 +313,7 @@ def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
     return process_regimes(
         user_regimes=finalized_user_regimes,
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {"early": jnp.int32(0), "late": jnp.int32(1), "done": jnp.int32(2)}
         ),
         enable_jit=True,
@@ -330,7 +329,7 @@ def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
 )
 def test_simulate_functions_use_per_regime_callables(
     *,
-    two_non_terminal_regimes: MappingProxyType[str, Regime],
+    two_non_terminal_regimes: frozendict[str, Regime],
     attr: str,
 ) -> None:
     """Two regimes built from shared user functions get distinct simulate callables."""
@@ -346,8 +345,8 @@ def test_rename_params_to_qnames_with_partial() -> None:
         return consumption ** (1 - risk_aversion)
 
     func = functools.partial(utility, risk_aversion=2.0)
-    regime_params_template = MappingProxyType(
-        {"utility": MappingProxyType({"risk_aversion": "float"})}
+    regime_params_template = frozendict(
+        {"utility": frozendict({"risk_aversion": "float"})}
     )
 
     result = _rename_params_to_qnames(

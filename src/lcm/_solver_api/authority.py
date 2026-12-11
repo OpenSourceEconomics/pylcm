@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from threading import RLock
-from types import GetSetDescriptorType, MappingProxyType, MemberDescriptorType
+from types import GetSetDescriptorType, MemberDescriptorType
 from typing import (
     Literal,
     Protocol,
@@ -316,14 +316,12 @@ class ArtifactAuthority:
                 containers=containers,
                 leaves=leaves,
             )
-        object.__setattr__(
-            self, "container_runtime_types", MappingProxyType(containers)
-        )
-        object.__setattr__(self, "leaves", MappingProxyType(leaves))
+        object.__setattr__(self, "container_runtime_types", frozendict(containers))
+        object.__setattr__(self, "leaves", frozendict(leaves))
         object.__setattr__(self, "axes", axes)
         object.__setattr__(self, "state_roles", state_roles)
         object.__setattr__(self, "action_roles", action_roles)
-        object.__setattr__(self, "categorical_domains", MappingProxyType(categories))
+        object.__setattr__(self, "categorical_domains", frozendict(categories))
         object.__setattr__(self, "template", template)
         _bind_artifact_authority_template(
             authority=self,
@@ -653,7 +651,7 @@ def _collect_container_types(  # noqa: C901
 
 def _container_types_from_tree(
     *, tree: jax.tree_util.PyTreeDef, leaf_paths: tuple[TreePath, ...]
-) -> MappingProxyType[TreePath, ArtifactRuntimeType]:
+) -> frozendict[TreePath, ArtifactRuntimeType]:
     """Derive exact container classes from a PyTreeDef and its ordered leaf paths."""
     containers: dict[TreePath, ArtifactRuntimeType] = {}
 
@@ -662,7 +660,7 @@ def _container_types_from_tree(
     )
     if consumed != len(leaf_paths):
         raise TypeError("Artifact PyTree paths do not cover its leaves exactly.")
-    return MappingProxyType(containers)
+    return frozendict(containers)
 
 
 def _same_container_runtime_types(
@@ -863,7 +861,7 @@ def _frozen_dataclass_layout(  # noqa: C901, PLR0911, PLR0912
         tuple[str, ...],
         tuple[bool, ...],
         GetSetDescriptorType | None,
-        MappingProxyType[str, MemberDescriptorType],
+        frozendict[str, MemberDescriptorType],
     ]
     | None
 ):
@@ -947,7 +945,7 @@ def _frozen_dataclass_layout(  # noqa: C901, PLR0911, PLR0912
         tuple(field_names),
         tuple(stored_in_dict),
         dict_descriptor,
-        MappingProxyType(slot_descriptors),
+        frozendict(slot_descriptors),
     )
 
 
@@ -1852,7 +1850,7 @@ def _snapshot_artifact_template_once(
     template: ArtifactPayload,
     payload_runtime_type: ArtifactRuntimeType,
     array_copier: _ArrayCopier | None = None,
-) -> tuple[_CanonicalArtifactTemplate, MappingProxyType[TreePath, ArtifactRuntimeType]]:
+) -> tuple[_CanonicalArtifactTemplate, frozendict[TreePath, ArtifactRuntimeType]]:
     """Observe an engine template once and derive its owned numerical layout."""
     if not _payload_has_runtime_type(
         payload=template,
@@ -2011,14 +2009,12 @@ def _artifact_authority_from_template_snapshot(
     descriptor: ArtifactDescriptor,
     payload_runtime_type: ArtifactRuntimeType,
     template_snapshot: _CanonicalArtifactTemplate | None,
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType] = MappingProxyType(
-        {}
-    ),
-    leaves: Mapping[TreePath, LeafAuthority] = MappingProxyType({}),
+    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType] = frozendict({}),
+    leaves: Mapping[TreePath, LeafAuthority] = frozendict({}),
     axes: tuple[AxisAuthority, ...] = (),
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
-    categorical_domains: Mapping[str, CategoryDomain] = MappingProxyType({}),
+    categorical_domains: Mapping[str, CategoryDomain] = frozendict({}),
     consumer_route: ReplayRouteIdentity | None = None,
     applicable: bool = True,
     required: bool = False,
@@ -2082,16 +2078,16 @@ def _artifact_authority_from_template_snapshot(
     object.__setattr__(
         authority,
         "container_runtime_types",
-        MappingProxyType(containers),
+        frozendict(containers),
     )
-    object.__setattr__(authority, "leaves", MappingProxyType(copied_leaves))
+    object.__setattr__(authority, "leaves", frozendict(copied_leaves))
     object.__setattr__(authority, "axes", copied_axes)
     object.__setattr__(authority, "state_roles", copied_state_roles)
     object.__setattr__(authority, "action_roles", copied_action_roles)
     object.__setattr__(
         authority,
         "categorical_domains",
-        MappingProxyType(categories),
+        frozendict(categories),
     )
     object.__setattr__(authority, "consumer_route", consumer_route)
     object.__setattr__(authority, "applicable", applicable)

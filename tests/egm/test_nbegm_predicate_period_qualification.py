@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial, wraps
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -171,7 +170,7 @@ def _observe_real_builders(
 
     def prepare(
         *, processor: processing._CanonicalRegimeBuilder
-    ) -> MappingProxyType[RegimeName, NBEGMQueryModel] | None:
+    ) -> frozendict[RegimeName, NBEGMQueryModel] | None:
         periods = processor.regimes_to_active_periods["child"]
         pools.append(
             {

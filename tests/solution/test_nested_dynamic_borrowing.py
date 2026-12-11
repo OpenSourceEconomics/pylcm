@@ -4,7 +4,6 @@ import logging
 import math
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Literal, TypedDict, Unpack, cast
 
 import jax.numpy as jnp
@@ -591,7 +590,7 @@ def test_discount_factor_reader_selects_beta_among_ces_parameters() -> None:
         },
     )
     read = get_discount_factor_reader(
-        functions=MappingProxyType({}),
+        functions=frozendict({}),
         koopmans_aggregator=cast("EconFunction", aggregator),
     )
     beta = read(

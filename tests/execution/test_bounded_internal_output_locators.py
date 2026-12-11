@@ -4,7 +4,6 @@ import functools
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -84,10 +83,10 @@ def test_bounded_internal_paths_supply_abstract_consumer_templates() -> None:
         for name, program in graph.items()
     }
     producer = resolve_core_program(program=materialized["producer"], tile_widths={})
-    record = resolve_producer(program=producer, templates=MappingProxyType({}))
+    record = resolve_producer(program=producer, templates=frozendict({}))
     templates = internal_input_templates(
         program=materialized["consumer"],
-        producers={"producer": MappingProxyType({(): record})},
+        producers={"producer": frozendict({(): record})},
     )
     value_template = templates["upstream_value"]
     assert isinstance(value_template, jax.ShapeDtypeStruct)
@@ -161,7 +160,7 @@ def _programs(*, fault: bool) -> Mapping[str, CoreProgram]:
     checked_roles = cast(
         "OutputRoleTree", jax.tree.map_with_path(_role, _checked(x=nodes, fault=fault))
     )
-    return MappingProxyType(
+    return frozendict(
         {
             "producer": CoreProgram(
                 name="producer",
@@ -272,11 +271,7 @@ def _planned_cores(
             state_order=("wealth",),
             output_roles=program.output_roles,
         )
-        inputs = (
-            MappingProxyType(dict(templates))
-            if name == "consumer"
-            else MappingProxyType({})
-        )
+        inputs = frozendict(dict(templates)) if name == "consumer" else frozendict({})
         compiled = (
             jax.jit(program.function, out_shardings=layout.out_shardings)
             .lower(**program.arguments, **inputs)
@@ -285,7 +280,7 @@ def _planned_cores(
         compiled_cores[name] = PlannedCore(
             compiled=compiled,
             layout=layout,
-            tile_widths=MappingProxyType({}),
+            tile_widths=frozendict({}),
             internal_input_templates=inputs,
             name=name,
         )
@@ -375,7 +370,7 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         for name, program in selected.items()
     }
     x = states.states["wealth"]
-    templates = MappingProxyType(
+    templates = frozendict(
         {
             "upstream_value": jax.ShapeDtypeStruct(x.shape, x.dtype),
             "upstream_carry": {"carry": jax.ShapeDtypeStruct(x.shape, x.dtype)},
@@ -395,7 +390,7 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         original,
         solution=replace(
             original.solution,
-            period_kernels=MappingProxyType({0: adapter}),
+            period_kernels=frozendict({0: adapter}),
             query_input_authorities={0: authority},
         ),
     )
@@ -403,15 +398,15 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         regime=regime,
         regime_name="acting",
         period=0,
-        compiled_cores=MappingProxyType(compiled_cores),
+        compiled_cores=frozendict(compiled_cores),
         capture_target=None,
         state_action_space=states,
-        flat_params=MappingProxyType({}),
+        flat_params=frozendict({}),
         ages=model._time,
-        next_regime_to_V_arr=MappingProxyType({}),
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
         logger=logging.getLogger(__name__),
-        next_edge_to_V_arr=MappingProxyType({}),
+        next_edge_to_V_arr=frozendict({}),
         period_solution={},
         retain_replay=False,
         selected_artifact_keys=frozenset(),

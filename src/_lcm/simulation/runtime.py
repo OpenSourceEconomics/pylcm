@@ -6,7 +6,6 @@ import threading
 from collections.abc import Callable, Hashable, Mapping
 from concurrent.futures import Future
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -93,9 +92,9 @@ _UNBUDGETED_AGENT_BLOCK_BYTES = 16 * 1024 * 1024
 _MIN_AGENT_ARGUMENT_BYTES = 64
 
 
-def _empty_widths() -> MappingProxyType[str, int]:
+def _empty_widths() -> frozendict[str, int]:
     """Supply an immutable empty specialization for an unbound compiler result."""
-    return MappingProxyType({})
+    return frozendict({})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -105,12 +104,10 @@ class CompiledSimulationProgram:
     executable: Callable[..., PytreeValue]
     """The exact executable selected by workspace planning."""
 
-    static_kwargs: MappingProxyType[str, int]
+    static_kwargs: frozendict[str, int]
     """Bindings used only by eager execution; compiled programs already bind them."""
 
-    widths: MappingProxyType[str, int] = dataclasses.field(
-        default_factory=_empty_widths
-    )
+    widths: frozendict[str, int] = dataclasses.field(default_factory=_empty_widths)
     """Concrete compiler specialization, never a cached budget admission."""
 
     memory: CompilerMemoryReservation | None = None
@@ -133,9 +130,7 @@ class SimulationDispatchContext:
 
     live_footprint: Callable[[], DeviceBufferFootprint]
     budget_devices: tuple[jax.Device, ...]
-    axis_widths: MappingProxyType[str, int] = dataclasses.field(
-        default_factory=_empty_widths
-    )
+    axis_widths: frozendict[str, int] = dataclasses.field(default_factory=_empty_widths)
     """One common chunk specialization, clamped to each program's own extent."""
 
     def __post_init__(self) -> None:
@@ -610,7 +605,7 @@ class SimulationRuntime:
             )
             with nested_phase(name="simulation_compilation"):
                 compiled = dataclasses.replace(
-                    compile_candidate(widths), widths=MappingProxyType(dict(widths))
+                    compile_candidate(widths), widths=frozendict(dict(widths))
                 )
             if isinstance(compiled.executable, jax.stages.Compiled):
                 compiled = _with_compiler_memory(compiled=compiled)
@@ -636,8 +631,8 @@ class SimulationRuntime:
         compiled = _with_compiler_memory(
             compiled=CompiledSimulationProgram(
                 executable=executable,
-                static_kwargs=MappingProxyType({}),
-                widths=MappingProxyType(dict(widths)),
+                static_kwargs=frozendict({}),
+                widths=frozendict(dict(widths)),
             )
         )
         with self.lock:
@@ -667,7 +662,7 @@ class _PreparedRoute:
     requirements: CoreExecutionRequirements
     """Agent-extent descriptor: planner axes and addressed value reads."""
 
-    widths: MappingProxyType[str, int]
+    widths: frozendict[str, int]
     """The selected candidate's width map, reused instead of re-derived.
 
     Pinned from the compiled candidate itself, so an explicit `ExecutionConfig`
@@ -866,8 +861,8 @@ def _dispatch_widths(
     program: MaterializedCoreProgram,
     configured: Mapping[str, int],
     residency: SimulationDispatchContext | None,
-    width_ceilings: Mapping[str, int] = MappingProxyType({}),
-) -> MappingProxyType[str, int]:
+    width_ceilings: Mapping[str, int] = frozendict({}),
+) -> frozendict[str, int]:
     """Resolve explicit, budgeted, or derived inner simulation widths.
 
     An unbudgeted simulation keeps the complete population in one outer chunk.
@@ -891,7 +886,7 @@ def _dispatch_widths(
                 fixed[AGENT_AXIS] = _unbudgeted_agent_width(
                     program=program, axis=agent_axis
                 )
-        return MappingProxyType(fixed)
+        return frozendict(fixed)
     # Admission normalizes pins against the axis policy and its ceiling. Compare
     # the reservation with that same effective pin, not the original request.
     # Keep the equality guard: an actually different reservation is still an
@@ -913,7 +908,7 @@ def _dispatch_widths(
                 "explicit ExecutionConfig."
             )
         fixed[axis.name] = selected
-    return MappingProxyType(fixed)
+    return frozendict(fixed)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1052,10 +1047,10 @@ class _SimulationCandidateCompiler:
         if not self.enable_jit:
             function, _, static_kwargs = self._bound(widths)
             return CompiledSimulationProgram(
-                executable=function, static_kwargs=MappingProxyType(static_kwargs)
+                executable=function, static_kwargs=frozendict(static_kwargs)
             )
         return CompiledSimulationProgram(
-            executable=self.lower(widths).compile(), static_kwargs=MappingProxyType({})
+            executable=self.lower(widths).compile(), static_kwargs=frozendict({})
         )
 
     def lower(self, widths: Mapping[str, int]) -> jax.stages.Lowered:
@@ -1185,5 +1180,5 @@ def _build_context(
         flat_params={},
         period=period,
         ages=None,
-        call_arguments=MappingProxyType(dict(sorted(arguments.items()))),
+        call_arguments=frozendict(dict(sorted(arguments.items()))),
     )

@@ -11,7 +11,6 @@ admitted.
 
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, Unpack
 
 import jax
@@ -118,7 +117,7 @@ def _width_dependent_scalar_body(
     return _reduced_row(x=x, candidate=candidate, width=width), scalar
 
 
-_PRODUCER_BODIES = MappingProxyType(
+_PRODUCER_BODIES = frozendict(
     {
         "weak": _weak_scalar_body,
         "strong": _strong_scalar_body,
@@ -207,7 +206,7 @@ def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:one_row_per_wealth_node",
     )
-    return MappingProxyType({"source": producer, "reader": reader})
+    return frozendict({"source": producer, "reader": reader})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -284,7 +283,7 @@ class _ScalarEdgeSolver(GridSearch):
         """Share one kernel object across every active period of the regime."""
         kernel = _ScalarEdgeKernel(programs=_programs(convention=self.convention))
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 dict.fromkeys(
                     context.regimes_to_active_periods[context.regime_name], kernel
                 )
@@ -360,7 +359,7 @@ type _PlanningResult = tuple[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,

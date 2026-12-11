@@ -6,7 +6,7 @@ import inspect
 import sys
 import weakref
 from collections.abc import Callable, Mapping
-from types import CodeType, MappingProxyType
+from types import CodeType
 from typing import Concatenate, NotRequired, TypedDict, Unpack
 
 import jax
@@ -55,7 +55,7 @@ from tests.test_models.initial_nodes import initial_nodes_of
 
 class _InitialStateInputs(TypedDict):
     initial_states: Mapping[StateName, Float1D | Int1D]
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     device_ids: NotRequired[tuple[int, ...]]
     memory: NotRequired[SimulationMemory | None]
 

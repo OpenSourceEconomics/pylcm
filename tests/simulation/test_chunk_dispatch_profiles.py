@@ -1,7 +1,6 @@
 """The complete public profile prepares the same stages actual chunks dispatch."""
 
 import importlib
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -107,17 +106,17 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     runtime = next(iter(regimes.values())).simulation.programs.executor
     assert isinstance(runtime, SimulationRuntime)
     layout = jax.sharding.make_single_device_sharding(runtime.agent_devices[0])
-    before = MappingProxyType(
+    before = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {"wealth": jax.ShapeDtypeStruct((2,), jnp.int32, sharding=layout)}
             )
             for name in regimes
         }
     )
-    updates = MappingProxyType(
+    updates = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {"wealth": jax.ShapeDtypeStruct((2,), jnp.float32, sharding=layout)}
             )
             for name in regimes
@@ -140,7 +139,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     columns = merge.executable.out_info["alive"]
     assert columns["wealth"].dtype == jnp.float32
     flat_params = model._process_params(params)
-    base_spaces = MappingProxyType(
+    base_spaces = frozendict(
         {
             name: each.solution.state_action_space(
                 regime_params=regime_kernel_params(flat_params, regime_name=name)

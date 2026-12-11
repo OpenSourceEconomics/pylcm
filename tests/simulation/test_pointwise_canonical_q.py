@@ -11,7 +11,6 @@ grid winner's value.
 """
 
 import dataclasses
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -138,13 +137,13 @@ def test_pointwise_canonical_q_at_the_grid_argmax_action_reproduces_its_value() 
     action_names = regime.solution.state_action_space(
         regime_params=flat_params
     ).action_names
-    action_grids = MappingProxyType(
+    action_grids = frozendict(
         {
             name: jnp.asarray(regime.simulation.grids[name].to_jax())
             for name in action_names
         }
     )
-    next_regime_to_V_arr = MappingProxyType(dict(period_to_regime_to_V_arr[period + 1]))
+    next_regime_to_V_arr = frozendict(dict(period_to_regime_to_V_arr[period + 1]))
 
     executor = SimulationRuntime(
         execution=model._execution,

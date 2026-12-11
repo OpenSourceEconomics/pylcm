@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 
 from lcm.exceptions import GridInitializationError
 from lcm.typing import StateName
@@ -87,9 +86,7 @@ class StateConditioned:
         object.__setattr__(
             self,
             "by",
-            MappingProxyType(
-                {category: float(value) for category, value in self.by.items()}
-            ),
+            frozendict({category: float(value) for category, value in self.by.items()}),
         )
 
     def __reduce__(self) -> tuple[partial[StateConditioned], tuple[()]]:

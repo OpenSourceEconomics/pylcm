@@ -6,7 +6,6 @@ discrete actions; these helpers normalize its conditions and locate its inactive
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from types import MappingProxyType
 
 import numpy as np
 
@@ -26,7 +25,7 @@ type UserDiscreteValues = (
 def normalize_conditions(
     *,
     active_when: Mapping[ActionName, UserDiscreteValues],
-) -> MappingProxyType[ActionName, frozenset[DiscreteGridValue]]:
+) -> frozendict[ActionName, frozenset[DiscreteGridValue]]:
     """Return each condition's admitted values as a frozenset of Python numbers.
 
     The values of one condition share one kind: all floats when any listed value
@@ -49,7 +48,7 @@ def normalize_conditions(
                 "never be active."
             )
         conditions[name] = normalized
-    return MappingProxyType(conditions)
+    return frozendict(conditions)
 
 
 def _as_python_number(value: UserDiscreteValue) -> DiscreteGridValue:

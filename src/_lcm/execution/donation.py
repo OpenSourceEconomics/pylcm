@@ -33,7 +33,6 @@ things and the planner owes a different answer to each:
 import dataclasses
 from collections.abc import Hashable, Iterable, Mapping
 from enum import StrEnum
-from types import MappingProxyType
 
 from _lcm.execution.core_program import ResolvedCoreProgram
 from _lcm.execution.liveness import PlannedInputLiveness
@@ -77,7 +76,7 @@ class ResolvedDonation:
 
 def unit_input_readers(
     *, programs: Iterable[ResolvedCoreProgram]
-) -> MappingProxyType[ValueArtifactAddress, frozenset[ValueConsumerAddress]]:
+) -> frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]]:
     """Census the distinct declared input locators one unit aims at each artifact.
 
     The census answers the question the ledger's per-dispatch count cannot: how
@@ -101,7 +100,7 @@ def unit_input_readers(
     for program in programs:
         for read in program.requirements.value_reads:
             readers.setdefault(read.target, set()).add(read.source)
-    return MappingProxyType(
+    return frozendict(
         {artifact: frozenset(sources) for artifact, sources in readers.items()}
     )
 

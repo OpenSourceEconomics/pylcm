@@ -20,7 +20,6 @@ import logging
 import weakref
 from collections.abc import Hashable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -74,7 +73,7 @@ def _config(
     schedule: InvariantBlockSchedule | None,
     budget: int | None = None,
     agent_width: int | None = None,
-    axis_widths: Mapping[str, int] = MappingProxyType({}),
+    axis_widths: Mapping[str, int] = frozendict({}),
 ) -> ExecutionConfig:
     """Return an execution config: unblocked when `schedule` is `None`."""
     return ExecutionConfig(
@@ -442,15 +441,13 @@ def _create_rounding_panel(
     changed = dataclasses.replace(
         data,
         V_arr=jnp.asarray(value),
-        states=MappingProxyType({**data.states, "wealth": jnp.asarray(wealth)}),
-        actions=MappingProxyType(
-            {**data.actions, "consumption": jnp.asarray(consumption)}
-        ),
+        states=frozendict({**data.states, "wealth": jnp.asarray(wealth)}),
+        actions=frozendict({**data.actions, "consumption": jnp.asarray(consumption)}),
     )
-    raw = MappingProxyType(
+    raw = frozendict(
         {
             **result.raw_results,
-            "work": MappingProxyType({**result.raw_results["work"], 0: changed}),
+            "work": frozendict({**result.raw_results["work"], 0: changed}),
         }
     )
     assert model.ages is not None
@@ -596,7 +593,7 @@ def test_simulating_a_block_major_solution_assembles_no_value(
     assert assemblies.calls == []
 
 
-_LOOKUP_STATES = MappingProxyType(
+_LOOKUP_STATES = frozendict(
     {
         "wealth": jnp.array([1.0, 4.5, 10.0, 2.5, 7.0, 1.0]),
         "pref_type": jnp.array([0, 1, 2, 0, 1, 2], dtype=jnp.int32),
@@ -734,7 +731,7 @@ def _record_component_blocks(
         self: block_major.RetainedComponentValues,
         *,
         code: int,
-        blocks: MappingProxyType[int, MappingProxyType[str, jax.Array]],
+        blocks: frozendict[int, frozendict[str, jax.Array]],
     ) -> None:
         recorded.extend(
             (code, block) for regimes in blocks.values() for block in regimes.values()
@@ -892,7 +889,7 @@ def _long_lived_model(*, schedule: InvariantBlockSchedule, budget: int | None) -
     )
 
 
-_LONG_PARAMS = MappingProxyType(
+_LONG_PARAMS = frozendict(
     {
         "discount_factor": 0.95,
         "working": {"utility": {"weight": jnp.linspace(0.5, 1.5, 6)}},

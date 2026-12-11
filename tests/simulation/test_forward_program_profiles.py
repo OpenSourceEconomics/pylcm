@@ -1,7 +1,6 @@
 """All real forward core families profile their actual output schemas abstractly."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -98,7 +97,7 @@ def _profile_forward_programs(
             profiles.update(
                 {(period, name, family): profile for family, profile in unit.items()}
             )
-    return MappingProxyType(profiles)
+    return frozendict(profiles)
 
 
 def _schema(tree: PytreeValue | ShapeDtypePytree) -> _ArraySchema:
@@ -150,7 +149,7 @@ def test_all_core_families_profile_actual_output_schemas_without_allocation(
             log_level="off",
         )
     assert len(observed) == 4  # alive decides at 0, done at 1; state and regime laws.
-    spaces = MappingProxyType(
+    spaces = frozendict(
         {
             name: regime.solution.state_action_space(
                 regime_params=regime_kernel_params(result.flat_params, regime_name=name)
@@ -226,7 +225,7 @@ def test_independent_taste_profile_keeps_its_actual_key_dtype_under_rbg(
             )
         assert captured
         assert str(captured[0][1]) == "key<fry>"
-        spaces = MappingProxyType(
+        spaces = frozendict(
             {
                 name: regime.solution.state_action_space(
                     regime_params=regime_kernel_params(

@@ -7,7 +7,6 @@ leaves the planner free everywhere else.
 
 import functools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import numpy as np
 import pytest
@@ -29,9 +28,7 @@ from tests.test_models.processes import (
     get_multi_regime_params,
 )
 
-type GroupedCores = MappingProxyType[
-    tuple[RegimeName, int], MappingProxyType[str, PlannedCore]
-]
+type GroupedCores = frozendict[tuple[RegimeName, int], frozendict[str, PlannedCore]]
 
 _N_PERIODS = 6
 _CELL_AXIS = "cell"
@@ -285,7 +282,7 @@ def test_per_regime_widths_are_read_only_after_construction() -> None:
 
     widths[_CELL_AXIS]["retire"] = 8
 
-    assert config.axis_widths[_CELL_AXIS] == MappingProxyType({"retire": 2})
+    assert config.axis_widths[_CELL_AXIS] == frozendict({"retire": 2})
     with pytest.raises(TypeError):
         config.axis_widths[_CELL_AXIS]["retire"] = 8  # ty: ignore[invalid-assignment]
 

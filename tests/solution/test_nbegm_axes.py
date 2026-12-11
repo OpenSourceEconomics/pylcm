@@ -3,7 +3,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import jax
@@ -412,7 +411,7 @@ def test_interval_coordinates_do_not_replace_a_legal_user_state() -> None:
         context=replace(
             CoreBuildContext(**context),
             state_action_space=replace(
-                space, states=MappingProxyType({**space.states, name: points})
+                space, states=frozendict({**space.states, name: points})
             ),
         ),
     )
@@ -500,7 +499,7 @@ def test_ride_carry_preserves_ordinary_identity() -> None:
         co_map_state_names=(),
         n_intervals=0,
     )
-    source = MappingProxyType({"second": ordinary, "unread": unread, "first": ordinary})
+    source = frozendict({"second": ordinary, "unread": unread, "first": ordinary})
     retained = builder._co_map_carry(states={}, next_regime_to_continuation=source)
     assert tuple(retained) == ("second", "first")
     for name in retained:

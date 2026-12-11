@@ -2,7 +2,6 @@
 
 from collections.abc import Hashable, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -147,8 +146,8 @@ def _producer(
     return ResolvedProducer(
         name="producer",
         function=_identity,
-        internal_input_templates=MappingProxyType({}),
-        static_kwargs=MappingProxyType({"width": width}),
+        internal_input_templates=frozendict({}),
+        static_kwargs=frozendict({"width": width}),
         internal_outputs=(InternalOutputSpec(label="result", path=()),),
         abstract_output=_template(record=record),
     )

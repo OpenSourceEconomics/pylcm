@@ -3,7 +3,6 @@
 import gc
 import inspect
 import weakref
-from types import MappingProxyType
 from typing import Any, cast
 
 import jax
@@ -33,7 +32,7 @@ from tests.solution.test_dynamic_bound_authority import _bound
 
 
 class _PartitionArguments(TypedDict, closed=True):
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     period: ScalarInt
     age: FloatND
     income: FloatND
@@ -65,19 +64,17 @@ def test_native_action_partition_replicates_active_owner_integrity(
     kernel = get_Q_and_F_terminal_collective(
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     arguments: _PartitionArguments = {
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
         "period": jnp.int32(0),
         "age": jnp.asarray(0.0),
         "income": jnp.asarray(jnp.nan if invalid else -3.0),
@@ -493,7 +490,7 @@ def _increment_with_optional(*, state: jax.Array, optional: PytreeValue) -> jax.
 
 @pytest.mark.parametrize(
     "empty",
-    [{}, MappingProxyType({}), (), {"nested": ({}, [], None)}, None],
+    [{}, frozendict({}), (), {"nested": ({}, [], None)}, None],
     ids=["dict", "mappingproxy", "tuple", "nested", "none"],
 )
 def test_empty_agent_subtrees_keep_real_array_extent(*, empty: PytreeValue) -> None:

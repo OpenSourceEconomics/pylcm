@@ -3,7 +3,6 @@
 import functools
 import inspect
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -570,7 +569,7 @@ def _decide(
     return cast(
         "tuple[IntND, FloatND]",
         streamed(
-            next_regime_to_V_arr=MappingProxyType({"target": jnp.asarray(0.25)}),
+            next_regime_to_V_arr=frozendict({"target": jnp.asarray(0.25)}),
             wealth=jnp.asarray(wealth),
             _lcm_action_block_width=width,
             **actions,
@@ -785,7 +784,7 @@ def test_large_action_product_keeps_the_nan_and_tie_rules_at_every_width(
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     index, value = cast(
         "tuple[IntND, FloatND]",
         jax.jit(
@@ -808,7 +807,7 @@ def test_streamed_decision_chooses_the_dense_reducers_action(
 ) -> None:
     """Streaming the action product at any width picks the dense winner."""
     dense, streamed = _reducers()
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     dense_index, _ = dense(
         next_regime_to_V_arr=continuation, wealth=jnp.asarray(wealth), **_TOY_ACTIONS
     )
@@ -831,7 +830,7 @@ def test_streamed_decision_reports_the_dense_reducers_value(
 ) -> None:
     """Streaming the action product at any width reports the dense maximum."""
     dense, streamed = _reducers()
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     _, dense_value = dense(
         next_regime_to_V_arr=continuation, wealth=jnp.asarray(wealth), **_TOY_ACTIONS
     )
@@ -853,7 +852,7 @@ def test_streamed_decision_publishes_identity_zero_when_nothing_is_feasible(
 ) -> None:
     """An all-infeasible cell publishes the identity the dense reducer publishes."""
     dense, streamed = _reducers()
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     infeasible = jnp.asarray(-1.0)
     dense_index, _ = dense(
         next_regime_to_V_arr=continuation, wealth=infeasible, **_TOY_ACTIONS
@@ -877,7 +876,7 @@ def test_the_toy_decision_does_not_trivially_pick_the_first_action(
     """Every level the oracle differential runs at has a non-trivial winner."""
     dense, _ = _reducers()
     dense_index, _ = dense(
-        next_regime_to_V_arr=MappingProxyType({"target": jnp.asarray(0.25)}),
+        next_regime_to_V_arr=frozendict({"target": jnp.asarray(0.25)}),
         wealth=jnp.asarray(wealth),
         **_TOY_ACTIONS,
     )

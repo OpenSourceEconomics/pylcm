@@ -31,7 +31,6 @@ import dataclasses
 # workspace preparation, `memory_report` the backend memory request, and
 # `placement` the per-call binding whose *presence* the repeat must still show.
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -186,7 +185,7 @@ def _unit_runtime(*, width: int | None = None) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({} if width is None else {"agent": width}),
+            axis_widths=frozendict({} if width is None else {"agent": width}),
             device_memory_bytes=None,
         ),
         enable_jit=True,

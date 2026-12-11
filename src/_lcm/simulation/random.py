@@ -2,7 +2,6 @@
 
 import os
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -108,7 +107,7 @@ def generate_simulation_keys(
     original_n_agents: int | None = None,
     memory: SimulationMemory | None = None,
     period: int = 0,
-    addresses: Mapping[str, RandomAddress] = MappingProxyType({}),
+    addresses: Mapping[str, RandomAddress] = frozendict({}),
 ) -> tuple[PRNGKeyND, dict[str, PRNGKeyND]]:
     """Address each named innovation by original row and computational period.
 

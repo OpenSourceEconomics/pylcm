@@ -3,7 +3,6 @@
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import jax
@@ -90,7 +89,7 @@ class OwnedSolutionView:
     """The solve's value arrays, by reference."""
     simulation_policies: PeriodToRegimeToSimulationPolicy
     """The published replay policies consumed by a declared route."""
-    replay_artifacts: MappingProxyType[ArtifactRef, ArtifactPayload]
+    replay_artifacts: frozendict[ArtifactRef, ArtifactPayload]
     """Every retained replay-channel payload, by reference, for plugin routes."""
     authority: SolutionAuthority
     """The solution authority bound to this solve."""
@@ -181,9 +180,9 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     )
     diagnostics: dict[ArtifactRef, ArtifactPayload] = {}
     omissions: dict[ArtifactRef, OmissionReason] = {}
-    declared_replay_policies: PeriodToRegimeToSimulationPolicy = MappingProxyType(
+    declared_replay_policies: PeriodToRegimeToSimulationPolicy = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {
                     regime_name: payload
                     for regime_name, payload in regime_to_payload.items()
@@ -322,7 +321,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             retention=retention,
             n_steps=n_steps,
             regime_names=tuple(regimes),
-            solver_types=MappingProxyType(
+            solver_types=frozendict(
                 {
                     regime_name: (
                         f"{type(user_regime.solver).__module__}."
@@ -335,13 +334,13 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             params_fingerprint=params_fingerprint,
             model_fingerprint=model_fingerprint,
             durable_identity=durable_identity,
-            solver_identities=MappingProxyType(
+            solver_identities=frozendict(
                 {
                     regime_name: user_regime.solver.identity
                     for regime_name, user_regime in user_regimes.items()
                 }
             ),
-            replay_routes=MappingProxyType(
+            replay_routes=frozendict(
                 {
                     regime_name: _replay_route_identity(
                         regimes[regime_name].simulation.replay_route
@@ -349,8 +348,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                     for regime_name in regimes
                 }
             ),
-            artifact_descriptors=MappingProxyType(dict(authority.artifact_descriptors)),
-            value_schemas=MappingProxyType(
+            artifact_descriptors=frozendict(dict(authority.artifact_descriptors)),
+            value_schemas=frozendict(
                 {
                     (period, regime_name): ValueArraySchema(
                         shape=authority.values[(period, regime_name)].shape,
@@ -384,7 +383,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                 }
             ),
         ),
-        omissions=MappingProxyType(omissions),
+        omissions=frozendict(omissions),
         diagnostics=own_artifact_store(
             entries=diagnostics,
             authorities=authority.artifacts,
@@ -394,7 +393,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(dict(authority.artifacts)),
+        frozendict(dict(authority.artifacts)),
     )
     object.__setattr__(
         result,
@@ -414,12 +413,12 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                     else declared_replay_policies
                 )
                 if retention.retains_replay
-                else MappingProxyType({})
+                else frozendict({})
             ),
             replay_artifacts=(
                 lazy_read_view(entries=replay)
                 if any(isinstance(entry, _LazyEntry) for entry in replay.values())
-                else MappingProxyType(replay)
+                else frozendict(replay)
             ),
             authority=authority,
             component_values=component_values,

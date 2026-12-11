@@ -5,7 +5,6 @@ subsets. This module never changes JAX topology or imports topology-pinning test
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -334,7 +333,7 @@ def _observe_execution(
 
     def record_placement[Operand: _OperandValue](
         **call: Unpack[OperandPlacement[Operand]],
-    ) -> MappingProxyType[str, Operand]:
+    ) -> frozendict[str, Operand]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):

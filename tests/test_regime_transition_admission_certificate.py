@@ -113,7 +113,7 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
             "arguments=arguments, memory=memory)"
         ),
         "regime evaluator must preserve every output mapping": (
-            "return (MappingProxyType(probabilities), MappingProxyType(point))"
+            "return (frozendict(probabilities), frozendict(point))"
         ),
     }.items():
         if expression not in evaluator_source:

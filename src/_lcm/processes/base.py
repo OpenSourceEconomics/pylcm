@@ -10,7 +10,6 @@ another state.
 import math
 from abc import abstractmethod
 from dataclasses import dataclass, field, fields, replace
-from types import MappingProxyType
 from typing import ClassVar, Literal, Self
 
 import jax
@@ -267,7 +266,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
         )
 
     @property
-    def params(self) -> MappingProxyType[str, ScalarFloat]:
+    def params(self) -> frozendict[str, ScalarFloat]:
         """Fixed distribution parameters as 0-d JAX floats of the active precision.
 
         Every fixed law value is a Python `float`, so each consumer downstream —
@@ -276,7 +275,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
         no single value and is left out; `law_of` gives one category's parameters.
 
         """
-        return MappingProxyType(
+        return frozendict(
             {
                 name: jnp.asarray(value)
                 for name in self._param_field_names

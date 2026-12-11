@@ -3,7 +3,6 @@
 import inspect
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -131,7 +130,7 @@ def test_checked_selection_preserves_retention_builder_and_internal_locators(
     """Selection changes the function and container paths before materialization."""
     main = _with_checked(program=_program())
     replay = _with_checked(program=_program(name="replay", replay=True))
-    graph = MappingProxyType({"main": main, "replay": replay})
+    graph = frozendict({"main": main, "replay": replay})
     expected_name = "replay" if retain_replay else "main"
     disabled = _select(graph=graph, retain_replay=retain_replay, enabled=False)
     selected = _select(graph=graph, retain_replay=retain_replay, enabled=True)
@@ -199,10 +198,10 @@ def test_fixed_parameters_bind_both_declared_functions(*, retain_replay: bool) -
         transition_target_names=("target",),
     )
     bound = kernel.with_fixed_params(
-        fixed_flat_params=MappingProxyType(
+        fixed_flat_params=frozendict(
             {
-                "source": MappingProxyType({"scale": jnp.asarray(3.0)}),
-                "target": MappingProxyType({"offset": jnp.asarray(11.0)}),
+                "source": frozendict({"scale": jnp.asarray(3.0)}),
+                "target": frozendict({"offset": jnp.asarray(11.0)}),
             }
         )
     )

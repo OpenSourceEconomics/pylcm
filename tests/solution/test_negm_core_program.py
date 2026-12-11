@@ -20,7 +20,6 @@ import logging
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, cast
 
 import jax
@@ -154,7 +153,7 @@ def _compiled_cores(
     build_context = _build_context(context)
     graph = core_program_graph(kernel=kernel)
     compiled: dict[str, jax.stages.Compiled] = {}
-    producers: dict[str, MappingProxyType[Hashable, ResolvedProducer]] = {}
+    producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
     consumed = consumed_producer_names(graph=graph)
     for name in topological_program_order(graph=graph):
         materialized = materialize_core_program(
@@ -177,7 +176,7 @@ def _compiled_cores(
                 },
                 input_transfer_plan=_aligned_transfer_plan(program=materialized),
             )
-            producers[name] = MappingProxyType(
+            producers[name] = frozendict(
                 {(): resolve_producer(program=resolved, templates=templates)}
             )
         compiled[name] = (
@@ -528,9 +527,7 @@ def test_block_width_leaves_every_periods_solved_values_within_ulp(
 def _fixed_flat_params() -> FlatParams:
     return cast(
         "FlatParams",
-        MappingProxyType(
-            {_REGIME: MappingProxyType({"final_age_alive": jnp.asarray(30.0)})}
-        ),
+        frozendict({_REGIME: frozendict({"final_age_alive": jnp.asarray(30.0)})}),
     )
 
 
@@ -586,7 +583,7 @@ def test_a_replay_lowers_the_same_programs_the_solve_ran(
 
     def record_graph(
         *, kernel: PeriodKernel | CoreProgramGraphAware
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         graph = original(kernel=kernel)
         dispositions.extend(program.disposition for program in graph.values())
         return graph
@@ -617,12 +614,12 @@ def test_the_node_solver_compares_by_identity_so_an_array_field_cannot_break_it(
     first = _NodeSolver(
         inner_core=_unused_inner_core,
         outer_post_decision="new_illiquid",
-        adjuster_arguments=MappingProxyType({"wealth": jnp.arange(3.0)}),
+        adjuster_arguments=frozendict({"wealth": jnp.arange(3.0)}),
     )
     second = _NodeSolver(
         inner_core=_unused_inner_core,
         outer_post_decision="new_illiquid",
-        adjuster_arguments=MappingProxyType({"wealth": jnp.arange(3.0)}),
+        adjuster_arguments=frozendict({"wealth": jnp.arange(3.0)}),
     )
 
     assert first != second
@@ -640,14 +637,14 @@ def test_the_outer_cost_cell_compares_by_identity_when_a_param_is_an_array() -> 
         cost_arg_names=frozenset({"illiquid"}),
         durable_state_name="illiquid",
         outer_post_decision="new_illiquid",
-        params=MappingProxyType({"interest_rate": jnp.arange(3.0)}),
+        params=frozendict({"interest_rate": jnp.arange(3.0)}),
     )
     second = _OuterCostAtCell(
         cost_func=_unused_cost_func,
         cost_arg_names=frozenset({"illiquid"}),
         durable_state_name="illiquid",
         outer_post_decision="new_illiquid",
-        params=MappingProxyType({"interest_rate": jnp.arange(3.0)}),
+        params=frozendict({"interest_rate": jnp.arange(3.0)}),
     )
 
     assert first != second

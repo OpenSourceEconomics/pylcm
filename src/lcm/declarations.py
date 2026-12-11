@@ -4,7 +4,6 @@ import dataclasses
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.composition_actions import CompositionActionFunctionDemand
@@ -55,9 +54,9 @@ class ModelDeclarations:
 
     graph: ModelGraph
     """The model's declared and effective phase graphs, with bound laws."""
-    regimes_by_step: MappingProxyType[int, MappingProxyType[RegimeName, Regime]]
+    regimes_by_step: frozendict[int, frozendict[RegimeName, Regime]]
     """Finalized regimes of each step, with age/period factories resolved."""
-    phases: MappingProxyType[tuple[int, RegimeName, Phase], RegimePhaseSpec]
+    phases: frozendict[tuple[int, RegimeName, Phase], RegimePhaseSpec]
     """Resolved phase slices keyed by step, regime and phase; grids stay full-sized.
 
     Phase-invariant actions and ownership declarations remain in
@@ -85,7 +84,7 @@ def _get_model_declarations(
     n_steps: int,
     declared_regimes: Mapping[RegimeName, Regime],
 ) -> ModelDeclarations:
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             step: (
                 structure.period_regimes.by_period.get(
@@ -131,7 +130,7 @@ def _get_model_declarations(
                     )
                     resolved = dataclasses.replace(
                         resolved,
-                        grid_states=MappingProxyType(
+                        grid_states=frozendict(
                             {
                                 name: grids[name].grid if name in grids else grid
                                 for name, grid in resolved.grid_states.items()
@@ -142,7 +141,7 @@ def _get_model_declarations(
     return ModelDeclarations(
         graph=graph,
         regimes_by_step=regimes,
-        phases=MappingProxyType(phases),
+        phases=frozendict(phases),
         functions=_get_function_declarations(
             roots=(declared_regimes, regimes, phases, graph.laws)
         ),
@@ -201,7 +200,7 @@ def _resolve_value[T](*, value: T, period: int) -> T:
     if isinstance(value, Mapping):
         return cast(
             "T",
-            MappingProxyType(
+            frozendict(
                 {
                     name: _resolve_value(value=item, period=period)
                     for name, item in value.items()

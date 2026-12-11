@@ -161,7 +161,7 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if (
         len(admitted) != 1
         or _keyword(call=admitted[0], name="function") != "func"
-        or _keyword(call=admitted[0], name="arguments") != "MappingProxyType(kwargs)"
+        or _keyword(call=admitted[0], name="arguments") != "frozendict(kwargs)"
         or _keyword(call=admitted[0], name="memory") != "memory"
     ):
         errors.append("complete support provider must use admitted producer")

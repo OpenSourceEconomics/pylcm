@@ -20,7 +20,6 @@ import logging
 import operator
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -433,7 +432,7 @@ class NEGM(TwoMarginSolver):
         """
         return replace(
             kernels,
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
                     period: _with_declared_keeper_reads(
                         kernel=kernel, context=context, period=period
@@ -625,7 +624,7 @@ class NEGM(TwoMarginSolver):
         assert keeper_continuation_template is not None  # noqa: S101
         representative_durable_values = context.grids[durable_state].to_jax()
         carry_row_state_names = discrete_state_names + passive_state_names
-        period_kernels = MappingProxyType(
+        period_kernels = frozendict(
             {
                 period: _NEGMPeriodKernel(
                     keeper_kernel=keeper_kernels_by_period[period],
@@ -675,7 +674,7 @@ class NEGM(TwoMarginSolver):
             # The outer helper pool splits the keeper build, and the inner
             # solver may split either branch further, so a period is grouped by
             # its own declared helper signature together with both inner keys.
-            period_group_keys=MappingProxyType(
+            period_group_keys=frozendict(
                 {
                     period: (
                         "negm",
@@ -716,7 +715,7 @@ def _derive_negm_inner_query_model(
 
     if model.authority.finite_outer is None:
         raise TypeError("An inner query view needs canonical finite outer authority.")
-    pool = MappingProxyType(
+    pool = frozendict(
         {
             **{
                 name: function
@@ -726,7 +725,7 @@ def _derive_negm_inner_query_model(
             **functions,
         }
     )
-    by_period = MappingProxyType(
+    by_period = frozendict(
         {
             period: cast(
                 "EconFunctionsMapping",
@@ -812,9 +811,7 @@ def _build_negm_floor_preparation(
 def _durable_values_at(
     *,
     period: int,
-    period_to_state_nodes: (
-        MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None
-    ),
+    period_to_state_nodes: (frozendict[int, frozendict[StateName, Float1D]] | None),
     durable_state: StateName,
     representative_values: Float1D,
 ) -> Float1D:
@@ -840,7 +837,7 @@ def _durable_values_at(
     """
     if period_to_state_nodes is None:
         return representative_values
-    return period_to_state_nodes.get(period, MappingProxyType({})).get(
+    return period_to_state_nodes.get(period, frozendict({})).get(
         durable_state, representative_values
     )
 
@@ -990,7 +987,7 @@ class _NEGMPeriodKernel:
     carry_row_state_names: tuple[StateName, ...]
     """The discrete then passive state names leading every carry row."""
 
-    fixed_sweep_kwargs: Mapping[QualifiedName, ParamsLeaf] = MappingProxyType({})
+    fixed_sweep_kwargs: Mapping[QualifiedName, ParamsLeaf] = frozendict({})
     """The regime's and its targets' fixed params, bound into the sweep."""
 
     floor_preparation: _NestedFloorPreparation | None = None
@@ -1002,7 +999,7 @@ class _NEGMPeriodKernel:
     The inner kernels publish values without it; `keeper` appends it and
     `outer_sweep` reads the member's slice of the keeper's value."""
 
-    _core_programs: MappingProxyType[str, CoreProgram] = field(
+    _core_programs: frozendict[str, CoreProgram] = field(
         init=False, repr=False, compare=False
     )
     """The native graph, `keeper` then `outer_sweep`; derived at construction."""
@@ -1081,7 +1078,7 @@ class _NEGMPeriodKernel:
                         ),
                     ),
                     tiled_axes=adjuster.requirements.tiled_axes,
-                    internal_inputs=MappingProxyType(
+                    internal_inputs=frozendict(
                         {
                             _KEEPER_VALUE: InternalInputRef(
                                 producer="keeper", label="value"
@@ -1145,7 +1142,7 @@ class _NEGMPeriodKernel:
                 fixed_flat_params=fixed_flat_params
             ),
             coh_shift_func=coh_shift_func,
-            fixed_sweep_kwargs=MappingProxyType(
+            fixed_sweep_kwargs=frozendict(
                 {
                     **self.fixed_sweep_kwargs,
                     **union_fixed_params(
@@ -1251,13 +1248,13 @@ def _with_member_axis_programs(
     programs: Mapping[str, CoreProgram],
     members: tuple[str, ...],
     keeper_output: str,
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Publish both programs' values with the member axis.
 
     The sweep reads the keeper's output under `keeper_output` and takes the
     member's slice of the keeper value in it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             "keeper": with_member_axis(program=programs["keeper"], members=members),
             "outer_sweep": with_member_axis(
@@ -1271,7 +1268,7 @@ def _with_member_axis_programs(
 
 def _nested_feasibility_programs(
     *, kernel: _NEGMPeriodKernel, keeper: CoreProgram, adjuster: CoreProgram
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Connect actual action eligibility and integrity through both graph variants."""
     keeper_kernel = kernel.keeper_kernel
     adjuster_kernel = kernel.adjuster_kernel
@@ -1359,7 +1356,7 @@ def _nested_feasibility_programs(
             ),
         ),
         tiled_axes=adjuster.requirements.tiled_axes,
-        internal_inputs=MappingProxyType(
+        internal_inputs=frozendict(
             {
                 _KEEPER_RESULT: InternalInputRef(producer="keeper", label="result"),
             }
@@ -1376,7 +1373,7 @@ def _nested_feasibility_programs(
         ),
         **kernel.fixed_sweep_kwargs,
     }
-    return MappingProxyType(
+    return frozendict(
         {
             "keeper": keeper_program,
             "outer_sweep": CoreProgram(
@@ -1545,7 +1542,7 @@ def _nested_outer_sweep_program(
         _NestedNodeSolver(
             inner_core=inner_core,
             outer_post_decision=outer_post_decision,
-            adjuster_arguments=MappingProxyType(adjuster_arguments),
+            adjuster_arguments=frozendict(adjuster_arguments),
         ),
         outer_nodes,
         batch_size=min(_lcm_outer_candidate_width, n_nodes),
@@ -1701,7 +1698,7 @@ class _NEGMSweepArgumentBuilder:
             _fail_if_sweep_inputs_collide_with_the_adjusters(
                 arguments=arguments, own=own, regime_name=self.regime_name
             )
-            return MappingProxyType({**arguments, **own})
+            return frozendict({**arguments, **own})
         own = {
             _OUTER_NODES: self.outer_grid_values,
             _COH_SHIFTS: self.coh_shift_func(
@@ -1713,7 +1710,7 @@ class _NEGMSweepArgumentBuilder:
         _fail_if_sweep_inputs_collide_with_the_adjusters(
             arguments=arguments, own=own, regime_name=self.regime_name
         )
-        return MappingProxyType({**arguments, **own})
+        return frozendict({**arguments, **own})
 
 
 def _outer_sweep_program(
@@ -1749,7 +1746,7 @@ def _outer_sweep_program(
         _NodeSolver(
             inner_core=inner_core,
             outer_post_decision=outer_post_decision,
-            adjuster_arguments=MappingProxyType(adjuster_arguments),
+            adjuster_arguments=frozendict(adjuster_arguments),
         ),
         outer_nodes,
         batch_size=min(_lcm_outer_candidate_width, n_nodes),
@@ -1998,7 +1995,7 @@ class _CreditedCoHShifts:
                 cost_arg_names=self.cost_arg_names,
                 durable_state_name=self.durable_state_name,
                 outer_post_decision=self.outer_post_decision,
-                params=MappingProxyType(dict(params)),
+                params=frozendict(dict(params)),
             ),
             no_adjustment_func=self.no_adjustment_func,
         )
@@ -2114,7 +2111,7 @@ def _without_outer_post_decision(
     walk through it and conclude that utility and resources depend on the outer
     action, which is exactly what binding the node removes.
     """
-    return MappingProxyType(
+    return frozendict(
         {name: func for name, func in functions.items() if name != outer_post_decision}
     )
 
@@ -2169,7 +2166,7 @@ def _with_no_adjustment_outer_function(
         return_annotation=outer_annotation,
     )
     keep_outer_post_decision.__name__ = outer_post_decision  # ty: ignore[missing-attribute]
-    return MappingProxyType(
+    return frozendict(
         {
             **dict(functions),
             outer_post_decision: cast("EconFunction", keep_outer_post_decision),
@@ -2251,11 +2248,9 @@ def _with_outer_post_decision(
         **dict(cast("FlatRegimeParams", flat_params[regime_name])),
         outer_post_decision: value,
     }
-    return MappingProxyType(
+    return frozendict(
         {
-            name: (
-                MappingProxyType(regime_params) if name == regime_name else regime_pool
-            )
+            name: (frozendict(regime_params) if name == regime_name else regime_pool)
             for name, regime_pool in flat_params.items()
         }
     )

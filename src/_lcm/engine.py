@@ -13,7 +13,6 @@ pair's raw simulation output.
 import dataclasses
 from collections.abc import Callable, Hashable, Iterator, Mapping
 from math import prod as math_prod
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
 import jax
@@ -140,7 +139,7 @@ class Variables(Mapping[StateOrActionName, VariableInfo]):
 
     """
 
-    info: MappingProxyType[StateOrActionName, VariableInfo]
+    info: frozendict[StateOrActionName, VariableInfo]
     """Immutable mapping of variable name to its `VariableInfo`."""
 
     state_names: tuple[StateOrActionName, ...] = dataclasses.field(init=False)
@@ -271,13 +270,13 @@ class StateActionSpace:
 
     """
 
-    states: MappingProxyType[StateName, ContinuousState | DiscreteState]
+    states: frozendict[StateName, ContinuousState | DiscreteState]
     """Immutable mapping of state variable names to their values."""
 
-    discrete_actions: MappingProxyType[ActionName, DiscreteAction]
+    discrete_actions: frozendict[ActionName, DiscreteAction]
     """Immutable mapping of discrete action variable names to their values."""
 
-    continuous_actions: MappingProxyType[ActionName, ContinuousAction]
+    continuous_actions: frozendict[ActionName, ContinuousAction]
     """Immutable mapping of continuous action variable names to their values."""
 
     state_and_discrete_action_names: tuple[StateOrActionName, ...]
@@ -296,11 +295,9 @@ class StateActionSpace:
     @property
     def actions(
         self,
-    ) -> MappingProxyType[ActionName, DiscreteAction | ContinuousAction]:
+    ) -> frozendict[ActionName, DiscreteAction | ContinuousAction]:
         """Read-only mapping with all action variables."""
-        return MappingProxyType(
-            dict(self.discrete_actions) | dict(self.continuous_actions)
-        )
+        return frozendict(dict(self.discrete_actions) | dict(self.continuous_actions))
 
     @property
     def actions_grid_shapes(self) -> tuple[int, ...]:
@@ -310,11 +307,9 @@ class StateActionSpace:
     def replace(
         self,
         *,
-        states: MappingProxyType[StateName, ContinuousState | DiscreteState]
-        | None = None,
-        discrete_actions: MappingProxyType[ActionName, DiscreteAction] | None = None,
-        continuous_actions: MappingProxyType[ActionName, ContinuousAction]
-        | None = None,
+        states: frozendict[StateName, ContinuousState | DiscreteState] | None = None,
+        discrete_actions: frozendict[ActionName, DiscreteAction] | None = None,
+        continuous_actions: frozendict[ActionName, ContinuousAction] | None = None,
     ) -> StateActionSpace:
         """Replace the states or actions in the state-action space.
 
@@ -342,7 +337,7 @@ class StateActionSpace:
 
 
 # Per-period function and constraint pools a phase's feasibility reads.
-type FeasibilityPoolsByPeriod = MappingProxyType[
+type FeasibilityPoolsByPeriod = frozendict[
     int, tuple[EconFunctionsMapping, ConstraintFunctionsMapping]
 ]
 
@@ -359,7 +354,7 @@ class SolutionPhase:
     """
 
     current_iid_plans: Mapping[int, CurrentIIDPlan | None] = dataclasses.field(
-        default=MappingProxyType({}), metadata={"fingerprint_omit_if_default": True}
+        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Exact current-law support; its banks are model-owned native operands."""
 
@@ -370,7 +365,7 @@ class SolutionPhase:
     `action_names`, `discrete_state_names`); read those instead.
     """
 
-    grids: MappingProxyType[StateOrActionName, Grid]
+    grids: frozendict[StateOrActionName, Grid]
     """Immutable mapping of variable names to grid objects (productmap order)."""
 
     functions: EconFunctionsMapping
@@ -468,7 +463,7 @@ class SolutionPhase:
     continuation carry.
     """
 
-    period_signatures: MappingProxyType[int, Hashable]
+    period_signatures: frozendict[int, Hashable]
     """Immutable mapping of period to the hashable signature the engine grouped it by.
 
     Two groupings are covered: the decision grouping and the gated-edge fold
@@ -478,7 +473,7 @@ class SolutionPhase:
     identity — also agrees.
     """
 
-    solver_period_group_keys: MappingProxyType[int, Hashable] = MappingProxyType({})
+    solver_period_group_keys: frozendict[int, Hashable] = frozendict({})
     """Immutable mapping of period to the key its solver grouped it under.
 
     The solver's own per-period grouping, published beside the engine's. A
@@ -520,9 +515,7 @@ class SolutionPhase:
     """Whether the solver declared its decision unreplayable, so simulation is
     refused for this regime."""
 
-    artifact_authorities: MappingProxyType[ArtifactKey, ArtifactAuthority] = (
-        MappingProxyType({})
-    )
+    artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority] = frozendict({})
     """Model-built contracts for custom continuation/replay/auxiliary artifacts."""
 
     @property
@@ -535,7 +528,7 @@ class SolutionPhase:
     validation_regime_transition_probs: RegimeTransitionFunction | None
     """Probability function retaining declared cells for runtime validation."""
 
-    compute_intermediates: MappingProxyType[
+    compute_intermediates: frozendict[
         int, Callable[..., Mapping[str, FloatND | Mapping[RegimeName, FloatND]]]
     ]
     """Immutable mapping of period to intermediate-computation closures.
@@ -564,14 +557,14 @@ class SolutionPhase:
     actually use, rather than re-deriving them from the user declaration.
     """
 
-    resolved_fixed_params: FlatRegimeParams = MappingProxyType({})
+    resolved_fixed_params: FlatRegimeParams = frozendict({})
     """Flat resolved fixed params, consulted for runtime grid substitution."""
 
     _base_state_action_space: StateActionSpace = dataclasses.field(repr=False)
     """Base state-action space before runtime grid substitution."""
 
     period_state_axes: (
-        MappingProxyType[int, MappingProxyType[StateOrActionName, Float1D]] | None
+        frozendict[int, frozendict[StateOrActionName, Float1D]] | None
     ) = None
     """Per-period node arrays for age-varying (`AgeSpecializedGrid`) states.
 
@@ -637,9 +630,9 @@ class SolutionPhase:
         return self._variables.discrete_state_names
 
     @property
-    def discrete_grids(self) -> MappingProxyType[StateOrActionName, DiscreteGrid]:
+    def discrete_grids(self) -> frozendict[StateOrActionName, DiscreteGrid]:
         """Discrete grids (states and actions), for label/code mapping."""
-        return MappingProxyType(
+        return frozendict(
             {
                 name: grid
                 for name, grid in self.grids.items()
@@ -683,7 +676,7 @@ class PhaseSupport(Protocol):
     """Real declared support/placement operands, independent of solver programs."""
 
     @property
-    def grids(self) -> MappingProxyType[StateOrActionName, Grid]:
+    def grids(self) -> frozendict[StateOrActionName, Grid]:
         """Read the original immutable grid declarations."""
         ...
 
@@ -755,7 +748,7 @@ def resolve_phase_process_grids(
                 for param in spec.params_to_pass_at_runtime
             },
         )
-    return MappingProxyType(resolved)
+    return frozendict(resolved)
 
 
 def phase_state_action_space(
@@ -844,7 +837,7 @@ def phase_state_action_space(
         else dict(phase._base_state_action_space.continuous_actions)  # noqa: SLF001 - shared phase-support data contract
     )
     distributed_states = _distribute_states_to_devices(
-        states=MappingProxyType(new_states),
+        states=frozendict(new_states),
         grids=phase.grids,
         sharded_state_names=phase.sharded_state_names,
         devices=phase.placed_devices(),
@@ -852,7 +845,7 @@ def phase_state_action_space(
     )
     return phase._base_state_action_space.replace(  # noqa: SLF001 - shared phase-support data contract
         states=distributed_states,
-        continuous_actions=MappingProxyType(new_continuous_actions),
+        continuous_actions=frozendict(new_continuous_actions),
     )
 
 
@@ -961,7 +954,7 @@ class EGMPolicyRead:
     row_discrete_action_names: tuple[ActionName, ...]
     """Exact producer-owned discrete-action row axes, after state axes."""
 
-    row_axis_lengths_by_period: MappingProxyType[int, tuple[int, ...]]
+    row_axis_lengths_by_period: frozendict[int, tuple[int, ...]]
     """Exact lengths of the ordered row axes in every active period."""
 
     float_dtype: str
@@ -1019,7 +1012,7 @@ class NBEGMPolicyRead:
     state_names: tuple[StateName, ...]
     """Exact state axes of the published arrays, in storage order."""
 
-    state_axis_lengths_by_period: MappingProxyType[int, tuple[int, ...]]
+    state_axis_lengths_by_period: frozendict[int, tuple[int, ...]]
     """Exact lengths of the ordered state axes in every active period."""
 
     discrete_action_names: tuple[ActionName, ...]
@@ -1064,7 +1057,7 @@ class NBEGMPolicyRead:
 class NNBEGMPolicyRead:
     """Realized-state adapter for the NNBEGM joint replay payload."""
 
-    outer_target_function_by_period: MappingProxyType[
+    outer_target_function_by_period: frozendict[
         int, Callable[..., Mapping[str, FloatND]]
     ]
     """Resolved simulate-phase target DAG for each active period."""
@@ -1087,7 +1080,7 @@ class NNBEGMPolicyRead:
     state_names: tuple[StateName, ...]
     """Exact producer-owned state axes of a finite replay bank."""
 
-    state_axis_lengths_by_period: MappingProxyType[int, tuple[int, ...]]
+    state_axis_lengths_by_period: frozendict[int, tuple[int, ...]]
     """Exact lengths of the ordered finite-bank state axes by period."""
 
     row_discrete_state_names: tuple[StateName, ...]
@@ -1096,13 +1089,13 @@ class NNBEGMPolicyRead:
     row_passive_state_names: tuple[StateName, ...]
     """Exact passive-state row axes of each nested inner policy."""
 
-    row_axis_lengths_by_period: MappingProxyType[int, tuple[int, ...]]
+    row_axis_lengths_by_period: frozendict[int, tuple[int, ...]]
     """Exact lengths of the ordered nested-policy row axes by period."""
 
     discrete_action_names: tuple[ActionName, ...]
     """Exact finite-bank categorical columns, in producer order."""
 
-    discrete_action_code_domains: MappingProxyType[ActionName, tuple[int, ...]]
+    discrete_action_code_domains: frozendict[ActionName, tuple[int, ...]]
     """Exact allowed categorical codes for every finite-bank column."""
 
     candidate_discrete_action_codes: tuple[tuple[int, ...], ...]
@@ -1146,9 +1139,7 @@ class NNBEGMPolicyRead:
     value_rtol: float | None = None
     """Nested route's exact canonical-Q relative agreement band."""
 
-    outer_state_domain_by_period: MappingProxyType[int, tuple[float, float]] = (
-        MappingProxyType({})
-    )
+    outer_state_domain_by_period: frozendict[int, tuple[float, float]] = frozendict({})
     """Exact outer-state domain endpoints in every active period."""
 
     policy_applicable: bool = True
@@ -1208,7 +1199,7 @@ class SimulationPhase:
     """
 
     composition_queries: Mapping[int, CompositionSimulationPlan] = dataclasses.field(
-        default=MappingProxyType({}), metadata={"fingerprint_omit_if_default": True}
+        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Bound original Full and final Participating policies for current decisions
     on the composition."""
@@ -1229,7 +1220,7 @@ class SimulationPhase:
     those instead.
     """
 
-    grids: MappingProxyType[StateOrActionName, Grid]
+    grids: frozendict[StateOrActionName, Grid]
     """Solve grids plus each carried-only state's simulate-phase grid."""
 
     carried_only_state_names: frozenset[StateName]
@@ -1276,8 +1267,8 @@ class SimulationPhase:
     choice rather than a regime-builder one.
     """
 
-    edge_reference_regimes_by_period: MappingProxyType[int, tuple[RegimeName, ...]] = (
-        MappingProxyType({})
+    edge_reference_regimes_by_period: frozendict[int, tuple[RegimeName, ...]] = (
+        frozendict({})
     )
     """Per period, the regimes whose landing values the decision program reads.
 
@@ -1293,7 +1284,7 @@ class SimulationPhase:
     call's arguments cannot disagree.
     """
 
-    Q_and_F: MappingProxyType[int, QAndFFunction[PytreeValue]]
+    Q_and_F: frozendict[int, QAndFFunction[PytreeValue]]
     """Immutable mapping of period to pointwise state-action value functions.
 
     Evaluates the canonical `Q` and its feasibility at one action value per
@@ -1303,7 +1294,7 @@ class SimulationPhase:
     candidate action is directly comparable with the grid winner's value.
     """
 
-    next_state: MappingProxyType[int, NextStateSimulationFunction]
+    next_state: frozendict[int, NextStateSimulationFunction]
     """Immutable mapping of period to next-period-state functions."""
 
     age_specialized_function_names: frozenset[FunctionName] = frozenset()
@@ -1374,9 +1365,9 @@ class SimulationPhase:
         return self._variables.discrete_state_names
 
     @property
-    def discrete_grids(self) -> MappingProxyType[StateOrActionName, DiscreteGrid]:
+    def discrete_grids(self) -> frozendict[StateOrActionName, DiscreteGrid]:
         """Discrete grids (states and actions), for label/code mapping."""
-        return MappingProxyType(
+        return frozendict(
             {
                 name: grid
                 for name, grid in self.grids.items()
@@ -1385,9 +1376,9 @@ class SimulationPhase:
         )
 
     @property
-    def carried_grids(self) -> MappingProxyType[StateName, Grid]:
+    def carried_grids(self) -> frozendict[StateName, Grid]:
         """Grids of the carried-only states (the simulate-phase domains)."""
-        return MappingProxyType(
+        return frozendict(
             {
                 name: self.grids[name]
                 for name in self.state_names
@@ -1433,7 +1424,7 @@ class _StochasticStateTransition:
     which case the AST subscript-order check is permissively skipped.
     """
 
-    derived_categorical_codes: MappingProxyType[str, IntND] = MappingProxyType({})
+    derived_categorical_codes: frozendict[str, IntND] = frozendict({})
     """Every declared code of each derived categorical the function reads.
 
     The validator sweeps these codes as extra grid axes. They are a superset of
@@ -1469,7 +1460,7 @@ class Regime:
     regime_params_template: RegimeParamsTemplate
     """Template for the parameter structure expected by this regime's functions."""
 
-    edge_params_template: EdgeParamsTemplate = MappingProxyType({})
+    edge_params_template: EdgeParamsTemplate = frozendict({})
     """Template of the callables this regime's edges declare, as a source.
 
     Nested by declaration path, so it is the regime's branch of
@@ -1482,7 +1473,7 @@ class Regime:
     simulation: SimulationPhase
     """Simulate-phase view: carried states (incl. pairs), grids, compiled functions."""
 
-    stochastic_state_transitions: MappingProxyType[
+    stochastic_state_transitions: frozendict[
         TransitionFunctionName, _StochasticStateTransition
     ]
     """Immutable mapping of qualified transition name to validation metadata.
@@ -1500,11 +1491,11 @@ class Regime:
     """Nonlinear certainty equivalent declared by the regime, if any; a
     regime with several members may key it by member."""
 
-    resolved_fixed_params: FlatRegimeParams = MappingProxyType({})
+    resolved_fixed_params: FlatRegimeParams = frozendict({})
     """Flat resolved fixed params for this regime, used by to_dataframe targets."""
 
-    granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]] = (
-        MappingProxyType({})
+    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]] = frozendict(
+        {}
     )
     """Immutable mapping of coarse-template law keys to granular qname prefixes.
 
@@ -1524,7 +1515,7 @@ class Regime:
     plain utility function has the one member `"self"`.
     """
 
-    member_names_to_ids: MappingProxyType[str, int] = MappingProxyType({})
+    member_names_to_ids: frozendict[str, int] = frozendict({})
     """The model's role vocabulary: every regime's member names, as codes.
 
     One vocabulary for the whole model, carried on every regime, so a role
@@ -1544,7 +1535,7 @@ class Regime:
     thread each reference regime's OWN grid params beside it.
     """
 
-    gated_edges: MappingProxyType[RegimeName, ResolvedGatedEdge] = MappingProxyType({})
+    gated_edges: frozendict[RegimeName, ResolvedGatedEdge] = frozendict({})
     """This regime's gated edges keyed by TARGET regime name, or empty.
 
     Non-empty only for a source regime with
@@ -1668,7 +1659,7 @@ def _fail_if_a_device_id_is_not_visible(
 
 def _build_regime_sharding(
     *,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     devices: tuple[jax.Device, ...],
     action_partitions: int = 1,
@@ -1794,7 +1785,7 @@ class _TemplateLeafPlacement:
 def place_template_on_regime_devices[Template](
     *,
     template: Template,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     states: Mapping[StateName, FloatND | IntND],
     submesh_device_ids: tuple[int, ...],
@@ -1853,12 +1844,12 @@ def _fail_if_template_is_misplaced(
 
 def _distribute_states_to_devices(
     *,
-    states: MappingProxyType[StateName, FloatND | IntND],
-    grids: MappingProxyType[StateOrActionName, Grid],
+    states: frozendict[StateName, FloatND | IntND],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     devices: tuple[jax.Device, ...],
     action_partitions: int = 1,
-) -> MappingProxyType[StateName, FloatND | IntND]:
+) -> frozendict[StateName, FloatND | IntND]:
     """Place each distributed state's array on its device mesh.
 
     States explicitly assigned a device axis are placed via
@@ -1891,7 +1882,7 @@ def _distribute_states_to_devices(
             states[state_name],
             sharding_plan.state_sharding(state_name),
         )
-    return MappingProxyType(placed)
+    return frozendict(placed)
 
 
 #: Highest rank a simulated value array can carry: the agent axis, plus at
@@ -1904,7 +1895,7 @@ class PeriodRegimeSimulationData:
     """Raw simulation data for one period in one regime."""
 
     shocks: Mapping[str, FloatND | IntND] = dataclasses.field(
-        default=MappingProxyType({}),
+        default=frozendict({}),
         kw_only=True,
         metadata={"fingerprint_omit_if_default": True},
     )
@@ -1922,10 +1913,10 @@ class PeriodRegimeSimulationData:
     consistent (action, value) evaluation there.
     """
 
-    actions: MappingProxyType[ActionName, FloatND | IntND]
+    actions: frozendict[ActionName, FloatND | IntND]
     """Immutable mapping of action names to optimal action arrays for all agents."""
 
-    states: MappingProxyType[StateName, FloatND | IntND]
+    states: frozendict[StateName, FloatND | IntND]
     """Immutable mapping of state names to state value arrays for all agents."""
 
     in_regime: Bool1D
@@ -2021,6 +2012,6 @@ jax.tree_util.register_dataclass(
 #: field name. `own_member` keeps the literal `own_stakeholder` until the
 #: engine paths for regimes with one and with several members merge, so files
 #: saved for any model keep their format.
-PERSISTED_FIELD_NAMES: MappingProxyType[str, str] = MappingProxyType(
+PERSISTED_FIELD_NAMES: frozendict[str, str] = frozendict(
     {"own_member": "own_stakeholder"}
 )

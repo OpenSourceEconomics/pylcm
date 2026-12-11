@@ -8,7 +8,6 @@ import hashlib
 import inspect
 from pathlib import Path
 import sys
-from types import MappingProxyType
 
 from .structural_transport import Writer, reseal
 
@@ -81,7 +80,7 @@ class NativeWriter(Writer):
 
     def stamp(self, value):
         if type(value) is TypeSource: return type_information(value.cls)
-        if type(value) is MappingProxyType:
+        if type(value) is frozendict:
             return [(self.token(k), self.token(v)) for k, v in value.items()]
         if is_dataclass(value) and not isinstance(value, type) and type(value) is not BufferSource:
             return [(field.name, self.token(getattr(value, field.name))) for field in fields(value)]
@@ -96,7 +95,7 @@ class NativeWriter(Writer):
         return super().stamp(value)
 
     def visit(self, value):
-        if type(value) is MappingProxyType or (is_dataclass(value) and not isinstance(value, type)):
+        if type(value) is frozendict or (is_dataclass(value) and not isinstance(value, type)):
             self.check()
             if id(value) in self.active: raise ValueError('Cyclic structural data')
             if id(value) in self.memo: return self.memo[id(value)][1]
@@ -105,8 +104,8 @@ class NativeWriter(Writer):
             self.memo[id(value)] = (value, ref)
             self.records.append(None); self.active.add(id(value))
             self.watchers.append((value, self.stamp(value)))
-            if type(value) is MappingProxyType:
-                body = ['mappingproxy', [[self.visit(k), self.visit(v)] for k, v in value.items()]]
+            if type(value) is frozendict:
+                body = ['frozendict', [[self.visit(k), self.visit(v)] for k, v in value.items()]]
             else:
                 authority = TypeSource(type(value))
                 info = type_information(type(value))

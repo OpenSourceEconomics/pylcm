@@ -3,7 +3,6 @@
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -195,9 +194,9 @@ def _snapshot_call(
     return _ObservedCall(
         builder=builder,
         context=context,
-        arguments=MappingProxyType(copied),
+        arguments=frozendict(copied),
         savings=np.array(builder.savings_grid, copy=True),
-        bound_params=MappingProxyType(
+        bound_params=frozendict(
             {
                 name: np.array(builder.bound_params[name], copy=True)
                 for name in (

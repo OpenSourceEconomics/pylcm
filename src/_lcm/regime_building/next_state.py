@@ -4,7 +4,6 @@ import inspect
 import operator
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 import jax
@@ -54,7 +53,7 @@ from lcm.typing import (
 
 def get_next_state_function_for_solution(
     *,
-    transitions: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     targets: Sequence[TransitionFunctionName] | None = None,
 ) -> NextStateSolutionFunction:
@@ -89,7 +88,7 @@ def get_next_state_function_for_simulation(
     *,
     transitions: TransitionFunctionsMapping,
     functions: EconFunctionsMapping,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     transition_plans: TargetTransitionPlans,
     supplied_states: frozenset[StateName] = frozenset(),
     targeted_supplied_states: frozenset[StateName] = frozenset(),
@@ -202,7 +201,7 @@ def get_next_stochastic_weights_function(
     *,
     regime_name: RegimeName,
     functions: EconFunctionsMapping,
-    transitions: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
 ) -> Callable[..., dict[str, FloatND | IntND]]:
     """Get function that computes the weights for the next stochastic states.
@@ -231,7 +230,7 @@ def _get_next_weights_function(
     *,
     regime_name: RegimeName,
     functions: EconFunctionsMapping,
-    transitions: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     select: Callable[..., bool],
 ) -> Callable[..., dict[str, FloatND | IntND]]:
@@ -297,8 +296,8 @@ def _is_lottery(
 def _extend_bundle_for_simulation(
     *,
     target_regime_name: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, Callable[..., FloatND | IntND]],
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    bundle: frozendict[TransitionFunctionName, Callable[..., FloatND | IntND]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     transition_plans: TargetTransitionPlans,
 ) -> dict[TransitionFunctionName, Callable[..., ArrayTree]]:
     """Replace stochastic transitions for one target with realisation wrappers.
@@ -494,7 +493,7 @@ def _create_continuous_stochastic_next_func(
     *,
     target_regime_name: RegimeName,
     next_state_name: TransitionFunctionName,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
 ) -> StochasticNextFunction:
     """Get function that simulates the next state of a stochastic variable.
 
@@ -633,7 +632,7 @@ class _AR1NextState:
 
     @no_type_check
     def __call__(self, **kwargs: FloatND) -> ContinuousState:
-        params = MappingProxyType(
+        params = frozendict(
             {
                 **self.fixed_params,
                 **{raw: kwargs[qn] for qn, raw in self.runtime_param_names.items()},
@@ -701,7 +700,7 @@ class _IIDNextState:
 
     @no_type_check
     def __call__(self, **kwargs: FloatND) -> ContinuousState:
-        params = MappingProxyType(
+        params = frozendict(
             {
                 **self.fixed_params,
                 **{raw: kwargs[qn] for qn, raw in self.runtime_param_names.items()},

@@ -4,7 +4,6 @@ import dataclasses
 import functools
 from collections.abc import Callable
 from fractions import Fraction
-from types import MappingProxyType
 from typing import Any, cast
 
 import jax
@@ -142,7 +141,7 @@ def _synthetic_replay(
     q_and_f: Callable[..., tuple[jax.Array, jax.Array]],
     state: jnp.ndarray | None = None,
     discrete_codes: list[list[int]] | None = None,
-) -> tuple[MappingProxyType[str, jnp.ndarray], jnp.ndarray]:
+) -> tuple[frozendict[str, jnp.ndarray], jnp.ndarray]:
     """Run the real replay reduction on constant synthetic candidate surfaces."""
     if state is None:
         state = jnp.array([0.37])
@@ -152,7 +151,7 @@ def _synthetic_replay(
         if discrete_codes is None
         else tuple(tuple(int(code) for code in row) for row in discrete_codes)
     )
-    code_domains = MappingProxyType(
+    code_domains = frozendict(
         {}
         if discrete_codes is None
         else {
@@ -194,7 +193,7 @@ def _synthetic_replay(
         template,
         simulation=dataclasses.replace(
             template.simulation,
-            grids=MappingProxyType(
+            grids=frozendict(
                 {
                     "state": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
                     # Declared wide enough to contain every outer target these
@@ -204,23 +203,23 @@ def _synthetic_replay(
                     "outer_state": LinSpacedGrid(start=0.0, stop=200.0, n_points=2),
                 }
             ),
-            Q_and_F=MappingProxyType({0: q_and_f}),
+            Q_and_F=frozendict({0: q_and_f}),
             # The synthetic bank carries no constraints of the toy it borrows from.
-            feasibility_pools_by_period=MappingProxyType(
-                {0: (MappingProxyType({}), MappingProxyType({}))}
+            feasibility_pools_by_period=frozendict(
+                {0: (frozendict({}), frozendict({}))}
             ),
             egm_policy_read=NNBEGMPolicyRead(
-                outer_target_function_by_period=MappingProxyType({0: outer_target}),
+                outer_target_function_by_period=frozendict({0: outer_target}),
                 outer_post_decision="outer_target",
                 outer_no_adjustment_target=None,
                 outer_state_name="outer_state",
                 inner_action_name="inner",
                 outer_action_name="outer",
                 state_names=("state",),
-                state_axis_lengths_by_period=MappingProxyType({0: (2,)}),
+                state_axis_lengths_by_period=frozendict({0: (2,)}),
                 row_discrete_state_names=(),
                 row_passive_state_names=(),
-                row_axis_lengths_by_period=MappingProxyType({0: ()}),
+                row_axis_lengths_by_period=frozendict({0: ()}),
                 discrete_action_names=discrete_names,
                 discrete_action_code_domains=code_domains,
                 candidate_discrete_action_codes=candidate_codes,
@@ -229,22 +228,22 @@ def _synthetic_replay(
                 integer_dtype=str(jnp.asarray(0, dtype=jnp.int32).dtype),
                 outer_grid_values=tuple(float(value) for value in outer),
                 n_keeper_candidates=0,
-                outer_state_domain_by_period=MappingProxyType({0: (0.0, 200.0)}),
+                outer_state_domain_by_period=frozendict({0: (0.0, 200.0)}),
             ),
         ),
     )
     states = {"state": jnp.asarray(state)}
     return _replay_nnbegm_candidates(
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
         states={**states, "outer_state": jnp.zeros_like(jnp.asarray(state))},
-        flat_params=MappingProxyType({}),
+        flat_params=frozendict({}),
         period=0,
         age=jnp.int32(20),
         canonical_states=states,
         action_names=("inner", "outer", *discrete_names),
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
     )
 
 
@@ -253,7 +252,7 @@ def _q_equal_to_outer(
     inner: jax.Array,
     outer: jax.Array,
     state: jax.Array,
-    next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+    next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
     period: int,
     age: jax.Array,
 ) -> tuple[jax.Array, jax.Array]:
@@ -294,7 +293,7 @@ def test_a_winner_canonical_q_rejects_publishes_no_action(
         inner: jax.Array,
         outer: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -356,7 +355,7 @@ def test_discrete_times_outer_bank_emits_the_winner_complete_tuple() -> None:
         outer: jax.Array,
         choice: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -395,7 +394,7 @@ def test_empty_valid_set_and_out_of_support_fail_closed() -> None:
         outer: jax.Array,
         choice: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:
@@ -752,7 +751,7 @@ def test_a_bank_with_every_candidate_dropped_emits_no_winner() -> None:
         inner: jax.Array,
         outer: jax.Array,
         state: jax.Array,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array],
+        next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
         period: int,
         age: jax.Array,
     ) -> tuple[jax.Array, jax.Array]:

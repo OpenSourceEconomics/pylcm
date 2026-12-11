@@ -5,7 +5,6 @@ import itertools
 import json
 import math
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -160,7 +159,7 @@ def resolve_nodes(
     return NodeSet(
         base_nodes=active_nodes,
         weights=active_weights,
-        discrete_codes=MappingProxyType(
+        discrete_codes=frozendict(
             {
                 name: (
                     jnp.asarray(values, dtype=jnp.int32)

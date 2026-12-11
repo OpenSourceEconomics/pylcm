@@ -56,7 +56,6 @@ offending piece. The rules, in the order they are checked:
 import functools
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -1627,7 +1626,7 @@ def _combo_contexts(
     grids: dict[StateOrActionName, Grid],
     varied: set[str],
     n_contexts: int = 3,
-) -> tuple[MappingProxyType[ReferenceName, ScalarFloat | ScalarInt], ...]:
+) -> tuple[frozendict[ReferenceName, ScalarFloat | ScalarInt], ...]:
     """A few fixed-input contexts for every non-varied argument of `func`.
 
     Context `j` binds each non-varied argument to the `j`-th point of its
@@ -1645,7 +1644,7 @@ def _combo_contexts(
         else:
             return ()
     return tuple(
-        MappingProxyType(
+        frozendict(
             {
                 name: (sample[min(j, sample.shape[0] - 1)])
                 for name, sample in samples.items()
@@ -1658,7 +1657,7 @@ def _combo_contexts(
 def _solve_grids(
     *,
     slot: Mapping[StateName, StateEntry] | Mapping[ActionName, ActionEntry],
-) -> MappingProxyType[StateOrActionName, Grid]:
+) -> frozendict[StateOrActionName, Grid]:
     """Solve-phase grids of a `states` or `actions` slot.
 
     A `Phased` state is carried: derived (no grid axis) during backward
@@ -1667,7 +1666,7 @@ def _solve_grids(
     (model-level broadcast masks) carry no grid either; the effective regime
     the validation runs on has them resolved away.
     """
-    return MappingProxyType(
+    return frozendict(
         {name: grid for name, grid in slot.items() if isinstance(grid, Grid)}
     )
 
@@ -1746,9 +1745,9 @@ def _without(
     *,
     functions: dict[FunctionName, UserFunction],
     names: set[FunctionName],
-) -> MappingProxyType[FunctionName, UserFunction]:
+) -> frozendict[FunctionName, UserFunction]:
     """Return `functions` with `names` removed, so they become DAG leaves."""
-    return MappingProxyType(
+    return frozendict(
         {name: func for name, func in functions.items() if name not in names}
     )
 
@@ -1794,7 +1793,7 @@ def _fixed_kwargs(
     func: UserFunction,
     grids: dict[StateOrActionName, Grid],
     varied: set[str],
-) -> MappingProxyType[ReferenceName, ScalarFloat | ScalarInt] | None:
+) -> frozendict[ReferenceName, ScalarFloat | ScalarInt] | None:
     """Fixed inputs (first grid point) for every non-varied argument of `func`.
 
     Returns `None` when an argument is neither varied nor a state/action —
@@ -1809,7 +1808,7 @@ def _fixed_kwargs(
             fixed[arg_name] = grids[arg_name].to_jax()[0]
         else:
             return None
-    return MappingProxyType(fixed)
+    return frozendict(fixed)
 
 
 def _call_with_varied(

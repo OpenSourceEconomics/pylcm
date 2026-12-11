@@ -5,7 +5,6 @@ import inspect
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -240,7 +239,7 @@ def _direct_expected_continuation(
     *,
     pieces: _EgmKernelPieces,
     combo_pool: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
     resolved_process_grids: Mapping[StateName, FloatND],
@@ -275,12 +274,12 @@ def _asset_feature_producer(
         pieces=pieces,
         pool=base.pool,
         state_grid=state_grid,
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         euler_point_width=None,
         savings_point_width=None,
         stochastic_node_width=None,
         envelope_cell_width=1,
-        resolved_process_grids=MappingProxyType({}),
+        resolved_process_grids=frozendict({}),
     )
 
 
@@ -401,10 +400,10 @@ def _install_bounded_child(
         *,
         plan: ContinuationPlan,
         combo_pool: EconFunctionKwargs,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         dtype: np.dtype,
         stochastic_node_width: int | None = None,
-        resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+        resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
         co_map_state_names: tuple[StateName, ...] = (),
         collect_continuation_read_counts: bool = False,
     ) -> Callable[[ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]]:
@@ -438,10 +437,10 @@ def _install_bounded_child(
         combo_pool: EconFunctionKwargs,
         discount_factor: ScalarFloat,
         utility_of_action: Callable[[ScalarFloat], ScalarFloat],
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         dtype: np.dtype,
         stochastic_node_width: int | None,
-        resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+        resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
         economic_continuation: Callable[
             [ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]
         ]
@@ -641,7 +640,7 @@ def _conditional_step(*, monkeypatch: pytest.MonkeyPatch) -> _EGMStep:
         has_taste_shocks=False,
         own_discrete_state_names=(),
         own_passive_state_names=(),
-        own_discrete_action_values=MappingProxyType({}),
+        own_discrete_action_values=frozendict({}),
         own_runtime_process_names=(),
     )
 
@@ -654,7 +653,7 @@ def test_conditional_step_publishes_query_carry_counts_and_integrity(
     evaluated: list[tuple[float, float]] = []
     _install_bounded_child(monkeypatch=monkeypatch, evaluated=evaluated)
     result = step(
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         wealth=jnp.asarray([-0.25, 0.0]),
         z=jnp.asarray(1.0),
         period=jnp.asarray(0),
@@ -698,7 +697,7 @@ def test_conditional_values_core_retains_counts_and_integrity_without_policy(
     _install_bounded_child(monkeypatch=monkeypatch, evaluated=evaluated)
     result = _dcegm_values_core(
         core=step,
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         wealth=jnp.asarray([-0.25, 0.0]),
         z=jnp.asarray(1.0),
         period=jnp.asarray(0),
@@ -751,14 +750,14 @@ def test_mapped_conditional_step_keeps_floor_per_cell_across_discrete_choices(
             query_spec=replace(step.pieces.query_spec, action_names=("choice",)),
         ),
         own_passive_state_names=("z",),
-        own_discrete_action_values=MappingProxyType(
+        own_discrete_action_values=frozendict(
             {"choice": jnp.asarray([0, 1, 2], dtype=jnp.int32)}
         ),
     )
     evaluated: list[tuple[float, float]] = []
     _install_bounded_child(monkeypatch=monkeypatch, evaluated=evaluated)
     result = jax.jit(step, static_argnames=("_lcm_cell_width",))(
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         _lcm_cell_width=cell_width,
         wealth=jnp.asarray([0.0]),
         z=jnp.asarray([0.0, 1.0]),
@@ -828,7 +827,7 @@ def _canonical_producer_steps(
 
     with monkeypatch.context() as patch:
         patch.setattr(DCEGM, "build_period_kernels", build)
-        regimes = processor(gated_continuations_by_source=MappingProxyType({}))
+        regimes = processor(gated_continuations_by_source=frozendict({}))
     assert len(authorities) == 1
     assert regimes["saving"].solution.query_authority is authorities[0]
     continuation = regimes["saving"].solution.continuation_spec
@@ -992,7 +991,7 @@ def test_canonical_dc_kernel_declares_source_construction_slot_and_roles(
 
     with monkeypatch.context() as patch:
         patch.setattr(DCEGM, "build_period_kernels", build)
-        regimes = processor(gated_continuations_by_source=MappingProxyType({}))
+        regimes = processor(gated_continuations_by_source=frozendict({}))
     assert sorted(seen) == [0, 1]
     assert regimes["saving"].solution.query_input_authorities is not None
 
@@ -1015,7 +1014,7 @@ def test_dc_period_adapter_preserves_source_failure_before_outer_acceptance(
 
     with monkeypatch.context() as patch:
         patch.setattr(DCEGM, "build_period_kernels", build)
-        regimes = processor(gated_continuations_by_source=MappingProxyType({}))
+        regimes = processor(gated_continuations_by_source=frozendict({}))
     assert len(installed) == 1
     built, context = installed[0]
     assert isinstance(built.continuation_spec, EGMContinuationSpec)
@@ -1062,7 +1061,7 @@ def test_dc_period_adapter_preserves_source_failure_before_outer_acceptance(
         state_action_space=context.state_action_space,
         next_regime_to_V_arr={},
         next_regime_to_continuation=payloads,
-        flat_params=MappingProxyType({}),
+        flat_params=frozendict({}),
         period=1,
         ages=context.ages,
         logger=logging.getLogger(__name__),
@@ -1102,11 +1101,11 @@ def test_canonical_native_period_publishes_floor_corner_and_current_values(
 
     with monkeypatch.context() as patch:
         patch.setattr(DCEGM, "build_period_kernels", build)
-        regimes = processor(gated_continuations_by_source=MappingProxyType({}))
+        regimes = processor(gated_continuations_by_source=frozendict({}))
     assert len(installed) == 1
     built, context = installed[0]
     assert context.enable_jit
-    source_params = MappingProxyType(
+    source_params = frozendict(
         {
             "koopmans_aggregator__discount_factor": jnp.asarray(0.0),
             "utility__utility_scale": jnp.asarray(0.0),
@@ -1115,8 +1114,8 @@ def test_canonical_native_period_publishes_floor_corner_and_current_values(
         }
     )
     assert context.flat_param_names == frozenset(source_params)
-    flat_params: FlatParams = MappingProxyType(
-        {"saving": source_params, "done": MappingProxyType({})}
+    flat_params: FlatParams = frozendict(
+        {"saving": source_params, "done": frozendict({})}
     )
     payloads: dict[RegimeName, ContinuationPayload] = {}
     for name, regime in regimes.items():

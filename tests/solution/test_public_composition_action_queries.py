@@ -4,7 +4,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal, cast
 
 import jax
@@ -1373,9 +1373,7 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
             contexts={"owner": SimpleNamespace(functions={"unrelated": _wealth})},
             canonical_regimes={
                 "owner": SimpleNamespace(
-                    regime_params_template=MappingProxyType(
-                        {"projection": MappingProxyType({})}
-                    )
+                    regime_params_template=frozendict({"projection": frozendict({})})
                 )
             },
             aliases={},
@@ -1404,9 +1402,7 @@ def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() ->
             contexts={"owner": SimpleNamespace(functions={"resources": resources})},
             canonical_regimes={
                 "owner": SimpleNamespace(
-                    regime_params_template=MappingProxyType(
-                        {"projection": MappingProxyType({})}
-                    )
+                    regime_params_template=frozendict({"projection": frozendict({})})
                 )
             },
             aliases={("owner", "wealth"): "cash"},
@@ -1428,9 +1424,7 @@ def test_callable_composition_action_projection_keeps_fingerprint_admission() ->
             contexts={"owner": SimpleNamespace(functions={})},
             canonical_regimes={
                 "owner": SimpleNamespace(
-                    regime_params_template=MappingProxyType(
-                        {"projection": MappingProxyType({})}
-                    )
+                    regime_params_template=frozendict({"projection": frozendict({})})
                 )
             },
             aliases={},
@@ -1638,9 +1632,9 @@ def _sharing_chunk_arguments(
 ) -> Mapping[str, PytreeValue]:
 
     flat_params: FlatParams = (
-        MappingProxyType({})
+        frozendict({})
         if level is None
-        else MappingProxyType({"single_f": MappingProxyType({"utility__level": level})})
+        else frozendict({"single_f": frozendict({"utility__level": level})})
     )
     return cast(
         "Mapping[str, PytreeValue]",

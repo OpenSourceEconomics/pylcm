@@ -4,7 +4,6 @@ import dataclasses
 import functools
 from collections import defaultdict
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -55,8 +54,8 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
     regime_names_to_ids: RegimeNamesToIds,
     process_code_reads: Mapping[
         RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
-    ] = MappingProxyType({}),
-) -> tuple[MappingProxyType[StateName, np.ndarray], UserInitialConditions]:
+    ] = frozendict({}),
+) -> tuple[frozendict[StateName, np.ndarray], UserInitialConditions]:
     """Check given realisations where an agent may read them; seed entry values.
 
     A cell `(agent, period)` is checked against a regime's support only when the
@@ -80,10 +79,10 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
 
     """
     if not paths:
-        return MappingProxyType({}), initial
+        return frozendict({}), initial
     if "age" not in initial or "regime_id" not in initial:
         # Nothing can be read without them; the entry validator reports the gap.
-        return MappingProxyType({}), initial
+        return frozendict({}), initial
     regime_ids = np.asarray(initial["regime_id"])
     occupancy, starts = _agent_occupancy(
         initial_ages=initial["age"],
@@ -196,7 +195,7 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
             ),
             starts=starts,
         )
-    return MappingProxyType(result), seeded
+    return frozendict(result), seeded
 
 
 def fail_if_an_initial_process_code_is_off_node(
@@ -532,9 +531,9 @@ def _agent_occupancy(
 
 def kernel_param_names(
     *, regimes: Mapping[RegimeName, Regime], params: FlatParams
-) -> MappingProxyType[RegimeName, frozenset[QualifiedName]]:
+) -> frozendict[RegimeName, frozenset[QualifiedName]]:
     """Name the parameters each regime's transition kernels bind by name."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: frozenset(regime_kernel_params(params, regime_name=name))
             | frozenset(regime.resolved_fixed_params)
@@ -545,18 +544,18 @@ def kernel_param_names(
 
 def bind_shock_path_programs(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     supplied: frozenset[StateName],
     targeted_supplied_states: frozenset[StateName],
     param_names: Mapping[RegimeName, frozenset[QualifiedName]],
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Replace realised lotteries while retaining solve and decision programs.
 
     The bound programs depend only on which shocks are supplied and on the
     parameter names; values arrive at dispatch. A regime drawing none of the
     supplied shocks keeps its programs.
     """
-    all_grids = MappingProxyType(
+    all_grids = frozendict(
         {name: regime.simulation.grids for name, regime in regimes.items()}
     )
     bound = {}
@@ -611,11 +610,11 @@ def bind_shock_path_programs(
             simulation=dataclasses.replace(
                 regime.simulation,
                 programs=dataclasses.replace(
-                    regime.simulation.programs, transition=MappingProxyType(transitions)
+                    regime.simulation.programs, transition=frozendict(transitions)
                 ),
             ),
         )
-    return MappingProxyType(bound)
+    return frozendict(bound)
 
 
 def shock_path_values(

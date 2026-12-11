@@ -12,7 +12,6 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -159,7 +158,7 @@ def test_model_authority_rejects_a_policy_type_conflicting_with_the_route() -> N
         graph["replay"],
         retained_artifact_payload_types={SIMULATION_POLICY: tuple},
     )
-    object.__setattr__(kernel, "_core_programs", MappingProxyType(graph))
+    object.__setattr__(kernel, "_core_programs", frozendict(graph))
 
     with pytest.raises(TypeError, match="producer and built-in replay route disagree"):
         model.solve(
@@ -279,8 +278,8 @@ def test_the_kernel_publishes_only_the_selected_public_channels() -> None:
 def test_with_fixed_params_rebinds_the_program() -> None:
     kernel, _ = _full_kernel()
     program = core_program_graph(kernel=kernel)["main"]
-    fixed = MappingProxyType(
-        {_REGIME: MappingProxyType({"discount_factor": jax.numpy.asarray(0.9)})}
+    fixed = frozendict(
+        {_REGIME: frozendict({"discount_factor": jax.numpy.asarray(0.9)})}
     )
 
     bound = kernel.with_fixed_params(fixed_flat_params=fixed)
@@ -291,7 +290,7 @@ def test_with_fixed_params_rebinds_the_program() -> None:
     assert function.func is program.function
     assert function.keywords["discount_factor"] == 0.9
     assert set(core_program_graph(kernel=bound)) == {"main", "replay"}
-    assert kernel.with_fixed_params(fixed_flat_params=MappingProxyType({})) is kernel
+    assert kernel.with_fixed_params(fixed_flat_params=frozendict({})) is kernel
 
 
 def test_a_replay_lowers_the_dense_program_the_solve_ran(
@@ -310,7 +309,7 @@ def test_a_replay_lowers_the_dense_program_the_solve_ran(
         graph: Mapping[str, CoreProgram],
         retain_replay: bool,
         selected_artifact_keys: frozenset[ArtifactKey] = frozenset(),
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         selected = real_select(
             graph=graph,
             retain_replay=retain_replay,

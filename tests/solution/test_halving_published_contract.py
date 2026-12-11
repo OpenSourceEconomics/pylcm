@@ -12,7 +12,6 @@ halving disabled:
 
 import functools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -35,8 +34,8 @@ from tests.solution.test_grid_search_cell_axis import (
 )
 from tests.test_models.initial_nodes import initial_nodes_of
 
-type _GroupedCores = MappingProxyType[
-    tuple[RegimeName, int], MappingProxyType[str, backward_induction.PlannedCore]
+type _GroupedCores = frozendict[
+    tuple[RegimeName, int], frozendict[str, backward_induction.PlannedCore]
 ]
 
 

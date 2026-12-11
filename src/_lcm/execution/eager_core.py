@@ -3,7 +3,6 @@
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -22,7 +21,7 @@ def make_eager_core(
     execution_sharding: jax.sharding.Sharding,
     internal_input_templates: Mapping[
         ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> Callable[..., PytreeValue]:
     """Bind the same function and static widths, retaining only input descriptors."""
     if any(
@@ -66,11 +65,11 @@ def make_eager_core(
         # Both trees were checked above to hold only shape descriptors.
         arguments=cast(
             "Mapping[ReferenceName, ShapeDtypePytree]",
-            MappingProxyType(dict(program.arguments)),
+            frozendict(dict(program.arguments)),
         ),
         internal_input_templates=cast(
             "Mapping[ReferenceName, ShapeDtypePytree]",
-            MappingProxyType(dict(internal_input_templates)),
+            frozendict(dict(internal_input_templates)),
         ),
         device=devices[0],
         mesh=mesh,

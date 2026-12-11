@@ -8,7 +8,6 @@ like the same law with that parameter fixed.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -24,9 +23,9 @@ from lcm.typing import FloatND, ParameterName, RegimeName
 from tests.test_models import n_nbegm_toy as toy
 
 _EDGE_BRANCHES = [
-    pytest.param(MappingProxyType({}), id="no-edge-parameter"),
+    pytest.param(frozendict({}), id="no-edge-parameter"),
     pytest.param(
-        MappingProxyType({"final_age_alive": jnp.asarray(25.0)}),
+        frozendict({"final_age_alive": jnp.asarray(25.0)}),
         id="free-edge-parameter",
     ),
 ]
@@ -112,15 +111,15 @@ def _flat_params(*, edge_branch: Mapping[ParameterName, FloatND]) -> FlatParams:
     """Flat params of a nested source `alive` and a second source `retired`."""
     return cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                "alive": MappingProxyType({"utility__rho": jnp.asarray(2.0)}),
-                "retired": MappingProxyType({"utility__rho": jnp.asarray(3.0)}),
-                "dead": MappingProxyType({}),
-                "edges": MappingProxyType(
+                "alive": frozendict({"utility__rho": jnp.asarray(2.0)}),
+                "retired": frozendict({"utility__rho": jnp.asarray(3.0)}),
+                "dead": frozendict({}),
+                "edges": frozendict(
                     {
                         "alive": edge_branch,
-                        "retired": MappingProxyType({"exit_age": jnp.asarray(30.0)}),
+                        "retired": frozendict({"exit_age": jnp.asarray(30.0)}),
                     }
                 ),
             }

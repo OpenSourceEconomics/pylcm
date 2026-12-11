@@ -13,7 +13,6 @@ topology, so its eight-device witnesses skip in an ordinary battery.
 from bisect import bisect_right
 from collections.abc import Callable, Mapping
 from itertools import product
-from types import MappingProxyType
 from typing import Never, Unpack
 
 import jax
@@ -184,7 +183,7 @@ def test_two_coordinate_values_and_carried_simulation_match_reference(  # noqa: 
     dtype = np.float64 if jax.config.jax_enable_x64 else np.float32
     reference = _reference(
         model._regimes["working"]
-        .solution.state_action_space(regime_params=MappingProxyType({}))
+        .solution.state_action_space(regime_params=frozendict({}))
         .states
     )
     snapshots = []
@@ -193,9 +192,7 @@ def test_two_coordinate_values_and_carried_simulation_match_reference(  # noqa: 
             _assert_shards(value)
             observed = np.asarray(value)[..., 0]
             phase = model._regimes[name].solution
-            coordinates = phase.state_action_space(
-                regime_params=MappingProxyType({})
-            ).states
+            coordinates = phase.state_action_space(regime_params=frozendict({})).states
             labelled = _labelled_values(
                 value=observed, state_names=phase.state_names, coordinates=coordinates
             )
@@ -207,7 +204,7 @@ def test_two_coordinate_values_and_carried_simulation_match_reference(  # noqa: 
                 value=np.asarray(control.values[period][name])[..., 0],
                 state_names=control_phase.state_names,
                 coordinates=control_phase.state_action_space(
-                    regime_params=MappingProxyType({})
+                    regime_params=frozendict({})
                 ).states,
             )
             assert labelled.keys() == expected.keys() == control_labelled.keys()

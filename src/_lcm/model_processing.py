@@ -8,7 +8,6 @@ import dataclasses
 import functools
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -108,7 +107,7 @@ def build_regimes_and_template(
     prepared_structure: PreparedModelStructure,
     phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]],
     execution: ResolvedExecution | None = None,
-) -> tuple[MappingProxyType[RegimeName, Regime], ParamsTemplate]:
+) -> tuple[frozendict[RegimeName, Regime], ParamsTemplate]:
     """Build canonical regimes and params template in a single pass.
 
     Compose regime processing, template creation, and optional fixed-param partialling
@@ -160,7 +159,7 @@ def build_regimes_and_template(
 
     # Replay bodies must consume the canonical functions after fixed parameters
     # have been bound, exactly as the ordinary forward decision does.
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             name: declare_finite_replay_programs(regime)
             for name, regime in regimes.items()
@@ -180,7 +179,7 @@ def _build_regimes_and_template_with_fixed_params(
     prepared_structure: PreparedModelStructure,
     phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]],
     execution: ResolvedExecution | None = None,
-) -> tuple[MappingProxyType[RegimeName, Regime], ParamsTemplate]:
+) -> tuple[frozendict[RegimeName, Regime], ParamsTemplate]:
     """Build canonical regimes and template, then partial in fixed params.
 
     Args:
@@ -213,7 +212,7 @@ def _build_regimes_and_template_with_fixed_params(
         query_periods_by_phase=prepared_structure.query_periods_by_phase,
     )
 
-    metadata = MappingProxyType(
+    metadata = frozendict(
         {
             name: RegimeParameterMetadata(
                 regime_params_template=regime.regime_params_template,
@@ -417,12 +416,10 @@ def _validate_callable_borrowing_solver(
 
 def validate_model_inputs(
     *,
-    current_iid_helpers: Mapping[
-        RegimeName, frozenset[FunctionName]
-    ] = MappingProxyType({}),
-    current_iid_state_inputs: Mapping[
-        RegimeName, frozenset[StateName]
-    ] = MappingProxyType({}),
+    current_iid_helpers: Mapping[RegimeName, frozenset[FunctionName]] = frozendict({}),
+    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+        {}
+    ),
     user_regimes: Mapping[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_id_class: type[DataclassInstance],
@@ -433,14 +430,12 @@ def validate_model_inputs(
     visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
     removed_edge_reads: Mapping[
         RegimeName, Mapping[str, tuple[RegimeName, ...]]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
     declared_function_regimes: Mapping[RegimeName, UserRegime] | None = None,
-    generated_function_names: Mapping[
-        RegimeName, frozenset[FunctionName]
-    ] = MappingProxyType({}),
-    declared_transitions: Mapping[
-        RegimeName, tuple[Transition, ...]
-    ] = MappingProxyType({}),
+    generated_function_names: Mapping[RegimeName, frozenset[FunctionName]] = frozendict(
+        {}
+    ),
+    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]] = frozendict({}),
     shock_node_states: frozenset[StateName] = frozenset(),
 ) -> None:
     """Validate model constructor inputs.
@@ -808,9 +803,9 @@ def _model_wide_conditioning_names(
 
 def _validate_all_variables_used(
     *,
-    current_iid_state_inputs: Mapping[
-        RegimeName, frozenset[StateName]
-    ] = MappingProxyType({}),
+    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+        {}
+    ),
     user_regimes: Mapping[RegimeName, UserRegime],
     laws: RegimeLaws,
     broadcast_variables: Mapping[RegimeName, frozenset[str]],
@@ -820,7 +815,7 @@ def _validate_all_variables_used(
     visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
     removed_edge_reads: Mapping[
         RegimeName, Mapping[str, tuple[RegimeName, ...]]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> tuple[str, ...]:
     """Validate that all states and actions are used somewhere in each regime.
 
@@ -1303,8 +1298,8 @@ def _remove_fixed_params_from_template(
     """
 
     # Template subtrees: `_trim_fixed_params` copies nodes of any depth.
-    trimmed: dict[RegimeName, MappingProxyType[str, RegimeParamsTemplateNode]] = {
-        regime_name: MappingProxyType(
+    trimmed: dict[RegimeName, frozendict[str, RegimeParamsTemplateNode]] = {
+        regime_name: frozendict(
             _trim_fixed_params(
                 branch=regime_template,
                 prefix=(),
@@ -1316,7 +1311,7 @@ def _remove_fixed_params_from_template(
     }
     # The edge branch keeps only the sources with a slot left to supply.
     edge_branch = {
-        source: MappingProxyType(trimmed_source)
+        source: frozendict(trimmed_source)
         for source, source_template in template.get(EDGES, {}).items()
         if (
             trimmed_source := _trim_fixed_params(
@@ -1327,8 +1322,8 @@ def _remove_fixed_params_from_template(
         )
     }
     if edge_branch:
-        trimmed[EDGES] = MappingProxyType(edge_branch)
-    return cast("ParamsTemplate", MappingProxyType(trimmed))
+        trimmed[EDGES] = frozendict(edge_branch)
+    return cast("ParamsTemplate", frozendict(trimmed))
 
 
 def _trim_fixed_params(
@@ -1336,7 +1331,7 @@ def _trim_fixed_params(
     branch: Mapping[str, RegimeParamsTemplateNode],
     prefix: tuple[str, ...],
     fixed: FlatRegimeParams,
-) -> MappingProxyType[str, RegimeParamsTemplateNode]:
+) -> frozendict[str, RegimeParamsTemplateNode]:
     """Copy `branch` without the leaves whose qualified name is in `fixed`."""
     trimmed: dict[str, RegimeParamsTemplateNode] = {}
     for key, value in branch.items():
@@ -1347,17 +1342,17 @@ def _trim_fixed_params(
                 fixed=fixed,
             )
             if inner:
-                trimmed[key] = MappingProxyType(inner)
+                trimmed[key] = frozendict(inner)
         elif qname_from_tree_path((*prefix, key)) not in fixed:
             trimmed[key] = value
-    return MappingProxyType(trimmed)
+    return frozendict(trimmed)
 
 
 def _partial_fixed_params_into_regimes(
     *,
-    raw_regimes: MappingProxyType[RegimeName, Regime],
+    raw_regimes: frozendict[RegimeName, Regime],
     fixed_flat_params: FlatParams,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Partial fixed params into all compiled functions on each Regime."""
     result: dict[RegimeName, Regime] = {}
     for regime_name, regime in raw_regimes.items():
@@ -1376,13 +1371,13 @@ def _partial_fixed_params_into_regimes(
         )
         # A typed same-period query can read a fixed target outside the
         # source's scheduled transition graph. Each kernel owns that closure.
-        bound_kernels = MappingProxyType(
+        bound_kernels = frozendict(
             {
                 period: kernel.with_fixed_params(fixed_flat_params=fixed_flat_params)
                 for period, kernel in regime.solution.period_kernels.items()
             }
         )
-        bound_composition_queries = MappingProxyType(
+        bound_composition_queries = frozendict(
             {
                 period: plan.with_fixed_params(fixed_flat_params=fixed_flat_params)
                 for period, plan in regime.simulation.composition_queries.items()
@@ -1415,7 +1410,7 @@ def _partial_fixed_params_into_regimes(
         solution = regime.solution
         new_solve = dataclasses.replace(
             solution,
-            resolved_fixed_params=MappingProxyType(regime_fixed),
+            resolved_fixed_params=frozendict(regime_fixed),
             period_kernels=bound_kernels,
             compute_regime_transition_probs=(
                 functools.partial(
@@ -1449,7 +1444,7 @@ def _partial_fixed_params_into_regimes(
             programs=dataclasses.replace(
                 simulation.programs,
                 **{
-                    family: MappingProxyType(
+                    family: frozendict(
                         {
                             period: dataclasses.replace(
                                 program,
@@ -1471,13 +1466,13 @@ def _partial_fixed_params_into_regimes(
                     )
                 },
             ),
-            Q_and_F=MappingProxyType(
+            Q_and_F=frozendict(
                 {
                     period: functools.partial(func, **regime_fixed)
                     for period, func in simulation.Q_and_F.items()
                 }
             ),
-            next_state=MappingProxyType(
+            next_state=frozendict(
                 {
                     period: functools.partial(func, **regime_fixed)
                     for period, func in simulation.next_state.items()
@@ -1511,9 +1506,9 @@ def _partial_fixed_params_into_regimes(
             regime,
             solution=new_solve,
             simulation=new_simulate,
-            resolved_fixed_params=MappingProxyType(regime_fixed),
+            resolved_fixed_params=frozendict(regime_fixed),
         )
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _filter_kwargs_for_func(

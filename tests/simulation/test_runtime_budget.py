@@ -5,7 +5,6 @@ import gc
 import weakref
 from collections.abc import Callable, Mapping
 from functools import partial, partialmethod
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -47,7 +46,7 @@ def _runtime(*, budget: int, enable_jit: bool = True) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=enable_jit,
@@ -115,7 +114,7 @@ class _ControlledCompiler:
         self.executable_widths[id(compiled)] = width
         return CompiledSimulationProgram(
             executable=compiled,
-            static_kwargs=MappingProxyType({}),
+            static_kwargs=frozendict({}),
         )
 
 

@@ -11,8 +11,6 @@ different roles: the miniature below sends the wife's closed branch into a
 declares — and the husband's into a singleton, where he occupies none.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 
@@ -148,7 +146,7 @@ _PARAMS = {
 }
 
 
-def _simulate(*, wage: float) -> tuple[SimulationResult, MappingProxyType[str, int]]:
+def _simulate(*, wage: float) -> tuple[SimulationResult, frozendict[str, int]]:
     """Two rows — the wife and the husband of one household — at `wage`."""
     model = _make_model()
     solution = model.solve(params=_PARAMS, log_level="off")

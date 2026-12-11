@@ -4,7 +4,6 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, cast
 
 from _lcm.typing import JSONValue
@@ -195,7 +194,7 @@ class RegimeAnalysisResult:
 
 def _freeze(value: JSONValue) -> JSONValue:
     if isinstance(value, Mapping):
-        return MappingProxyType({key: _freeze(item) for key, item in value.items()})
+        return frozendict({key: _freeze(item) for key, item in value.items()})
     if isinstance(value, Sequence) and not isinstance(value, str):
         return tuple(_freeze(item) for item in value)
     return value

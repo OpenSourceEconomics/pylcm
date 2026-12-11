@@ -31,9 +31,9 @@ class UserMappingLeaf:
 
     Prevents `flatten_regime_namespace` from recursing into contents while
     allowing JAX to trace through array values. The `data` attribute is
-    deep-converted to immutable containers (`MappingProxyType`, `tuple`,
+    deep-converted to immutable containers (`frozendict`, `tuple`,
     `frozenset`) on construction; instances themselves are not hashable
-    (`__hash__ = None`), since `MappingProxyType` isn't.
+    (`__hash__ = None`), since the data can hold arrays.
 
     """
 
@@ -52,7 +52,7 @@ class UserMappingLeaf:
     def __repr__(self) -> str:
         return f"{type(self).__name__}({dict(self.data)!r})"
 
-    __hash__ = None  # MappingProxyType is not hashable
+    __hash__ = None  # the data can hold arrays, which are not hashable
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, UserMappingLeaf):

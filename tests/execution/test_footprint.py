@@ -11,7 +11,6 @@ import sys
 import textwrap
 from collections.abc import Hashable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -272,7 +271,7 @@ def _plan_resident_bytes(
     fold_dispatches: Mapping[tuple[int, RegimeName, RegimeName], Hashable],
     ledger: PlannedInputLiveness,
     footprints: Mapping[Hashable, ArtifactFootprint],
-) -> MappingProxyType[tuple[int, RegimeName], int]:
+) -> frozendict[tuple[int, RegimeName], int]:
     """Return the declared-read residency lower bound at each scheduled position.
 
     Each cell's inventory from `plan_resident_inventory`, asked without a
@@ -284,7 +283,7 @@ def _plan_resident_bytes(
         ledger=ledger,
         footprints=footprints,
     )
-    return MappingProxyType(
+    return frozendict(
         {cell: position.resident_bytes() for cell, position in inventory.items()}
     )
 
@@ -300,16 +299,16 @@ def test_a_retained_value_stays_resident_for_every_earlier_period() -> None:
         retained_artifacts=("V2", "V1", "V0"),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 2: ((_unit(period=2, regime="a", produces=("V2",)),),),
                 1: ((_unit(period=1, regime="a", produces=("V1",)),),),
                 0: ((_unit(period=0, regime="a", produces=("V0",)),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {
                 "V2": _footprint(size=10),
                 "V1": _footprint(size=10),
@@ -327,16 +326,16 @@ def test_a_released_artifact_leaves_the_footprint_after_its_last_consumer() -> N
         dispatch_accesses={(2, "a"): (), (1, "a"): ("leaf2",), (0, "a"): ()}
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 2: ((_unit(period=2, regime="a", produces=("leaf2",)),),),
                 1: ((_unit(period=1, regime="a"),),),
                 0: ((_unit(period=0, regime="a"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType({"leaf2": _footprint(size=7)}),
+        footprints=frozendict({"leaf2": _footprint(size=7)}),
     )
 
     assert (resident[(1, "a")], resident[(0, "a")]) == (7, 0)
@@ -349,15 +348,15 @@ def test_a_pinned_artifact_stays_resident_after_its_last_consumer() -> None:
         pinned_artifacts=("leaf1",),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("leaf1",)),),),
                 0: ((_unit(period=0, regime="a"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType({"leaf1": _footprint(size=7)}),
+        footprints=frozendict({"leaf1": _footprint(size=7)}),
     )
 
     assert resident[(0, "a")] == 7
@@ -367,18 +366,18 @@ def test_an_alias_group_is_resident_until_its_last_member_closes() -> None:
     """One rolled buffer is released only when every key on it reaches zero."""
     ledger = PlannedInputLiveness(
         dispatch_accesses={(1, "a"): ("rolled",), (0, "a"): ("root",)},
-        aliases=MappingProxyType({"rolled": "root"}),
+        aliases=frozendict({"rolled": "root"}),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("rolled",)),),),
                 0: ((_unit(period=0, regime="a"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType({"rolled": _footprint(size=7)}),
+        footprints=frozendict({"rolled": _footprint(size=7)}),
     )
 
     assert resident[(0, "a")] == 7
@@ -388,18 +387,18 @@ def test_two_keys_of_one_alias_group_are_sized_as_one_buffer() -> None:
     """One shared buffer costs its largest key's bytes, never their sum."""
     ledger = PlannedInputLiveness(
         dispatch_accesses={(1, "a"): (), (0, "a"): ("rolled", "root")},
-        aliases=MappingProxyType({"rolled": "root"}),
+        aliases=frozendict({"rolled": "root"}),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("rolled", "root")),),),
                 0: ((_unit(period=0, regime="a"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {"rolled": _footprint(size=10), "root": _footprint(size=6)}
         ),
     )
@@ -411,19 +410,19 @@ def test_a_shared_buffer_is_sized_once_and_gone_after_its_last_consumer() -> Non
     """The one buffer both keys name costs its largest key until both close."""
     ledger = PlannedInputLiveness(
         dispatch_accesses={(2, "a"): (), (1, "a"): ("rolled", "root"), (0, "a"): ()},
-        aliases=MappingProxyType({"rolled": "root"}),
+        aliases=frozendict({"rolled": "root"}),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 2: ((_unit(period=2, regime="a", produces=("rolled", "root")),),),
                 1: ((_unit(period=1, regime="a"),),),
                 0: ((_unit(period=0, regime="a"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {"rolled": _footprint(size=10), "root": _footprint(size=6)}
         ),
     )
@@ -439,10 +438,10 @@ def test_a_shared_buffer_is_sized_per_device_by_the_key_present_there() -> None:
             (0, "both"): ("rolled",),
             (0, "one"): ("root",),
         },
-        aliases=MappingProxyType({"rolled": "root"}),
+        aliases=frozendict({"rolled": "root"}),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: (
                     (
@@ -462,9 +461,9 @@ def test_a_shared_buffer_is_sized_per_device_by_the_key_present_there() -> None:
                 ),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {
                 "rolled": _footprint(size=10, devices=(0,)),
                 "root": _footprint(size=6, devices=(0, 1)),
@@ -481,7 +480,7 @@ def test_a_concurrent_unit_on_the_same_device_counts_its_outputs() -> None:
         dispatch_accesses={(0, "a"): (), (0, "b"): ()}, retained_artifacts=("Va", "Vb")
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 0: (
                     (
@@ -491,11 +490,9 @@ def test_a_concurrent_unit_on_the_same_device_counts_its_outputs() -> None:
                 ),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
-            {"Va": _footprint(size=5), "Vb": _footprint(size=3)}
-        ),
+        footprints=frozendict({"Va": _footprint(size=5), "Vb": _footprint(size=3)}),
     )
 
     assert (resident[(0, "a")], resident[(0, "b")]) == (3, 5)
@@ -507,7 +504,7 @@ def test_a_concurrent_unit_on_another_device_counts_nothing() -> None:
         dispatch_accesses={(0, "a"): (), (0, "b"): ()}, retained_artifacts=("Va", "Vb")
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 0: (
                     (
@@ -529,9 +526,9 @@ def test_a_concurrent_unit_on_another_device_counts_nothing() -> None:
                 ),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {
                 "Va": _footprint(size=5, devices=(0,)),
                 "Vb": _footprint(size=3, devices=(1,)),
@@ -549,7 +546,7 @@ def test_a_sharded_unit_reports_the_busiest_of_its_devices() -> None:
         retained_artifacts=("V1", "S"),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: (
                     (_unit(period=1, regime="single", devices=(1,), produces=("V1",)),),
@@ -566,9 +563,9 @@ def test_a_sharded_unit_reports_the_busiest_of_its_devices() -> None:
                 ),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {
                 "V1": _footprint(size=9, devices=(1,)),
                 "S": _footprint(size=2, devices=(0, 1)),
@@ -590,17 +587,15 @@ def test_a_fold_output_enters_the_footprint_at_its_period_end() -> None:
         retained_artifacts=("Vt1",),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="tgt", produces=("Vt1",)),),),
                 0: ((_unit(period=0, regime="src"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({(1, "src", "tgt"): "W1"}),
+        fold_dispatches=frozendict({(1, "src", "tgt"): "W1"}),
         ledger=ledger,
-        footprints=MappingProxyType(
-            {"Vt1": _footprint(size=4), "W1": _footprint(size=6)}
-        ),
+        footprints=frozendict({"Vt1": _footprint(size=4), "W1": _footprint(size=6)}),
     )
 
     assert resident[(0, "src")] == 10
@@ -612,15 +607,15 @@ def test_an_artifact_without_a_footprint_occupies_nothing() -> None:
         dispatch_accesses={(1, "a"): (), (0, "a"): ()}, retained_artifacts=("scalar",)
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("scalar",)),),),
                 0: ((_unit(period=0, regime="a"),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType({}),
+        footprints=frozendict({}),
     )
 
     assert resident[(0, "a")] == 0
@@ -630,10 +625,10 @@ def test_a_unit_of_an_unknown_period_is_refused() -> None:
     """Every wave's units must carry the period their mapping key names."""
     with pytest.raises(ValueError, match="period"):
         _plan_resident_bytes(
-            waves_by_period=MappingProxyType({1: ((_unit(period=0, regime="a"),),)}),
-            fold_dispatches=MappingProxyType({}),
+            waves_by_period=frozendict({1: ((_unit(period=0, regime="a"),),)}),
+            fold_dispatches=frozendict({}),
             ledger=PlannedInputLiveness(dispatch_accesses={}),
-            footprints=MappingProxyType({}),
+            footprints=frozendict({}),
         )
 
 
@@ -641,10 +636,10 @@ def test_a_footprint_the_ledger_does_not_know_is_refused() -> None:
     """Only artifacts of the immutable plan have a lifetime the walk can read."""
     with pytest.raises(ExecutionPlanningError, match="'stray'"):
         _plan_resident_bytes(
-            waves_by_period=MappingProxyType({0: ((_unit(period=0, regime="a"),),)}),
-            fold_dispatches=MappingProxyType({}),
+            waves_by_period=frozendict({0: ((_unit(period=0, regime="a"),),)}),
+            fold_dispatches=frozendict({}),
             ledger=PlannedInputLiveness(dispatch_accesses={(0, "a"): ()}),
-            footprints=MappingProxyType({"stray": _footprint(size=1)}),
+            footprints=frozendict({"stray": _footprint(size=1)}),
         )
 
 
@@ -652,12 +647,10 @@ def test_a_unit_whose_dispatch_the_ledger_does_not_plan_is_refused() -> None:
     """Every unit of the schedule commits, so the ledger must plan its dispatch."""
     with pytest.raises(ExecutionPlanningError, match="unplanned"):
         _plan_resident_bytes(
-            waves_by_period=MappingProxyType(
-                {0: ((_unit(period=0, regime="unplanned"),),)}
-            ),
-            fold_dispatches=MappingProxyType({}),
+            waves_by_period=frozendict({0: ((_unit(period=0, regime="unplanned"),),)}),
+            fold_dispatches=frozendict({}),
             ledger=PlannedInputLiveness(dispatch_accesses={(0, "a"): ()}),
-            footprints=MappingProxyType({}),
+            footprints=frozendict({}),
         )
 
 
@@ -668,15 +661,15 @@ def test_a_buffer_the_unit_is_handed_as_an_argument_is_not_charged() -> None:
         retained_artifacts=("V1",),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("V1",)),),),
                 0: ((_unit(period=0, regime="a", consumes=("V1",)),),),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType({"V1": _footprint(size=11)}),
+        footprints=frozendict({"V1": _footprint(size=11)}),
     )
 
     assert resident[(0, "a")] == 0
@@ -689,7 +682,7 @@ def test_a_buffer_another_unit_is_handed_stays_charged() -> None:
         retained_artifacts=("V1",),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("V1",)),),),
                 0: (
@@ -698,9 +691,9 @@ def test_a_buffer_another_unit_is_handed_stays_charged() -> None:
                 ),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType({"V1": _footprint(size=11)}),
+        footprints=frozendict({"V1": _footprint(size=11)}),
     )
 
     assert resident[(0, "b")] == 11
@@ -714,7 +707,7 @@ def test_an_argument_on_another_device_leaves_that_devices_charge_standing() -> 
         retained_artifacts=("root",),
     )
     resident = _plan_resident_bytes(
-        waves_by_period=MappingProxyType(
+        waves_by_period=frozendict(
             {
                 1: ((_unit(period=1, regime="a", produces=("rolled", "root")),),),
                 0: (
@@ -729,9 +722,9 @@ def test_an_argument_on_another_device_leaves_that_devices_charge_standing() -> 
                 ),
             }
         ),
-        fold_dispatches=MappingProxyType({}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=MappingProxyType(
+        footprints=frozendict(
             {
                 "rolled": _footprint(size=10, devices=(0,)),
                 "root": _footprint(size=6, devices=(0, 1)),
@@ -749,10 +742,10 @@ def test_transfer_scratch_is_immutable_and_never_compiler_excluded() -> None:
         live={},
         peer_bytes={0: 20, 1: 0},
         declared_inputs=(),
-        shared_copies=MappingProxyType(
+        shared_copies=frozendict(
             {"copy": ArtifactFootprint(bytes_per_device=100, device_ids=(0, 1))}
         ),
-        transfer_scratch_bytes=MappingProxyType({0: 7, 1: 19}),
+        transfer_scratch_bytes=frozendict({0: 7, 1: 19}),
     )
     assert inventory.resident_bytes() == 27
     assert (
@@ -782,7 +775,7 @@ def test_resident_breakdown_splits_the_busiest_device_into_its_total() -> None:
     remote = frozenset({"remote"})
     inventory = ResidentInventory(
         device_ids=(0, 1),
-        live=MappingProxyType(
+        live=frozendict(
             {
                 stored: {
                     "stored": _footprint(size=40, devices=(0, 1)),
@@ -792,13 +785,13 @@ def test_resident_breakdown_splits_the_busiest_device_into_its_total() -> None:
                 remote: {"remote": _footprint(size=9, devices=(1,))},
             }
         ),
-        peer_bytes=MappingProxyType({0: 3, 1: 0}),
+        peer_bytes=frozendict({0: 3, 1: 0}),
         declared_inputs=("read",),
-        fixed_bytes=MappingProxyType({1: 5}),
-        shared_copies=MappingProxyType(
+        fixed_bytes=frozendict({1: 5}),
+        shared_copies=frozendict(
             {"copy": ArtifactFootprint(bytes_per_device=100, device_ids=(1,))}
         ),
-        transfer_scratch_bytes=MappingProxyType({1: 7}),
+        transfer_scratch_bytes=frozendict({1: 7}),
         internal_bytes=11,
     )
 

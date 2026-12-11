@@ -52,7 +52,6 @@ import dataclasses
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import no_type_check
 
 import jax
@@ -101,7 +100,7 @@ type StochasticWeightsFunction = Callable[..., dict[str, FloatND | IntND]]
 class LotteryContractionSource:
     """What the source regime contributes to deciding a contraction."""
 
-    state_grids: MappingProxyType[StateName, Grid]
+    state_grids: frozendict[StateName, Grid]
     """Immutable mapping of the source's state names to their grids."""
 
     action_names: frozenset[ActionName]
@@ -285,8 +284,8 @@ class LotteryContraction:
         return tuple(lottery.weights for lottery in self.lotteries)
 
     def rewrite_bundle(
-        self, *, bundle: MappingProxyType[TransitionFunctionName, TransitionFunction]
-    ) -> MappingProxyType[TransitionFunctionName, TransitionFunction]:
+        self, *, bundle: frozendict[TransitionFunctionName, TransitionFunction]
+    ) -> frozendict[TransitionFunctionName, TransitionFunction]:
         """Return `bundle` with each contracted draw read at the current node.
 
         Args:
@@ -300,7 +299,7 @@ class LotteryContraction:
             lottery.law_name: _current_node_index(lottery=lottery)
             for lottery in self.lotteries
         }
-        return MappingProxyType(
+        return frozendict(
             {name: replaced.get(name, law) for name, law in bundle.items()}
         )
 
@@ -309,7 +308,7 @@ class LotteryContraction:
         *,
         target_regime_name: RegimeName,
         transition_plans: TargetTransitionPlans,
-        bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+        bundle: frozendict[TransitionFunctionName, TransitionFunction],
     ) -> TargetTransitionPlans:
         """Return `transition_plans` with the contracted draws no longer lotteries.
 
@@ -338,16 +337,16 @@ class LotteryContraction:
         }
         rewritten = dataclasses.replace(
             plan,
-            lotteries=MappingProxyType(
+            lotteries=frozendict(
                 {
                     name: info
                     for name, info in plan.lotteries.items()
                     if name not in contracted
                 }
             ),
-            outputs=MappingProxyType(outputs),
+            outputs=frozendict(outputs),
         )
-        return MappingProxyType({**transition_plans, target_regime_name: rewritten})
+        return frozendict({**transition_plans, target_regime_name: rewritten})
 
     def rewrite_v_interpolation_info(
         self,
@@ -367,7 +366,7 @@ class LotteryContraction:
         """
         return dataclasses.replace(
             v_interpolation_info,
-            discrete_states=MappingProxyType(
+            discrete_states=frozendict(
                 {
                     **v_interpolation_info.discrete_states,
                     **{
@@ -382,7 +381,7 @@ class LotteryContraction:
 def plan_lottery_contraction(
     *,
     target_regime_name: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     v_interpolation_info: VInterpolationInfo,
@@ -409,7 +408,7 @@ def plan_lottery_contraction(
 
     """
     plan = transition_plans[target_regime_name]
-    available = MappingProxyType(
+    available = frozendict(
         {name: law for name, law in bundle.items() if not plan.is_lottery(name)}
     )
     lotteries = tuple(
@@ -448,8 +447,8 @@ def _plan_one_lottery(
     *,
     target_regime_name: RegimeName,
     law_name: TransitionFunctionName,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
-    available: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
+    available: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     plan: TargetTransitionPlan,
@@ -482,7 +481,7 @@ def _plan_one_lottery(
     weights = get_next_stochastic_weights_function(
         regime_name=target_regime_name,
         functions=functions,
-        transitions=MappingProxyType({**available, law_name: bundle[law_name]}),
+        transitions=frozendict({**available, law_name: bundle[law_name]}),
         transition_plans=transition_plans,
     )
     weight_arg_names = tuple(inspect.signature(weights).parameters)

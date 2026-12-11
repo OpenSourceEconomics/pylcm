@@ -28,7 +28,6 @@ import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final, cast
 
 import h5py
@@ -79,14 +78,14 @@ class FragmentPanel:
     regimes: tuple[tuple[RegimeName, tuple[int, ...]], ...]
     """Each regime of the raw results and its periods, in their order."""
 
-    leaves: MappingProxyType[LeafAddress, np.ndarray]
+    leaves: frozendict[LeafAddress, np.ndarray]
     """Per `(regime, period, field, key)`, the rows of one raw-result leaf.
 
     `key` names an entry of a mapping field (`actions`, `states`) and is `None`
     for an array field. Leaves are in raw-result order.
     """
 
-    layouts: MappingProxyType[LeafAddress, MappingProxyType[str, JSONValue]]
+    layouts: frozendict[LeafAddress, frozendict[str, JSONValue]]
     """Per leaf, the JSON description of the device layout the job produced it on.
 
     Devices are positions in the model's selected devices, never device ids.
@@ -112,16 +111,16 @@ class Fragment:
     plan_id: str
     """Identifier of the plan the job ran."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, JSONValue]
     """The model, parameter and build identity the job reproduced."""
 
-    execution: MappingProxyType[str, JSONValue]
+    execution: frozendict[str, JSONValue]
     """Backend, devices and budget the job ran on."""
 
     coordinates: tuple[Coordinate, ...]
     """Every solved `(period, regime)`, in the order the solve published them."""
 
-    values: MappingProxyType[int, MappingProxyType[Coordinate, np.ndarray]]
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]]
     """Per code, its value block at each coordinate, in `coordinates` order."""
 
     panel: FragmentPanel | None
@@ -476,14 +475,11 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         codes=codes,
         plan_sha256=str(manifest["plan_sha256"]),
         plan_id=str(manifest["plan_id"]),
-        identity=MappingProxyType(cast("dict[str, JSONValue]", manifest["identity"])),
-        execution=MappingProxyType(cast("dict[str, JSONValue]", manifest["execution"])),
+        identity=frozendict(cast("dict[str, JSONValue]", manifest["identity"])),
+        execution=frozendict(cast("dict[str, JSONValue]", manifest["execution"])),
         coordinates=coordinates,
-        values=MappingProxyType(
-            {
-                code: MappingProxyType(code_blocks)
-                for code, code_blocks in blocks.items()
-            }
+        values=frozendict(
+            {code: frozendict(code_blocks) for code, code_blocks in blocks.items()}
         ),
         panel=panel,
     )
@@ -587,7 +583,7 @@ def _read_panel(
         msg = f"Fragment {path.name} requires one-dimensional int64 original rows."
         raise SolutionIntegrityError(msg)
     leaves: dict[LeafAddress, np.ndarray] = {}
-    layouts: dict[LeafAddress, MappingProxyType[str, JSONValue]] = {}
+    layouts: dict[LeafAddress, frozendict[str, JSONValue]] = {}
     for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"]):
         identity = _require_exact_dict(value=leaf["identity"], label="raw leaf address")
         if (
@@ -609,7 +605,7 @@ def _read_panel(
             msg = f"Fragment {path.name} publishes duplicate panel address {address!r}."
             raise SolutionIntegrityError(msg)
         leaves[address] = _read_leaf(path=path, file=file, entry=leaf, listed=listed)
-        layouts[address] = MappingProxyType(
+        layouts[address] = frozendict(
             _require_exact_dict(value=leaf["layout"], label="raw leaf layout")
         )
     return FragmentPanel(
@@ -632,8 +628,8 @@ def _read_panel(
             )
             for regime, periods in cast("list[list[JSONValue]]", entry["regimes"])
         ),
-        leaves=MappingProxyType(leaves),
-        layouts=MappingProxyType(layouts),
+        leaves=frozendict(leaves),
+        layouts=frozendict(layouts),
     )
 
 

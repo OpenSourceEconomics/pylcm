@@ -2,7 +2,6 @@
 
 import dataclasses
 import importlib
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -101,7 +100,7 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
             tuple(getattr(record, field.name) for field in dataclasses.fields(record))
         )
     )
-    spaces = MappingProxyType(
+    spaces = frozendict(
         {
             name: regime.solution.state_action_space(
                 regime_params=regime_kernel_params(result.flat_params, regime_name=name)

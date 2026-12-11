@@ -21,7 +21,6 @@ edge:
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, cast
 
 import numpy as np
@@ -83,7 +82,7 @@ type _FixedValue = EconFunctionArg | HostArray | np.generic
 class FixedRegimeSupport:
     """Keep the reduced declarations and exact consumed fixed-key provenance."""
 
-    user_regimes: MappingProxyType[RegimeName, UserRegime]
+    user_regimes: frozendict[RegimeName, UserRegime]
     """Regimes without the declarations toward removed edges."""
 
     laws: RegimeLaws
@@ -92,9 +91,7 @@ class FixedRegimeSupport:
     consumed_param_keys: frozenset[str]
     """Supplied flat keys used to prove a removed cell constant and zero."""
 
-    removed_edge_reads: MappingProxyType[
-        RegimeName, MappingProxyType[str, tuple[RegimeName, ...]]
-    ]
+    removed_edge_reads: frozendict[RegimeName, frozendict[str, tuple[RegimeName, ...]]]
     """Per regime, each state or action read by a declaration removed with its
     zero edge, and the targets of those edges; used only in error messages."""
 
@@ -116,9 +113,7 @@ def prune_fixed_regime_support(
     consumed: set[str] = set()
     result: dict[RegimeName, UserRegime] = {}
     pruned_laws: dict[RegimeName, RegimeLaw] = {}
-    removed_edge_reads: dict[
-        RegimeName, MappingProxyType[str, tuple[RegimeName, ...]]
-    ] = {}
+    removed_edge_reads: dict[RegimeName, frozendict[str, tuple[RegimeName, ...]]] = {}
     for name, regime in user_regimes.items():
         transition, removed, law_keys = _prune_regime_transition(
             regime_name=name,
@@ -156,10 +151,10 @@ def prune_fixed_regime_support(
             _states_covered_only_by_removed_joints(
                 regime=regime, joint_transitions=joint_transitions
             ),
-            MappingProxyType({}),
+            frozendict({}),
         )
         variables = set(regime.states) | set(regime.actions)
-        removed_edge_reads[name] = MappingProxyType(
+        removed_edge_reads[name] = frozendict(
             {
                 variable: tuple(
                     sorted(target for target, read in reads.items() if variable in read)
@@ -176,10 +171,10 @@ def prune_fixed_regime_support(
             gated_edges=laws[name].gated_edges,
         )
     return FixedRegimeSupport(
-        user_regimes=MappingProxyType(result),
-        laws=MappingProxyType(pruned_laws),
+        user_regimes=frozendict(result),
+        laws=frozendict(pruned_laws),
         consumed_param_keys=frozenset(consumed),
-        removed_edge_reads=MappingProxyType(removed_edge_reads),
+        removed_edge_reads=frozendict(removed_edge_reads),
     )
 
 
@@ -189,7 +184,7 @@ def _prune_regime_transition(
     regime: UserRegime,
     law: RegimeLaw,
     fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
-) -> tuple[RegimeTransitionLaw, MappingProxyType[Side, frozenset[str]], frozenset[str]]:
+) -> tuple[RegimeTransitionLaw, frozendict[Side, frozenset[str]], frozenset[str]]:
     """Remove zero cells, keeping a joint-lottery edge in both phases or neither.
 
     A joint kernel is declared once for both phases, so its edge can leave the
@@ -211,7 +206,7 @@ def _prune_regime_transition(
             consumed=consumed,
             protected=protected,
         )
-        removed: MappingProxyType[Side, frozenset[str]] = MappingProxyType(
+        removed: frozendict[Side, frozenset[str]] = frozendict(
             {
                 side: _targets(law=law.transition, side=side)
                 - _targets(law=transition, side=side)
@@ -275,7 +270,7 @@ def _trim_joint_transitions(
     fixed_flat: Mapping[QualifiedName, UserParamsLeaf],
     consumed: set[str],
     reads: dict[RegimeName, set[str]],
-) -> MappingProxyType[RegimeName, Mapping[str, _JointDeclaration]]:
+) -> frozendict[RegimeName, Mapping[str, _JointDeclaration]]:
     """Omit joint kernels toward targets removed in both phases at every age."""
     node_names = frozenset(
         kernel_name
@@ -307,7 +302,7 @@ def _trim_joint_transitions(
                             reads=reads.setdefault(target, set()),
                         )
                     )
-    return MappingProxyType(
+    return frozendict(
         {
             target: kernels
             for target, kernels in regime.joint_transitions.items()
@@ -475,7 +470,7 @@ def _prune_cells(
         # validator; it must not become an empty law or a terminal regime.
         return law
     consumed.update(removed_keys)
-    return MappingProxyType(retained)
+    return frozendict(retained)
 
 
 def _evaluate_fixed_function(
@@ -615,7 +610,7 @@ def _canonicalize_fixed_leaf(
     canonical = cast_params_to_canonical_dtypes(
         cast(
             "FlatParams",
-            MappingProxyType({regime_name: MappingProxyType({qname: value})}),
+            frozendict({regime_name: frozendict({qname: value})}),
         ),
         array_writer=materializer,
         roles={qname_from_tree_path((regime_name, qname)): role},
@@ -694,7 +689,7 @@ def _trim_state_side(
 ) -> StateTransitionEntry:
     """Keep a bare law, or the explicit target cells still needed in this phase."""
     if isinstance(law, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {target: cell for target, cell in law.items() if target not in removed}
         )
     return law

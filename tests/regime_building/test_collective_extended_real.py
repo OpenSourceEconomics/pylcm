@@ -35,7 +35,6 @@ from fractions import Fraction
 # measured), enough to reverse a non-tied action or an IR/dissolution flag.
 # `_product_masked_average*` run that recipe in-process so each bit-identity
 # test can PROVE the difference is live on its fixture, without touching `src/`.
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -866,7 +865,7 @@ def _utility_m(labor_supply_f: DiscreteAction) -> FloatND:
 
 def _build_terminal_regime(
     *,
-    utilities: Mapping[str, UserFunction] = MappingProxyType(
+    utilities: Mapping[str, UserFunction] = frozendict(
         {"f": _utility_f, "m": _utility_m}
     ),
     objective: ParetoObjective | None = None,

@@ -27,7 +27,6 @@ so it does not depend on which states are sharded.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 from _lcm.engine import GridRecomputationRoute, Regime
@@ -76,7 +75,7 @@ class InvariantPhaseAnalysis:
     phase: Phase
     """The analysed phase."""
 
-    carrying_periods: MappingProxyType[RegimeName, tuple[int, ...]]
+    carrying_periods: frozendict[RegimeName, tuple[int, ...]]
     """Per regime carrying the state in this phase, its active periods."""
 
     preserving_edges: tuple[RegimeEdge, ...]
@@ -132,7 +131,7 @@ def analyze_invariant_components(
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     ages: TimeAxis,
     fixed_component_splits: Mapping[StateName, FixedComponentSplit],
-) -> MappingProxyType[StateName, InvariantComponent]:
+) -> frozendict[StateName, InvariantComponent]:
     """Analyse every identity-law state of a built model.
 
     Args:
@@ -194,7 +193,7 @@ def analyze_invariant_components(
             solve=analyses["solve"],
             simulate=analyses["simulate"],
         )
-    return MappingProxyType(components)
+    return frozendict(components)
 
 
 def fail_if_invariant_blocking_is_unsafe(
@@ -329,7 +328,7 @@ def _analyze_phase(
     )
     return InvariantPhaseAnalysis(
         phase=phase,
-        carrying_periods=MappingProxyType(
+        carrying_periods=frozendict(
             {
                 name: tuple(
                     step

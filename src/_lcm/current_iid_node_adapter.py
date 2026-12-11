@@ -21,7 +21,6 @@ The adapter keeps the `shocks=` contract at the model boundary:
 import dataclasses
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -138,7 +137,7 @@ class NodeAxisInputs:
                         f"has invalid shape {values.shape}."
                     )
                 normalized[name] = type(item)(values=values)
-            object.__setattr__(self, field_name, MappingProxyType(normalized))
+            object.__setattr__(self, field_name, frozendict(normalized))
 
     def realise(
         self,
@@ -238,7 +237,7 @@ class NodeAxisInputs:
                     "outside the law's support, or a base coordinate is not finite."
                 )
             physical.update(values)
-        return MappingProxyType(physical)
+        return frozendict(physical)
 
     def transition_shocks(
         self,
@@ -262,7 +261,7 @@ class NodeAxisInputs:
             in {shock for group in self.groups.values() for shock in group.shocks}
         )
         if not names:
-            return MappingProxyType({})
+            return frozendict({})
         rows = (
             agent_slice.rows
             if isinstance(agent_slice, AgentRows)
@@ -285,7 +284,7 @@ class NodeAxisInputs:
                 for shock in (name.removeprefix("supplied_shock__"),)
             },
         )
-        return MappingProxyType(
+        return frozendict(
             {name: physical[name.removeprefix("supplied_shock__")] for name in names}
         )
 
@@ -318,9 +317,9 @@ class NodeAxisAdapter:
 
     def present_regimes(
         self, *, regimes: Mapping[RegimeName, Regime]
-    ) -> MappingProxyType[RegimeName, Regime]:
+    ) -> frozendict[RegimeName, Regime]:
         """Return the regimes with their declared shock groups and no node states."""
-        return MappingProxyType(
+        return frozendict(
             {
                 name: regime.replace(
                     states={
@@ -411,9 +410,9 @@ class NodeAxisAdapter:
         result the caller passed, if any.
         """
         # The adapter owns this boundary of the result.
-        result._raw_results = MappingProxyType(  # noqa: SLF001
+        result._raw_results = frozendict(  # noqa: SLF001
             {
-                regime_name: MappingProxyType(
+                regime_name: frozendict(
                     {
                         period: self._shocks_out_of_states(data)
                         for period, data in periods.items()
@@ -426,7 +425,7 @@ class NodeAxisAdapter:
         result._metadata = dataclasses.replace(  # noqa: SLF001
             metadata,
             state_names=self._hide(metadata.state_names),
-            regime_to_states=MappingProxyType(
+            regime_to_states=frozendict(
                 {
                     name: self._hide(states)
                     for name, states in metadata.regime_to_states.items()
@@ -437,9 +436,9 @@ class NodeAxisAdapter:
         if replayed is None:
             return result
         schemas = replayed.metadata.value_schemas
-        result._step_to_regime_to_V_arr = MappingProxyType(  # noqa: SLF001
+        result._step_to_regime_to_V_arr = frozendict(  # noqa: SLF001
             {
-                period: MappingProxyType(
+                period: frozendict(
                     {
                         regime_name: self._integrate(
                             value=value,
@@ -536,7 +535,7 @@ class NodeAxisAdapter:
                 )
             else:
                 initial = {**initial, **other_entries, **physical}
-            return initial, MappingProxyType({**state_paths, **other_paths}), seed, bank
+            return initial, frozendict({**state_paths, **other_paths}), seed, bank
         physical: dict[ShockName, FloatND] = {}
         for group_name, group in self.groups.items():
             physical.update(
@@ -552,7 +551,7 @@ class NodeAxisAdapter:
             initial = {**initial, **other_entries}
         return (
             initial,
-            MappingProxyType({**state_paths, **physical, **other_paths}),
+            frozendict({**state_paths, **physical, **other_paths}),
             seed,
             None,
         )
@@ -570,14 +569,14 @@ class NodeAxisAdapter:
             return data
         return dataclasses.replace(
             data,
-            states=MappingProxyType(
+            states=frozendict(
                 {
                     name: value
                     for name, value in data.states.items()
                     if name not in self.processes
                 }
             ),
-            shocks=MappingProxyType({**data.shocks, **moved}),
+            shocks=frozendict({**data.shocks, **moved}),
         )
 
     def _integrate(self, *, value: FloatND, axis_names: tuple[str, ...]) -> FloatND:
@@ -710,15 +709,15 @@ def adapt_declaration(
             else regime
         )
     return (
-        MappingProxyType(internal),
-        MappingProxyType(
+        frozendict(internal),
+        frozendict(
             {name: group for name, group in shocks.items() if name not in adapted}
         ),
         NodeAxisAdapter(
-            declared_groups=MappingProxyType(dict(shocks)),
-            groups=MappingProxyType(adapted),
-            processes=MappingProxyType(processes),
-            regime_shocks=MappingProxyType(
+            declared_groups=frozendict(dict(shocks)),
+            groups=frozendict(adapted),
+            processes=frozendict(processes),
+            regime_shocks=frozendict(
                 {
                     name: regimes[name].shocks
                     for name, regime in internal.items()
@@ -805,7 +804,7 @@ class _ShockNodeProcess(_IIDProcess):
         )
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         del params
         ((name, law),) = self.group.shocks.items()
@@ -907,7 +906,7 @@ def _realise_group_paths(
             "supplied physical value lies outside the law's support, or a base "
             "coordinate is not finite."
         )
-    return MappingProxyType(dict(physical))
+    return frozendict(dict(physical))
 
 
 # Realisation programs by shock group and override kinds. A model's groups are
@@ -946,11 +945,11 @@ def _cell_program(
             group_name: ShockBinding(
                 group=group,
                 state_inputs=frozenset(),
-                state_domains=MappingProxyType({}),
-                categorical_domains=MappingProxyType({}),
-                functions=MappingProxyType({}),
-                params_template=MappingProxyType({}),
-                param_roles=MappingProxyType({}),
+                state_domains=frozendict({}),
+                categorical_domains=frozendict({}),
+                functions=frozendict({}),
+                params_template=frozendict({}),
+                param_roles=frozendict({}),
                 callable_parameters=frozenset(),
             )
         }

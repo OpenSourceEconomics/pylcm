@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -65,10 +64,10 @@ class DiagnosticBinding:
     """One exact operation with abstract inputs; executable out_info owns its shape."""
 
     function: Callable[..., PytreeValue]
-    arguments: MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     agent_arg_names: tuple[ReferenceName, ...]
-    static_arguments: MappingProxyType[str, StaticArgument] = field(
-        default_factory=lambda: MappingProxyType({})
+    static_arguments: frozendict[str, StaticArgument] = field(
+        default_factory=lambda: frozendict({})
     )
     agent_outputs: bool = False
 
@@ -105,14 +104,14 @@ def diagnostic_bindings(
         bindings.append(
             DiagnosticBinding(
                 function=period_value_flags,
-                arguments=MappingProxyType({"values": values, "in_regime": in_regime}),
+                arguments=frozendict({"values": values, "in_regime": in_regime}),
                 agent_arg_names=("values", "in_regime"),
             )
         )
         bindings.extend(
             DiagnosticBinding(
                 function=owned_value_nan_count,
-                arguments=MappingProxyType({"value": value, "in_regime": mask}),
+                arguments=frozendict({"value": value, "in_regime": mask}),
                 agent_arg_names=("value", "in_regime"),
             )
             for value, mask in zip(values, in_regime, strict=True)
@@ -121,14 +120,14 @@ def diagnostic_bindings(
         bindings.append(
             DiagnosticBinding(
                 function=transition_counts,
-                arguments=MappingProxyType(
+                arguments=frozendict(
                     {
                         "prev_regime_ids": prev_regime_ids,
                         "new_regime_ids": new_regime_ids,
                     }
                 ),
                 agent_arg_names=("prev_regime_ids", "new_regime_ids"),
-                static_arguments=MappingProxyType({"sorted_ids": sorted_ids}),
+                static_arguments=frozendict({"sorted_ids": sorted_ids}),
             )
         )
     return tuple(bindings)

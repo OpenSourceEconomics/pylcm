@@ -16,7 +16,6 @@ import inspect
 import operator
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import Literal, NamedTuple, cast, no_type_check
 
 import jax
@@ -124,7 +123,7 @@ from lcm.typing import (
 # feasibility, the continuation `CE`, `Q`, and the active regimes' transition
 # probabilities.
 type Intermediates = tuple[
-    FloatND, BoolND, FloatND, FloatND, MappingProxyType[RegimeName, FloatND]
+    FloatND, BoolND, FloatND, FloatND, frozendict[RegimeName, FloatND]
 ]
 
 # What the utilities-and-feasibility evaluation returns at a cell: each felicity
@@ -228,8 +227,8 @@ class _BoundUtilitiesAndF:
 # What the continuation aggregator returns at a cell: `CE` and the active
 # regimes' transition probabilities, then the landing counts when it counts any.
 type ContinuationAggregate = (
-    tuple[FloatND, MappingProxyType[RegimeName, FloatND]]
-    | tuple[FloatND, MappingProxyType[RegimeName, FloatND], IntND]
+    tuple[FloatND, frozendict[RegimeName, FloatND]]
+    | tuple[FloatND, frozendict[RegimeName, FloatND], IntND]
 )
 
 
@@ -631,7 +630,7 @@ class _Intermediates:
             arg_names=self.kernel.arg_names,
             return_annotation=(
                 "tuple[FloatND, FloatND, FloatND, FloatND, "
-                "MappingProxyType[RegimeName, FloatND]]"
+                "frozendict[RegimeName, FloatND]]"
             ),
             name="compute_intermediates",
         )
@@ -639,7 +638,7 @@ class _Intermediates:
     @no_type_check
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> Intermediates:
         """Compute all Q_and_F intermediates."""
@@ -653,7 +652,7 @@ class _Intermediates:
             parts.F,
             parts.CE,
             parts.Q,
-            MappingProxyType(
+            frozendict(
                 {
                     target: probs[target]
                     for target in (
@@ -746,7 +745,7 @@ class _TerminalCollectiveQAndF:
     @no_type_check
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> tuple[FloatND, BoolND]:
         """Stacked per-member utilities and the shared feasibility mask.
@@ -770,7 +769,7 @@ class _TerminalCollectiveQAndF:
     @no_type_check
     def parts(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],  # noqa: ARG002
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG002
         **states_actions_params: QAndFArg,
     ) -> QAndFParts:
         """Stacked per-member utilities, the shared mask, zero continuation and Q."""
@@ -780,7 +779,7 @@ class _TerminalCollectiveQAndF:
 
     def evaluated(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],  # noqa: ARG002
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG002
         **states_actions_params: QAndFArg,
     ) -> EvaluatedQAndF:
         """Keep shared bound integrity from the members' terminal flow pass."""
@@ -909,7 +908,7 @@ class GatedContinuationSpec:
 class GatedContinuationSchedule:
     """One gated edge's continuation specs, keyed by the period they fold at."""
 
-    by_period: MappingProxyType[int, GatedContinuationSpec]
+    by_period: frozendict[int, GatedContinuationSpec]
     """Specs keyed by FOLD period. A source standing at `t` reads the `t + 1`
     entry: that is the period whose value arrays the edge folds, and whose
     grids its projected readers close over. Keyed by period for the reason
@@ -991,7 +990,7 @@ def _build_same_period_ref_reader(
     v_interpolation_info: VInterpolationInfo,
     functions: EconFunctionsMapping,
     deterministic_transitions: Mapping[TransitionFunctionName, TransitionFunction] = (
-        MappingProxyType({})
+        frozendict({})
     ),
     v_mapping_arg: ReferenceName = SAME_PERIOD_V_ARG,
     params_mapping_arg: ReferenceName = SAME_PERIOD_PARAMS_ARG,
@@ -1103,8 +1102,8 @@ def _build_same_period_ref_reader(
     return _SamePeriodReferenceReader(
         ref=ref,
         v_interpolation_info=v_interpolation_info,
-        projection_funcs=MappingProxyType(projection_funcs),
-        projection_args=MappingProxyType(projection_args),
+        projection_funcs=frozendict(projection_funcs),
+        projection_args=frozendict(projection_args),
         interpolator=interpolator,
         interpolator_extra_qnames=interpolator_extra_qnames,
         v_mapping_arg=v_mapping_arg,
@@ -1121,13 +1120,13 @@ class _SamePeriodReferenceReader:
     """The resolved reference declaration."""
     v_interpolation_info: VInterpolationInfo
     """V-interpolation info of the reference regime."""
-    projection_funcs: MappingProxyType[StateName, Callable[..., FloatND]]
+    projection_funcs: frozendict[StateName, Callable[..., FloatND]]
     """Per reference state, its projection concatenated with the DAG."""
-    projection_args: MappingProxyType[StateName, tuple[str, ...]]
+    projection_args: frozendict[StateName, tuple[str, ...]]
     """Per reference state, the arguments its projection reads."""
     interpolator: Callable[..., FloatND]
     """Interpolates the reference regime's V at the projected coordinates."""
-    interpolator_extra_qnames: MappingProxyType[str, str]
+    interpolator_extra_qnames: frozendict[str, str]
     """Mapping of the interpolator's runtime grid helpers to their reference qnames."""
     v_mapping_arg: ReferenceName
     """Keyword carrying the mapping of reference regimes to V arrays."""
@@ -1183,7 +1182,7 @@ def _reference_interpolator_param_qnames(
     *,
     extra_args: frozenset[ReferenceName],
     ref: ResolvedProjectedRegimeValue,
-) -> MappingProxyType[str, str]:
+) -> frozendict[str, str]:
     """Map each extra interpolator input to its qname in the REFERENCE namespace.
 
     `get_V_interpolator` derives its runtime
@@ -1218,7 +1217,7 @@ def _reference_interpolator_param_qnames(
             )
             raise NotImplementedError(msg)
         qnames[arg] = arg.removeprefix(_REF_STATE_PREFIX)
-    return MappingProxyType(qnames)
+    return frozendict(qnames)
 
 
 def _lookup_reference_params(
@@ -1226,7 +1225,7 @@ def _lookup_reference_params(
     qnames: Mapping[str, str],
     regime_to_params: Mapping[RegimeName, Mapping[str, ParamsLeaf]],
     ref_regime: RegimeName,
-) -> MappingProxyType[str, ParamsLeaf]:
+) -> frozendict[str, ParamsLeaf]:
     """Resolve a reader's interpolation helpers in the REFERENCE regime's params.
 
     See `SAME_PERIOD_PARAMS_ARG`.
@@ -1236,7 +1235,7 @@ def _lookup_reference_params(
             do not carry a helper the reference regime's own grid needs.
     """
     if not qnames:
-        return MappingProxyType({})
+        return frozendict({})
     if ref_regime not in regime_to_params:
         msg = (
             f"Reading regime '{ref_regime}''s same-period V requires that "
@@ -1256,7 +1255,7 @@ def _lookup_reference_params(
             )
             raise KeyError(msg)
         resolved[arg] = ref_params[qname]
-    return MappingProxyType(resolved)
+    return frozendict(resolved)
 
 
 def get_Q_and_F_collective(
@@ -1270,7 +1269,7 @@ def get_Q_and_F_collective(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     koopmans_aggregator: EconFunction,
     objective_aggregator: EconFunction | None = None,
     members: tuple[str, ...],
@@ -1279,9 +1278,7 @@ def get_Q_and_F_collective(
     | None = None,
     co_map_state_names: tuple[StateName, ...] = (),
     continuation_functions: EconFunctionsMapping | None = None,
-    gated_continuations: Mapping[RegimeName, GatedContinuationSpec] = MappingProxyType(
-        {}
-    ),
+    gated_continuations: Mapping[RegimeName, GatedContinuationSpec] = frozendict({}),
     count_raise_landings: bool = False,
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     lottery_contraction_source: LotteryContractionSource | None = None,
@@ -1433,7 +1430,7 @@ def get_Q_and_F_collective(
         member_certainty_equivalents=tuple(
             (
                 each,
-                MappingProxyType({arg: f"{entry}__{arg}" for arg in each.param_names}),
+                frozendict({arg: f"{entry}__{arg}" for arg in each.param_names}),
             )
             for entry, each in certainty_equivalent_slots
         ),
@@ -1533,7 +1530,7 @@ class _CollectiveQAndF:
     @no_type_check
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> tuple[FloatND, BoolND]:
         """Per-member state-action values and the shared feasibility mask.
@@ -1561,7 +1558,7 @@ class _CollectiveQAndF:
 
     def parts(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> QAndFParts:
         """Keep the members' continuation integrity from the ordinary flow pass."""
@@ -1573,7 +1570,7 @@ class _CollectiveQAndF:
 
     def evaluated(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> EvaluatedQAndF:
         """Preserve actual floor integrity through the members' continuation and F."""
@@ -1592,7 +1589,7 @@ class _CollectiveQAndF:
     def _parts_from_utilities(
         self,
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         utilities_and_F: UtilitiesAndF,
         states_actions_params: QAndFKwargs,
     ) -> tuple[QAndFParts, tuple[IntND, ...]]:
@@ -1823,7 +1820,7 @@ def evaluate_projected_readers(
     readers: tuple[ProjectedLandingReader, ...],
     landing_states: Mapping[StateName, ContinuousState | DiscreteState],
     other_values: QAndFKwargs,
-) -> MappingProxyType[str, FloatND]:
+) -> frozendict[str, FloatND]:
     """Read each projected reference at one landing point.
 
     A leg fallback names another regime's value at coordinates a projection
@@ -1845,7 +1842,7 @@ def evaluate_projected_readers(
         Dict of reader name to the value read at the landing.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             reader.name: reader.reader(
                 **{arg: landing_states[arg] for arg in reader.state_args},
@@ -1892,7 +1889,7 @@ def _get_pointwise_gated_interpolator(
     draw_resolution: _NodeDrawResolution | None = None,
     landing_counter: Callable[..., IntND] | None = None,
     fallback_checks: tuple[tuple[str, tuple[tuple[StateName, Float1D], ...]], ...] = (),
-    process_nodes: Mapping[TransitionFunctionName, Float1D] = MappingProxyType({}),
+    process_nodes: Mapping[TransitionFunctionName, Float1D] = frozendict({}),
 ) -> Callable[..., FloatND | tuple[FloatND, IntND]]:
     """Read a gated edge's operand surfaces at the landing point, then gate.
 
@@ -2029,7 +2026,7 @@ def _get_pointwise_gated_interpolator(
         interpolator_args=interpolator_args,
         context_args=frozenset(context_args),
         reader_names=frozenset(reader_names),
-        landing_names=MappingProxyType(landing_names),
+        landing_names=frozendict(landing_names),
         last_period=last_period,
         target_ages=target_ages,
         resolve_at_node=resolve_at_node,
@@ -2039,7 +2036,7 @@ def _get_pointwise_gated_interpolator(
         landing_counter=landing_counter,
         landing_counter_args=tuple(sorted(landing_counter_args)),
         fallback_checks=fallback_checks,
-        process_nodes=MappingProxyType(dict(process_nodes)),
+        process_nodes=frozendict(dict(process_nodes)),
         arg_names=tuple(outer_arg_names),
     )
 
@@ -2064,7 +2061,7 @@ class _PointwiseGatedInterpolator:
     """Engine context the gate or a reader names, bound to the target's period."""
     reader_names: frozenset[str]
     """Names of the projected readers."""
-    landing_names: MappingProxyType[str, str]
+    landing_names: frozendict[str, str]
     """Per state read at the landing, its `next_<state>` coordinate name."""
     last_period: int
     """The last model period, clipping the target period."""
@@ -2092,8 +2089,8 @@ class _PointwiseGatedInterpolator:
         field(default=(), metadata={"fingerprint_omit_if_default": True})
     )
     """Per fallback reader name, the raise-rule grids it projects onto."""
-    process_nodes: MappingProxyType[TransitionFunctionName, Float1D] = field(
-        default=MappingProxyType({}), metadata={"fingerprint_omit_if_default": True}
+    process_nodes: frozendict[TransitionFunctionName, Float1D] = field(
+        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Per enumerated process landing, keyed `next_<state>`, its nodes."""
 
@@ -2297,16 +2294,14 @@ def _get_compute_CE(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     certainty_equivalent: CertaintyEquivalent | None,
     co_map_state_names: tuple[StateName, ...],
     n_members: int,
     member_certainty_equivalents: tuple[
-        tuple[CertaintyEquivalent, MappingProxyType[str, str]], ...
+        tuple[CertaintyEquivalent, frozendict[str, str]], ...
     ] = (),
-    gated_continuations: Mapping[RegimeName, GatedContinuationSpec] = MappingProxyType(
-        {}
-    ),
+    gated_continuations: Mapping[RegimeName, GatedContinuationSpec] = frozendict({}),
     flat_param_names: frozenset[QualifiedName] | None = None,
     count_raise_landings: bool = False,
     lottery_contraction_source: LotteryContractionSource | None = None,
@@ -2435,7 +2430,7 @@ def _get_compute_CE(
         target_regime_name: _build_target_continuation(
             target_regime_name=target_regime_name,
             functions=functions,
-            bundle=transitions.get(target_regime_name, MappingProxyType({})),
+            bundle=transitions.get(target_regime_name, frozendict({})),
             transition_plans=transition_plans,
             v_interpolation_info=regime_to_v_interpolation_info[target_regime_name],
             co_map_state_names=co_map_state_names,
@@ -2499,7 +2494,7 @@ def _get_compute_CE(
     }
 
     ce_flat_param_names = (
-        MappingProxyType({})
+        frozendict({})
         if certainty_equivalent is None
         else certainty_equivalent.flat_param_names
     )
@@ -2513,9 +2508,9 @@ def _get_compute_CE(
         compute_regime_transition_probs=compute_regime_transition_probs,
         period_targets=period_targets,
         scalar_targets=scalar_targets,
-        continuations=MappingProxyType(continuations),
-        gated_scalar_readers=MappingProxyType(gated_scalar_readers),
-        gated_scalar_arg_names=MappingProxyType(gated_scalar_arg_names),
+        continuations=frozendict(continuations),
+        gated_scalar_readers=frozendict(gated_scalar_readers),
+        gated_scalar_arg_names=frozendict(gated_scalar_arg_names),
         reduces_per_target=reduces_per_target,
         certainty_equivalent=certainty_equivalent,
         ce_flat_param_names=ce_flat_param_names,
@@ -2588,7 +2583,7 @@ class _ProcessEdgeExtension:
         self,
         *,
         index: LoopIndex,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         zero: FloatND,
         states_actions_params: QAndFKwargs,
     ) -> ContinuationAggregate:
@@ -2596,7 +2591,7 @@ class _ProcessEdgeExtension:
         return self.corner(
             next_regime_to_V_arr=next_regime_to_V_arr,
             zero=zero,
-            states_actions_params=MappingProxyType(
+            states_actions_params=frozendict(
                 {**states_actions_params, _PROCESS_EDGE_CORNER: index}
             ),
         )
@@ -2606,7 +2601,7 @@ class _ProcessEdgeExtension:
         self,
         *,
         edge: _ComputeCE,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         zero: FloatND,
         states_actions_params: QAndFKwargs,
     ) -> ContinuationAggregate:
@@ -2700,7 +2695,7 @@ class _LinearProcessEdgeExtension(_ProcessEdgeExtension):
         self,
         *,
         edge: _ComputeCE,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         zero: FloatND,
         states_actions_params: QAndFKwargs,
     ) -> ContinuationAggregate:
@@ -2735,7 +2730,7 @@ class _LinearProcessEdgeExtension(_ProcessEdgeExtension):
                     global_index = global_index | (
                         ((index >> (len(shifts) - axis - 1)) & 1) << shift
                     )
-                params = MappingProxyType(
+                params = frozendict(
                     {**states_actions_params, _PROCESS_EDGE_CORNER: global_index}
                 )
                 target = self.corner.continuations[target_name]
@@ -2902,7 +2897,7 @@ def _get_compute_CE_with_process_edges(
     if not edges:
         return compute_CE, deps, arg_names
     corner = build(
-        functions=MappingProxyType(
+        functions=frozendict(
             dict(functions)
             | {
                 name: _get_process_corner_row(
@@ -2970,26 +2965,26 @@ class _ComputeCE:
     """Reachable targets carrying state, in graph order."""
     scalar_targets: tuple[RegimeName, ...]
     """Reachable targets carrying no state."""
-    continuations: MappingProxyType[RegimeName, _TargetContinuation]
+    continuations: frozendict[RegimeName, _TargetContinuation]
     """Per stateful target, everything built once for its continuation."""
-    gated_scalar_readers: MappingProxyType[
+    gated_scalar_readers: frozendict[
         RegimeName, Callable[..., FloatND | tuple[FloatND, IntND]]
     ]
     """Per gated stateless target, the reader applying its gate to the channel stack."""
-    gated_scalar_arg_names: MappingProxyType[RegimeName, tuple[str, ...]]
+    gated_scalar_arg_names: frozendict[RegimeName, tuple[str, ...]]
     """Per gated stateless target, the reader's arguments besides the value array."""
     reduces_per_target: bool
     """Whether each target is reduced on its own (the plain expectation)."""
     certainty_equivalent: CertaintyEquivalent | None
     """The certainty equivalent, or `None` for the plain expectation."""
-    ce_flat_param_names: MappingProxyType[str, str]
+    ce_flat_param_names: frozendict[str, str]
     """The certainty equivalent's flat parameter names."""
     co_map_next_names: frozenset[str]
     """`next_`-prefixed names of the co-mapped states, which carry no coordinate."""
     n_members: int
     """Number of the regime's members."""
     member_certainty_equivalents: tuple[
-        tuple[CertaintyEquivalent, MappingProxyType[str, str]], ...
+        tuple[CertaintyEquivalent, frozendict[str, str]], ...
     ] = field(default=(), metadata={"fingerprint_omit_if_default": True})
     """The certainty equivalent per member, with its flat params names."""
     gated_scalar_landing_checks: tuple[
@@ -3021,7 +3016,7 @@ class _ComputeCE:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         zero: FloatND,
         states_actions_params: QAndFKwargs,
     ) -> ContinuationAggregate:
@@ -3064,15 +3059,15 @@ class _ComputeCE:
     def evaluate(
         self,
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         zero: FloatND,
         states_actions_params: QAndFKwargs,
     ) -> _ContinuationValues:
         """Evaluate the aggregate and retain its unmultiplied linear terms."""
-        regime_transition_probs: MappingProxyType[RegimeName, FloatND] = (
+        regime_transition_probs: frozendict[RegimeName, FloatND] = (
             self.compute_regime_transition_probs(**states_actions_params)
         )
-        active_regime_probs = MappingProxyType(
+        active_regime_probs = frozendict(
             {
                 r: regime_transition_probs[r]
                 for r in (*self.period_targets, *self.scalar_targets)
@@ -3144,7 +3139,7 @@ class _ComputeCE:
             has_negative_probability,
         ) = _scalar_target_contribution(
             scalar_targets=self.scalar_targets,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {**next_regime_to_V_arr, **gated_scalar_values}
             ),
             active_regime_probs=active_regime_probs,
@@ -3320,8 +3315,8 @@ class _ComputeCE:
     def _read_gated_scalar_targets(
         self,
         *,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
-        active_regime_probs: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        active_regime_probs: frozendict[RegimeName, FloatND],
         states_actions_params: QAndFKwargs,
     ) -> tuple[dict[RegimeName, FloatND], list[IntND]]:
         """Read each gated stateless target, and count its fallbacks' landings.
@@ -3383,7 +3378,7 @@ def prepare_contracted_values(
         return arguments
     return {
         **arguments,
-        "next_regime_to_V_arr": MappingProxyType({**values, **prepared}),
+        "next_regime_to_V_arr": frozendict({**values, **prepared}),
     }
 
 
@@ -3675,10 +3670,10 @@ class _TargetContinuation:
 
 def draw_dependencies_by_law(
     *,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     stochastic_names: tuple[TransitionFunctionName, ...],
-) -> MappingProxyType[TransitionFunctionName, frozenset[TransitionFunctionName]]:
+) -> frozendict[TransitionFunctionName, frozenset[TransitionFunctionName]]:
     """Return, per deterministic law, which of the target's own draws it reads.
 
     A law reading `next_<state>` of a stochastic sibling depends on which node the
@@ -3720,7 +3715,7 @@ def draw_dependencies_by_law(
             if merged != reads[name]:
                 reads[name] = merged
                 growing = True
-    return MappingProxyType({name: reads[name] for name in bundle if reads.get(name)})
+    return frozendict({name: reads[name] for name in bundle if reads.get(name)})
 
 
 def _fail_if_a_draw_reads_a_sibling_draw(
@@ -3769,7 +3764,7 @@ def _fail_if_a_draw_reads_a_sibling_draw(
 def _fail_if_a_read_draw_has_no_nodes_yet(
     *,
     target_regime_name: RegimeName,
-    dependencies_by_law: MappingProxyType[
+    dependencies_by_law: frozendict[
         TransitionFunctionName, frozenset[TransitionFunctionName]
     ],
     v_interpolation_info: VInterpolationInfo,
@@ -3820,12 +3815,12 @@ def _fail_if_a_read_draw_has_no_nodes_yet(
 def _get_interpolator_resolving_draws(
     *,
     next_V_interpolator: Callable[..., FloatND],
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     stochastic_names: tuple[TransitionFunctionName, ...],
     draw_dependent_names: tuple[TransitionFunctionName, ...],
-    node_values: MappingProxyType[TransitionFunctionName, Int1D | Float1D],
-    support_provider_names: MappingProxyType[TransitionFunctionName, str],
+    node_values: frozendict[TransitionFunctionName, Int1D | Float1D],
+    support_provider_names: frozendict[TransitionFunctionName, str],
 ) -> _NodeDrawResolution:
     """Wrap the interpolator so draw-dependent laws resolve on the node axis.
 
@@ -3911,9 +3906,9 @@ class _ResolveAtNode:
 
     read_as_a_draw: tuple[TransitionFunctionName, ...]
     """Stochastic laws whose node value a dependent law reads."""
-    support_provider_names: MappingProxyType[TransitionFunctionName, str]
+    support_provider_names: frozendict[TransitionFunctionName, str]
     """Per joint lottery, the DAG node supplying its support."""
-    node_values: MappingProxyType[TransitionFunctionName, Int1D | Float1D]
+    node_values: frozendict[TransitionFunctionName, Int1D | Float1D]
     """Per stochastic law, its nodes indexed by the draw's value."""
     resolve: Callable[..., Mapping[str, FloatND]]
     """The dependent laws, concatenated with the DAG."""
@@ -3990,7 +3985,7 @@ def _build_target_continuation(
     *,
     target_regime_name: RegimeName,
     functions: EconFunctionsMapping,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     v_interpolation_info: VInterpolationInfo,
     co_map_state_names: tuple[StateName, ...],
@@ -4149,7 +4144,7 @@ def _build_target_continuation(
     # or normalized here (even signed zeros come from the original callable).
     weight_functions = functions
     if original_layouts:
-        weight_functions = MappingProxyType(
+        weight_functions = frozendict(
             dict(functions)
             | {
                 transition_plans[target_regime_name].lotteries[name].weight_name: (
@@ -4176,7 +4171,7 @@ def _build_target_continuation(
     # sibling draw is resolved inside that draw's axes whether it feeds a
     # coordinate or an entry.
     dependent_coordinate_names = tuple(dependencies_by_law)
-    node_values = MappingProxyType(
+    node_values = frozendict(
         {
             name: v_interpolation_info.discrete_states[
                 name.removeprefix("next_")
@@ -4186,7 +4181,7 @@ def _build_target_continuation(
             is not LotteryLifetime.TRANSITION_LOCAL
         }
     )
-    support_provider_names = MappingProxyType(
+    support_provider_names = frozendict(
         {
             name: cast(
                 "str",
@@ -4403,7 +4398,7 @@ def _build_target_continuation(
 def _contracts_despite_counting_or_members(
     *,
     v_interpolation_info: VInterpolationInfo,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     co_map_state_names: tuple[StateName, ...],
     count_raise_landings: bool,
 ) -> bool:
@@ -4429,7 +4424,7 @@ def _contract_target_lotteries(
     *,
     target_regime_name: RegimeName,
     functions: EconFunctionsMapping,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     v_interpolation_info: VInterpolationInfo,
     co_map_state_names: tuple[StateName, ...],
@@ -4437,7 +4432,7 @@ def _contract_target_lotteries(
     ordinary_reader: bool,
 ) -> tuple[
     LotteryContraction | None,
-    MappingProxyType[TransitionFunctionName, TransitionFunction],
+    frozendict[TransitionFunctionName, TransitionFunction],
     TargetTransitionPlans,
     VInterpolationInfo,
 ]:
@@ -4497,7 +4492,7 @@ def _get_landing_process_nodes(
     v_interpolation_info: VInterpolationInfo,
     node_variables: tuple[TransitionFunctionName, ...],
     read_state_names: tuple[StateName, ...],
-) -> MappingProxyType[TransitionFunctionName, Float1D]:
+) -> frozendict[TransitionFunctionName, Float1D]:
     """Return the nodes of each enumerated process landing a gated edge reads.
 
     The continuation enumerates a process draw by its node position, which is
@@ -4528,7 +4523,7 @@ def _get_landing_process_nodes(
             )
             raise ModelInitializationError(msg)
         nodes[next_name] = grid.to_jax()
-    return MappingProxyType(nodes)
+    return frozendict(nodes)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -4560,7 +4555,7 @@ _NO_LANDING_COUNTING = _LandingCounting()
 class _DrawResolutionInputs:
     """What resolving a target's draw-dependent laws on its node axis reads."""
 
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction]
+    bundle: frozendict[TransitionFunctionName, TransitionFunction]
     """The target's unqualified `next_<state>` transition functions."""
     functions: EconFunctionsMapping
     """The function pool the laws resolve against."""
@@ -4568,9 +4563,9 @@ class _DrawResolutionInputs:
     """The target's node-axis `next_<state>` names."""
     draw_dependent_names: tuple[TransitionFunctionName, ...]
     """Laws resolved on the node axis; empty when none reads a draw."""
-    node_values: MappingProxyType[TransitionFunctionName, Int1D | Float1D]
+    node_values: frozendict[TransitionFunctionName, Int1D | Float1D]
     """Per stochastic law, its nodes indexed by the draw's value."""
-    support_provider_names: MappingProxyType[TransitionFunctionName, str]
+    support_provider_names: frozendict[TransitionFunctionName, str]
     """Per joint lottery, the DAG node supplying its support."""
 
 
@@ -5210,7 +5205,7 @@ def _get_U_and_F(
     """
     # Where the engine receives the user's felicities: each is converted to the
     # canonical float, so a felicity may return `0` or an integer array.
-    functions = MappingProxyType(
+    functions = frozendict(
         {
             **functions,
             **{

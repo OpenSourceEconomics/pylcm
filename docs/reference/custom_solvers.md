@@ -83,7 +83,6 @@ declare the program, build its arguments from the build context, return a
 ```python
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType
 
 from lcm.solvers import (
     CoreBuildContext,
@@ -179,9 +178,9 @@ class WealthSolver(Solver):
             disposition_reason="one_row_per_state_node",
         )
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
-                    period: WealthKernel(programs=MappingProxyType({"main": program}))
+                    period: WealthKernel(programs=frozendict({"main": program}))
                     for period in context.regimes_to_active_periods[context.regime_name]
                 }
             ),

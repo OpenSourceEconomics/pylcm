@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax
@@ -87,9 +86,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     memory: SimulationMemory | None,
     current_iid_overrides: CurrentIIDOverrides | None = None,
     taste_key: PRNGKeyND | None = None,
-    taste_addresses: Mapping[
-        tuple[int, RegimeName], tuple[int, ...]
-    ] = MappingProxyType({}),
+    taste_addresses: Mapping[tuple[int, RegimeName], tuple[int, ...]] = frozendict({}),
 ) -> tuple[
     StatesPerRegime, IntND, IntND, Mapping[RegimeName, PreparedCompositionDecision]
 ]:
@@ -100,7 +97,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         if period in regime.simulation.composition_queries
     }
     if not actors:
-        return states, regime_ids, roles, MappingProxyType({})
+        return states, regime_ids, roles, frozendict({})
     # The union permission binding is used only to enumerate named key sites.
     # Physical laws are evaluated solely by their actual source/target producer.
     bindings = composition_action_bindings(actors=actors, period=period)
@@ -120,7 +117,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             memory=memory,
         )
         if isinstance(agent_slice, slice)
-        else MappingProxyType({})
+        else frozendict({})
     )
     taste_banks = {}
     overrides = gather_current_iid_overrides(
@@ -469,9 +466,9 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     # The operations above may hand back their mappings with sorted keys, as a
     # compiled or mesh-placed call does, so the carrier keeps its incoming order.
     return (
-        MappingProxyType(
+        frozendict(
             {
-                name: MappingProxyType(
+                name: frozendict(
                     {state: final_states[name][state] for state in columns}
                 )
                 for name, columns in states.items()
@@ -479,7 +476,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         ),
         final_ids,
         final_roles,
-        MappingProxyType(prepared),
+        frozendict(prepared),
     )
 
 
@@ -525,7 +522,7 @@ def _query_arguments(
                 context=CoreBuildContext(
                     state_action_space=replace(
                         context.state_action_space,
-                        states=MappingProxyType(dict(states)),
+                        states=frozendict(dict(states)),
                     ),
                     next_regime_to_V_arr=values.get(period + 1, {}),
                     next_regime_to_continuation={},

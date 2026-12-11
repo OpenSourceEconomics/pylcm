@@ -10,7 +10,6 @@ import functools
 import inspect
 import itertools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -35,9 +34,7 @@ from tests.test_models.processes import (
     get_multi_regime_params,
 )
 
-type GroupedCores = MappingProxyType[
-    tuple[RegimeName, int], MappingProxyType[str, PlannedCore]
-]
+type GroupedCores = frozendict[tuple[RegimeName, int], frozendict[str, PlannedCore]]
 
 _N_PERIODS = 3
 _CELL_AXIS = "cell"
@@ -222,7 +219,7 @@ def test_the_opt_out_keeps_a_materialised_width() -> None:
 def test_a_fixed_cell_width_is_never_halved() -> None:
     widths, _ = _solve(
         config=ExecutionConfig(
-            axis_widths=MappingProxyType({_CELL_AXIS: 2}),
+            axis_widths=frozendict({_CELL_AXIS: 2}),
             halve_on_materialised_gather=True,
         ),
         limit=0,

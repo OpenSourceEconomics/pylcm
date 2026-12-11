@@ -1,7 +1,6 @@
 """NB linear scalar values retain economic statuses and other reader conventions."""
 
 import math
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -270,7 +269,7 @@ def _read_cubic_terminal() -> tuple[FloatND, FloatND]:
         continuation = bind_continuation(
             plan=plan,
             combo_pool=pool,
-            next_regime_to_continuation=MappingProxyType({"done": carry}),
+            next_regime_to_continuation=frozendict({"done": carry}),
             dtype=carry.value.dtype,
             collect_continuation_read_counts=counted,
         )

@@ -1,7 +1,5 @@
 """Only actual completed reservation owners can discharge future setup storage."""
 
-from types import MappingProxyType
-
 import jax
 import numpy as np
 import pytest
@@ -38,20 +36,20 @@ def test_unrelated_retained_input_does_not_fulfill_future_setup() -> None:
         n_agents=32,
         padded_population=32,
         stages=(stage,),
-        fixed_reservation=MappingProxyType({device: source.nbytes}),
-        setup_reservation=MappingProxyType({device: source.nbytes}),
-        output_reservation=MappingProxyType({}),
+        fixed_reservation=frozendict({device: source.nbytes}),
+        setup_reservation=frozendict({device: source.nbytes}),
+        output_reservation=frozendict({}),
     )
     original = measure_buffer_footprint(tree=source)
     budget = source.nbytes + source.nbytes + stage.peak_bytes
     prepared = PreparedSimulationChunks(
         plan=SimulationChunkPlan(
-            profile=profile, required_bytes=MappingProxyType({device: budget})
+            profile=profile, required_bytes=frozendict({device: budget})
         ),
         call_inputs=SimulationCallInputs(
             devices=(device,),
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
         admitted_inputs=original,
     )

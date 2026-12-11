@@ -3,7 +3,7 @@
 import gc
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal, NotRequired, TypedDict, Unpack
 
 import jax
@@ -62,13 +62,13 @@ def _selector(
             execution=SimpleNamespace(
                 device_memory_bytes=100,
                 axis_widths=pins,
-                axis_width_ceilings=MappingProxyType({}),
+                axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
         ),
         "population": population,
         "original_population": population,
-        "regimes": MappingProxyType({}),
+        "regimes": frozendict({}),
         "resident": {device: 5},
         "devices": (device,),
     }.items():
@@ -107,11 +107,11 @@ def _selector(
             n_agents=n_agents,
             padded_population=-(-population // n_agents) * n_agents,
             stages=(stage,),
-            fixed_reservation=MappingProxyType(
+            fixed_reservation=frozendict(
                 {device: costs[n_agents, widths["action_product"]]}
             ),
-            output_reservation=MappingProxyType({device: 5}),
-            axis_widths=MappingProxyType(dict(widths)),
+            output_reservation=frozendict({device: 5}),
+            axis_widths=frozendict(dict(widths)),
         )
         profiles.append(profile)
         return profile
@@ -303,7 +303,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
                 "flat_indices": jax.ShapeDtypeStruct(
                     (width,), jnp.int32, sharding=layout
                 ),
-                "grids": MappingProxyType(
+                "grids": frozendict(
                     {
                         "consumption": jax.ShapeDtypeStruct(
                             grid.shape, grid.dtype, sharding=layout
@@ -325,16 +325,14 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
                     memory=prepared.memory,
                 ),
             ),
-            fixed_reservation=MappingProxyType(
-                {device: width * originals.dtype.itemsize}
-            ),
-            output_reservation=MappingProxyType({device: bank_bytes}),
-            axis_widths=MappingProxyType({"agent": 64}),
+            fixed_reservation=frozendict({device: width * originals.dtype.itemsize}),
+            output_reservation=frozendict({device: bank_bytes}),
+            axis_widths=frozendict({"agent": 64}),
         )
     live = measure_buffer_footprint(tree=(grid, originals, originals))
     resident = resident_bytes_by_device(
         live=live,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=(device,),
     )
     assert resident[device] == grid.nbytes + originals.nbytes
@@ -351,13 +349,13 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
             execution=SimpleNamespace(
                 device_memory_bytes=totals[64],
                 axis_widths={"agent": 64},
-                axis_width_ceilings=MappingProxyType({}),
+                axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
         ),
         "population": 256,
         "original_population": 256,
-        "regimes": MappingProxyType({}),
+        "regimes": frozendict({}),
         "resident": resident,
         "devices": (device,),
     }.items():
@@ -398,7 +396,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
         "resident",
         resident_bytes_by_device(
             live=memory.snapshot(),
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=(device,),
         ),
     )
@@ -479,8 +477,8 @@ class _UnpinnedTile:
         population: int,
         max_block: int,
         refused_agent_tiles: frozenset[int] = frozenset(),
-        axis_widths: Mapping[str, int] = MappingProxyType({}),
-        axis_width_ceilings: Mapping[str, int] = MappingProxyType({}),
+        axis_widths: Mapping[str, int] = frozendict({}),
+        axis_width_ceilings: Mapping[str, int] = frozendict({}),
     ) -> None:
         device = jax.devices()[0]
         self.calls: list[dict[str, int]] = []
@@ -489,14 +487,14 @@ class _UnpinnedTile:
             "runtime": SimpleNamespace(
                 execution=SimpleNamespace(
                     device_memory_bytes=max_block + 20,
-                    axis_widths=MappingProxyType(dict(axis_widths)),
-                    axis_width_ceilings=MappingProxyType(dict(axis_width_ceilings)),
+                    axis_widths=frozendict(dict(axis_widths)),
+                    axis_width_ceilings=frozendict(dict(axis_width_ceilings)),
                     device_memory_cap_note=lambda: "",
                 )
             ),
             "population": population,
             "original_population": population,
-            "regimes": MappingProxyType({}),
+            "regimes": frozendict({}),
             "resident": {device: 5},
             "devices": (device,),
         }.items():
@@ -546,15 +544,15 @@ class _UnpinnedTile:
                 n_agents=n_agents,
                 padded_population=-(-population // n_agents) * n_agents,
                 stages=(stage,),
-                fixed_reservation=MappingProxyType(
+                fixed_reservation=frozendict(
                     {
                         device: max_block + 1
                         if widths["agent"] in refused_agent_tiles
                         else widths["agent"] * widths["action_product"]
                     }
                 ),
-                output_reservation=MappingProxyType({device: 5}),
-                axis_widths=MappingProxyType(dict(widths)),
+                output_reservation=frozendict({device: 5}),
+                axis_widths=frozendict(dict(widths)),
             )
 
         monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", profile_widths)

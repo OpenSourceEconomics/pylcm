@@ -1,7 +1,5 @@
 """Diagnostic reductions hand back immutable mappings that survive JAX transforms."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import pytest
@@ -11,7 +9,7 @@ from lcm.typing import BoolND, FloatND, RegimeName
 
 
 def _intermediates() -> tuple[
-    FloatND, BoolND, FloatND, FloatND, MappingProxyType[RegimeName, FloatND]
+    FloatND, BoolND, FloatND, FloatND, frozendict[RegimeName, FloatND]
 ]:
     values = jnp.array([[1.0, jnp.nan], [2.0, 3.0]])
     feasible = jnp.array([[True, True], [False, True]])
@@ -20,7 +18,7 @@ def _intermediates() -> tuple[
         feasible,
         values,
         values,
-        MappingProxyType({"b": jnp.full((2, 2), 0.5)}),
+        frozendict({"b": jnp.full((2, 2), 0.5)}),
     )
 
 
@@ -30,8 +28,8 @@ def test_diagnostic_reductions_are_immutable_at_both_levels(*, jit: bool) -> Non
     reduce = _wrap_with_reduction(func=_intermediates, variable_names=("x", "a"))
     out = (jax.jit(reduce) if jit else reduce)()
     assert (type(out), type(out["regime_probs"])) == (
-        MappingProxyType,
-        MappingProxyType,
+        frozendict,
+        frozendict,
     )
 
 
@@ -42,6 +40,6 @@ def test_diagnostic_reductions_round_trip_through_jax_tree_utilities() -> None:
     leaves, treedef = jax.tree_util.tree_flatten(out)
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
     assert (type(rebuilt), dict(rebuilt["regime_probs"]).keys()) == (
-        MappingProxyType,
+        frozendict,
         {"b"},
     )

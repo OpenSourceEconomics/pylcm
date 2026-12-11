@@ -136,7 +136,6 @@ import functools
 import math
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -264,20 +263,20 @@ def build_egm_step_functions(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     solution_reachability: PhaseReachability,
     flat_param_names: frozenset[QualifiedName],
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]],
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     state_action_space: StateActionSpace,
     has_taste_shocks: bool,
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
     period_to_regime_grid_signature: (
-        MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None
+        frozendict[int, frozendict[RegimeName, Hashable]] | None
     ) = None,
     period_to_user_regimes: (
-        MappingProxyType[int, Mapping[RegimeName, UserRegime]] | None
+        frozendict[int, Mapping[RegimeName, UserRegime]] | None
     ) = None,
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
@@ -379,9 +378,7 @@ def build_egm_step_functions(
         v_interpolation_info=own_v_info,
         euler_state_name=solver.continuous_state,
     )
-    own_discrete_action_values = MappingProxyType(
-        dict(state_action_space.discrete_actions)
-    )
+    own_discrete_action_values = frozendict(dict(state_action_space.discrete_actions))
     # Process states whose distribution params arrive at runtime have their
     # grids resolved per solve; thread those resolved grids into the
     # continuation so a process-reading resources function integrates over the
@@ -601,14 +598,14 @@ def build_egm_step_functions(
             group_keys[step] = key
 
     return EGMStepBuild(
-        steps=MappingProxyType(dict(sorted(result.items()))),
-        step_group_keys=MappingProxyType(dict(sorted(group_keys.items()))),
+        steps=frozendict(dict(sorted(result.items()))),
+        step_group_keys=frozendict(dict(sorted(group_keys.items()))),
         carry_template=carry_template,
         stateful_targets=stateful_targets_union,
         row_discrete_state_names=own_discrete_state_names,
         row_passive_state_names=own_passive_state_names,
         row_discrete_action_names=tuple(own_discrete_action_values),
-        stochastic_node_axes_by_period=MappingProxyType(
+        stochastic_node_axes_by_period=frozendict(
             {step: node_axes_by_group[key] for step, key in group_keys.items()}
         ),
         cell_extent=math.prod(leading_shape[:n_cell_axes]),
@@ -663,11 +660,11 @@ def _get_egm_step(
     n_carry_rows: int,
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
-    own_discrete_action_values: MappingProxyType[ActionName, DiscreteAction],
+    own_discrete_action_values: frozendict[ActionName, DiscreteAction],
     own_runtime_process_names: tuple[StateName, ...],
     euler_axis_in_V: int,
     has_taste_shocks: bool,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     asset_row_mode: bool,
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
@@ -757,7 +754,7 @@ class _EGMStep:
     own_passive_state_names: tuple[StateName, ...]
     """The regime's passive continuous states in carry-axis order."""
 
-    own_discrete_action_values: MappingProxyType[ActionName, DiscreteAction]
+    own_discrete_action_values: frozendict[ActionName, DiscreteAction]
     """The regime's discrete actions and their grid values."""
 
     own_runtime_process_names: tuple[StateName, ...]
@@ -766,7 +763,7 @@ class _EGMStep:
     def __call__(
         self,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,
@@ -824,7 +821,7 @@ class _EGMStep:
             if self.has_taste_shocks
             else jnp.asarray(0.0, dtype=dtype)
         )
-        resolved_process_grids = MappingProxyType(
+        resolved_process_grids = frozendict(
             {
                 name: jnp.asarray(kwargs[name], dtype=dtype)
                 for name in self.own_runtime_process_names
@@ -1288,9 +1285,9 @@ def _build_kernel_pieces(
     n_carry_rows: int,
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
-    own_discrete_action_values: MappingProxyType[ActionName, DiscreteAction],
+    own_discrete_action_values: frozendict[ActionName, DiscreteAction],
     euler_axis_in_V: int,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
     dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,

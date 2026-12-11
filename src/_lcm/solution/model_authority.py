@@ -13,7 +13,6 @@ import math
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -150,13 +149,11 @@ class ReplayCellDescriptor:
 class SolutionAuthority:
     """Immutable model-owned descriptions for every active solution cell."""
 
-    values: MappingProxyType[tuple[int, RegimeName], ValueCellDescriptor]
-    replay: MappingProxyType[ArtifactRef, ReplayCellDescriptor]
-    artifacts: MappingProxyType[ArtifactRef, ArtifactAuthority] = MappingProxyType({})
+    values: frozendict[tuple[int, RegimeName], ValueCellDescriptor]
+    replay: frozendict[ArtifactRef, ReplayCellDescriptor]
+    artifacts: frozendict[ArtifactRef, ArtifactAuthority] = frozendict({})
     """Generic model-built authorities for independently retained artifacts."""
-    artifact_descriptors: MappingProxyType[ArtifactRef, ArtifactDescriptor] = (
-        MappingProxyType({})
-    )
+    artifact_descriptors: frozendict[ArtifactRef, ArtifactDescriptor] = frozendict({})
     """Independently reconstructible public schemas, excluding private axes."""
 
 
@@ -186,7 +183,7 @@ def snapshot_solution_authority(
     artifacts = snapshot_artifact_authorities(
         authority.artifacts, array_copier=array_copier
     )
-    artifact_descriptors = MappingProxyType(
+    artifact_descriptors = frozendict(
         {
             snapshot_artifact_ref(ref): snapshot_artifact_descriptor(descriptor)
             for ref, descriptor in authority.artifact_descriptors.items()
@@ -218,8 +215,8 @@ def snapshot_solution_authority(
     ):
         raise ValueError("Artifact authority keys differ from descriptor identities.")
     return SolutionAuthority(
-        values=MappingProxyType(values),
-        replay=MappingProxyType(replay),
+        values=frozendict(values),
+        replay=frozendict(replay),
         artifacts=artifacts,
         artifact_descriptors=artifact_descriptors,
     )
@@ -386,7 +383,7 @@ def _snapshot_egm_policy_read(route: EGMPolicyRead) -> EGMPolicyRead:
         row_discrete_state_names=tuple(route.row_discrete_state_names),
         row_passive_state_names=tuple(route.row_passive_state_names),
         row_discrete_action_names=tuple(route.row_discrete_action_names),
-        row_axis_lengths_by_period=MappingProxyType(
+        row_axis_lengths_by_period=frozendict(
             {
                 period: tuple(lengths)
                 for period, lengths in route.row_axis_lengths_by_period.items()
@@ -425,7 +422,7 @@ def _snapshot_nbegm_policy_read(route: NBEGMPolicyRead) -> NBEGMPolicyRead:
     return replace(
         route,
         state_names=tuple(route.state_names),
-        state_axis_lengths_by_period=MappingProxyType(
+        state_axis_lengths_by_period=frozendict(
             {
                 period: tuple(lengths)
                 for period, lengths in route.state_axis_lengths_by_period.items()
@@ -448,11 +445,11 @@ def _snapshot_nnbegm_policy_read(route: NNBEGMPolicyRead) -> NNBEGMPolicyRead:
             if route.finite_query_authority is None
             else replace(route.finite_query_authority)
         ),
-        outer_target_function_by_period=MappingProxyType(
+        outer_target_function_by_period=frozendict(
             dict(route.outer_target_function_by_period)
         ),
         state_names=tuple(route.state_names),
-        state_axis_lengths_by_period=MappingProxyType(
+        state_axis_lengths_by_period=frozendict(
             {
                 period: tuple(lengths)
                 for period, lengths in route.state_axis_lengths_by_period.items()
@@ -460,14 +457,14 @@ def _snapshot_nnbegm_policy_read(route: NNBEGMPolicyRead) -> NNBEGMPolicyRead:
         ),
         row_discrete_state_names=tuple(route.row_discrete_state_names),
         row_passive_state_names=tuple(route.row_passive_state_names),
-        row_axis_lengths_by_period=MappingProxyType(
+        row_axis_lengths_by_period=frozendict(
             {
                 period: tuple(lengths)
                 for period, lengths in route.row_axis_lengths_by_period.items()
             }
         ),
         discrete_action_names=tuple(route.discrete_action_names),
-        discrete_action_code_domains=MappingProxyType(
+        discrete_action_code_domains=frozendict(
             {
                 name: tuple(codes)
                 for name, codes in route.discrete_action_code_domains.items()
@@ -479,7 +476,7 @@ def _snapshot_nnbegm_policy_read(route: NNBEGMPolicyRead) -> NNBEGMPolicyRead:
         outer_grid_values=(
             None if route.outer_grid_values is None else tuple(route.outer_grid_values)
         ),
-        outer_state_domain_by_period=MappingProxyType(
+        outer_state_domain_by_period=frozendict(
             {
                 period: tuple(bounds)
                 for period, bounds in route.outer_state_domain_by_period.items()
@@ -677,7 +674,7 @@ def _snapshot_declared_outer_inverse(
 def _require_exact_mapping[Key, Value](
     *, value: Mapping[Key, Value], label: str
 ) -> None:
-    if type(value) is not MappingProxyType:
+    if type(value) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
 
 
@@ -744,7 +741,7 @@ def _require_exact_period_lengths(
 class _ArtifactLayout:
     """Exact semantic layout supplied to the generic PyTree authority builder."""
 
-    leaf_axis_names: MappingProxyType[TreePath, tuple[str, ...]]
+    leaf_axis_names: frozendict[TreePath, tuple[str, ...]]
     axes: tuple[AxisAuthority, ...]
     state_roles: tuple[str, ...] = ()
     action_roles: tuple[str, ...] = ()
@@ -752,7 +749,7 @@ class _ArtifactLayout:
 
 def build_solution_authority(  # noqa: C901, PLR0915
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -819,7 +816,7 @@ def build_solution_authority(  # noqa: C901, PLR0915
                 regime=regime,
                 period=period,
             )
-            custom_authorities = MappingProxyType(
+            custom_authorities = frozendict(
                 {
                     key: _bind_model_owned_artifact_facts(
                         authority=custom_authority,
@@ -1075,10 +1072,10 @@ def build_solution_authority(  # noqa: C901, PLR0915
                 )
 
     return SolutionAuthority(
-        values=MappingProxyType(values),
-        replay=MappingProxyType(replay),
-        artifacts=MappingProxyType(artifacts),
-        artifact_descriptors=MappingProxyType(
+        values=frozendict(values),
+        replay=frozendict(replay),
+        artifacts=frozendict(artifacts),
+        artifact_descriptors=frozendict(
             {ref: artifact.descriptor for ref, artifact in artifacts.items()}
         ),
     )
@@ -1089,7 +1086,7 @@ def _validate_custom_continuation_authorities(
     regime_name: RegimeName,
     period: int,
     continuation_spec: ContinuationSpec | None,
-    custom_authorities: MappingProxyType[ArtifactKey, ArtifactAuthority],
+    custom_authorities: frozendict[ArtifactKey, ArtifactAuthority],
     materializer: DatedGenerationMaterializer | None = None,
     array_copier: _ArrayCopier | None = None,
 ) -> None:
@@ -1171,8 +1168,8 @@ def _validate_custom_continuation_authorities(
 def _validate_external_route_authorities(
     *,
     external_route: ExecutableReplayRoute | None,
-    authorities: MappingProxyType[ArtifactKey, ArtifactAuthority],
-    producer_payload_types: MappingProxyType[ArtifactKey, ArtifactRuntimeType],
+    authorities: frozendict[ArtifactKey, ArtifactAuthority],
+    producer_payload_types: frozendict[ArtifactKey, ArtifactRuntimeType],
     context: ReplayModelContext,
 ) -> None:
     """Bind an external route only to replay authorities built with the solver."""
@@ -1241,7 +1238,7 @@ def _validate_external_route_authorities(
 def _validate_required_external_producers(
     *,
     required_artifacts: frozenset[ArtifactKey],
-    producer_payload_types: MappingProxyType[ArtifactKey, ArtifactRuntimeType],
+    producer_payload_types: frozendict[ArtifactKey, ArtifactRuntimeType],
 ) -> None:
     """Require each external-route input to be published by a core program."""
     missing = required_artifacts - producer_payload_types.keys()
@@ -1254,7 +1251,7 @@ def _validate_required_external_producers(
 
 def _period_artifact_payload_types(
     *, regime: Regime, period: int
-) -> MappingProxyType[ArtifactKey, ArtifactRuntimeType]:
+) -> frozendict[ArtifactKey, ArtifactRuntimeType]:
     """Return every exact retained payload type from one validated producer graph."""
     graph = core_program_graph(kernel=regime.solution.period_kernels[period])
     keys = sorted(
@@ -1268,15 +1265,15 @@ def _period_artifact_payload_types(
                 "A validated producer graph lost an artifact payload type."
             )
         payload_types[key] = payload_type
-    return MappingProxyType(payload_types)
+    return frozendict(payload_types)
 
 
 def _validate_artifact_producer_types(
     *,
     regime_name: RegimeName,
     period: int,
-    producer_payload_types: MappingProxyType[ArtifactKey, ArtifactRuntimeType],
-    custom_authorities: MappingProxyType[ArtifactKey, ArtifactAuthority],
+    producer_payload_types: frozendict[ArtifactKey, ArtifactRuntimeType],
+    custom_authorities: frozendict[ArtifactKey, ArtifactAuthority],
     built_in_policy_type: ArtifactRuntimeType | None,
     external_route: ExecutableReplayRoute | None,
 ) -> None:
@@ -1372,7 +1369,7 @@ def _policy_artifact_layout(
             template_snapshot=template_snapshot,
             period=period,
         )
-    return _ArtifactLayout(leaf_axis_names=MappingProxyType({}), axes=())
+    return _ArtifactLayout(leaf_axis_names=frozendict({}), axes=())
 
 
 def _egm_policy_artifact_layout(
@@ -1416,7 +1413,7 @@ def _egm_policy_artifact_layout(
     axis_names = (*row_names, "pylcm:egm:node")
     leaf_axes: dict[TreePath, tuple[str, ...]] = dict.fromkeys(paths, axis_names)
     return _ArtifactLayout(
-        leaf_axis_names=MappingProxyType(leaf_axes),
+        leaf_axis_names=frozendict(leaf_axes),
         axes=axes,
         state_roles=row_state_names,
         action_roles=_unique_names((policy_read.action_name, *row_action_names)),
@@ -1478,7 +1475,7 @@ def _nbegm_policy_artifact_layout(
             ),
         )
     return _ArtifactLayout(
-        leaf_axis_names=MappingProxyType(leaf_axes),
+        leaf_axis_names=frozendict(leaf_axes),
         axes=tuple(axes),
         state_roles=state_names,
         action_roles=_unique_names(
@@ -1557,7 +1554,7 @@ def _finite_nnbegm_policy_artifact_layout(
             )
         )
     return _ArtifactLayout(
-        leaf_axis_names=MappingProxyType(leaf_axes),
+        leaf_axis_names=frozendict(leaf_axes),
         axes=tuple(axes),
         state_roles=policy_read.state_names,
         action_roles=_unique_names(
@@ -1636,7 +1633,7 @@ def _nested_policy_artifact_layout(
             ),
         )
     return _ArtifactLayout(
-        leaf_axis_names=MappingProxyType(leaf_axes),
+        leaf_axis_names=frozendict(leaf_axes),
         axes=tuple(axes),
         state_roles=_unique_names((*row_state_names, policy_read.outer_state_name)),
         action_roles=_unique_names(
@@ -1788,7 +1785,7 @@ def _validate_nnbegm_policy_floor_authority(
     validate_query_evaluator_authority(
         spec=lower_spec,
         functions=pools[periods[0]][0],
-        functions_by_period=MappingProxyType(
+        functions_by_period=frozendict(
             {period: functions for period, (functions, _constraints) in pools.items()}
         ),
         target_periods=periods,
@@ -1883,7 +1880,7 @@ def _validate_model_query_spec(
         if purpose.startswith("predicate:")
     )
     query_constraints = (
-        MappingProxyType(
+        frozendict(
             {
                 target: function
                 for target, function in query_constraints.items()
@@ -1898,7 +1895,7 @@ def _validate_model_query_spec(
         functions = cast(
             "EconFunctionsMapping",
             resolve_periodized_nodes(
-                mapping=MappingProxyType({**query_constraints, **functions}),
+                mapping=frozendict({**query_constraints, **functions}),
                 period=regime.active_periods[0],
             ),
         )
@@ -1906,14 +1903,14 @@ def _validate_model_query_spec(
         spec=expected,
         functions=functions,
         target_periods=regime.active_periods,
-        functions_by_period=MappingProxyType(
+        functions_by_period=frozendict(
             {
-                period: MappingProxyType(
+                period: frozendict(
                     {
                         **cast(
                             "EconFunctionsMapping",
                             resolve_periodized_nodes(
-                                mapping=query_constraints or MappingProxyType({}),
+                                mapping=query_constraints or frozendict({}),
                                 period=period,
                             ),
                         ),
@@ -2077,7 +2074,7 @@ def _egm_carry_artifact_layout(  # noqa: C901, PLR0912, PLR0915
         policy_action_names = continuous_actions
     action_roles = _unique_names((*row_action_names, *policy_action_names))
     return _ArtifactLayout(
-        leaf_axis_names=MappingProxyType(leaf_axes),
+        leaf_axis_names=frozendict(leaf_axes),
         axes=tuple(axes),
         state_roles=state_roles,
         action_roles=action_roles,
@@ -2204,7 +2201,7 @@ def _authority_from_template(
     persistence: PersistencePolicy,
     payload_runtime_type: ArtifactRuntimeType,
     template: ArtifactPayload | None,
-    leaf_axis_names: MappingProxyType[TreePath, tuple[str, ...]] | None = None,
+    leaf_axis_names: frozendict[TreePath, tuple[str, ...]] | None = None,
     axes: tuple[AxisAuthority, ...] | None = None,
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
@@ -2249,7 +2246,7 @@ def _authority_from_observed_template(
     payload_runtime_type: ArtifactRuntimeType,
     template_snapshot: _CanonicalArtifactTemplate | None,
     container_runtime_types: Mapping[TreePath, ArtifactRuntimeType],
-    leaf_axis_names: MappingProxyType[TreePath, tuple[str, ...]] | None = None,
+    leaf_axis_names: frozendict[TreePath, tuple[str, ...]] | None = None,
     axes: tuple[AxisAuthority, ...] | None = None,
     state_roles: tuple[str, ...] = (),
     action_roles: tuple[str, ...] = (),
@@ -2480,7 +2477,7 @@ def _state_action_space_for_period(
     period_states = regime.solution.period_state_axes.get(period)
     if not period_states:
         return base
-    states = MappingProxyType(dict(base.states) | dict(period_states))
+    states = frozendict(dict(base.states) | dict(period_states))
     return base.replace(states=states)
 
 
@@ -2502,13 +2499,13 @@ def _replay_model_context_from_state_action_space(
         step=period,
         state_names=tuple(state_action_space.state_names),
         action_names=tuple(state_action_space.action_names),
-        state_nodes=MappingProxyType(
+        state_nodes=frozendict(
             {
                 name: jnp.asarray(nodes)
                 for name, nodes in state_action_space.states.items()
             }
         ),
-        action_nodes=MappingProxyType(
+        action_nodes=frozendict(
             {
                 name: jnp.asarray(nodes)
                 for name, nodes in state_action_space.actions.items()
@@ -2521,7 +2518,7 @@ def bind_generated_solution_authority(
     *,
     authority: SolutionAuthority,
     internal_result: BackwardInductionResult,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     array_copier: _ArrayCopier | None = None,
 ) -> SolutionAuthority:
@@ -2602,7 +2599,7 @@ def bind_declared_solution_authority(
     *,
     authority: SolutionAuthority,
     artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor],
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     array_copier: _ArrayCopier | None = None,
 ) -> SolutionAuthority:
@@ -2650,7 +2647,7 @@ def bind_declared_adaptive_authority(
     *,
     authority: SolutionAuthority,
     artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor],
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
 ) -> SolutionAuthority:
     """Bind the outer nodes a result declares for its own adaptive policies.
@@ -2867,9 +2864,9 @@ class _AuthorityBinding:
             return self._authority
         return replace(
             self._authority,
-            replay=MappingProxyType(self.replay),
-            artifacts=MappingProxyType(self.artifacts),
-            artifact_descriptors=MappingProxyType(self.artifact_descriptors),
+            replay=frozendict(self.replay),
+            artifacts=frozendict(self.artifacts),
+            artifact_descriptors=frozendict(self.artifact_descriptors),
         )
 
 

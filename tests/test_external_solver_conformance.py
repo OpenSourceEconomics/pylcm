@@ -5,7 +5,6 @@ import dataclasses
 import functools
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import NotRequired, Unpack, cast
 from unittest.mock import Mock
 
@@ -136,8 +135,8 @@ class _SelectProgramsArguments(TypedDict, closed=True):
 
 
 class _SnapshotArguments(TypedDict, closed=True):
-    artifacts: MappingProxyType[ArtifactKey, ArtifactPayload]
-    authorities: MappingProxyType[ArtifactKey, ArtifactAuthority]
+    artifacts: frozendict[ArtifactKey, ArtifactPayload]
+    authorities: frozendict[ArtifactKey, ArtifactAuthority]
     metadata: SolutionMetadata
 
 
@@ -268,7 +267,7 @@ class _MetadataMutatingLazyEntry(solver_api_module._LazyEntry):
         object.__setattr__(
             self._metadata,
             "solver_types",
-            MappingProxyType({"hostile": "replacement"}),
+            frozendict({"hostile": "replacement"}),
         )
         return self._value
 
@@ -354,7 +353,7 @@ class _EnvelopeMutatingLazyEntry(solver_api_module._LazyEntry):
         *,
         value: ArtifactPayload,
         replacement_replay: ArtifactStore,
-        replacement_omissions: MappingProxyType[ArtifactRef, OmissionReason],
+        replacement_omissions: frozendict[ArtifactRef, OmissionReason],
     ) -> None:
         self._value = value
         self._replacement_replay = replacement_replay
@@ -586,11 +585,11 @@ class _OpaqueMarkerSolver(ReferenceSolver):
             )
             period_kernels[period] = dataclasses.replace(
                 kernel,
-                programs=MappingProxyType(programs),
+                programs=frozendict(programs),
             )
         return dataclasses.replace(
             kernels,
-            period_kernels=MappingProxyType(period_kernels),
+            period_kernels=frozendict(period_kernels),
         )
 
 
@@ -612,7 +611,7 @@ class _BadRoleSolver(ReferenceSolver):
         )
         return dataclasses.replace(
             kernels,
-            artifact_authorities=MappingProxyType(
+            artifact_authorities=frozendict(
                 dict(kernels.artifact_authorities) | {POLICY_KEY: invalid_policy}
             ),
         )
@@ -643,7 +642,7 @@ class _LaunderedAxisSolver(ReferenceSolver):
         )
         return dataclasses.replace(
             kernels,
-            artifact_authorities=MappingProxyType(
+            artifact_authorities=frozendict(
                 dict(kernels.artifact_authorities) | {POLICY_KEY: invalid_policy}
             ),
         )
@@ -663,7 +662,7 @@ class _DiagnosticAuthoritySolver(ReferenceSolver):
         invalid_artifact = dataclasses.replace(artifact, descriptor=descriptor)
         return dataclasses.replace(
             kernels,
-            artifact_authorities=MappingProxyType(
+            artifact_authorities=frozendict(
                 dict(kernels.artifact_authorities)
                 | {OPTIONAL_REPLAY_KEY: invalid_artifact}
             ),
@@ -688,7 +687,7 @@ class _ReservedArtifactAuthoritySolver(ReferenceSolver):
         invalid_artifact = dataclasses.replace(artifact, descriptor=descriptor)
         return dataclasses.replace(
             kernels,
-            artifact_authorities=MappingProxyType({reserved_key: invalid_artifact}),
+            artifact_authorities=frozendict({reserved_key: invalid_artifact}),
         )
 
 
@@ -711,11 +710,11 @@ class _ConflictingProducerTypeSolver(ReferenceSolver):
             )
             period_kernels[period] = dataclasses.replace(
                 kernel,
-                programs=MappingProxyType(programs),
+                programs=frozendict(programs),
             )
         return dataclasses.replace(
             kernels,
-            period_kernels=MappingProxyType(period_kernels),
+            period_kernels=frozendict(period_kernels),
         )
 
 
@@ -737,11 +736,11 @@ class _MissingRequiredProducerSolver(ReferenceSolver):
             )
             period_kernels[period] = dataclasses.replace(
                 kernel,
-                programs=MappingProxyType(programs),
+                programs=frozendict(programs),
             )
         return dataclasses.replace(
             kernels,
-            period_kernels=MappingProxyType(period_kernels),
+            period_kernels=frozendict(period_kernels),
         )
 
 
@@ -758,11 +757,11 @@ class _MissingRequiredAuxiliaryProducerSolver(ReferenceSolver):
             del programs["scratch"]
             period_kernels[period] = dataclasses.replace(
                 kernel,
-                programs=MappingProxyType(programs),
+                programs=frozendict(programs),
             )
         return dataclasses.replace(
             kernels,
-            period_kernels=MappingProxyType(period_kernels),
+            period_kernels=frozendict(period_kernels),
         )
 
 
@@ -775,7 +774,7 @@ class _InapplicablePublishedArtifactSolver(ReferenceSolver):
         authority = kernels.artifact_authorities[OPTIONAL_REPLAY_KEY]
         return dataclasses.replace(
             kernels,
-            artifact_authorities=MappingProxyType(
+            artifact_authorities=frozendict(
                 dict(kernels.artifact_authorities)
                 | {
                     OPTIONAL_REPLAY_KEY: dataclasses.replace(
@@ -861,7 +860,7 @@ class _ContradictoryContinuationAuthoritySolver(ReferenceSolver):
             )
         return dataclasses.replace(
             kernels,
-            artifact_authorities=MappingProxyType(
+            artifact_authorities=frozendict(
                 dict(kernels.artifact_authorities) | {COUNTER_KEY: invalid}
             ),
         )
@@ -1128,7 +1127,7 @@ def test_period_replay_preserves_exact_artifact_selection(
 
     def record_select(
         **kwargs: Unpack[_SelectProgramsArguments],
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         observed.append(
             (
                 kwargs["retain_replay"],
@@ -1282,8 +1281,8 @@ def test_custom_reader_is_jax_transformable() -> None:
     ref = ArtifactRef(step=0, regime="active", key=POLICY_KEY)
     authority = solution._artifact_authority[ref]
     snapshot = ReplayRouteSnapshot(
-        artifacts=MappingProxyType({POLICY_KEY: solution.replay_artifacts[ref]}),
-        authorities=MappingProxyType({POLICY_KEY: authority}),
+        artifacts=frozendict({POLICY_KEY: solution.replay_artifacts[ref]}),
+        authorities=frozendict({POLICY_KEY: authority}),
         metadata=solution.metadata,
     )
     context = SimulationBuildContext(
@@ -1291,13 +1290,13 @@ def test_custom_reader_is_jax_transformable() -> None:
         regime_name="active",
         state_names=("wealth", "productivity"),
         action_names=("consumption",),
-        state_nodes=MappingProxyType(
+        state_nodes=frozendict(
             {
                 "wealth": _WEALTH_GRID.to_jax(),
                 "productivity": _PRODUCTIVITY_GRID.to_jax(),
             }
         ),
-        action_nodes=MappingProxyType({"consumption": _ACTION_GRID.to_jax()}),
+        action_nodes=frozendict({"consumption": _ACTION_GRID.to_jax()}),
     )
     requirements = route.requirements(
         context=ReplayModelContext(
@@ -1591,7 +1590,7 @@ def test_hostile_descriptor_key_is_rejected_before_value_materialization() -> No
     object.__setattr__(
         metadata,
         "artifact_descriptors",
-        MappingProxyType(descriptors),
+        frozendict(descriptors),
     )
     value_entries: dict[tuple[int, str], FloatND | solver_api_module._LazyEntry] = {
         (period, regime_name): value
@@ -1732,10 +1731,8 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
     _cached_authority_slot(model=model, fingerprint=fingerprint)[:] = [
         dataclasses.replace(
             cached,
-            artifacts=MappingProxyType(
-                dict(cached.artifacts) | {ref: expected_artifact}
-            ),
-            artifact_descriptors=MappingProxyType(
+            artifacts=frozendict(dict(cached.artifacts) | {ref: expected_artifact}),
+            artifact_descriptors=frozendict(
                 dict(cached.artifact_descriptors) | {ref: expected_public_descriptor}
             ),
         )
@@ -1885,7 +1882,7 @@ def test_lazy_value_cannot_swap_result_channels_after_envelope_snapshot() -> Non
     replacement_replay = ArtifactStore(
         dict(solution.replay_artifacts) | {policy_ref: failing_replacement}
     )
-    replacement_omissions = MappingProxyType(
+    replacement_omissions = frozendict(
         dict(solution.omissions) | {policy_ref: OmissionReason.UNSUPPORTED}
     )
     value_entries: dict[tuple[int, str], FloatND | solver_api_module._LazyEntry] = {

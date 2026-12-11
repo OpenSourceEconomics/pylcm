@@ -5,7 +5,6 @@ import gc
 import logging
 import weakref
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -84,13 +83,13 @@ def _arguments(*, function: Callable[..., FloatND] = _law) -> _Arguments:
             indexing_params=(),
             phase="solve",
         ),
-        "regime_params": MappingProxyType(
+        "regime_params": frozendict(
             {"probability": jnp.array([[0.4, 0.6], [0.5, 0.5]])}
         ),
         "state_action_space": StateActionSpace(
-            states=MappingProxyType({"health": jnp.array([0, 1], dtype=jnp.int32)}),
-            discrete_actions=MappingProxyType({}),
-            continuous_actions=MappingProxyType({}),
+            states=frozendict({"health": jnp.array([0, 1], dtype=jnp.int32)}),
+            discrete_actions=frozendict({}),
+            continuous_actions=frozendict({}),
             state_and_discrete_action_names=("health",),
         ),
         "regime_name": "source",
@@ -182,12 +181,12 @@ def test_every_consumed_binding_and_context_is_rechecked(
         assert len(evaluations) == 1
         replacement: _Arguments = {**arguments}
         if changed == "parameter":
-            replacement["regime_params"] = MappingProxyType(
+            replacement["regime_params"] = frozendict(
                 {"probability": jnp.array([[0.2, 0.2], [0.5, 0.5]])}
             )
         elif changed == "grid":
             replacement["state_action_space"] = arguments["state_action_space"].replace(
-                states=MappingProxyType({"health": jnp.array([1, 0], dtype=jnp.int32)})
+                states=frozendict({"health": jnp.array([1, 0], dtype=jnp.int32)})
             )
         elif changed == "target":
             replacement["transition"] = dataclasses.replace(
@@ -274,11 +273,11 @@ def test_mutable_canonical_wrapper_is_evaluated_again(
     """A wrapper can replace its data even though each contained array is immutable."""
     arguments = _arguments(function=_mapping_law)
     wrapper = MappingLeaf({"values": jnp.array([[0.4, 0.6], [0.5, 0.5]])})
-    arguments["regime_params"] = MappingProxyType({"probability": wrapper})
+    arguments["regime_params"] = frozendict({"probability": wrapper})
     summary = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=summary)
-        wrapper.data = MappingProxyType({"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])})
+        wrapper.data = frozendict({"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])})
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert len(evaluations) == 2
         assert not summary.state_probabilities

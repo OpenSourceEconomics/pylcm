@@ -1,7 +1,6 @@
 """Regime-owned margin declarations for the EGM solver family."""
 
 from dataclasses import fields
-from types import MappingProxyType
 from typing import Literal, cast
 
 import pytest
@@ -402,7 +401,7 @@ def test_liquid_state_message_states_the_property_it_checks() -> None:
     regime = _regime(
         functions={"utility": utility, "resources": resources, "savings": savings}
     )
-    object.__setattr__(regime, "states", MappingProxyType({"wealth": _DISCRETE_GRID}))
+    object.__setattr__(regime, "states", frozendict({"wealth": _DISCRETE_GRID}))
 
     with pytest.raises(RegimeInitializationError) as excinfo:
         regime._fail_if_local_liquid_state_is_not_continuous()
@@ -413,9 +412,7 @@ def test_liquid_state_message_states_the_property_it_checks() -> None:
 def test_a_single_finalization_error_renders_without_enumeration() -> None:
     """One error reads as a plain sentence, not as a numbered list of one."""
     regime = _regime()
-    object.__setattr__(
-        regime, "actions", MappingProxyType({"consumption": _DISCRETE_GRID})
-    )
+    object.__setattr__(regime, "actions", frozendict({"consumption": _DISCRETE_GRID}))
 
     with pytest.raises(RegimeInitializationError) as excinfo:
         regime._validate_finalized_structure(regime_name="working")
@@ -427,10 +424,8 @@ def test_a_single_finalization_error_renders_without_enumeration() -> None:
 def test_several_finalization_errors_are_enumerated() -> None:
     """Two or more errors are numbered, so neither hides inside a run-on line."""
     regime = _regime()
-    object.__setattr__(regime, "states", MappingProxyType({"wealth": _DISCRETE_GRID}))
-    object.__setattr__(
-        regime, "actions", MappingProxyType({"consumption": _DISCRETE_GRID})
-    )
+    object.__setattr__(regime, "states", frozendict({"wealth": _DISCRETE_GRID}))
+    object.__setattr__(regime, "actions", frozendict({"consumption": _DISCRETE_GRID}))
 
     with pytest.raises(RegimeInitializationError) as excinfo:
         regime._validate_finalized_structure(regime_name="working")

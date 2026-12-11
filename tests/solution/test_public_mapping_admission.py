@@ -10,7 +10,6 @@ the constructor consumes, so no equality-based contraction can erase the evidenc
 
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -325,7 +324,7 @@ def test_traverse_public_mapping_items_returns_an_immutable_tuple_of_pairs() -> 
     assert pairs == ((0, "zero"), (1, "one"))
 
 
-def _capture_example_domains() -> MappingProxyType[str, str]:
+def _capture_example_domains() -> frozendict[str, str]:
     return _capture_mapping_item_stream_once(
         mapping={"health": "bad", "work": "full"},
         label="Example domains",
@@ -336,7 +335,7 @@ def _capture_example_domains() -> MappingProxyType[str, str]:
 
 def test_capture_mapping_item_stream_once_returns_a_read_only_mapping() -> None:
     """A captured descriptor mapping is a read-only view, not a mutable dict."""
-    assert type(_capture_example_domains()) is MappingProxyType
+    assert type(_capture_example_domains()) is frozendict
 
 
 def test_captured_mapping_round_trips_through_jax_tree_utilities() -> None:
@@ -347,6 +346,6 @@ def test_captured_mapping_round_trips_through_jax_tree_utilities() -> None:
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), dict(rebuilt)) == (
-        MappingProxyType,
+        frozendict,
         {"health": "bad", "work": "full"},
     )

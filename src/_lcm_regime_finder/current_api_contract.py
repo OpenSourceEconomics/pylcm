@@ -28,14 +28,14 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'a77aa72cf8c18d2d99b39dd26787a5ab917c8bbd0ada95c7bb471293637972e7'
+_TRANSITION_FILE = '8b605c446a3f246daee1ee95d5a843af8f3e23194c9877e25a6cb597e555aa29'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
-    'f3ff9e4be38b96b04c519bed2c4cc1cdccbeb15ba2257e8585c92d6803671f39',
+    '32a4248fa6cba1f3a10c7fd09ca2ca89004a142b073c180c73408ffe5a2a6bb8',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -65,8 +65,8 @@ _AUTHORITIES = {
         ('4d4c9125844b0e0612a28eeb20288dbcc0d2591a0a91c89f12f4528605e415a0',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
-        ('a48b54b7ba830047d6aa6f669e82775d80d687dc6576ea9e4d2d3e9104e5860d',
-         ('9cbc7092263d5d39998fe546120e9313b83a81d63e1f31181c0cfe7ecc8ee32b',)),
+        ('41b271bc0869a68b615a64478d9127358000cc280b5f1e95796b99494c618e8a',
+         ('f041c6814e6e1f065aea4b0faa6db4ad1f86c7ee9fcefd381b635b89eeffd9b1',)),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -76,7 +76,7 @@ _AUTHORITIES = {
     ),
     '_lcm.utils.functools._WrappedCallable': (
         'd873f3c4cd5c0ac4254ea31e5bffba5181e4b520d0bef9be200c5667021529d9',
-        ('f0bac3bd822f157e43b08b2f677aca8142fa0e60e101cfd6af5a2e69327132dd',),
+        ('79ac074a0ec5c92b05260e76a6be30d50f1860548ff7f8fee2b09390d65294ea',),
     ),
     '_lcm.output_roles.OutputRole': (
         '8a528a29ed7f27c87d1bebd2de6fe42276af2cedc8d986758ef2cc8988f57e4f',
@@ -85,14 +85,14 @@ _AUTHORITIES = {
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
     "lcm.transition.Transition": (
-        "19ba1410538e08c95e5b289ffc1591702faeab1f6d5b230dd6237a28de4ae926",
+        "9f077896108a1d1ac64e9111a439a7a13f8a872613267a2eac52c6848334bec7",
         (_TRANSITION_FILE,),
     ),
 }
 
-_NATIVE_CALL_SOURCES = MappingProxyType({
+_NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({
-        ('9cbc7092263d5d39998fe546120e9313b83a81d63e1f31181c0cfe7ecc8ee32b',
+        ('f041c6814e6e1f065aea4b0faa6db4ad1f86c7ee9fcefd381b635b89eeffd9b1',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
@@ -103,7 +103,7 @@ _NATIVE_CALL_SOURCES = MappingProxyType({
     }),
 })
 
-_CONVERTER_SOURCES = MappingProxyType({
+_CONVERTER_SOURCES = frozendict({
     'as_bool': '0ecd2a5840b9b6f7d96bbe11863df469be7bfffbd7a84006ada8daa79a7c11ba',
     'as_canonical_float': 'ef6ed4b3697c23cb57c944670ecdee2982143e2517e21a891cd289001b62b2b9',
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
@@ -114,7 +114,7 @@ _TEMPORAL_FACTORY = 'ce0fe5eb97d9ba8983f58a3d2fe4ec573269d0213a7b5324b86f0e6e9da
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
 
-_SCHEDULE_CALLS = MappingProxyType({
+_SCHEDULE_CALLS = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': frozenset({
         ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e', '1bd55955bb84d7c82e795f10fb7af96251135a20d696fc6e1b45eda0483f5c5e'),
         *((file, 'eafb6be26a9b656e4b328b329e5f477d0583afe6e0868504616bedd39692d843')
@@ -781,7 +781,7 @@ def inspect_temporal_input_authority(
             'actual_code_sha256': hashlib.sha256(actual_code).hexdigest(),
             'temporal_names': [name for name in names if isinstance(name, str)],
         }
-        return MappingProxyType(authority), target, signature
+        return frozendict(authority), target, signature
     except (AttributeError, OSError, TypeError, ValueError) as error:
         note_lost_source('lcm.temporal._TemporalDecorator.__call__', error)
         return None

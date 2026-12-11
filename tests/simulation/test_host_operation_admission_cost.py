@@ -24,7 +24,6 @@ requirement still refuses, and that the simulated results are unchanged.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -407,7 +406,7 @@ def _footprint(
     *, device: jax.Device, spans: tuple[tuple[int, int], ...]
 ) -> DeviceBufferFootprint:
     """Bind explicit address ranges on one actual device."""
-    return DeviceBufferFootprint(spans=MappingProxyType({device: spans}))
+    return DeviceBufferFootprint(spans=frozendict({device: spans}))
 
 
 def test_folding_a_new_owner_yields_the_full_re_merge_exactly() -> None:
@@ -500,7 +499,7 @@ class _ChargeWitness:
         device = scope.devices[0]
         charged = resident_bytes_by_device(
             live=charged_footprint,
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=scope.devices,
         )[device]
         owner = scope.period_owner
@@ -515,7 +514,7 @@ class _ChargeWitness:
                 footprints=tuple(measure_buffer_footprint(tree=tree) for tree in trees),
                 devices=scope.devices,
             ),
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=scope.devices,
         )[device]
         self.samples.append((charged, fresh))
@@ -559,7 +558,7 @@ def test_the_charge_never_falls_below_a_fresh_measurement_of_the_live_owners(
 
 def _placement_arguments(*, device: jax.Device) -> Mapping[str, PytreeValue]:
     """Mix an already-placed array with leaves placement still has to move."""
-    return MappingProxyType(
+    return frozendict(
         {
             "grid": jax.device_put(
                 jnp.arange(32, dtype=jnp.int32),

@@ -2,7 +2,6 @@
 
 import functools
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -119,7 +118,7 @@ def _producer_and_read(
     continuation = bind_continuation(
         plan=step.pieces.continuation_plan,
         combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType(native_carries),
+        next_regime_to_continuation=frozendict(native_carries),
         dtype=jnp.asarray(0.0).dtype,
         collect_continuation_read_counts=True,
     )

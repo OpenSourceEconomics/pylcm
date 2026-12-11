@@ -21,7 +21,6 @@ The gated model's `src` stays in `src` at periods 0 and 1 and at period 2 enters
 regime `fb`; both are terminal at period 3.
 """
 
-from types import MappingProxyType
 from typing import Unpack
 
 import jax.numpy as jnp
@@ -222,8 +221,8 @@ def _record_value_keys(
     ) -> PytreeValue:
         keys = recorded.get(current[-1], frozenset())
         for name in ("next_regime_to_V_arr", "next_regime_to_continuation"):
-            values = kwargs.get(name, MappingProxyType({}))
-            assert isinstance(values, MappingProxyType)
+            values = kwargs.get(name, frozendict({}))
+            assert isinstance(values, frozendict)
             keys |= frozenset(values)
         recorded[current[-1]] = keys
         return planned_call(self, *args, **kwargs)

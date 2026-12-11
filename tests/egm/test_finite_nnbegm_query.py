@@ -1,7 +1,6 @@
 """Finite NB reads keep native tuples and nodewise outer ownership."""
 
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Protocol, cast
 
 import jax
@@ -65,7 +64,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
     """Declare native NB interval identity independently of the numerical bank."""
     functions = cast(
         "EconFunctionsMapping",
-        MappingProxyType(
+        frozendict(
             {
                 "resources": _resources,
                 "floor": _floor,
@@ -116,7 +115,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
             ("outer_post_decision", "new_stock"),
         ),
         functions=functions,
-        functions_by_period=MappingProxyType({0: functions}),
+        functions_by_period=frozendict({0: functions}),
         target_periods=(0,),
         row_topology=EGMRowTopologySpec(
             kind="nb_budget_interval_run",
@@ -167,7 +166,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
                 if purpose != "outer_post_decision"
             ),
             functions=role_pool,
-            functions_by_period=MappingProxyType({0: role_pool}),
+            functions_by_period=frozendict({0: role_pool}),
             target_periods=(0,),
             row_topology=authority.row_topology,
             interval_source_identity=(),
@@ -186,17 +185,17 @@ def _query(*, actions: bool) -> NBEGMQuery:
             koopmans_aggregator=cast("EconFunction", _aggregator),
             offsets=jnp.asarray((0.0, 1.0 / 16.0, 0.5, 4.0)),
             intervals=role_recipe,
-            intervals_by_period=MappingProxyType({0: role_recipe}),
+            intervals_by_period=frozendict({0: role_recipe}),
             passive_state_names=("stock",),
-            functions_by_period=MappingProxyType({0: role_pool}),
+            functions_by_period=frozendict({0: role_pool}),
             retain_nested_feasibility=True,
         )
     parent = replace(
         inners["keeper"],
         authority=authority,
         functions=functions,
-        functions_by_period=MappingProxyType({0: functions}),
-        finite_inner_models=MappingProxyType(inners),
+        functions_by_period=frozendict({0: functions}),
+        finite_inner_models=frozendict(inners),
     )
     query = build_nbegm_query(
         model=parent,

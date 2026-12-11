@@ -2,7 +2,6 @@
 
 import math
 from functools import partial
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -812,7 +811,7 @@ def test_composition_chunk_profile_inventories_native_queries_and_frames() -> No
     runtime = regimes["source"].simulation.programs.executor
     assert isinstance(runtime, SimulationRuntime)
     flat_params = model._process_params({})
-    spaces = MappingProxyType(
+    spaces = frozendict(
         {
             name: regime.solution.state_action_space(
                 regime_params=regime_kernel_params(flat_params, regime_name=name)

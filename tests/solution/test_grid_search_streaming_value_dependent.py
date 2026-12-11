@@ -1,7 +1,6 @@
 """Streamed GridSearch preserves every value-dependent input channel."""
 
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -237,7 +236,7 @@ def _observable_route() -> tuple[
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
-    arguments: Mapping[str, PytreeValue] = MappingProxyType(
+    arguments: Mapping[str, PytreeValue] = frozendict(
         {
             "choice": jnp.asarray([0.0, 1.0, 2.0]),
             "next_regime_to_V_arr": {"target": jnp.asarray([10.0])},
@@ -341,16 +340,16 @@ def test_edge_kwargs_round_trip_through_jax_tree_utilities() -> None:
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), {name: tuple(value) for name, value in rebuilt.items()}) == (
-        MappingProxyType,
+        frozendict,
         {name: tuple(value) for name, value in edge_kwargs.items()},
     )
 
 
 def _zero_values[Key: Hashable](
     *, templates: Mapping[Key, jax.ShapeDtypeStruct]
-) -> MappingProxyType[Key, FloatND]:
+) -> frozendict[Key, FloatND]:
     """Return a zero array laid out like each abstract template, under its key."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: jax.device_put(jnp.zeros(t.shape, t.dtype), t.sharding)
             for name, t in templates.items()

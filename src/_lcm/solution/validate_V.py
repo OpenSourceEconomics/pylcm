@@ -11,7 +11,6 @@ diagnostic-intermediates closure (built during regime canonicalization in
 
 import logging
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -65,7 +64,7 @@ def validate_V[PartialSolution: PeriodToRegimeToVArr](
     partial_solution: PartialSolution | None = None,
     compute_intermediates: Callable[..., _Reductions] | None = None,
     state_action_space: StateActionSpace | None = None,
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND] | None = None,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     flat_params: FlatRegimeParams | None = None,
     period: int | None = None,
     entered_process_names: tuple[str, ...] = (),
@@ -188,7 +187,7 @@ def _enrich_with_diagnostics(
     exc: InvalidValueFunctionError,
     compute_intermediates: Callable[..., _Reductions],
     state_action_space: StateActionSpace,
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND] | None,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND] | None,
     flat_params: FlatRegimeParams | None,
     regime_name: RegimeName,
     age: float,

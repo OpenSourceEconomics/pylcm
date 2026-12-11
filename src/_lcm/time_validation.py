@@ -3,7 +3,6 @@
 import functools
 import inspect
 from collections.abc import Iterator, Mapping, Sequence
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.model_graph import GraphEdges
@@ -123,7 +122,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     time: ModelTime,
     shocks: Mapping[ShockGroupName, ShockGroup],
     koopmans_aggregator: UserFunction,
-) -> tuple[MappingProxyType[RegimeName, frozenset[int]], frozenset[RegimeName]]:
+) -> tuple[frozendict[RegimeName, frozenset[int]], frozenset[RegimeName]]:
     """Refuse declarations that break the order of the stages within a period.
 
     An edge lands at its target's next occurrence: in a later stage of the source's
@@ -157,7 +156,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
 
     """
     if not time.stages:
-        return MappingProxyType({}), frozenset()
+        return frozendict({}), frozenset()
     stage_of = time.stage_of
     names = [name for name, _ in time.stages]
     problems: list[str] = []
@@ -448,7 +447,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         for name in regimes
         if not has_utility[name] and not laws[name].terminal and may_omit_utility(name)
     )
-    return MappingProxyType(linked), without_utility
+    return frozendict(linked), without_utility
 
 
 _OWN_ADDITIVE = (

@@ -9,7 +9,6 @@ import re
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, TypedDict, Unpack, cast
 
 import jax
@@ -100,7 +99,7 @@ class _CompileAndLogKwargs(TypedDict):
 
 
 class _NarrowClosureKwargs(TypedDict):
-    regimes: MappingProxyType[RegimeName, backward.Regime]
+    regimes: frozendict[RegimeName, backward.Regime]
     error: backward._CellBudgetError
 
 
@@ -189,7 +188,7 @@ def test_context_identity_preserves_roles_information_and_operand_paths() -> Non
         replace(read, price_information=frozenset({"job"})),
     )
     assert all(read.identity != other.identity for other in variants)
-    assert isinstance(read.projection, MappingProxyType)
+    assert isinstance(read.projection, frozendict)
 
 
 def test_transient_query_layout_has_its_own_chunk_prototype() -> None:
@@ -389,7 +388,7 @@ def _native_model(
     )
     canonical = model._regimes["root"]
     kernel = kernel.with_fixed_params(
-        fixed_flat_params=MappingProxyType(
+        fixed_flat_params=frozendict(
             {
                 name: regime.solution.resolved_fixed_params
                 for name, regime in model._regimes.items()
@@ -399,13 +398,13 @@ def _native_model(
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     canonical,
                     solution=replace(
-                        canonical.solution, period_kernels=MappingProxyType({0: kernel})
+                        canonical.solution, period_kernels=frozendict({0: kernel})
                     ),
                 )
             }
@@ -499,14 +498,14 @@ def test_one_raw_answer_feeds_both_readers_in_one_loop() -> None:
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     original,
                     solution=replace(
                         original.solution,
-                        period_kernels=MappingProxyType({0: kernel}),
+                        period_kernels=frozendict({0: kernel}),
                     ),
                 )
             }
@@ -905,14 +904,14 @@ def test_query_kept_set_requires_one_scalar_per_action() -> None:
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 **model._regimes,
                 "root": replace(
                     original,
                     solution=replace(
                         original.solution,
-                        period_kernels=MappingProxyType({0: selected}),
+                        period_kernels=frozendict({0: selected}),
                     ),
                 ),
             }
@@ -982,12 +981,12 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: kernel})
+                        original.solution, period_kernels=frozendict({0: kernel})
                     ),
                 )
             }
@@ -1083,13 +1082,13 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 **model._regimes,
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: kernel})
+                        original.solution, period_kernels=frozendict({0: kernel})
                     ),
                 ),
             }
@@ -1161,9 +1160,9 @@ def test_one_planning_pass_narrows_every_refused_cell(
 
     def keep_kernel(
         *,
-        regimes: MappingProxyType[RegimeName, backward.Regime],
+        regimes: frozendict[RegimeName, backward.Regime],
         error: backward._CellBudgetError,
-    ) -> MappingProxyType[RegimeName, backward.Regime]:
+    ) -> frozendict[RegimeName, backward.Regime]:
         narrowed.append(error.triple[:2])
         return regimes
 
@@ -1202,14 +1201,14 @@ def test_query_projection_cannot_add_an_undeclared_axis() -> None:
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 **model._regimes,
                 "root": replace(
                     original,
                     solution=replace(
                         original.solution,
-                        period_kernels=MappingProxyType({0: selected}),
+                        period_kernels=frozendict({0: selected}),
                     ),
                 ),
             }
@@ -1248,7 +1247,7 @@ def test_query_refuses_a_declared_endogenous_grid_owner(owner: RegimeName) -> No
     )
     context = replace(
         _CONTEXTS[owner],
-        user_regimes=MappingProxyType(
+        user_regimes=frozendict(
             {
                 **_CONTEXTS[owner].user_regimes,
                 owner: declaration,
@@ -1290,13 +1289,13 @@ def test_participation_callback_reads_mapped_state_and_current_params() -> None:
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: updated})
+                        original.solution, period_kernels=frozendict({0: updated})
                     ),
                 )
             }
@@ -1336,13 +1335,13 @@ def test_mapped_query_accepts_a_python_scalar_constant() -> None:
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: updated})
+                        original.solution, period_kernels=frozendict({0: updated})
                     ),
                 )
             }
@@ -1415,7 +1414,7 @@ def _information_mesh_inputs(
     )
     context = replace(
         context,
-        current_iid_plans=MappingProxyType(
+        current_iid_plans=frozendict(
             {0: replace(plan, bindings=((group, observed_binding, nodes),))}
         ),
     )
@@ -1789,7 +1788,7 @@ def test_budget_narrowing_retries_reuse_executables_already_compiled(
 
     def observe(
         **kwargs: Unpack[_NarrowClosureKwargs],
-    ) -> MappingProxyType[RegimeName, backward.Regime]:
+    ) -> frozendict[RegimeName, backward.Regime]:
         narrowings.append(kwargs["error"].triple)
         return narrow(**kwargs)
 
@@ -1858,7 +1857,7 @@ def test_resident_split_aggregates_owners_and_bounds_the_listing(
     }
     breakdown = ResidentBreakdown(
         device_id=0,
-        live=MappingProxyType({**values, frozenset({"scratch"}): 1}),
+        live=frozendict({**values, frozenset({"scratch"}): 1}),
         peer_bytes=2,
         internal_bytes=3,
         fixed_bytes=4,

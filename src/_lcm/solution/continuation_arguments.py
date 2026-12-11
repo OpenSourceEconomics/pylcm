@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields, replace
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.egm.carry import EGMCarry
@@ -35,16 +34,16 @@ class MarginalLeafArguments:
         carry = carries[self.target]
         if not isinstance(carry, EGMCarry):
             raise TypeError("A marginal-leaf program requires an EGMCarry input.")
-        carries[self.target] = MappingProxyType(
+        carries[self.target] = frozendict(
             {
                 field.name: getattr(carry, field.name)
                 for field in fields(EGMCarry)
                 if field.name != "marginal_utility"
             }
         )
-        arguments["next_regime_to_continuation"] = MappingProxyType(carries)
+        arguments["next_regime_to_continuation"] = frozendict(carries)
         arguments[MARGINAL_ARGUMENT] = carry.marginal_utility
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -74,7 +73,7 @@ class MarginalLeafCore:
             policy=cast("FloatND | None", residual["policy"]),
             query_data=cast("EGMQueryData | None", residual["query_data"]),
         )
-        arguments["next_regime_to_continuation"] = MappingProxyType(carries)
+        arguments["next_regime_to_continuation"] = frozendict(carries)
         return self.core(**arguments)
 
 

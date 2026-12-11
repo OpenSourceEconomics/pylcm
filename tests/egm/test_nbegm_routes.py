@@ -14,7 +14,6 @@ exactly as the convenience constructor's is.
 
 from collections.abc import Mapping
 from dataclasses import fields
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -72,7 +71,7 @@ _MARGIN = LiquidMargin(
     post_decision_state="savings",
 )
 _VARIABLES = Variables(
-    info=MappingProxyType(
+    info=frozendict(
         {
             "liquid": VariableInfo(
                 kind="state", topology="continuous", is_process=False
@@ -90,7 +89,7 @@ def _route_context(*, phase: str = "solve") -> ConstraintRouteContext:
     return ConstraintRouteContext(
         regime_name="alive",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        functions=MappingProxyType({}),
+        functions=frozendict({}),
         variables=_VARIABLES,
         flat_param_names=frozenset({"crra"}),
         active_periods=(0, 1, 2),
@@ -102,7 +101,7 @@ def _constraint_context(*, phase: str = "solve") -> ConstraintContext:
     return ConstraintContext(
         regime_name="alive",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=MappingProxyType({"liquid": _SAVINGS_GRID}),
+        grids=frozendict({"liquid": _SAVINGS_GRID}),
         function_names=frozenset({"resources", "savings", "utility"}),
         param_names=frozenset({"crra"}),
     )

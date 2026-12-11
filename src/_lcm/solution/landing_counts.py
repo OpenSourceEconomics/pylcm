@@ -18,7 +18,6 @@ reduction is the unchanged dense one a regime without counts runs.
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
 import jax
@@ -107,7 +106,7 @@ def get_landing_counting_max_Q_over_a(
     n_discrete_action_axes: int = 0,
     has_taste_shocks: bool = False,
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
     cell_width_keyword: str | None = None,
@@ -186,7 +185,7 @@ def get_landing_counting_max_Q_over_a(
         mapped = vmap_1d(
             func=mapped,
             variables=(state_name,),
-            co_mapped_in_axes=MappingProxyType({"next_regime_to_V_arr": v_arr_in_axes}),
+            co_mapped_in_axes=frozendict({"next_regime_to_V_arr": v_arr_in_axes}),
             callable_with="only_args",
             bound_summary=bounded,
         )

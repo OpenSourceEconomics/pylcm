@@ -22,7 +22,6 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -118,9 +117,9 @@ class _Counter:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
 def _value_from_one_read(
@@ -182,9 +181,9 @@ def _sibling_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, Pytree
 class _MainKernel:
     """A period kernel dispatching its value-producing core, and no other."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner resolves."""
         return self.programs
 
@@ -256,9 +255,9 @@ class _LeafReadingSolver(Solver):
                 programs["sibling"] = self._sibling_program(
                     period=period, template=template
                 )
-            kernels[period] = _MainKernel(programs=MappingProxyType(programs))
+            kernels[period] = _MainKernel(programs=frozendict(programs))
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(template=template, artifact_key=_KEY),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
@@ -558,13 +557,13 @@ def _resolved_program(
     return ResolvedCoreProgram(
         name=core,
         function=_identity,
-        arguments=MappingProxyType({argument: array for _c, argument, _l in own}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({argument: array for _c, argument, _l in own}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=reads),
         output_roles=None,
         disposition=CoreExecutionDisposition.DENSE,
         donation_candidates=candidates,
-        tile_widths=MappingProxyType({"consumption": width}),
+        tile_widths=frozendict({"consumption": width}),
         specialization_key=("synthetic",),
         input_transfer_plan=tuple(
             ResolvedValueTransfer(

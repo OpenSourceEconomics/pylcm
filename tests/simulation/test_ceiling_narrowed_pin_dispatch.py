@@ -7,7 +7,6 @@ extents, alignments, minimum widths, pins and ceilings.
 import dataclasses
 import re
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax
@@ -95,8 +94,8 @@ def _ids(case: WidthCase) -> str:
 def _admit(*, axis: Axis, pin: int, ceiling: int) -> Mapping[str, int]:
     return bootstrap_widths(
         axes=_program(axis).requirements.axes,
-        fixed_widths=MappingProxyType({"agent": pin}),
-        width_ceilings=MappingProxyType({"agent": ceiling}),
+        fixed_widths=frozendict({"agent": pin}),
+        width_ceilings=frozendict({"agent": ceiling}),
     )
 
 
@@ -109,14 +108,14 @@ def _dispatch(
         else SimulationDispatchContext(
             live_footprint=_empty_footprint,
             budget_devices=(jax.devices()[0],),
-            axis_widths=MappingProxyType({"agent": reserved}),
+            axis_widths=frozendict({"agent": reserved}),
         )
     )
     return _dispatch_widths(
         program=_program(axis),
-        configured=MappingProxyType({"agent": pin}),
+        configured=frozendict({"agent": pin}),
         residency=residency,
-        width_ceilings=MappingProxyType({"agent": ceiling}),
+        width_ceilings=frozendict({"agent": ceiling}),
     )
 
 
@@ -183,7 +182,7 @@ def test_singleton_forwarded_pin_plans_no_width(item: ReservedCase) -> None:
     planned = bootstrap_widths(
         axes=_program(case[0]).requirements.axes,
         fixed_widths=forwarded,
-        width_ceilings=MappingProxyType({"agent": case[2]}),
+        width_ceilings=frozendict({"agent": case[2]}),
     )
     assert dict(planned) == {}
 
@@ -209,7 +208,7 @@ def test_unbudgeted_dispatch_plans_reference_effective_pin(case: WidthCase) -> N
     planned = bootstrap_widths(
         axes=_program(axis).requirements.axes,
         fixed_widths=forwarded,
-        width_ceilings=MappingProxyType({"agent": ceiling}),
+        width_ceilings=frozendict({"agent": ceiling}),
     )
     assert planned["agent"] == _expected(**_kw(case))
 

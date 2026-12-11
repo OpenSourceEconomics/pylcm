@@ -1,7 +1,5 @@
 """Target scope and state-cell ownership for joint transitions."""
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import pytest
 
@@ -46,7 +44,7 @@ def _specs(
     *,
     joint_transitions: dict[str, dict[str, JointTransition]],
     state_transitions: dict[StateName, StateTransitionEntry] | None = None,
-) -> MappingProxyType[str, PhasedRegimeSpec]:
+) -> frozendict[str, PhasedRegimeSpec]:
     source = Regime(
         functions={"utility": lambda: jnp.asarray(0.0)},
         state_transitions=state_transitions or {},

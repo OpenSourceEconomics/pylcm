@@ -9,7 +9,6 @@ adds every layout property a reading parent needs.
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
 import jax.numpy as jnp
@@ -484,7 +483,7 @@ class ContinuationSpec:
     """Versioned identity under which the kernel publishes this payload."""
 
     templates_by_period: Mapping[int, ContinuationArtifact] = dataclass_field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Actual producer-date schemas when demanded operand trees vary by date."""
 
@@ -504,7 +503,7 @@ class ContinuationSpec:
                     f"The continuation template at step {period} carries key "
                     f"{template.artifact_key}, not {self.artifact_key}."
                 )
-        object.__setattr__(self, "templates_by_period", MappingProxyType(templates))
+        object.__setattr__(self, "templates_by_period", frozendict(templates))
 
     def template_at(self, *, period: int) -> ContinuationArtifact:
         """Return the schema of this exact producer, without borrowing a date."""
@@ -518,7 +517,7 @@ class ContinuationSpec:
         self,
     ) -> Mapping[ValueArtifactAddress, ValueArtifactAddress]:
         """Declare transported leaves that retain another stored artifact's buffer."""
-        return MappingProxyType({})
+        return frozendict({})
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -1,7 +1,6 @@
 """Finite policy routing authenticates the actual current-state borrowing DAG."""
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import pytest
 
@@ -25,7 +24,7 @@ def test_finite_policy_refuses_substituted_borrowing_authority(*, tamper: str) -
     assert authority is not None
     assert authority.finite_outer is not None
     state_action_space = regime.solution.state_action_space(
-        regime_params=MappingProxyType({})
+        regime_params=frozendict({})
     )
     spec = regime.solution.continuation_spec
     assert isinstance(spec, EGMContinuationSpec)

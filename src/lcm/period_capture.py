@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -57,7 +56,7 @@ class PeriodCapture:
             )
         object.__setattr__(self, "directory", Path(self.directory))
         object.__setattr__(self, "steps", targets)
-        object.__setattr__(self, "source_identity", MappingProxyType(identity))
+        object.__setattr__(self, "source_identity", frozendict(identity))
 
 
 @dataclass(frozen=True, kw_only=True)

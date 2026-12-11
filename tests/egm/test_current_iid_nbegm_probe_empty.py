@@ -1,7 +1,5 @@
 """Original empty NB partitions keep their numeric and strict-domain contracts."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -35,7 +33,7 @@ def _rung() -> _ProbeFillRung:
         array_floats=False,
         array_rank=1,
         leaf_rank=1,
-        int_overrides=MappingProxyType({}),
+        int_overrides=frozendict({}),
     )
 
 
@@ -139,7 +137,7 @@ def test_actual_nonempty_partition_retains_original_clamp(
     probe = replace(
         _probe(grid=grid),
         breakpoint_sources=(source,),
-        probe_arguments=_ProbeArguments(param_values=MappingProxyType({"cut": cut})),
+        probe_arguments=_ProbeArguments(param_values=frozendict({"cut": cut})),
     )
     original = nbegm.probe_clamped_breakpoints
     observed: list[jax.Array] = []

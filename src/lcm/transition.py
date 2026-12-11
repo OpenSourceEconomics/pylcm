@@ -15,7 +15,6 @@ from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, Self, cast, overload
 
 import jax
@@ -246,14 +245,10 @@ class Transition:
     law: _DeclaredTransitionLaw
     """The numerical law choosing among the destinations."""
 
-    gates: Mapping[RegimeName, Gate] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    gates: Mapping[RegimeName, Gate] = field(default_factory=lambda: frozendict({}))
     """One `Gate` per gated destination, keyed by that destination."""
 
-    roles: Mapping[RegimeName, str] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    roles: Mapping[RegimeName, str] = field(default_factory=lambda: frozendict({}))
     """The member a row continues as, per collective target of a singleton source.
 
     `roles={"couple": "f"}` declares that a row moving from this singleton source
@@ -288,10 +283,10 @@ class Transition:
                 f"regimes to source-age selectors; got {self.targets!r}."
             )
         else:
-            object.__setattr__(self, "targets", MappingProxyType(dict(self.targets)))
+            object.__setattr__(self, "targets", frozendict(dict(self.targets)))
         object.__setattr__(self, "law", snapshot_transition_containers(self.law))
-        object.__setattr__(self, "gates", MappingProxyType(dict(self.gates)))
-        object.__setattr__(self, "roles", MappingProxyType(dict(self.roles)))
+        object.__setattr__(self, "gates", frozendict(dict(self.gates)))
+        object.__setattr__(self, "roles", frozendict(dict(self.roles)))
 
 
 @overload
@@ -305,7 +300,7 @@ def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable:
     a copy. Transition and ByAge declarations own their containers at construction.
     """
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: snapshot_transition_containers(item) for key, item in value.items()}
         )
     if isinstance(value, Phased):
@@ -467,7 +462,7 @@ def stochastic_transition(
 def _freeze_joint_support(value: PytreeValue) -> PytreeValue:
     """Freeze the container structure of a literal joint-support pytree."""
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {key: _freeze_joint_support(item) for key, item in value.items()}
         )
     if isinstance(value, list | tuple):
@@ -602,7 +597,7 @@ class JointTransition:
                 )
             object.__setattr__(self, "support", _freeze_joint_support(self.support))
 
-        object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
+        object.__setattr__(self, "outputs", frozendict(dict(self.outputs)))
 
 
 @dataclass(frozen=True)
@@ -959,7 +954,7 @@ class ByAge:
             by_period = ByAge.resolve(self, ages.economic).law_by_period
             return ResolvedSchedule(
                 ages=ages,
-                law_by_period=MappingProxyType(
+                law_by_period=frozendict(
                     {
                         step * ages.n_stages + stage: law
                         for step, law in by_period.items()
@@ -994,7 +989,7 @@ class ByAge:
                     law_by_period.setdefault(step, self._default)
         return ResolvedSchedule(
             ages=ages,
-            law_by_period=MappingProxyType(dict(sorted(law_by_period.items()))),
+            law_by_period=frozendict(dict(sorted(law_by_period.items()))),
         )
 
 
@@ -1063,7 +1058,7 @@ class ResolvedSchedule:
     ages: TimeAxis
     """The grid the schedule was resolved against."""
 
-    law_by_period: MappingProxyType[int, AgeCaseLaw]
+    law_by_period: frozendict[int, AgeCaseLaw]
     """The selected law at each covered period."""
 
     @property
@@ -1190,7 +1185,7 @@ def _period_by_age(ages: TimeAxis) -> Mapping[AgeLabel, int]:
     period_by_age: dict[AgeLabel, int] = {}
     for period, age in enumerate(ages.exact_values):
         period_by_age.setdefault(age, period)
-    return MappingProxyType(period_by_age)
+    return frozendict(period_by_age)
 
 
 def _select_periods(

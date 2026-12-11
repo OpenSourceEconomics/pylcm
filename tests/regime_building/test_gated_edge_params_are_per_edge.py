@@ -14,7 +14,6 @@ creation rather than turned into a parameter.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -107,10 +106,10 @@ def _gate(*, x: ContinuousState, marriage_bonus: float) -> BoolND:
 def _build_model(
     *,
     with_bystander: bool,
-    replaced: Mapping[RegimeName, Regime] = MappingProxyType({}),
+    replaced: Mapping[RegimeName, Regime] = frozendict({}),
     law: Callable[..., FloatND] = _certain_target,
     projection: UserFunction = _identity_x,
-    fixed_params: UserParams = MappingProxyType({}),
+    fixed_params: UserParams = frozendict({}),
 ) -> Model:
     regimes = {
         "source": Regime(

@@ -14,7 +14,6 @@ import functools
 import logging
 import operator
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal, TypeGuard
 
 import jax
@@ -148,9 +147,9 @@ class _Carry:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
 @jax.tree_util.register_dataclass
@@ -179,9 +178,9 @@ class _TwoLeafCarry:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the two addressable arrays of this payload."""
-        return MappingProxyType({("count",): self.count, ("echo",): self.echo})
+        return frozendict({("count",): self.count, ("echo",): self.echo})
 
 
 def _state_sum(*, states: tuple[FloatND, ...]) -> FloatND:
@@ -346,13 +345,13 @@ class _TerminalCarrySolver(Solver):
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}),
+                programs=frozendict({"main": program}),
                 continuation_key=_COUNTER,
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_terminal_template(context=context), artifact_key=_COUNTER
             ),
@@ -364,9 +363,9 @@ class _TerminalCarrySolver(Solver):
 class _AliasingKernel:
     """Publish this period's value array itself as its continuation payload."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner consumes."""
         return self.programs
 
@@ -420,11 +419,11 @@ class _AliasingTerminalSolver(Solver):
         """Declare one dense value program per active period."""
         program = _terminal_program(function=_state_sum, output_roles=OutputRole.VALUE)
         kernels = {
-            period: _AliasingKernel(programs=MappingProxyType({"main": program}))
+            period: _AliasingKernel(programs=frozendict({"main": program}))
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_terminal_template(context=context), artifact_key=_COUNTER
             ),
@@ -436,9 +435,9 @@ class _AliasingTerminalSolver(Solver):
 class _SharedLeafKernel:
     """Publish one array the executable produced under both leaf paths."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner consumes."""
         return self.programs
 
@@ -506,11 +505,11 @@ class _SharedLeafTerminalSolver(Solver):
         )
         zeros = _terminal_template(context=context).count
         kernels = {
-            period: _SharedLeafKernel(programs=MappingProxyType({"main": program}))
+            period: _SharedLeafKernel(programs=frozendict({"main": program}))
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_TwoLeafCarry(count=zeros, echo=zeros),
                 artifact_key=_COUNTER,
@@ -557,9 +556,9 @@ def _reading_kernels(
             disposition_reason="one_row_per_state_node",
             donation_candidates=donation_candidates,
         )
-        kernels[period] = _GraphKernel(programs=MappingProxyType({"main": program}))
+        kernels[period] = _GraphKernel(programs=frozendict({"main": program}))
     return SolutionKernels(
-        period_kernels=MappingProxyType(kernels),
+        period_kernels=frozendict(kernels),
         replay_route=DeclaredReplay.GRID_RECOMPUTATION,
     )
 

@@ -24,8 +24,6 @@ the lowest-wage one to `single_f` (the wife's regime, whose leg the simulated
 cohort follows) and `single_m` (the husband's).
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -206,17 +204,11 @@ def _route_three_households() -> StatesPerRegime:
         flat_params=flat_params,
     )
     n_households = len(_HOUSEHOLD_WAGES)
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "married_terminal": MappingProxyType(
-                {"wage": jnp.asarray(_HOUSEHOLD_WAGES)}
-            ),
-            "single_f": MappingProxyType(
-                {"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}
-            ),
-            "single_m": MappingProxyType(
-                {"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}
-            ),
+            "married_terminal": frozendict({"wage": jnp.asarray(_HOUSEHOLD_WAGES)}),
+            "single_f": frozendict({"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}),
+            "single_m": frozendict({"wage": jnp.full(n_households, _UNWRITTEN_WAGE)}),
         }
     )
     own_member = jnp.full(
@@ -263,7 +255,7 @@ def _simulate_three_households() -> SimulationResult:
     params = {"discount_factor": _BETA}
     solution = model.solve(params=params, log_level="off")
     n_households = len(_HOUSEHOLD_WAGES)
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.asarray(_HOUSEHOLD_WAGES),
             "career": jnp.full(n_households, _SEEDED_CAREER),
@@ -288,16 +280,16 @@ def _simulate_three_households() -> SimulationResult:
 def _solve_kernel_level(
     *, carrying_fallback: bool
 ) -> tuple[
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, FlatRegimeParams],
+    frozendict[RegimeName, FlatRegimeParams],
     BackwardInductionResult,
 ]:
     """Compile and solve the model, returning the pieces the router needs."""
     regimes_dict = _make_regimes(carrying_fallback=carrying_fallback)
     declared = _make_laws(carrying_fallback=carrying_fallback)
     laws = bind_laws({name: declared[name] for name in regimes_dict})
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
     )
     user_regimes = finalize_regimes(
@@ -316,9 +308,9 @@ def _solve_kernel_level(
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=False,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {}
                 if law.terminal
                 else {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}

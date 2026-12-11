@@ -5,7 +5,6 @@ Run this module alone so its four-device CPU topology precedes initialization.
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -119,18 +118,18 @@ def test_runtime_places_shared_operands_on_agent_devices(*, prewarm: bool) -> No
     arguments = {
         "state": state,
         "action_grid": action_grid,
-        "params": MappingProxyType(
+        "params": frozendict(
             {"weights": jax.device_put(jnp.arange(1, 7, dtype=float), devices[0])}
         ),
         "age": jax.device_put(jnp.asarray(2.0), devices[0]),
         "period": jax.device_put(jnp.int32(1), devices[0]),
-        "reference": MappingProxyType({"done": reference}),
+        "reference": frozendict({"done": reference}),
     }
     runtime = SimulationRuntime(
         execution=ResolvedExecution(
             device_ids=(1, 2, 3),
             sharded_states=frozenset({"state"}),
-            axis_widths=MappingProxyType({"agent": 3}),
+            axis_widths=frozendict({"agent": 3}),
             device_memory_bytes=None,
         ),
         enable_jit=True,
@@ -267,7 +266,7 @@ def test_abstract_materialization_preserves_container_order_and_value_reads(
         execution=ResolvedExecution(
             device_ids=(1, 2, 3),
             sharded_states=frozenset({"state"}),
-            axis_widths=MappingProxyType({"agent": 3}),
+            axis_widths=frozendict({"agent": 3}),
             device_memory_bytes=None,
         ),
         enable_jit=True,
@@ -290,14 +289,14 @@ def test_abstract_materialization_preserves_container_order_and_value_reads(
     placed = materialized.arguments
     params = placed["params"]
     reference = placed["reference"]
-    assert isinstance(params, MappingProxyType)
+    assert isinstance(params, frozendict)
     assert tuple(params) == ("zeta", "weights", "alpha")
     assert all(
         params[name] is value
         for name, value in (("weights", weights), ("zeta", scalar), ("alpha", scalar))
     )
     assert scalar.weak_type
-    assert isinstance(reference, MappingProxyType)
+    assert isinstance(reference, frozendict)
     assert reference["done"] is protected
     assert protected.sharding.device_set == {devices[0]}
     assert placed["state"] is arguments["state"]

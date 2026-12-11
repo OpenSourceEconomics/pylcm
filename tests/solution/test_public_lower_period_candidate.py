@@ -14,7 +14,7 @@ import sys
 from collections.abc import Callable, Hashable, Mapping
 from importlib.metadata import distribution
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import Literal, Never, Protocol, TypedDict, Unpack, overload
 
 import jax
@@ -47,16 +47,16 @@ class _ContextResolver(Protocol):
         self,
         *,
         all_programs: Mapping[engine._CoreTriple, engine.CoreProgram],
-        regimes: MappingProxyType[engine.RegimeName, engine.Regime],
+        regimes: frozendict[engine.RegimeName, engine.Regime],
         program_fingerprint: str,
         flat_params: engine.FlatParams,
         solve_parameter_views: Mapping[engine.RegimeName, engine.FlatParams] = ...,
         ages: engine.TimeAxis,
-        next_regime_to_V_arr: MappingProxyType[engine.RegimeName, engine.FloatND],
-        next_regime_to_continuation: MappingProxyType[
+        next_regime_to_V_arr: frozendict[engine.RegimeName, engine.FloatND],
+        next_regime_to_continuation: frozendict[
             engine.RegimeName, engine.ContinuationPayload
         ],
-        next_edge_to_V_arr: MappingProxyType[engine._EdgeKey, engine.FloatND],
+        next_edge_to_V_arr: frozendict[engine._EdgeKey, engine.FloatND],
         budget_bytes: int | None,
         execution_widths: engine.ResolvedExecution,
         enable_jit: bool,
@@ -85,7 +85,7 @@ class _PublicLowerCallback(Protocol):
     ) -> lcm.LoweredPeriodCandidate: ...
 
 
-type _Manifest = MappingProxyType[str, LoweringDescriptor | JSONValue]
+type _Manifest = frozendict[str, LoweringDescriptor | JSONValue]
 type _Authority = dict[str, LoweringDescriptor | JSONValue]
 type _Contexts = dict[engine._CoreCandidate, _Manifest]
 type _Active = list[_Manifest | None]
@@ -144,17 +144,17 @@ class _DispatchCallback(Protocol):
         regime: engine.Regime,
         regime_name: engine.RegimeName,
         period: int,
-        compiled_cores: MappingProxyType[str, engine.PlannedCore],
+        compiled_cores: frozendict[str, engine.PlannedCore],
         capture_target: engine.PeriodCaptureTarget | None,
         state_action_space: engine.StateActionSpace,
         flat_params: engine.FlatParams,
         ages: engine.TimeAxis,
-        next_regime_to_V_arr: MappingProxyType[engine.RegimeName, engine.FloatND],
-        next_regime_to_continuation: MappingProxyType[
+        next_regime_to_V_arr: frozendict[engine.RegimeName, engine.FloatND],
+        next_regime_to_continuation: frozendict[
             engine.RegimeName, engine.ContinuationPayload
         ],
         logger: logging.Logger,
-        next_edge_to_V_arr: MappingProxyType[engine._EdgeKey, engine.FloatND],
+        next_edge_to_V_arr: frozendict[engine._EdgeKey, engine.FloatND],
         period_solution: Mapping[engine.RegimeName, engine.FloatND],
         retain_replay: bool,
         selected_artifact_keys: frozenset[engine.ArtifactKey],
@@ -327,7 +327,7 @@ def _describe_tree(
     ):
         return _describe_jax(value)
     if isinstance(value, Mapping):
-        return MappingProxyType({_describe(k): _describe(v) for k, v in value.items()})
+        return frozendict({_describe(k): _describe(v) for k, v in value.items()})
     if dataclasses.is_dataclass(value):
         return (
             type(value).__module__,
@@ -483,7 +483,7 @@ def _assert_immutable_result[Value](value: Value) -> None:
     """Accept only immutable descriptor trees; never coerce live objects away."""
     if value is None or type(value) in (str, bool, int, bytes):
         return
-    if isinstance(value, MappingProxyType):
+    if isinstance(value, frozendict):
         for key, child in value.items():
             _assert_immutable_result(key)
             _assert_immutable_result(child)
@@ -557,7 +557,7 @@ def _capture_source_runtime_identity() -> Mapping[str, JSONValue]:
     )
     assert devices
     assert all(device[2] == "cpu" for device in devices)
-    return MappingProxyType(
+    return frozendict(
         {
             "source_files": sources,
             "source_identity": _semantic_fingerprint(sources),
@@ -615,7 +615,7 @@ def _observe_context(
             "trace_settings": _describe(engine._trace_settings_key()),
             "execution": _describe(kwargs["execution_widths"]),
         }
-        contexts[candidate] = MappingProxyType(context)
+        contexts[candidate] = frozendict(context)
     return result
 
 
@@ -638,7 +638,7 @@ def _observe_wave(
         assert fallback_key is None or fallback_key != context["primary_key"]
         assert token in (context["primary_key"], fallback_key)
         active.append(
-            MappingProxyType(
+            frozendict(
                 {
                     **context,
                     "variant": "primary"
@@ -675,7 +675,7 @@ def _observe_lower(
     assert kwargs["donated"] == context["primary_donated"]
     resolved = kwargs["resolved"]
     raw_ir = str(result.compiler_ir(dialect="stablehlo")).encode("utf-8")
-    manifest = MappingProxyType(
+    manifest = frozendict(
         {
             **authority,
             **context,

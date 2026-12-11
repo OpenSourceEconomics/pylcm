@@ -3,7 +3,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -85,7 +84,7 @@ class AbstractSimulationProfile:
     """
 
     executable: jax.stages.Compiled
-    arguments: MappingProxyType[ReferenceName, ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, ShapeDtypePytree]
     memory: CompilerMemoryReservation
 
     def __post_init__(self) -> None:
@@ -184,7 +183,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     age = jax.ShapeDtypeStruct((), ages.values.dtype, sharding=shared)
     period_value = jax.ShapeDtypeStruct((), np.dtype(np.int32), sharding=shared)
     next_values = (
-        MappingProxyType(
+        frozendict(
             {
                 target: values[landing_step(ages=ages, step=period, target=target)][
                     target
@@ -195,13 +194,13 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             }
         )
         if period + 1 < step_count(ages)
-        else MappingProxyType({})
+        else frozendict({})
     )
     profiles: dict[str, ForwardProgramProfile] = {}
     if period in regime.simulation.programs.gate_fold:
-        edge_values = MappingProxyType(
+        edge_values = frozendict(
             {
-                target: MappingProxyType(
+                target: frozendict(
                     {
                         reference: values[period + 1][reference]
                         for reference in dict.fromkeys(
@@ -221,7 +220,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             ),
             "next_regime_to_V_arr": _shared_tree(tree=next_values, devices=devices),
             "target_states_by_target": _shared_tree(
-                tree=MappingProxyType(
+                tree=frozendict(
                     {
                         target: _states_for_period(
                             regime=regimes[target],
@@ -247,16 +246,16 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             wave=wave,
             feeds_forward=True,
         )
-        next_values = MappingProxyType(
+        next_values = frozendict(
             {**next_values, **cast("Mapping[RegimeName, ShapeDtypePytree]", folded)}
         )
     references = {}
     edge_references = regime.simulation.edge_reference_regimes_by_period.get(period)
     if edge_references is not None:
-        references[EDGE_REF_V_ARG] = MappingProxyType(
+        references[EDGE_REF_V_ARG] = frozendict(
             {ref: values[period + 1][ref] for ref in edge_references}
         )
-        references[EDGE_REF_PARAMS_ARG] = MappingProxyType(
+        references[EDGE_REF_PARAMS_ARG] = frozendict(
             {
                 ref: regime_kernel_params(flat_params, regime_name=ref)
                 for ref in edge_references
@@ -288,7 +287,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         profiles["action_decode"] = ForwardProgramProfile(
             executable=decoded.executable,
             memory=decoded.memory,
-            arguments=MappingProxyType(decoder_arguments),
+            arguments=frozendict(decoder_arguments),
         )
         actions = decoded.executable.out_info
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
@@ -316,7 +315,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         # A grouped decision reads each continuation carrying the grouping
         # state through one code's block, which has that axis removed.
         grouping = regime.simulation.programs.grouping
-        decision_values = MappingProxyType(
+        decision_values = frozendict(
             {
                 target: type_local_template(
                     route=grouping,
@@ -403,10 +402,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 "sim_policy": jax.tree.map(
                     partial(_abstract_policy_leaf, devices=devices), policy
                 ),
-                "states": MappingProxyType(
-                    dict(_shared_tree(tree=current, devices=devices))
-                ),
-                "canonical_states": MappingProxyType(
+                "states": frozendict(dict(_shared_tree(tree=current, devices=devices))),
+                "canonical_states": frozendict(
                     dict(_shared_tree(tree=states, devices=devices))
                 ),
                 "next_regime_to_V_arr": _shared_tree(
@@ -418,7 +415,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 "in_regime": jax.ShapeDtypeStruct(
                     (n_agents,), jnp.bool_, sharding=shared
                 ),
-                "referenced_value_kwargs": MappingProxyType(
+                "referenced_value_kwargs": frozendict(
                     dict(_shared_tree(tree=references, devices=devices))
                 ),
             }
@@ -438,7 +435,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             profiles["policy_first"] = ForwardProgramProfile(
                 executable=policy_first.executable,
                 memory=policy_first.memory,
-                arguments=MappingProxyType(policy_first_arguments),
+                arguments=frozendict(policy_first_arguments),
             )
         if regime.simulation.current_iid_draw_plan is not None:
             current_shocks = cast(
@@ -446,7 +443,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             )[2]
         if not states and indices.ndim == 0:
             indices = jax.ShapeDtypeStruct((n_agents,), indices.dtype, sharding=agent)
-        decoder_arguments = MappingProxyType(
+        decoder_arguments = frozendict(
             {
                 "flat_indices": _placed_abstract(
                     leaf=indices, sharding=agent if indices.ndim else shared
@@ -550,7 +547,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             profiles=profiles,
             wave=wave,
         )
-    return MappingProxyType(profiles)
+    return frozendict(profiles)
 
 
 def _profile_finite_decision(
@@ -725,7 +722,7 @@ def _profile_program(
     return ForwardProgramProfile(
         executable=cast("jax.stages.Compiled", compiled.executable),
         # Preparation refused any argument leaf that is not a shape descriptor.
-        arguments=MappingProxyType(
+        arguments=frozendict(
             dict(cast("Mapping[ReferenceName, ShapeDtypePytree]", arguments))
         ),
         memory=compiled.memory,

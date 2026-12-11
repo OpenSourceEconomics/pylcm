@@ -1,5 +1,3 @@
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_equal
@@ -34,7 +32,7 @@ def _create_variables(
         info[name] = VariableInfo(
             kind="action", topology="continuous", is_process=False
         )
-    return Variables(info=MappingProxyType(info))
+    return Variables(info=frozendict(info))
 
 
 def test_create_state_action_space_solution_discrete_action_continuous_state() -> None:
@@ -49,7 +47,7 @@ def test_create_state_action_space_solution_discrete_action_continuous_state() -
         discrete_states=[],
         continuous_actions=[],
     )
-    grids = MappingProxyType(
+    grids = frozendict(
         {
             "wealth": IrregSpacedGrid(points=np.array([0.0, 50.0, 100.0])),
             "work": DiscreteGrid(category_class=WorkChoice),
@@ -75,7 +73,7 @@ def test_create_state_action_space_solution_continuous_action() -> None:
         discrete_states=[],
         discrete_actions=[],
     )
-    grids = MappingProxyType(
+    grids = frozendict(
         {
             "wealth": IrregSpacedGrid(points=np.array([0.0, 50.0, 100.0])),
             "consumption": IrregSpacedGrid(points=np.array([0.0, 25.0, 50.0])),
@@ -108,7 +106,7 @@ def test_state_action_space_replace_method() -> None:
         discrete_states=[],
         continuous_actions=[],
     )
-    grids = MappingProxyType(
+    grids = frozendict(
         {
             "wealth": IrregSpacedGrid(points=np.array([0.0, 50.0, 100.0])),
             "work": DiscreteGrid(category_class=WorkChoice),
@@ -121,9 +119,7 @@ def test_state_action_space_replace_method() -> None:
         states={"wealth": jnp.array([10.0, 20.0])},
     )
 
-    new_space = space.replace(
-        states=MappingProxyType({"wealth": jnp.array([30.0, 40.0])})
-    )
+    new_space = space.replace(states=frozendict({"wealth": jnp.array([30.0, 40.0])}))
 
     assert_array_equal(new_space.states["wealth"], jnp.array([30.0, 40.0]))
 

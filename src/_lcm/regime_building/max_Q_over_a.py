@@ -13,7 +13,6 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -118,7 +117,7 @@ def get_max_Q_over_a(
     n_discrete_action_axes: int = 0,
     has_taste_shocks: bool = False,
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
     cell_width_keyword: str | None = None,
@@ -300,7 +299,7 @@ def get_max_Q_over_a(
         mapped = vmap_1d(
             func=mapped,
             variables=(state_name,),
-            co_mapped_in_axes=MappingProxyType({"next_regime_to_V_arr": v_arr_in_axes}),
+            co_mapped_in_axes=frozendict({"next_regime_to_V_arr": v_arr_in_axes}),
             callable_with="only_args",
             bound_summary=bound_summary,
         )
@@ -456,7 +455,7 @@ def get_streaming_max_Q_over_a(
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
     action_width_keyword: str = "_lcm_action_block_width",
@@ -559,7 +558,7 @@ def get_streaming_max_Q_over_a(
         mapped = vmap_1d(
             func=mapped,
             variables=(state_name,),
-            co_mapped_in_axes=MappingProxyType({"next_regime_to_V_arr": v_arr_in_axes}),
+            co_mapped_in_axes=frozendict({"next_regime_to_V_arr": v_arr_in_axes}),
             callable_with="only_args",
             bound_summary=bound_summary,
         )
@@ -900,7 +899,7 @@ def _fail_if_streaming_co_map_layout_is_invalid(
     *,
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...],
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...],
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...],
 ) -> None:
     """Validate the complete named-axis contract of the streamed co-map.
 

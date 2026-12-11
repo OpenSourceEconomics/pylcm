@@ -15,7 +15,6 @@ per-combo carry holds the per-node published points, not the envelope workspace.
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -117,12 +116,12 @@ def _get_solve_one_combo_asset_rows(
     pieces: _EgmKernelPieces,
     pool: EconFunctionKwargs,
     state_grid: Float1D,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     euler_point_width: int | None,
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _AssetComboRows | BoundedResult[_ConditionalAssetRows],
@@ -177,7 +176,7 @@ class _SolveOneComboAssetRows:
     state_grid: Float1D
     """The regime's exogenous Euler-state grid."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries."""
 
     euler_point_width: int | None
@@ -371,7 +370,7 @@ class _SolveOneNode:
     discount_factor: ScalarFloat
     """The combo's discount factor."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries."""
 
     dtype: np.dtype
@@ -1016,7 +1015,7 @@ def _continuation_of_euler_state(
     *,
     pieces: _EgmKernelPieces,
     combo_pool: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
     resolved_process_grids: Mapping[StateName, FloatND],
@@ -1074,10 +1073,10 @@ def _get_expected_continuation_value(
     *,
     pieces: _EgmKernelPieces,
     combo_pool: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
 ) -> Callable[[ScalarFloat], ScalarFloat | BoundedResult[ScalarFloat]]:
     """Build the expected-continuation map $W(A)$ for one combo pool.
 

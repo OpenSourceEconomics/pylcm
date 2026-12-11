@@ -3,7 +3,6 @@
 import importlib
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -52,16 +51,16 @@ class _FiniteReplayArguments(TypedDict):
     flat_params: FlatRegimeParams
     period: int
     age: ScalarFloat | ScalarInt
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     referenced_value_kwargs: QAndFKwargs
 
 
 def _legacy_finite_replay(
     *, n_agents: int, **arguments: Unpack[_FiniteReplayArguments]
-) -> tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND, BoolND]:
+) -> tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]:
     """Use the unchanged pre-program coordinator as the comparison route."""
     actions, values = _replay._replay_nnbegm_candidates(
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         action_names=arguments["regime"].simulation.action_names,
         **arguments,
     )

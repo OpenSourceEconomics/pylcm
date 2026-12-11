@@ -14,7 +14,7 @@ import sys
 from collections.abc import Mapping
 from importlib.metadata import distribution
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 
 import jax
 import numpy as np
@@ -124,7 +124,7 @@ def _describe_tree(
     ):
         return _describe_jax(value)
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 describe_lowering_value(k): describe_lowering_value(v)
                 for k, v in value.items()
@@ -146,7 +146,7 @@ def _describe_tree(
     raise ExecutionPlanningError(f"Unspecified descriptor type: {type(value)}")
 
 
-def capture_lowering_identity() -> MappingProxyType[str, JSONValue]:
+def capture_lowering_identity() -> frozendict[str, JSONValue]:
     """Read exact bytes before observation; reuse existing native/source seals."""
     # This diagnostic requires an identifiable source checkout and installed native
     # payload. A wheel without source inputs cannot satisfy this schema.
@@ -207,7 +207,7 @@ def capture_lowering_identity() -> MappingProxyType[str, JSONValue]:
             manifest=manifest,
             hatch_build=hatch_build,
         )
-    return MappingProxyType(
+    return frozendict(
         {
             "source_files": sources,
             "source_identity": _semantic_fingerprint(sources),

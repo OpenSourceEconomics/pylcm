@@ -9,7 +9,6 @@ from collections.abc import Mapping
 from .records import JSONValue
 import json
 from pathlib import Path
-from types import MappingProxyType
 
 
 def absolute_name(path):
@@ -121,9 +120,9 @@ class ReadDiscovery:
 
     def freeze(self):
         return InputReads(tuple(self.identities.values()),
-                          MappingProxyType(dict(self.paths)),
-                          MappingProxyType(dict(self.documents)),
-                          MappingProxyType(dict(self.texts)), tuple(self.edges))
+                          frozendict(dict(self.paths)),
+                          frozendict(dict(self.documents)),
+                          frozendict(dict(self.texts)), tuple(self.edges))
 
 
 def discover_inputs(paths):

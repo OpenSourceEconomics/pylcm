@@ -16,7 +16,6 @@ primitives.
 """
 
 import itertools
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -92,7 +91,7 @@ class _RegimeId:
     final: ScalarInt
 
 
-_N_NODES = MappingProxyType({"income": 4, "bonus": 2, "health": 5, "pref": 7})
+_N_NODES = frozendict({"income": 4, "bonus": 2, "health": 5, "pref": 7})
 _WEALTH = (0.0, 4.0, 5)
 _CONSUMPTION = (0.0, 1.5, 6)
 _DISCOUNT_FACTOR = 0.9
@@ -106,7 +105,7 @@ def _markov_rows(*, n: int, decay: float, tilt: float) -> np.ndarray:
     return raw / raw.sum(axis=1, keepdims=True)
 
 
-_TRANSITION_ROWS = MappingProxyType(
+_TRANSITION_ROWS = frozendict(
     {
         "income": np.array(
             [
@@ -162,7 +161,7 @@ def _same_pref(*, pref: DiscreteState) -> DiscreteState:
     return pref
 
 
-_PROBABILITY_LAWS = MappingProxyType(
+_PROBABILITY_LAWS = frozendict(
     {
         "income": _income_probs,
         "bonus": _bonus_probs,
@@ -170,7 +169,7 @@ _PROBABILITY_LAWS = MappingProxyType(
         "pref": _pref_probs,
     }
 )
-_IDENTITY_LAWS = MappingProxyType(
+_IDENTITY_LAWS = frozendict(
     {
         "income": _same_income,
         "bonus": _same_bonus,
@@ -205,7 +204,7 @@ def _next_wealth_reading_income_and_bonus(
     return wealth - consumption + 0.5 + 0.5 * next_income + 0.25 * next_bonus
 
 
-_WEALTH_LAWS = MappingProxyType(
+_WEALTH_LAWS = frozendict(
     {
         (): _next_wealth_reading_no_draw,
         ("income",): _next_wealth_reading_income,
@@ -558,7 +557,7 @@ class _Slice:
 # in the dtype that carries them: seventeen copies of the rounded `1/18` and the
 # exactly representable residual. A row summing to one exactly leaves no
 # rounding headroom for a sum of `p * max` terms to absorb.
-_UNIT_SLICE_ROWS = MappingProxyType(
+_UNIT_SLICE_ROWS = frozendict(
     {
         "float32": (
             *(float.fromhex("0x1.c71c72p-5"),) * 17,

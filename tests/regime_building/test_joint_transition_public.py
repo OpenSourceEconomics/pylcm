@@ -1,6 +1,5 @@
 """Public declarations for correlated target-state transitions."""
 
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax.numpy as jnp
@@ -48,10 +47,10 @@ def test_joint_transition_is_an_edge_owned_public_declaration() -> None:
     )
 
     assert regime.joint_transitions["couple"]["match"] is transition
-    assert isinstance(regime.joint_transitions, MappingProxyType)
-    assert isinstance(regime.joint_transitions["couple"], MappingProxyType)
-    assert isinstance(transition.outputs, MappingProxyType)
-    assert isinstance(transition.support, MappingProxyType)
+    assert isinstance(regime.joint_transitions, frozendict)
+    assert isinstance(regime.joint_transitions["couple"], frozendict)
+    assert isinstance(transition.outputs, frozendict)
+    assert isinstance(transition.support, frozendict)
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -112,9 +111,9 @@ def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path bound
             state_paths[name] = value
     return (
         ordinary,
-        MappingProxyType(entries),
-        MappingProxyType(current_paths),
-        MappingProxyType(state_paths),
+        frozendict(entries),
+        frozendict(current_paths),
+        frozendict(state_paths),
     )
 
 
@@ -231,8 +230,8 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
                         f"in regime {regime_name!r}."
                     )
     return CurrentIIDOverrides(
-        entries=MappingProxyType(normalized_entries),
-        paths=MappingProxyType(normalized_paths),
+        entries=frozendict(normalized_entries),
+        paths=frozendict(normalized_paths),
         starts=starts,
     )
 
@@ -246,7 +245,7 @@ def gather_current_iid_overrides(
 ) -> Mapping[ShockName, CurrentIIDOverride]:
     """Gather original rows, repeating the final real row only for inert padding."""
     if bank is None:
-        return MappingProxyType({})
+        return frozendict({})
     rows = (
         agent_slice.rows
         if isinstance(agent_slice, AgentRows)
@@ -279,7 +278,7 @@ def gather_current_iid_overrides(
             values=values,
             active=active,
         )
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def current_iid_override_prototype(
@@ -290,7 +289,7 @@ def current_iid_override_prototype(
     sharding: jax.sharding.Sharding,
 ) -> Mapping[ShockName, CurrentIIDOverride]:
     """Build exact array-free native operands without public input constructors."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: CurrentIIDOverride(
                 kind=kind,

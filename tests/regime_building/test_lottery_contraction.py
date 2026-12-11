@@ -22,7 +22,6 @@ It shares nothing with the engine but the model's primitives.
 
 import inspect
 import itertools
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -107,7 +106,7 @@ def _income_process(
     return RouwenhorstAR1Process(n_points=3, rho=0.7, sigma=0.2, mu=0.0)
 
 
-_Z_ROWS = MappingProxyType(
+_Z_ROWS = frozendict(
     {
         "same": np.array([[0.6, 0.3, 0.1], [0.2, 0.5, 0.3], [0.1, 0.3, 0.6]]),
         "cross": np.array([[0.7, 0.3], [0.4, 0.6], [0.2, 0.8]]),
@@ -257,7 +256,7 @@ def _planned_contraction(
         received_state_names=info.state_names,
         read_draws=read_draws,
         source=LotteryContractionSource(
-            state_grids=MappingProxyType(
+            state_grids=frozendict(
                 {name: source.grids[name] for name in source.state_names}
             ),
             action_names=frozenset(source.action_names),

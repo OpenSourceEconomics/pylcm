@@ -19,7 +19,6 @@ import dataclasses
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, make_dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import jax.numpy as jnp
@@ -126,8 +125,8 @@ def lower_composite_states(
     derived_categoricals: Mapping[FunctionName, DiscreteGrid],
     build_dense_model: Callable[[], Model],
 ) -> tuple[
-    MappingProxyType[RegimeName, Regime],
-    MappingProxyType[StateName, CompositeLowering],
+    frozendict[RegimeName, Regime],
+    frozendict[StateName, CompositeLowering],
     frozenset[str],
 ]:
     """Replace each composite state's members by one generated state.
@@ -150,7 +149,7 @@ def lower_composite_states(
 
     """
     if not composite_states:
-        return MappingProxyType(dict(regimes)), MappingProxyType({}), frozenset()
+        return frozendict(dict(regimes)), frozendict({}), frozenset()
     if len(composite_states) > 1:
         msg = f"Only one composite state is supported; got {sorted(composite_states)}."
         raise ModelInitializationError(msg)
@@ -198,9 +197,9 @@ def lower_composite_states(
         encoding=encoding,
         carriers=carriers,
         member_labels=tuple(tuple(grid.categories) for grid in member_grids),
-        member_grids=MappingProxyType(
+        member_grids=frozendict(
             {
-                regime_name: MappingProxyType(
+                regime_name: frozendict(
                     {
                         member: grid
                         for member in members
@@ -229,7 +228,7 @@ def lower_composite_states(
                 regime=engine[regime_name], members=members, carriers=carriers
             ),
             value_inputs=value_inputs,
-            fixed=MappingProxyType(
+            fixed=frozendict(
                 {
                     **engine[regime_name].resolved_fixed_params,
                     **engine[regime_name].solution.resolved_fixed_params,
@@ -246,7 +245,7 @@ def lower_composite_states(
     consumed = _consumed_fixed_params(
         engine=engine, carriers=carriers, fixed_params=fixed_params, members=members
     )
-    return MappingProxyType(rewritten), MappingProxyType({name: lowering}), consumed
+    return frozendict(rewritten), frozendict({name: lowering}), consumed
 
 
 def _fail_if_members_are_unsupported(
@@ -395,7 +394,7 @@ def lower_composite_initial_conditions(
                 lowering=lowering, rows=rows[carrying]
             )
         out[name] = jnp.asarray(composite)
-    return MappingProxyType(out)
+    return frozendict(out)
 
 
 def _lower_labelled_frame(
@@ -709,7 +708,7 @@ def _composite_law(
         encoder = _CompositeEncoder(
             laws=combined,
             law_args=tuple(parameters),
-            bound=MappingProxyType({a: fixed[a] for a in parameters if a in fixed}),
+            bound=frozendict({a: fixed[a] for a in parameters if a in fixed}),
             encoding=encoding.ravel(),
             shape=tuple(encoding.shape),
             n_stages=n_stages,

@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from logging import Logger
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Never, NotRequired, Unpack
 
 import numpy as np
@@ -521,8 +521,8 @@ def test_block_result_descends_mapping_proxy_trees() -> None:
     value = PendingLeaf()
     dissolution = PendingLeaf()
     result = (
-        MappingProxyType({0: MappingProxyType({"working": value})}),
-        MappingProxyType({0: MappingProxyType({"working": dissolution})}),
+        frozendict({0: frozendict({"working": value})}),
+        frozendict({0: frozendict({"working": dissolution})}),
     )
 
     _block_result(result)
@@ -548,8 +548,8 @@ def test_block_result_projects_solution_result_dissolution_artifacts() -> None:
         regime = "working"
 
     class SolutionResult:
-        values = MappingProxyType({0: MappingProxyType({"working": PendingLeaf()})})
-        replay_artifacts = MappingProxyType({ArtifactRef(): PendingLeaf()})
+        values = frozendict({0: frozendict({"working": PendingLeaf()})})
+        replay_artifacts = frozendict({ArtifactRef(): PendingLeaf()})
 
     result = SolutionResult()
     _block_result(result)

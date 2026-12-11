@@ -2,7 +2,6 @@
 
 import inspect
 from collections.abc import Callable, Mapping, Sequence
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -64,7 +63,7 @@ def _resolve_targets(
 
 
 def _collect_all_available_targets(
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
 ) -> frozenset[str]:
     """Collect all available target names across all regimes."""
     all_targets: set[FunctionName] = set()
@@ -199,9 +198,7 @@ def _phase_split_transition_names(regime: Regime) -> frozenset[str]:
 
 def _laws_by_target(
     transitions: TransitionFunctionsMapping,
-) -> MappingProxyType[
-    TransitionFunctionName, MappingProxyType[RegimeName, UserFunction]
-]:
+) -> frozendict[TransitionFunctionName, frozendict[RegimeName, UserFunction]]:
     """Map each transition name to its unwrapped law per target regime."""
     laws: dict[TransitionFunctionName, dict[RegimeName, UserFunction]] = {}
     for target_regime_name, bundle in transitions.items():
@@ -209,9 +206,7 @@ def _laws_by_target(
             laws.setdefault(transition_name, {})[target_regime_name] = inspect.unwrap(
                 law
             )
-    return MappingProxyType(
-        {name: MappingProxyType(by_target) for name, by_target in laws.items()}
-    )
+    return frozendict({name: frozendict(by_target) for name, by_target in laws.items()})
 
 
 def _get_stochastic_weight_function_names(regime: Regime) -> frozenset[str]:
@@ -368,13 +363,13 @@ def _fail_if_targets_depend_on_age_specialized(
         )
 
 
-def _build_functions_pool(regime: Regime) -> MappingProxyType[str, UserFunction]:
+def _build_functions_pool(regime: Regime) -> frozendict[str, UserFunction]:
     """Build pool of available functions for target computation."""
     sim = regime.simulation
     pool: dict[str, UserFunction] = {**sim.functions, **sim.constraints}
     if sim.compute_regime_transition_probs is not None:
         pool["regime_transition_probs"] = sim.compute_regime_transition_probs
-    return MappingProxyType(pool)
+    return frozendict(pool)
 
 
 def _create_target_function(

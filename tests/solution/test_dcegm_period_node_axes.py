@@ -2,7 +2,6 @@
 
 from collections.abc import Hashable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -68,23 +67,20 @@ class _StepKwargs(TypedDict):
     transitions: step.TransitionFunctionsMapping
     transition_plans: step.TargetTransitionPlans
     compute_regime_transition_probs: step.RegimeTransitionFunction
-    regime_to_v_interpolation_info: MappingProxyType[
-        RegimeName, step.VInterpolationInfo
-    ]
+    regime_to_v_interpolation_info: frozendict[RegimeName, step.VInterpolationInfo]
     solution_reachability: step.PhaseReachability
     flat_param_names: frozenset[step.QualifiedName]
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]]
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]]
     state_action_space: step.StateActionSpace
     has_taste_shocks: bool
     period_to_regime_v_interp: NotRequired[
-        MappingProxyType[int, MappingProxyType[RegimeName, step.VInterpolationInfo]]
-        | None
+        frozendict[int, frozendict[RegimeName, step.VInterpolationInfo]] | None
     ]
     period_to_regime_grid_signature: NotRequired[
-        MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None
+        frozendict[int, frozendict[RegimeName, Hashable]] | None
     ]
     period_to_user_regimes: NotRequired[
-        MappingProxyType[int, Mapping[RegimeName, step.UserRegime]] | None
+        frozendict[int, Mapping[RegimeName, step.UserRegime]] | None
     ]
     age_values: FloatND | step.IntND
 

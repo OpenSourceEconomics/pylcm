@@ -22,7 +22,6 @@ lowering unless it is.
 import pathlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -318,7 +317,7 @@ class _GraphSolver(GridSearch):
             value_from=self.value_from,
         )
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 dict.fromkeys(
                     context.regimes_to_active_periods[context.regime_name], kernel
                 )
@@ -394,8 +393,8 @@ def _chain(*, depth: int, planned: bool, reverse: bool) -> Mapping[str, CoreProg
             planned=planned and is_root,
         )
     if reverse:
-        return MappingProxyType(dict(reversed(tuple(programs.items()))))
-    return MappingProxyType(programs)
+        return frozendict(dict(reversed(tuple(programs.items()))))
+    return frozendict(programs)
 
 
 def _fork_join() -> Mapping[str, CoreProgram]:
@@ -435,7 +434,7 @@ def _fork_join() -> Mapping[str, CoreProgram]:
         output_roles=VALUE,
         planned=False,
     )
-    return MappingProxyType({"root": root, **branches, "join": join})
+    return frozendict({"root": root, **branches, "join": join})
 
 
 def _two_labels() -> Mapping[str, CoreProgram]:
@@ -464,7 +463,7 @@ def _two_labels() -> Mapping[str, CoreProgram]:
         output_roles=VALUE,
         planned=False,
     )
-    return MappingProxyType({"pair": producer, "sum": consumer})
+    return frozendict({"pair": producer, "sum": consumer})
 
 
 def _nested_path() -> Mapping[str, CoreProgram]:
@@ -490,7 +489,7 @@ def _nested_path() -> Mapping[str, CoreProgram]:
         output_roles=VALUE,
         planned=False,
     )
-    return MappingProxyType({"nested": producer, "reader": consumer})
+    return frozendict({"nested": producer, "reader": consumer})
 
 
 def _graph_programs(

@@ -767,7 +767,7 @@ or replay artifact does not suppress an unrelated values program.
 _lcm/params/
 ├── processing.py       ← cast_params_to_canonical_dtypes:
 │                          User-supplied dicts (with int/float/np.array
-│                          leaves) → flat MappingProxyType keyed by
+│                          leaves) → flat frozendict keyed by
 │                          qualified names with JAX-array leaves.
 ├── regime_template.py  ← per-regime template construction:
 │                          inspect Regime functions to derive what

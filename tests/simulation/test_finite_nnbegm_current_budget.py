@@ -2,7 +2,6 @@
 
 import functools
 import importlib
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -104,7 +103,7 @@ def test_public_finite_replay_masks_the_higher_value_illegal_keeper() -> None:
     feasible = _replay._nnbegm_bank_feasibility(
         candidate_inner=inner,
         candidate_outer=outer,
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
         flat_params=flat,
@@ -173,7 +172,7 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
         candidate_outer=outer,
         candidate_value=value,
         represented=represented,
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
         flat_params=flat,
@@ -181,12 +180,12 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
         age=age,
         canonical_states=states,
         action_names=regime.simulation.action_names,
-        next_regime_to_V_arr=MappingProxyType(dict(solution.values[1])),
-        referenced_value_kwargs=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict(dict(solution.values[1])),
+        referenced_value_kwargs=frozendict({}),
     )
     assert type(ranked) is tuple
     actions, value = cast(
-        "tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND]", ranked
+        "tuple[frozendict[ActionName, FloatND | IntND], FloatND]", ranked
     )
     np.testing.assert_array_equal(actions["consumption"], [np.nan])
     np.testing.assert_array_equal(actions["investment"], [np.nan])
@@ -233,7 +232,7 @@ def test_public_finite_replay_retains_invalid_flags_for_an_excluded_bank(
         **states,
         consumption=bank[0][0],
         investment=bank[1][0],
-        next_regime_to_V_arr=MappingProxyType(dict(solution.values[1])),
+        next_regime_to_V_arr=frozendict(dict(solution.values[1])),
         **flat,
         period=jnp.int32(0),
         age=model.ages.values[0],

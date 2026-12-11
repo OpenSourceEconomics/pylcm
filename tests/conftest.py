@@ -8,7 +8,7 @@ import pathlib
 import platform
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import make_dataclass
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import TYPE_CHECKING, NotRequired, Protocol, cast
 
 import jax
@@ -784,7 +784,7 @@ def bind_laws(
     `declared` maps every regime to its law between regimes, `None` for a terminal
     regime, or to a `Transition` whose gates travel with it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 bind_regime_law(
@@ -817,7 +817,7 @@ def build_prepared_structure(
     structure carries the engine laws demand lowers them to.
     """
     # Regime codes follow the regimes' order, as in `Model`.
-    laws = MappingProxyType({name: laws[name] for name in user_regimes})
+    laws = frozendict({name: laws[name] for name in user_regimes})
     schedules = resolve_regime_schedules(laws=laws, ages=ages)
     lowered = lower_demanded_transitions(
         schedules=schedules,
@@ -825,7 +825,7 @@ def build_prepared_structure(
         code_by_name={name: code for code, name in enumerate(laws)},
     )
     # Lowering keeps the law; source-owned gates stay attached.
-    bound = MappingProxyType(
+    bound = frozendict(
         {
             name: bind_regime_law(
                 transition,
@@ -1027,12 +1027,12 @@ if TYPE_CHECKING:
 
 
 class ResidentInventoryKwargs(TypedDict, closed=True):
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     ledger: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress]
     templates: SolveInputMappings
     program_metadata: Mapping[_CoreTriple, _ProgramExecutionMetadata]
     device_ids: tuple[int, ...]
-    fixed_bytes: NotRequired[MappingProxyType[int, int]]
+    fixed_bytes: NotRequired[frozendict[int, int]]
 
 
 @pytest.fixture(scope="session")

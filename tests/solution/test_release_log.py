@@ -10,7 +10,6 @@ continuation leaf.
 
 import dataclasses
 import logging
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -335,7 +334,7 @@ def test_a_replay_payload_sharing_a_continuation_leaf_survives_the_solve(
         published.append(leaf)
         return dataclasses.replace(
             result,
-            replay_artifacts=MappingProxyType({_ALIASED_REPLAY_KEY: leaf}),
+            replay_artifacts=frozendict({_ALIASED_REPLAY_KEY: leaf}),
         )
 
     monkeypatch.setattr(
@@ -433,7 +432,7 @@ def test_a_replay_payload_sharing_a_continuation_leaf_keeps_its_values(
         published.append((leaf, np.asarray(leaf).copy()))
         return dataclasses.replace(
             result,
-            replay_artifacts=MappingProxyType({_ALIASED_REPLAY_KEY: leaf}),
+            replay_artifacts=frozendict({_ALIASED_REPLAY_KEY: leaf}),
         )
 
     monkeypatch.setattr(

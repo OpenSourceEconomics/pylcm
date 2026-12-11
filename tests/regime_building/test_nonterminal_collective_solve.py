@@ -30,7 +30,6 @@ terminal-period one (leisure): only the continuation through tomorrow's high
 wage makes work jointly optimal.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -256,7 +255,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
             laws=laws,
         ),
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {"couple": jnp.int32(0), "couple_terminal": jnp.int32(1)}
         ),
         enable_jit=False,
@@ -264,12 +263,12 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
 
     _bi_result = solve(
         program_fingerprint="test_nonterminal_collective_solve",
-        flat_params=MappingProxyType(
+        flat_params=frozendict(
             {
-                "couple": MappingProxyType(
+                "couple": frozendict(
                     {"koopmans_aggregator__discount_factor": jnp.asarray(0.95)}
                 ),
-                "couple_terminal": MappingProxyType({}),
+                "couple_terminal": frozendict({}),
             }
         ),
         ages=ages,
@@ -356,7 +355,7 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
                 laws=laws,
             ),
             ages=ages,
-            regime_names_to_ids=MappingProxyType(
+            regime_names_to_ids=frozendict(
                 {"couple": jnp.int32(0), "single_terminal": jnp.int32(1)}
             ),
             enable_jit=False,

@@ -4,7 +4,6 @@ import gc
 import json
 import sys
 import weakref
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -138,7 +137,7 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
     model = _model(devices=(0,), width=2)
     operations = model._simulate_entry_operations
     source = jax.device_put(np.array([1.0, 2.0, 3.0], dtype=np.float32))
-    initial = MappingProxyType({"wealth": source})
+    initial = frozendict({"wealth": source})
     owner = SimulationEntryAllocations(
         original_inputs=SimulationEntryInputs(arrays=(source,)),
         solution=None,
@@ -169,7 +168,7 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
         budget_bytes=profile.reservation_bytes - 1,
         operations=operations,
     )
-    current = MappingProxyType({"wealth": changed})
+    current = frozendict({"wealth": changed})
     with count_compile_requests() as counts:
         with pytest.raises(ExecutionPlanningError, match="workspace"):
             fresh.pad(initial_conditions=current, multiple=4)

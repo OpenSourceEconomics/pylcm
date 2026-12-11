@@ -2,7 +2,6 @@
 
 from collections.abc import Hashable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.solution.contract import SolverBuildContext
@@ -174,7 +173,7 @@ def restrict_solver_build_context_to_period_group(
 
     return replace(
         context,
-        regimes_to_active_periods=MappingProxyType(
+        regimes_to_active_periods=frozendict(
             {
                 **context.regimes_to_active_periods,
                 context.regime_name: periods,

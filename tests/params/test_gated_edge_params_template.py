@@ -14,7 +14,6 @@ $\\{1, 2\\}$ and every value below is exact on it.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -259,15 +258,15 @@ def test_simulate_binder_names_the_user_path_of_a_missing_edge_slot() -> None:
     qname = "married_terminal__predicate__marriage_premium"
     provenance = EdgeArgProvenance(
         states=frozenset(),
-        params=MappingProxyType({f"__source_param__{qname}": (SOURCE_PARAMS, qname)}),
+        params=frozendict({f"__source_param__{qname}": (SOURCE_PARAMS, qname)}),
     )
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                "single_f": MappingProxyType({}),
-                "married_terminal": MappingProxyType({}),
-                "edges": MappingProxyType({"single_f": MappingProxyType({})}),
+                "single_f": frozendict({}),
+                "married_terminal": frozendict({}),
+                "edges": frozendict({"single_f": frozendict({})}),
             }
         ),
     )

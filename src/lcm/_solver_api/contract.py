@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     cast,
@@ -314,7 +313,7 @@ class ValueArraySchema:
     """Canonical axis name behind each array dimension, in order."""
     named_axes: tuple[AxisDescriptor, ...] = ()
     """Resolved grid coordinates in the same order as the value dimensions."""
-    categorical_domains: Mapping[str, CategoryDomain] = MappingProxyType({})
+    categorical_domains: Mapping[str, CategoryDomain] = frozendict({})
     """Labels and ordering for discrete state axes."""
 
     def __post_init__(self) -> None:
@@ -348,7 +347,7 @@ class ValueArraySchema:
                     "ValueArraySchema category codes must match coordinates."
                 )
         object.__setattr__(self, "named_axes", tuple(self.named_axes))
-        object.__setattr__(self, "categorical_domains", MappingProxyType(domains))
+        object.__setattr__(self, "categorical_domains", frozendict(domains))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -380,15 +379,11 @@ class SolutionMetadata:
     """Model identity digest; durable results may use it after restoration."""
     durable_identity: bool = True
     """Whether this result has a persistable semantic model identity."""
-    solver_identities: Mapping[RegimeName, SolverIdentity] = MappingProxyType({})
+    solver_identities: Mapping[RegimeName, SolverIdentity] = frozendict({})
     """Package-owned identity of each regime's solver."""
-    replay_routes: Mapping[RegimeName, ReplayRouteIdentity | None] = MappingProxyType(
-        {}
-    )
+    replay_routes: Mapping[RegimeName, ReplayRouteIdentity | None] = frozendict({})
     """Durable identity of each regime's replay route."""
-    artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor] = MappingProxyType(
-        {}
-    )
+    artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor] = frozendict({})
     """Descriptor of every artifact the solve accounted for, present or omitted."""
     source: SolutionSource = SolutionSource.IN_MEMORY
     """Whether the result lives in the producing process or was restored."""
@@ -446,10 +441,8 @@ class SolutionMetadata:
             raise ValueError(
                 "SolutionMetadata.value_schemas contains an invalid coordinate."
             )
-        object.__setattr__(
-            self, "solver_types", MappingProxyType(dict(self.solver_types))
-        )
-        object.__setattr__(self, "value_schemas", MappingProxyType(value_schemas))
+        object.__setattr__(self, "solver_types", frozendict(dict(self.solver_types)))
+        object.__setattr__(self, "value_schemas", frozendict(value_schemas))
         identities = dict(self.solver_identities) or {
             regime: SolverIdentity(
                 plugin_id=solver_type,
@@ -484,9 +477,9 @@ class SolutionMetadata:
                 "SolutionMetadata.artifact_descriptors keys must address each "
                 "descriptor's ArtifactKey."
             )
-        object.__setattr__(self, "solver_identities", MappingProxyType(identities))
-        object.__setattr__(self, "replay_routes", MappingProxyType(routes))
-        object.__setattr__(self, "artifact_descriptors", MappingProxyType(descriptors))
+        object.__setattr__(self, "solver_identities", frozendict(identities))
+        object.__setattr__(self, "replay_routes", frozendict(routes))
+        object.__setattr__(self, "artifact_descriptors", frozendict(descriptors))
 
 
 _ARTIFACT_CONTRACT_ENUM_TYPES = (
@@ -594,8 +587,8 @@ def _same_exact_artifact_contract(  # noqa: C901, PLR0911, PLR0912
     """Compare the closed artifact contract without weak or user-defined equality."""
     actual_type = type(actual)
     expected_type = type(expected)
-    actual_is_mapping = actual_type is dict or actual_type is MappingProxyType
-    expected_is_mapping = expected_type is dict or expected_type is MappingProxyType
+    actual_is_mapping = actual_type is dict or actual_type is frozendict
+    expected_is_mapping = expected_type is dict or expected_type is frozendict
     if actual_is_mapping is not expected_is_mapping:
         return False
     if not actual_is_mapping and actual_type is not expected_type:

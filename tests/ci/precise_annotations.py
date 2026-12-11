@@ -39,7 +39,6 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 
 type SourceText = str
 
@@ -122,7 +121,7 @@ _GENERICS = frozenset(
         "Iterator",
         "KeysView",
         "Mapping",
-        "MappingProxyType",
+        "frozendict",
         "MutableMapping",
         "MutableSequence",
         "MutableSet",
@@ -154,7 +153,7 @@ _COLLECTION_HEADS = frozenset(
         "tuple",
     }
 )
-_MAPPING_HEADS = frozenset({"Mapping", "MappingProxyType", "dict"})
+_MAPPING_HEADS = frozenset({"Mapping", "frozendict", "dict"})
 _STATE = r"(?<!post_decision_)(?<!next_)state"
 _DOMAIN = r"(?:target|source|arg)(?:_name)?"
 
@@ -241,10 +240,10 @@ class _Finding:
 class _Names:
     """How the names of one scope resolve to the names the rules know."""
 
-    imported: MappingProxyType[str, str]
+    imported: frozendict[str, str]
     """Each local name an import from a known module binds, to the name it imports."""
 
-    modules: MappingProxyType[str, str]
+    modules: frozendict[str, str]
     """Each local name bound to a known module, to that module's name."""
 
     shadowed: frozenset[str] = frozenset()
@@ -806,9 +805,7 @@ def _imported_names(*, tree: ast.Module) -> _Names:
             for alias in node.names:
                 if alias.asname is not None and alias.name in _TYPING_SOURCES:
                     modules[alias.asname] = alias.name
-    return _Names(
-        imported=MappingProxyType(imported), modules=MappingProxyType(modules)
-    )
+    return _Names(imported=frozendict(imported), modules=frozendict(modules))
 
 
 type _ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef

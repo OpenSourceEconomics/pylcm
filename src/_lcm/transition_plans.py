@@ -14,7 +14,6 @@ import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from types import MappingProxyType
 from typing import no_type_check
 
 import numpy as np
@@ -240,8 +239,8 @@ class TargetTransitionPlan:
     source: RegimeName
     target: RegimeName
     phase: str
-    lotteries: MappingProxyType[str, TransitionLotteryInfo]
-    outputs: MappingProxyType[str, TransitionOutputInfo]
+    lotteries: frozendict[str, TransitionLotteryInfo]
+    outputs: frozendict[str, TransitionOutputInfo]
     output_order: tuple[str, ...]
 
     def is_lottery(self, transition_name: TransitionFunctionName) -> bool:
@@ -257,7 +256,7 @@ class TargetTransitionPlan:
 
 
 # Immutable mapping of target regime names to complete target-edge plans.
-type TargetTransitionPlans = MappingProxyType[RegimeName, TargetTransitionPlan]
+type TargetTransitionPlans = frozendict[RegimeName, TargetTransitionPlan]
 
 
 def draws_transition_local_lottery(*, plans: TargetTransitionPlans) -> bool:

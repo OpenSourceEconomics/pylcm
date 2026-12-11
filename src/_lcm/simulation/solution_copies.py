@@ -6,7 +6,6 @@ CPU host storage does not consume an accelerator allocator's device ceiling.
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -73,7 +72,7 @@ def copy_solution_leaf(
     external = resident_bytes_by_device(
         live=live, arguments=argument_buffers, devices=devices
     )
-    arguments = MappingProxyType(
+    arguments = frozendict(
         {
             "value": jax.ShapeDtypeStruct(
                 leaf.shape, leaf.dtype, sharding=leaf.sharding, weak_type=leaf.weak_type
@@ -92,7 +91,7 @@ def copy_solution_leaf(
             key=key,
             function=_copy_value_leaf,
             arguments=arguments,
-            static_arguments=MappingProxyType({}),
+            static_arguments=frozendict({}),
             output_sharding=leaf.sharding,
         ),
         budget_bytes=budget_bytes,

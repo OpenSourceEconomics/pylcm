@@ -32,7 +32,6 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax
@@ -85,10 +84,10 @@ class PeriodKernelContext(TypedDict):
     ages: TimeAxis
     """The model's time axis."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Next period's continuation payload per publishing regime."""
 
-    next_edge_to_V_arr: MappingProxyType[tuple[RegimeName, RegimeName], FloatND]
+    next_edge_to_V_arr: frozendict[tuple[RegimeName, RegimeName], FloatND]
     """Next period's gated-edge value per `(source, target)` edge."""
 
     retain_replay: bool
@@ -101,7 +100,7 @@ class PeriodKernelContext(TypedDict):
 class PeriodCompileInputs(PeriodKernelContext):
     """The inputs one regime-period's cores are lowered against."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, ValueTemplate]
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
     """Next period's value array per regime.
 
     The solve hands only computed arrays. A replay keeps every regime's entry in
@@ -322,7 +321,7 @@ def describe_sharding(*, sharding: jax.sharding.Sharding) -> ShardingDescriptor:
 def describe_array_leaves(
     *,
     tree: PeriodKernelKwargs,
-    next_value_templates: Mapping[RegimeName, ValueTemplate] = MappingProxyType({}),
+    next_value_templates: Mapping[RegimeName, ValueTemplate] = frozendict({}),
 ) -> tuple[LeafLayoutDescriptor, ...]:
     """Describe every `jax.Array` leaf of a pytree, in leaf order.
 
@@ -366,9 +365,9 @@ def describe_array_leaves(
 
 def computed_next_values(
     *, next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]
-) -> MappingProxyType[RegimeName, FloatND]:
+) -> frozendict[RegimeName, FloatND]:
     """Return the next-period values that are arrays, leaving out any template."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: value
             for name, value in next_regime_to_V_arr.items()
@@ -381,14 +380,14 @@ def padded_next_values(
     *,
     next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
     templates: Mapping[RegimeName, ValueTemplate],
-) -> MappingProxyType[RegimeName, ValueTemplate]:
+) -> frozendict[RegimeName, ValueTemplate]:
     """Return every template regime's next-period value, or its template if none.
 
     The solve holds values only for the regimes solved at the next period, but a
     capture records every regime's. A template stands in for the rest, so the
     padding never occupies the device.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: next_regime_to_V_arr.get(name, template)
             for name, template in templates.items()

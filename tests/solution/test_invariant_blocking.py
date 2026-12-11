@@ -10,7 +10,6 @@ unsupported request is refused before anything is dispatched.
 import collections
 import logging
 from collections.abc import Collection, Hashable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -263,7 +262,7 @@ def test_execution_config_invariant_block_widths_are_frozen() -> None:
     """The request is held in an immutable mapping."""
     config = ExecutionConfig(invariant_block_widths={"pref_type": 1})
 
-    assert isinstance(config.invariant_block_widths, MappingProxyType)
+    assert isinstance(config.invariant_block_widths, frozendict)
 
 
 @pytest.mark.parametrize(

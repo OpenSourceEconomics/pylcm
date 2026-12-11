@@ -26,7 +26,6 @@ qualified name.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Protocol, cast, runtime_checkable
 
 import jax.numpy as jnp
@@ -158,14 +157,14 @@ def broadcast_to_template(
 
     frozen: dict[
         RegimeName,
-        MappingProxyType[QualifiedName, UserParamsLeaf]
-        | MappingProxyType[RegimeName, MappingProxyType[QualifiedName, UserParamsLeaf]],
-    ] = {k: MappingProxyType(v) for k, v in result.items()}
+        frozendict[QualifiedName, UserParamsLeaf]
+        | frozendict[RegimeName, frozendict[QualifiedName, UserParamsLeaf]],
+    ] = {k: frozendict(v) for k, v in result.items()}
     if EDGES in template:
-        frozen[EDGES] = MappingProxyType(
-            {source: MappingProxyType(v) for source, v in edge_result.items()}
+        frozen[EDGES] = frozendict(
+            {source: frozendict(v) for source, v in edge_result.items()}
         )
-    return cast("FlatParams", MappingProxyType(frozen))
+    return cast("FlatParams", frozendict(frozen))
 
 
 def _edge_slot_hints(
@@ -246,8 +245,8 @@ def materialize_granular_transition_params(
                     materialized[qname_from_tree_path((prefix, path[1]))] = value
             else:
                 materialized[param_qname] = value
-        result[regime_name] = MappingProxyType(materialized)
-    return MappingProxyType(result)
+        result[regime_name] = frozendict(materialized)
+    return frozendict(result)
 
 
 # keyword-only-exempt: primary-argument=flat_params
@@ -255,7 +254,7 @@ def cast_params_to_canonical_dtypes(
     flat_params: FlatParams,
     *,
     array_writer: CanonicalArrayWriter | None = None,
-    roles: Mapping[QualifiedName, NumericRole] = MappingProxyType({}),
+    roles: Mapping[QualifiedName, NumericRole] = frozendict({}),
 ) -> FlatParams:
     """Cast every numeric leaf of `flat_params` to its canonical pylcm dtype.
 
@@ -283,10 +282,10 @@ def cast_params_to_canonical_dtypes(
     # same object read as a float and as an integer gets one leaf per reading.
     memo: dict[tuple[int, bool], ParamsLeaf] = {}
 
-    return MappingProxyType(
+    return frozendict(
         {
             regime: (
-                MappingProxyType(
+                frozendict(
                     {
                         source: _cast_flat_leaves(
                             leaves=source_leaves,
@@ -335,7 +334,7 @@ def _cast_flat_leaves(
             array_writer=array_writer,
             to_float=roles.get(name, NumericRole.AS_GIVEN).converts_to_float,
         )
-    return MappingProxyType(cast_leaves)
+    return frozendict(cast_leaves)
 
 
 def _cast_shared(
@@ -589,7 +588,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
     regimes: Mapping[RegimeName, ParameterTemplateSource],
     query_periods_by_phase: Mapping[
         str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> ParamsTemplate:
     """Create params_template from internal regimes and validate name uniqueness.
 
@@ -615,9 +614,7 @@ def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and compo
     """
     template: dict[
         RegimeName,
-        dict[
-            FunctionName | RegimeName, MappingProxyType[str, RegimeParamsTemplateNode]
-        ],
+        dict[FunctionName | RegimeName, frozendict[str, RegimeParamsTemplateNode]],
     ] = {}
     regime_names: set[RegimeName] = set(regimes)
     function_names: set[FunctionName] = set()
@@ -714,14 +711,14 @@ def _edge_arg_names(
 
 def _edges_branch(
     regimes: Mapping[RegimeName, ParameterTemplateSource],
-) -> MappingProxyType[str, MappingProxyType[RegimeName, EdgeParamsTemplate]]:
+) -> frozendict[str, frozendict[RegimeName, EdgeParamsTemplate]]:
     """Return the template's `edges` branch, or nothing when no source has a slot."""
     sources = {
         name: regime.edge_params_template
         for name, regime in regimes.items()
         if regime.edge_params_template
     }
-    return MappingProxyType({EDGES: MappingProxyType(sources)} if sources else {})
+    return frozendict({EDGES: frozendict(sources)} if sources else {})
 
 
 def _leaf_paths(

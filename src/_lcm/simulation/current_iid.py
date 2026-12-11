@@ -1,7 +1,6 @@
 """Admit addressed scalar-innovation keys for one forward agent chunk."""
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import numpy as np
 
@@ -44,4 +43,4 @@ def prepare_current_iid_keys(
         )
         if memory is not None:
             memory.hold(tree=keys)
-    return MappingProxyType(keys)
+    return frozendict(keys)

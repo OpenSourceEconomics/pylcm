@@ -1,16 +1,15 @@
 """pylcm: finite-horizon discrete-continuous dynamic choice models in JAX.
 
 Importing this package is what installs the runtime perimeter: JAX's
-persistent-compilation-cache settings, the beartype claw over both `lcm` and
-the private `_lcm` package, and `MappingProxyType` as a JAX pytree. It then
-re-exports the public surface, so a user writes `from lcm import Model, Regime`.
+persistent-compilation-cache settings, and the beartype claw over both `lcm` and
+the private `_lcm` package. It then re-exports the public surface, so a user
+writes `from lcm import Model, Regime`.
 Exceptions are reached through `lcm.exceptions` rather than from here.
 """
 
 import contextlib
 import os
 from pathlib import Path
-from types import MappingProxyType
 
 from lcm._compilation_cache import compilation_cache_name
 
@@ -231,14 +230,6 @@ del (
     _bind_persistence_forward_refs,
     _bind_typing_forward_refs,
     _bind_variables_forward_refs,
-)
-
-# Register MappingProxyType as a JAX pytree so it can be used in JIT-traced functions.
-# This allows regime transition probabilities to use immutable mappings.
-jax.tree_util.register_pytree_node(
-    MappingProxyType,
-    lambda mp: (tuple(mp.values()), tuple(mp.keys())),
-    lambda keys, values: MappingProxyType(dict(zip(keys, values, strict=True))),
 )
 
 from lcm import shocks  # noqa: E402

@@ -19,7 +19,6 @@ read.
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -59,8 +58,8 @@ def _reader(
 ) -> Callable[..., FloatND]:
     info = VInterpolationInfo(
         state_names=tuple(state_names),
-        discrete_states=MappingProxyType(discrete_states),
-        continuous_states=MappingProxyType(continuous_states),
+        discrete_states=frozendict(discrete_states),
+        continuous_states=frozendict(continuous_states),
     )
     return get_V_interpolator(
         v_interpolation_info=info,
@@ -94,10 +93,10 @@ def test_process_aware_scalar_read_matches_ordinary_lookup(
     """A stored scalar has no interpolation coordinates, including after co-map."""
     info = VInterpolationInfo(
         state_names=("cat",) if co_mapped else (),
-        discrete_states=MappingProxyType(
+        discrete_states=frozendict(
             {"cat": DiscreteGrid(category_class=Two)} if co_mapped else {}
         ),
-        continuous_states=MappingProxyType({}),
+        continuous_states=frozendict({}),
     )
     readers = [
         get_V_interpolator(

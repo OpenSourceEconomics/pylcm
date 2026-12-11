@@ -22,7 +22,6 @@ specified — and entry into a process requires its law to be fixed *here*.
 
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast, overload
 
 import jax.numpy as jnp
@@ -66,7 +65,7 @@ def bind_fixed_process_laws(
     *,
     user_regimes: Mapping[RegimeName, UserRegime],
     fixed_params: UserParams,
-) -> tuple[MappingProxyType[RegimeName, UserRegime], UserParams, frozenset[str]]:
+) -> tuple[frozendict[RegimeName, UserRegime], UserParams, frozenset[str]]:
     """Bake `fixed_params` entries naming a process's law into that process.
 
     Args:
@@ -88,14 +87,14 @@ def bind_fixed_process_laws(
 
     """
     if not fixed_params:
-        return MappingProxyType(dict(user_regimes)), fixed_params, frozenset()
+        return frozendict(dict(user_regimes)), fixed_params, frozenset()
 
     params_flat = flatten_regime_namespace(fixed_params)
     bound_values, consumed_keys = _resolve_process_law_params(
         user_regimes=user_regimes, params_flat=params_flat
     )
     if not bound_values:
-        return MappingProxyType(dict(user_regimes)), fixed_params, frozenset()
+        return frozendict(dict(user_regimes)), fixed_params, frozenset()
 
     bound_regimes = {
         regime_name: _bind_regime(
@@ -114,7 +113,7 @@ def bind_fixed_process_laws(
     }
     residual = _drop_flat_keys(params=fixed_params, drop=exact_keys)
     return (
-        MappingProxyType(bound_regimes),
+        frozendict(bound_regimes),
         residual,
         frozenset(consumed_keys - exact_keys),
     )
@@ -183,7 +182,7 @@ def _resolve_process_law_params(
     canonical = cast_params_to_canonical_dtypes(
         cast(
             "FlatParams",
-            MappingProxyType({k: MappingProxyType(v) for k, v in raw.items()}),
+            frozendict({k: frozendict(v) for k, v in raw.items()}),
         ),
         roles={
             qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
@@ -331,7 +330,7 @@ def _bind_regime(
         states[state_name] = _bind_declaration(
             declaration=states[state_name], values=values
         )
-    return user_regime.replace(states=MappingProxyType(states))
+    return user_regime.replace(states=frozendict(states))
 
 
 @overload
@@ -391,7 +390,7 @@ def _drop_flat_keys(*, params: UserParams, drop: set[str]) -> UserParams:
     if not drop:
         return params
 
-    return MappingProxyType(_prune_flat_keys(branch=params, prefix=(), drop=drop))
+    return frozendict(_prune_flat_keys(branch=params, prefix=(), drop=drop))
 
 
 def _prune_flat_keys(

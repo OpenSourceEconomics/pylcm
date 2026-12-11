@@ -13,7 +13,6 @@ exceeds must be refused.
 import dataclasses
 import math
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -67,14 +66,14 @@ def _program(*, name: str, binding: InvariantBinding | None) -> ResolvedCoreProg
     return ResolvedCoreProgram(
         name=name,
         function=_identity,
-        arguments=MappingProxyType({}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="accounting metadata test",
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(name,),
         input_transfer_plan=(),
         invariant_binding=binding,
@@ -222,7 +221,7 @@ def test_a_budgeted_blocked_solve_reserves_each_assembled_destination(
         templates: Mapping[_Candidate, Mapping[ReferenceName, ShapeDtypePytree]],
         value_templates: Mapping[RegimeName, ValueTemplate],
         value_axis_names: Mapping[RegimeName, tuple[StateName, ...]],
-    ) -> MappingProxyType[tuple[RegimeName, int], int]:
+    ) -> frozendict[tuple[RegimeName, int], int]:
         result = reserve(
             programs=programs,
             templates=templates,

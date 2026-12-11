@@ -21,7 +21,6 @@ import inspect
 import itertools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -59,7 +58,7 @@ class ReachableStates:
     state_names: tuple[StateName, ...]
     """The enumerated states, in tuple order."""
 
-    by_node: MappingProxyType[tuple[int, RegimeName], frozenset[Codes]]
+    by_node: frozendict[tuple[int, RegimeName], frozenset[Codes]]
     """Per `(period, regime)` carrying the states, the tuples reachable there."""
 
     union: tuple[Codes, ...]
@@ -68,7 +67,7 @@ class ReachableStates:
     carriers: frozenset[RegimeName]
     """Regimes that carry every named state."""
 
-    skipped_constraints: MappingProxyType[
+    skipped_constraints: frozendict[
         tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]
     ]
     """Constraints that read a non-enumerable input, with those inputs."""
@@ -134,12 +133,12 @@ def enumerate_reachable_states(
                 )
     return ReachableStates(
         state_names=members,
-        by_node=MappingProxyType(
+        by_node=frozendict(
             {node: frozenset(tuples) for node, tuples in sorted(by_node.items())}
         ),
         union=tuple(sorted(set().union(*by_node.values()))),
         carriers=carriers,
-        skipped_constraints=MappingProxyType(dict(sorted(evaluator.skipped.items()))),
+        skipped_constraints=frozendict(dict(sorted(evaluator.skipped.items()))),
     )
 
 
@@ -290,7 +289,7 @@ class _SuccessorEvaluator:
                 target=target,
                 period=period,
                 age=self._ages.values[period],
-                fixed_params=MappingProxyType(
+                fixed_params=frozendict(
                     {
                         **regime.resolved_fixed_params,
                         **getattr(phase, "resolved_fixed_params", {}),

@@ -28,7 +28,6 @@ without one.
 import dataclasses
 import logging
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -64,7 +63,7 @@ class DissolutionFallback:
     """The period in which the agent found no feasible action."""
     regime: RegimeName
     """The regime it had entered."""
-    state: MappingProxyType[str, float | str]
+    state: frozendict[str, float | str]
     """Its full realised state in that regime, in declared coordinates."""
     source: RegimeName
     """The regime whose gate the agent passed open, which supplies the route."""
@@ -171,9 +170,9 @@ def reroute_rows_without_feasible_action(
             )
             states = _advance_states_for_agents(
                 states_per_regime=states,
-                next_states_per_regime=MappingProxyType(
+                next_states_per_regime=frozendict(
                     {
-                        leg.realized_fallback.regime: MappingProxyType(
+                        leg.realized_fallback.regime: frozendict(
                             dict(projected)  # ty: ignore[no-matching-overload]
                         )
                     }

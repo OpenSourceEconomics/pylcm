@@ -10,7 +10,6 @@ isolation, with synthetic keeper and adjuster rows, so the envelope logic is
 pinned independently of the toy model and oracle.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -47,7 +46,7 @@ def test_coh_shift_derives_from_the_declared_cost_alone() -> None:
     shift_func = _build_coh_shift_function(
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType({"income": income, "housing_cost": housing_cost}),
+            frozendict({"income": income, "housing_cost": housing_cost}),
         ),
         durable_state_name="housing",
         outer_post_decision="next_housing",
@@ -87,7 +86,7 @@ def test_coh_shift_keeper_leg_uses_the_no_adjustment_level() -> None:
     shift_func = _build_coh_shift_function(
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType({"housing_cost": housing_cost}),
+            frozendict({"housing_cost": housing_cost}),
         ),
         durable_state_name="housing",
         outer_post_decision="next_housing",
@@ -380,7 +379,7 @@ def test_coh_shift_rejects_a_state_dependent_adjustment_wedge() -> None:
     shift_func = _build_coh_shift_function(
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType({"housing_cost": housing_cost}),
+            frozendict({"housing_cost": housing_cost}),
         ),
         durable_state_name="housing",
         outer_post_decision="next_housing",
@@ -410,7 +409,7 @@ def test_coh_shift_is_zero_without_a_declared_cost() -> None:
     shift_func = _build_coh_shift_function(
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType({"resources": resources}),
+            frozendict({"resources": resources}),
         ),
         durable_state_name="housing",
         outer_post_decision="next_housing",

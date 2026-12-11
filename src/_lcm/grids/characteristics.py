@@ -9,7 +9,6 @@ characteristic, indexed by code. `category_with` maps characteristics back to a 
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -36,7 +35,7 @@ def characteristics(
     *,
     category_class: type[DataclassInstance],
     by_category: Mapping[str, Mapping[str, CharacteristicValue]],
-) -> MappingProxyType[str, np.ndarray]:
+) -> frozendict[str, np.ndarray]:
     """Check a table of category characteristics and return it by code.
 
     Example:
@@ -104,7 +103,7 @@ def characteristics(
         column = np.asarray(values, dtype=dtype)
         column.flags.writeable = False
         columns[name] = column
-    return MappingProxyType(columns)
+    return frozendict(columns)
 
 
 @beartype(conf=CATEGORICAL_CONF)

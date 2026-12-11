@@ -10,7 +10,6 @@ only their shapes and destination layouts; it never relocates a stored solution.
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -89,7 +88,7 @@ def placed_V_sharding(
 
 def _get_regime_V_shapes_and_shardings(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     phase: Literal["solve", "simulate"] = "solve",
     device_ids: tuple[int, ...] = (),

@@ -34,7 +34,6 @@ candidate the paired admission would have refused too.
 import dataclasses
 import re
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Never, Unpack
 
 import pytest
@@ -123,7 +122,7 @@ def observed_census(
     *,
     monkeypatch: pytest.MonkeyPatch,
     device_memory_bytes: int | None,
-    axis_widths: Mapping[str, int] = MappingProxyType({"cell": 2}),
+    axis_widths: Mapping[str, int] = frozendict({"cell": 2}),
 ) -> Census:
     """Solve the donor-pair fixture under one budget and return its census."""
     recorder = CensusRecorder()

@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
 import h5py
@@ -265,15 +264,15 @@ class _SaveEnvelopeMutatingLazyEntry(solver_api_module._LazyEntry):
             ResultRetention.VALUES,
         )
         value_store = cast("ValueStore", solution.values)
-        object.__setattr__(value_store, "_entries", MappingProxyType({}))
-        object.__setattr__(value_store, "_regimes_by_period", MappingProxyType({}))
+        object.__setattr__(value_store, "_entries", frozendict({}))
+        object.__setattr__(value_store, "_regimes_by_period", frozendict({}))
         object.__setattr__(solution, "replay_artifacts", ArtifactStore())
         object.__setattr__(
             solution,
             "omissions",
-            MappingProxyType(dict.fromkeys(_REPLAY_REFS, OmissionReason.NOT_REQUESTED)),
+            frozendict(dict.fromkeys(_REPLAY_REFS, OmissionReason.NOT_REQUESTED)),
         )
-        object.__setattr__(solution, "_artifact_authority", MappingProxyType({}))
+        object.__setattr__(solution, "_artifact_authority", frozendict({}))
         return self._value
 
 
@@ -409,7 +408,7 @@ def _make_solution() -> SolutionResult:
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(
+        frozendict(
             {
                 ref: ArtifactAuthority(
                     descriptor=result.metadata.artifact_descriptors[ref],
@@ -488,7 +487,7 @@ def _make_stateful_pytree_solution() -> tuple[SolutionResult, ArtifactRef]:
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
 
     # Exclude the sole declaration-time flatten from save-time observations.
@@ -533,7 +532,7 @@ def _make_optional_omission_solution(
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
     return result
 
@@ -886,7 +885,7 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
     object.__setattr__(
         result,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
 
     restored = load_solution(
@@ -1349,7 +1348,7 @@ def test_save_rejects_armed_metadata_key_before_hashing(tmp_path: Path) -> None:
     solver_types = {hostile_key: source.metadata.solver_types[_REGIME]}
     hostile_key.armed = True
     metadata = dataclasses.replace(source.metadata)
-    object.__setattr__(metadata, "solver_types", MappingProxyType(solver_types))
+    object.__setattr__(metadata, "solver_types", frozendict(solver_types))
     value_entries: dict[tuple[int, str], FloatND | solver_api_module._LazyEntry] = {
         coordinate: source.value(step=coordinate[0], regime=coordinate[1])
         for coordinate in _VALUE_COORDINATES
@@ -1507,7 +1506,7 @@ def test_save_rejects_present_inapplicable_custom_artifact(tmp_path: Path) -> No
     object.__setattr__(
         malformed,
         "_artifact_authority",
-        MappingProxyType(authorities),
+        frozendict(authorities),
     )
 
     with pytest.raises(IncompatibleSolutionError, match="not applicable"):
@@ -1630,7 +1629,7 @@ def test_save_preflight_rejects_noncanonical_omission_reason(tmp_path: Path) -> 
     object.__setattr__(
         malformed,
         "omissions",
-        MappingProxyType({_REPLAY_REFS[1]: "not_requested"}),
+        frozendict({_REPLAY_REFS[1]: "not_requested"}),
     )
     object.__setattr__(
         malformed,
@@ -2009,4 +2008,4 @@ def test_persisted_categorical_domains_decode_to_a_read_only_mapping() -> None:
     domains = solution_persistence._categorical_domains_from_manifest(
         {"health": {"labels": ["bad", "good"], "codes": [0, 1], "ordered": True}}
     )
-    assert type(domains) is MappingProxyType
+    assert type(domains) is frozendict

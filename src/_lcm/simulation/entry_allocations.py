@@ -15,7 +15,6 @@ import dataclasses
 import weakref
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
 import jax
@@ -125,7 +124,7 @@ class SimulationEntryAllocations:
     """The complete active original recipe environment before each stage."""
 
     solve_parameter_views: Mapping[RegimeName, FlatParams] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({}), init=False
+        default_factory=lambda: frozendict({}), init=False
     )
     """Call-owned root-consumer params shared by query lowering and dispatch."""
 
@@ -256,11 +255,11 @@ class SimulationEntryAllocations:
             if path[0] == EDGES:
                 # A live view, so each placed source counts toward the next
                 # placement's footprint.
-                placed.setdefault(EDGES, MappingProxyType(placed_edges))
+                placed.setdefault(EDGES, frozendict(placed_edges))
                 placed_edges[path[-1]] = on_devices
             else:
                 placed[path[0]] = on_devices
-        flat = MappingProxyType(placed)
+        flat = frozendict(placed)
         self._place_query_solve_parameters(flat_params=flat, regimes=regimes)
         return flat
 
@@ -269,7 +268,7 @@ class SimulationEntryAllocations:
     ) -> None:
         """Admit only actual query consumers' copies, retaining every source."""
         views: dict[RegimeName, FlatParams] = {}
-        self.solve_parameter_views = MappingProxyType(views)
+        self.solve_parameter_views = frozendict(views)
         self._stages["query_solve_params"] = views
         for owner, regime in regimes.items():
             namespaces = frozenset(
@@ -283,7 +282,7 @@ class SimulationEntryAllocations:
             parameters = dict(flat_params)
             namespace_values = dict(flat_namespaces(flat_params))
             for name in namespaces & regimes.keys():
-                parameters[name] = MappingProxyType(
+                parameters[name] = frozendict(
                     {
                         **regimes[name].solution.resolved_fixed_params,
                         **namespace_values.get((name,), {}),
@@ -295,8 +294,8 @@ class SimulationEntryAllocations:
                 if path[0] == EDGES
             }
             if edges:
-                parameters[EDGES] = MappingProxyType(edges)
-            view = MappingProxyType(parameters)
+                parameters[EDGES] = frozendict(edges)
+            view = frozendict(parameters)
             # Publish the live containers before transfers. A later refusal keeps
             # originals and completed copies owned until the public call closes.
             views[owner] = view
@@ -352,7 +351,7 @@ class SimulationEntryAllocations:
         live = self.snapshot()
         budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))
         placed = place_simulation_arguments(
-            arguments=MappingProxyType({name: canonical}),
+            arguments=frozendict({name: canonical}),
             agent_arg_names=(),
             value_reads=(),
             devices=(self.devices[0],),
@@ -440,7 +439,7 @@ class SimulationEntryAllocations:
                             for i, operand in enumerate(operands)
                         }
                     },
-                    static_arguments=MappingProxyType({}),
+                    static_arguments=frozendict({}),
                     operations=self.operations,
                     devices=self.devices,
                     required=required,
@@ -478,7 +477,7 @@ class SimulationEntryAllocations:
                             f"operand_{i}": value for i, value in enumerate(leaves)
                         }
                     },
-                    static_arguments=MappingProxyType({}),
+                    static_arguments=frozendict({}),
                     operations=self.operations,
                     devices=self.devices,
                     required=required,
@@ -620,7 +619,7 @@ class SimulationEntryAllocations:
             )
             self._pending.append(result)
             padded[name] = result
-        return cast("InitialConditions", MappingProxyType(padded)), original_n_agents
+        return cast("InitialConditions", frozendict(padded)), original_n_agents
 
     def update_solution(
         self,
@@ -635,7 +634,7 @@ class SimulationEntryAllocations:
     def close(self) -> None:
         """Release auxiliary owners after the receiving scope owns their trees."""
         self._stages.clear()
-        self.solve_parameter_views = MappingProxyType({})
+        self.solve_parameter_views = frozendict({})
         self._pending.clear()
         self.solution = None
         self.model_roots = ()

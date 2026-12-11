@@ -11,7 +11,6 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import TypeGuard, cast
 
 import jax
@@ -86,7 +85,7 @@ def assert_additive_value_parity(
 
 
 def _is_regime_params[Params](params: Params) -> TypeGuard[FlatRegimeParams]:
-    return isinstance(params, MappingProxyType) and all(
+    return isinstance(params, frozendict) and all(
         isinstance(value, (jax.Array, MappingLeaf, SequenceLeaf))
         for value in params.values()
     )
@@ -147,7 +146,7 @@ def _evaluate_operands(
     def evaluate(
         *,
         cell: dict[str, QAndFArg],
-        values: MappingProxyType[RegimeName, FloatND],
+        values: frozendict[RegimeName, FloatND],
     ) -> tuple[jax.Array | bool, jax.Array, jax.Array, jax.Array | bool]:
         parts = q.parts(next_regime_to_V_arr=values, **cell)
         utility = parts.U[..., 0]

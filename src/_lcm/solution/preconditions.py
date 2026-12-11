@@ -18,7 +18,6 @@ choice as `NBEGM.probe_schedule`.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -36,7 +35,7 @@ from lcm.typing import FloatND
 
 def check_solver_params(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     materializer: DatedGenerationMaterializer | None = None,
 ) -> None:
@@ -58,9 +57,9 @@ def check_solver_params(
             error type and message.
 
     """
-    complete = MappingProxyType(
+    complete = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {
                     **regime.resolved_fixed_params,
                     **regime_kernel_params(flat_params, regime_name=name),
@@ -86,7 +85,7 @@ def check_solver_params(
 
 def check_pareto_weights(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -115,7 +114,7 @@ def check_pareto_weights(
         weights = regime.solution.pareto_weights
         if weights is None:
             continue
-        regime_params = MappingProxyType(
+        regime_params = frozendict(
             {
                 **regime.solution.resolved_fixed_params,
                 **regime_kernel_params(flat_params, regime_name=regime_name),

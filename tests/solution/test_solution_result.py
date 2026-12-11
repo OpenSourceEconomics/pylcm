@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import NoReturn, NotRequired, TypedDict, Unpack, cast
 
 import cloudpickle
@@ -110,17 +110,17 @@ class _KernelKwargs(TypedDict):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[backward_induction.RegimeName, FloatND]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_V_arr: frozendict[backward_induction.RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: MappingProxyType[backward_induction._EdgeKey, FloatND]
+    next_edge_to_V_arr: frozendict[backward_induction._EdgeKey, FloatND]
     period_solution: Mapping[backward_induction.RegimeName, FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
@@ -131,11 +131,11 @@ class _KernelKwargs(TypedDict):
 class _SimulationKwargs(TypedDict):
     flat_params: FlatParams
     initial_conditions: simulation_module.InitialConditions
-    regimes: MappingProxyType[simulation_module.RegimeName, simulation_module.Regime]
+    regimes: frozendict[simulation_module.RegimeName, simulation_module.Regime]
     regime_names_to_ids: simulation_module.RegimeNamesToIds
     logger: simulation_module.logging.Logger
-    period_to_regime_to_V_arr: MappingProxyType[
-        int, MappingProxyType[simulation_module.RegimeName, FloatND]
+    period_to_regime_to_V_arr: frozendict[
+        int, frozendict[simulation_module.RegimeName, FloatND]
     ]
     ages: simulation_module.TimeAxis
     simulation_output_dtypes: Mapping[str, simulation_module.pd.CategoricalDtype]
@@ -277,8 +277,8 @@ def test_artifact_store_is_immutable_and_projects_one_artifact_type() -> None:
     assert dict(store) == refs
     projected = store.project(policy)
     assert projected == {0: {"alive": "p0"}, 1: {"alive": "p1"}}
-    assert isinstance(projected, MappingProxyType)
-    assert all(isinstance(inner, MappingProxyType) for inner in projected.values())
+    assert isinstance(projected, frozendict)
+    assert all(isinstance(inner, frozendict) for inner in projected.values())
     with pytest.raises(TypeError):
         projected[0]["alive"] = "changed"  # ty: ignore[invalid-assignment]
 
@@ -303,7 +303,7 @@ def test_solution_result_keeps_values_explicit_and_immutable() -> None:
     np.testing.assert_array_equal(result.value(step=0, regime="alive"), [1.0, 2.0])
     assert isinstance(result.values, ValueStore)
     assert isinstance(result.values[0], Mapping)
-    assert isinstance(result.omissions, MappingProxyType)
+    assert isinstance(result.omissions, frozendict)
     with pytest.raises(TypeError):
         result.values[0]["alive"] = jnp.asarray([9.0])  # ty: ignore[invalid-assignment]
 
@@ -392,8 +392,8 @@ def test_flat_param_fingerprint_frames_marker_like_path_components() -> None:
     array = jnp.asarray([1.0], dtype=jnp.float32)
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
-            {"alive": MappingProxyType({"array": array})},
+        frozendict(
+            {"alive": frozendict({"array": array})},
         ),
     )
 
@@ -741,7 +741,7 @@ def test_model_archive_with_dict_fixed_component_splits_restores_them_read_only(
 
     restored = cloudpickle.loads(cloudpickle.dumps(model))
 
-    assert isinstance(restored._fixed_component_splits, MappingProxyType)
+    assert isinstance(restored._fixed_component_splits, frozendict)
 
 
 def test_retained_finite_nnbegm_result_replay_matches_automatic_solve() -> None:
@@ -967,9 +967,9 @@ def test_solution_result_rejects_constructor_bypassed_nested_value_mapping() -> 
     model, params, initial_conditions = _small_grid_search_inputs()
     solution = model.solve(params=params, log_level="off")
     malformed = replace(solution)
-    bypassed_values = MappingProxyType(
+    bypassed_values = frozendict(
         {
-            period: MappingProxyType(dict(regime_to_value))
+            period: frozendict(dict(regime_to_value))
             for period, regime_to_value in solution.values.items()
         }
     )

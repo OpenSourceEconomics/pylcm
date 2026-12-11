@@ -6,7 +6,6 @@ all import it without an import cycle.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Final, Literal
 
 from beartype import beartype
@@ -78,9 +77,7 @@ type KoopmansDeclaration = (
 
 def resolve_koopmans_aggregator(
     *, declaration: KoopmansDeclaration, phase: Literal["solve", "simulate"]
-) -> tuple[
-    UserFunction | MappingProxyType[str, UserFunction] | None, UserFunction | None
-]:
+) -> tuple[UserFunction | frozendict[str, UserFunction] | None, UserFunction | None]:
     """Return the value aggregator and the objective aggregator one phase runs.
 
     The objective aggregator is `None` unless the slot declares a
@@ -103,7 +100,7 @@ def resolve_koopmans_aggregator(
     if declaration is None:
         return None, None
     if isinstance(declaration, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 member: _phase_variant(value=value, phase=phase)
                 for member, value in declaration.items()

@@ -7,7 +7,6 @@ support/recovery failure reaches the mandatory validity channel.
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields
-from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 import jax
@@ -130,8 +129,8 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
     params: Mapping[ParameterName, LawInput],
     inputs: Mapping[ReferenceName, LawInput],
     admitted_correlation_support: BoolND | None,
-    active: Mapping[ShockName, BoolND] = MappingProxyType({}),
-    fallback_physical: Mapping[ShockName, FloatND | IntND] = MappingProxyType({}),
+    active: Mapping[ShockName, BoolND] = frozendict({}),
+    fallback_physical: Mapping[ShockName, FloatND | IntND] = frozendict({}),
 ) -> OverrideBases:
     """Recover one complete scalar frame under its original producing law.
 
@@ -243,7 +242,7 @@ def apply_overrides(  # noqa: C901 - scalar law/support cases and dated activati
             for name, value in bases.items()
         }
     return OverrideBases(
-        MappingProxyType(bases), MappingProxyType(physical), valid, requires_witness
+        frozendict(bases), frozendict(physical), valid, requires_witness
     )
 
 
@@ -328,7 +327,7 @@ def _recover_factor(
     )
     valid &= mixed_valid
     return (
-        MappingProxyType(dict(zip(group.shocks, independent, strict=True))),
+        frozendict(dict(zip(group.shocks, independent, strict=True))),
         valid,
         jnp.any(jnp.diag(factor) == 0) | mixed,
     )
@@ -635,7 +634,7 @@ def supplied_group_values(
             admitted_correlation_support=admitted_correlation_support,
         )
         valid &= correlated_valid
-    return MappingProxyType(physical), valid
+    return frozendict(physical), valid
 
 
 def _finish_supplied_group(

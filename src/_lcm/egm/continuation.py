@@ -16,7 +16,6 @@ behind that boundary.
 import functools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax
@@ -163,7 +162,7 @@ def _is_runtime_process(grid: Grid) -> bool:
 def get_egm_continuation_targets(
     *,
     targets: tuple[RegimeName, ...],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
 ) -> tuple[tuple[RegimeName, ...], tuple[RegimeName, ...]]:
     """Split canonical graph targets into carry-interpolated and scalar ones.
 
@@ -393,7 +392,7 @@ class ContinuationPlan:
     scalar_targets: tuple[RegimeName, ...]
     """Stateless targets contributing a constant continuation value."""
 
-    child_reads: MappingProxyType[RegimeName, _ChildRead]
+    child_reads: frozendict[RegimeName, _ChildRead]
     """Per-carry-target statics of the child carry read."""
 
     compute_regime_transition_probs: RegimeTransitionFunction
@@ -422,10 +421,10 @@ def bind_continuation(
     *,
     plan: ContinuationPlan,
     combo_pool: EconFunctionKwargs,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: DTypeLike,
     stochastic_node_width: int | None = None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
     co_map_state_names: tuple[StateName, ...] = (),
     collect_continuation_read_counts: bool = False,
 ) -> Callable[
@@ -551,7 +550,7 @@ class _BoundContinuation:
     child_readers: Mapping[RegimeName, Callable[[ScalarFloat], _ChildCarryResult]]
     """Per stateful target, the carry read at a savings node."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries (scalar targets read their constant)."""
 
     dtype: DTypeLike
@@ -781,7 +780,7 @@ def build_continuation_plan(
     scalar_targets: tuple[RegimeName, ...],
     compute_regime_transition_probs: RegimeTransitionFunction,
     post_decision_name: FunctionName,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     risk_aversion_param_name: QualifiedName | None = None,
     dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
@@ -890,7 +889,7 @@ def _get_child_carry_reader(
     combo_pool: EconFunctionKwargs,
     post_decision_name: FunctionName,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
     risk_aversion: FloatND | None = None,
     collect_continuation_read_counts: bool = False,
 ) -> Callable[[ScalarFloat], _ChildCarryResult]:
@@ -953,7 +952,7 @@ def _resolve_child_node_operands(
     *,
     read: _ChildRead,
     combo_pool: EconFunctionKwargs,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
 ) -> tuple[tuple[FloatND | IntND, ...], tuple[Float1D, ...]]:
     """Resolve the canonical node supports and original probability factors."""
     stochastic_node_values = tuple(
@@ -1182,7 +1181,7 @@ class _ChildEulerState:
     next_state_key: str
     """Key of the child's Euler state in the DAG's output mapping."""
 
-    draws: Mapping[str, ScalarFloat | ScalarInt] = MappingProxyType({})
+    draws: Mapping[str, ScalarFloat | ScalarInt] = frozendict({})
     """Values of the draws the Euler-state law reads, at the node being read."""
 
     def __call__(self, savings: ScalarFloat) -> ScalarFloat:
@@ -2047,7 +2046,7 @@ def _accumulate_ez_partials_block(
 
 def euler_draw_nodes(
     *, read: _ChildRead, combo_pool: EconFunctionKwargs
-) -> MappingProxyType[TransitionFunctionName, FloatND | IntND]:
+) -> frozendict[TransitionFunctionName, FloatND | IntND]:
     """Node values of each draw the child's Euler-state law reads.
 
     A draw of a stochastic state the child carries takes that state's nodes; a
@@ -2070,14 +2069,12 @@ def euler_draw_nodes(
                 read.local_draw_names, read.local_support_keys, strict=True
             )
         }
-    return MappingProxyType(
-        {name: nodes[name] for name in sorted(read.euler_draw_names)}
-    )
+    return frozendict({name: nodes[name] for name in sorted(read.euler_draw_names)})
 
 
 def child_resources_params(
     *, read: _ChildRead, combo_pool: EconFunctionKwargs
-) -> MappingProxyType[ReferenceName, EconFunctionArg]:
+) -> frozendict[ReferenceName, EconFunctionArg]:
     """The params, `age` and `period` the child's resources function reads.
 
     Params are the combo pool's. The child is next period's regime, and its carry
@@ -2092,7 +2089,7 @@ def child_resources_params(
         if child_period is not None
         else {}
     )
-    return MappingProxyType(
+    return frozendict(
         {
             name: child_time[name] if name in child_time else combo_pool[name]
             for name in read.resources_param_names
@@ -2953,12 +2950,12 @@ def _build_child_reads(
     transition_plans: TargetTransitionPlans,
     stateful_targets: tuple[RegimeName, ...],
     post_decision_name: FunctionName,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
     nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
-) -> MappingProxyType[RegimeName, _ChildRead]:
+) -> frozendict[RegimeName, _ChildRead]:
     """Build the per-carry-target statics of the EGM kernel's child reads.
 
     The post-decision function is removed from the DAG, so its output (the
@@ -2972,7 +2969,7 @@ def _build_child_reads(
 
     """
 
-    functions_without_post = MappingProxyType(
+    functions_without_post = frozendict(
         {name: func for name, func in functions.items() if name != post_decision_name}
     )
     reads: dict[RegimeName, _ChildRead] = {}
@@ -3161,7 +3158,7 @@ def _build_child_reads(
             query_action_values=action_values,
             n_outer_candidates=n_outer_candidates,
         )
-    return MappingProxyType(reads)
+    return frozendict(reads)
 
 
 def _build_feature_child_query(
@@ -3228,7 +3225,7 @@ def _build_feature_child_query(
 class _ChildDrawReads:
     """How one target's laws read the draws of its edge."""
 
-    laws: MappingProxyType[TransitionFunctionName, TransitionFunction]
+    laws: frozendict[TransitionFunctionName, TransitionFunction]
     """The target's laws, without the draws' own producers."""
 
     draw_free_law_names: tuple[TransitionFunctionName, ...]
@@ -3256,7 +3253,7 @@ class _ChildDrawReads:
 def _child_draw_reads(
     *,
     target: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     euler_state_name: StateName,
@@ -3300,7 +3297,7 @@ def _child_draw_reads(
         )
         raise ModelInitializationError(msg)
     excluded = {*lottery_names, *support_keys}
-    laws = MappingProxyType(
+    laws = frozendict(
         {name: law for name, law in bundle.items() if name not in excluded}
     )
     return _ChildDrawReads(

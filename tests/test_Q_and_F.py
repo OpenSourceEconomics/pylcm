@@ -1,5 +1,4 @@
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, cast
 
 import jax
@@ -86,7 +85,7 @@ def test_get_Q_and_F_function() -> None:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
@@ -134,7 +133,7 @@ def test_get_Q_and_F_function() -> None:
         labor_supply=labor_supply,
         wealth=wealth,
         **cast("FlatRegimeParams", flat_params["working_life"]),
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
         period=3,
         age=ages.period_to_age(3),
     )
@@ -153,8 +152,8 @@ def test_get_Q_and_F_function() -> None:
 class _FeasibilityInputs(TypedDict, closed=True):
     """User-signature functions and constraints for `_get_feasibility`."""
 
-    functions: MappingProxyType[str, UserFunction]
-    constraints: MappingProxyType[str, UserFunction]
+    functions: frozendict[str, UserFunction]
+    constraints: frozendict[str, UserFunction]
 
 
 def _zero_utility() -> FloatND:
@@ -190,7 +189,7 @@ def internal_functions_illustrative() -> _FeasibilityInputs:
         # If an individual was retired last year, it must be retired this year
         return jnp.logical_or(retirement == 1, lagged_retirement == 0)
 
-    constraints = MappingProxyType(
+    constraints = frozendict(
         {
             "mandatory_retirement_constraint": mandatory_retirement_constraint,
             "mandatory_lagged_retirement_constraint": (
@@ -200,7 +199,7 @@ def internal_functions_illustrative() -> _FeasibilityInputs:
         }
     )
 
-    functions = MappingProxyType({"utility": _zero_utility, "age": age})
+    functions = frozendict({"utility": _zero_utility, "age": age})
 
     return {"functions": functions, "constraints": constraints}
 
@@ -307,8 +306,8 @@ def test_get_combined_constraint() -> None:
         return None
 
     combined_constraint = _get_feasibility(
-        functions=MappingProxyType({"utility": _zero_utility, "h": h}),  # ty: ignore[invalid-argument-type]
-        constraints=MappingProxyType({"f": f, "g": g}),  # ty: ignore[invalid-argument-type]
+        functions=frozendict({"utility": _zero_utility, "h": h}),  # ty: ignore[invalid-argument-type]
+        constraints=frozendict({"f": f, "g": g}),  # ty: ignore[invalid-argument-type]
     )
     feasibility: BoolND = cast("BoolND", combined_constraint())
     assert feasibility.item() is False
@@ -350,8 +349,8 @@ def test_get_U_and_F_with_annotated_constraints() -> None:
 
     # This should not raise AnnotationMismatchError
     U_and_F = _get_U_and_F(
-        functions=MappingProxyType({"utility": utility_func}),  # ty: ignore[invalid-argument-type]
-        constraints=MappingProxyType(  # ty: ignore[invalid-argument-type]
+        functions=frozendict({"utility": utility_func}),  # ty: ignore[invalid-argument-type]
+        constraints=frozendict(  # ty: ignore[invalid-argument-type]
             {
                 "budget_constraint": budget_constraint,
                 "positive_consumption_constraint": positive_consumption_constraint,
@@ -532,25 +531,25 @@ def _epstein_zin_W(*, utility: FloatND, CE: FloatND) -> FloatND:
     return utility + CE
 
 
-def _low_and_high_probs(regime_prob_low: FloatND) -> MappingProxyType[str, FloatND]:
-    return MappingProxyType(
+def _low_and_high_probs(regime_prob_low: FloatND) -> frozendict[str, FloatND]:
+    return frozendict(
         {"low": regime_prob_low, "high": 1.0 - regime_prob_low},
     )
 
 
 def _raw_low_and_high_probs(
     *, regime_prob_low: FloatND, regime_prob_high: FloatND
-) -> MappingProxyType[str, FloatND]:
+) -> frozendict[str, FloatND]:
     """Return two raw probabilities without forcing their represented sum to one."""
-    return MappingProxyType({"low": regime_prob_low, "high": regime_prob_high})
+    return frozendict({"low": regime_prob_low, "high": regime_prob_high})
 
 
 # A target regime without states: its value function array is a scalar, so the
 # interpolator is the identity and each target contributes a single lottery node.
 _STATELESS_V_INFO = VInterpolationInfo(
     state_names=(),
-    discrete_states=MappingProxyType({}),
-    continuous_states=MappingProxyType({}),
+    discrete_states=frozendict({}),
+    continuous_states=frozendict({}),
 )
 
 
@@ -558,7 +557,7 @@ def _build_two_target_closure(
     *,
     certainty_equivalent: CertaintyEquivalent | None,
     probs_function: Callable[
-        ..., MappingProxyType[RegimeName, FloatND]
+        ..., frozendict[RegimeName, FloatND]
     ] = _low_and_high_probs,
     flat_param_names: frozenset[QualifiedName] = frozenset(
         {"certainty_equivalent__risk_aversion"}
@@ -576,20 +575,20 @@ def _build_two_target_closure(
         members=SELF,
         co_map_state_names=(),
         flat_param_names=flat_param_names,
-        functions=MappingProxyType({"utility": cast("EconFunction", _sum_utility)}),
+        functions=frozendict({"utility": cast("EconFunction", _sum_utility)}),
         koopmans_aggregator=cast("EconFunction", _epstein_zin_W),
-        constraints=MappingProxyType({}),
+        constraints=frozendict({}),
         period_targets=period_targets,
         scalar_targets=scalar_targets,
-        transitions=MappingProxyType({}),
-        transition_plans=MappingProxyType({}),
+        transitions=frozendict({}),
+        transition_plans=frozendict({}),
         compute_regime_transition_probs=concatenate_functions(
             functions={"regime_transition_probs": probs_function},
             targets="regime_transition_probs",
             enforce_signature=False,
             set_annotations=True,
         ),
-        regime_to_v_interpolation_info=MappingProxyType(
+        regime_to_v_interpolation_info=frozendict(
             {"low": _STATELESS_V_INFO, "high": _STATELESS_V_INFO}
         ),
         certainty_equivalent=certainty_equivalent,
@@ -601,7 +600,7 @@ def _build_two_target_closure(
         **kwargs: FloatND | IntND,
     ) -> tuple[FloatND, BoolND]:
         Q, F = kernel(
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {
                     name: value[..., jnp.newaxis]
                     for name, value in next_regime_to_V_arr.items()
@@ -630,7 +629,7 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
             phase_name="solution",
             members=member_names,
             flat_param_names=frozenset(),
-            functions=MappingProxyType(
+            functions=frozendict(
                 {
                     member_name(base="utility", member=member): cast(
                         "EconFunction", _sum_utility
@@ -640,17 +639,17 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
             ),
             koopmans_aggregator=cast("EconFunction", LinearAggregator()),
             objective_aggregator=cast("EconFunction", LinearAggregator()),
-            constraints=MappingProxyType({}),
+            constraints=frozendict({}),
             period_targets=("low", "high"),
-            transitions=MappingProxyType({}),
-            transition_plans=MappingProxyType({}),
+            transitions=frozendict({}),
+            transition_plans=frozendict({}),
             compute_regime_transition_probs=concatenate_functions(
                 functions={"regime_transition_probs": _low_and_high_probs},
                 targets="regime_transition_probs",
                 enforce_signature=False,
                 set_annotations=True,
             ),
-            regime_to_v_interpolation_info=MappingProxyType(
+            regime_to_v_interpolation_info=frozendict(
                 {"low": _STATELESS_V_INFO, "high": _STATELESS_V_INFO}
             ),
         ),
@@ -670,7 +669,7 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
 class _TwoTargetCallKwargs(TypedDict, closed=True):
     """Named operands of the two-target continuation tests."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     utility_level: FloatND
     regime_prob_low: FloatND
     regime_prob_high: NotRequired[FloatND]
@@ -688,7 +687,7 @@ def _two_target_call_kwargs(
     dtype: DTypeLike,
 ) -> _TwoTargetCallKwargs:
     return {
-        "next_regime_to_V_arr": MappingProxyType(
+        "next_regime_to_V_arr": frozendict(
             {
                 "low": jnp.asarray(values[0], dtype=dtype),
                 "high": jnp.asarray(values[1], dtype=dtype),
@@ -714,7 +713,7 @@ def _linear_expectation_action_values(
 
     def evaluate(*, value: float, probability_high: float) -> FloatND:
         kwargs: _TwoTargetCallKwargs = {
-            "next_regime_to_V_arr": MappingProxyType(
+            "next_regime_to_V_arr": frozendict(
                 {
                     "low": jnp.asarray(value, dtype=dtype),
                     "high": jnp.asarray(value, dtype=dtype),
@@ -791,7 +790,7 @@ def test_linear_expectation_normalizes_mass_carried_by_stateless_targets(
 
     value = 3.0
     got = Q_and_F(
-        next_regime_to_V_arr=MappingProxyType(
+        next_regime_to_V_arr=frozendict(
             {
                 "low": jnp.asarray(value),
                 "high": jnp.asarray(value),

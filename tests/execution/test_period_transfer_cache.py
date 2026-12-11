@@ -2,7 +2,6 @@
 
 import logging
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import NoReturn
 
 import jax
@@ -68,10 +67,8 @@ def _copy_transfer(
     )
 
 
-def _arguments(*, stored: jax.Array) -> MappingProxyType[str, ArgumentTree]:
-    return MappingProxyType(
-        {"next_regime_to_V_arr": MappingProxyType({"target": stored})}
-    )
+def _arguments(*, stored: jax.Array) -> frozendict[str, ArgumentTree]:
+    return frozendict({"next_regime_to_V_arr": frozendict({"target": stored})})
 
 
 def _key(
@@ -89,7 +86,7 @@ def test_a_shared_transfer_is_served_from_the_cache_on_its_second_use() -> None:
     )
     cache = PeriodTransferCache(
         registry=BufferRegistry(),
-        consumer_counts=MappingProxyType({_key(transfer=transfer): 2}),
+        consumer_counts=frozendict({_key(transfer=transfer): 2}),
     )
     arguments = _arguments(stored=stored)
 
@@ -115,7 +112,7 @@ def test_an_unshared_transfer_is_not_cached() -> None:
         reused=False, stored=stored, source_sharding=source_sharding
     )
     cache = PeriodTransferCache(
-        registry=BufferRegistry(), consumer_counts=MappingProxyType({})
+        registry=BufferRegistry(), consumer_counts=frozendict({})
     )
 
     apply_value_transfer_plan(
@@ -142,7 +139,7 @@ def test_an_unshared_transfer_is_not_registered_with_the_buffer_registry() -> No
         reused=False, stored=stored, source_sharding=source_sharding
     )
     registry = BufferRegistry()
-    cache = PeriodTransferCache(registry=registry, consumer_counts=MappingProxyType({}))
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({}))
 
     result = apply_value_transfer_plan(
         arguments=_arguments(stored=stored), plan=(transfer,), cache=cache
@@ -178,7 +175,7 @@ def test_the_cache_keys_a_copy_by_artifact_and_required_layout() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     cache = PeriodTransferCache(
-        registry=BufferRegistry(), consumer_counts=MappingProxyType({})
+        registry=BufferRegistry(), consumer_counts=frozendict({})
     )
     copy = jax.device_put(stored, source_sharding)
     cache.put(transfer=transfer, array=copy, stored=copy)
@@ -194,7 +191,7 @@ def test_the_cache_holds_one_row_per_artifact_and_layout() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     cache = PeriodTransferCache(
-        registry=BufferRegistry(), consumer_counts=MappingProxyType({})
+        registry=BufferRegistry(), consumer_counts=frozendict({})
     )
     copy = jax.device_put(stored, source_sharding)
     cache.put(transfer=transfer, array=copy, stored=copy)
@@ -211,14 +208,14 @@ def test_a_period_cache_does_not_serve_a_copy_made_in_another_periods_cache() ->
     )
     key = _key(transfer=transfer)
     period_t_cache = PeriodTransferCache(
-        registry=BufferRegistry(), consumer_counts=MappingProxyType({key: 1})
+        registry=BufferRegistry(), consumer_counts=frozendict({key: 1})
     )
     apply_value_transfer_plan(
         arguments=_arguments(stored=stored), plan=(transfer,), cache=period_t_cache
     )
 
     period_t_minus_1_cache = PeriodTransferCache(
-        registry=BufferRegistry(), consumer_counts=MappingProxyType({key: 1})
+        registry=BufferRegistry(), consumer_counts=frozendict({key: 1})
     )
 
     assert period_t_minus_1_cache.get(transfer=transfer) is None
@@ -233,9 +230,7 @@ def test_a_genuinely_new_copy_is_registered_with_the_buffer_registry() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 2})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
 
     cache.put(transfer=transfer, array=copy, stored=stored)
@@ -252,9 +247,7 @@ def test_a_genuinely_new_copy_is_alive_after_one_of_two_sources_commits() -> Non
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 2})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
 
@@ -272,9 +265,7 @@ def test_a_genuinely_new_copy_is_deleted_after_both_sources_commit() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 2})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 2}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
     cache.commit_consumer(key=key)
@@ -300,9 +291,7 @@ def test_a_same_buffer_device_put_is_not_registered_with_the_buffer_registry() -
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 1})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
 
     cache.put(transfer=transfer, array=stored, stored=stored)
 
@@ -322,9 +311,7 @@ def test_a_same_buffer_device_put_survives_the_caches_commit() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 1})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
     cache.put(transfer=transfer, array=stored, stored=stored)
 
     cache.commit_consumer(key=key)
@@ -347,9 +334,7 @@ def test_a_not_produced_registered_copy_survives_its_consumers_commit() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 1})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
     registry.declare_not_produced(tree=(copy,))
@@ -387,9 +372,7 @@ def test_commit_consumer_blocks_on_the_periods_pending_outputs_not_the_copy(
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 1})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
     blocked_on: list[tuple[jax.Array, ...]] = []
@@ -411,9 +394,7 @@ def test_commit_consumer_logs_a_release_record_for_a_registered_copy() -> None:
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 1})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
     records: list[logging.LogRecord] = []
@@ -447,9 +428,7 @@ def test_commit_consumer_returns_a_release_record_naming_the_released_key() -> N
         reused=True, stored=stored, source_sharding=source_sharding
     )
     key = _key(transfer=transfer)
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 1})
-    )
+    cache = PeriodTransferCache(registry=registry, consumer_counts=frozendict({key: 1}))
     copy = jax.device_put(np.arange(3.0), source_sharding)
     cache.put(transfer=transfer, array=copy, stored=stored)
 
@@ -467,7 +446,7 @@ def test_committing_more_consumers_than_the_period_declared_names_the_key() -> N
     )
     key = _key(transfer=transfer)
     cache = PeriodTransferCache(
-        registry=BufferRegistry(), consumer_counts=MappingProxyType({key: 1})
+        registry=BufferRegistry(), consumer_counts=frozendict({key: 1})
     )
     cache.commit_consumer(key=key)
 
@@ -485,7 +464,7 @@ def _planned_core(*, name: str, transfer: ResolvedValueTransfer) -> PlannedCore:
             state_order=("wealth",),
             output_roles=VALUE,
         ),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         input_transfer_plan=(transfer,),
         name=name,
     )
@@ -503,12 +482,12 @@ def test_a_two_core_regime_declares_one_consumer_of_a_shared_read() -> None:
     transfer = _copy_transfer(
         reused=True, stored=stored, source_sharding=source_sharding
     )
-    cores = MappingProxyType(
+    cores = frozendict(
         {name: _planned_core(name=name, transfer=transfer) for name in ("main", "tail")}
     )
 
     consumer_counts, _keys_by_regime = _period_shared_transfer_plan(
-        compiled_cores_by_regime=MappingProxyType({"source": cores})
+        compiled_cores_by_regime=frozendict({"source": cores})
     )
 
     assert dict(consumer_counts) == {_key(transfer=transfer): 1}
@@ -531,7 +510,7 @@ def test_a_cache_that_does_not_release_keeps_its_copy_after_every_commit() -> No
     key = _key(transfer=transfer)
     cache = PeriodTransferCache(
         registry=registry,
-        consumer_counts=MappingProxyType({key: 1}),
+        consumer_counts=frozendict({key: 1}),
         release_enabled=False,
     )
     copy = jax.device_put(np.arange(3.0), source_sharding)
@@ -552,7 +531,7 @@ def test_a_cache_that_does_not_release_still_refuses_an_undeclared_commit() -> N
     key = _key(transfer=transfer)
     cache = PeriodTransferCache(
         registry=BufferRegistry(),
-        consumer_counts=MappingProxyType({key: 1}),
+        consumer_counts=frozendict({key: 1}),
         release_enabled=False,
     )
     cache.commit_consumer(key=key)

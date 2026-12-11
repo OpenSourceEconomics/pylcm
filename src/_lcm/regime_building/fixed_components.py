@@ -10,7 +10,6 @@ import functools
 import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, make_dataclass
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 import jax
@@ -77,7 +76,7 @@ type _DeclarationNode = (
 class FixedComponentSplit:
     """A code bijection and the original observation domains of its carriers."""
 
-    grids: MappingProxyType[RegimeName, DiscreteGrid]
+    grids: frozendict[RegimeName, DiscreteGrid]
     """Original simulation grids by regime, before broadcast pruning."""
 
     rest_grid: DiscreteGrid
@@ -167,7 +166,7 @@ def split_initial_conditions(
                 np.asarray(grid.categories)[positions] if is_frame else positions
             )
             out[f"{name}_{suffix}"] = factor
-    return out if isinstance(out, pd.DataFrame) else MappingProxyType(out)
+    return out if isinstance(out, pd.DataFrame) else frozendict(out)
 
 
 def factor_fixed_components(
@@ -187,7 +186,7 @@ def factor_fixed_components(
     Mapping[StateName, StateEntry],
     Mapping[StateName, StateTransitionEntry],
     Mapping[FunctionName, FunctionEntry],
-    MappingProxyType[StateName, FixedComponentSplit],
+    frozendict[StateName, FixedComponentSplit],
 ]:
     """Inventory declarations, then lower each grid and law in its original slot.
 
@@ -202,7 +201,7 @@ def factor_fixed_components(
             states,
             state_transitions,
             functions,
-            MappingProxyType({}),
+            frozendict({}),
         )
     # Resolve masks and the exactly-one-level rule without changing ownership.
     merged, _ = merge_model_slots(
@@ -284,14 +283,14 @@ def factor_fixed_components(
             ),
         )
     return (
-        MappingProxyType(new_regimes),
+        frozendict(new_regimes),
         rename_split_params(params=fixed_params, splits=splits),
-        MappingProxyType(model_states),
-        MappingProxyType(model_laws),
+        frozendict(model_states),
+        frozendict(model_laws),
         # Lowering keeps each declaration's kind and replaces only its leaves.
         cast(
             "Mapping[FunctionName, FunctionEntry]",
-            MappingProxyType(
+            frozendict(
                 {
                     name: _lower_next_output_reads(node=func, next_outputs=next_outputs)
                     for name, func in functions.items()
@@ -353,7 +352,7 @@ def _lower_next_output_reads(  # noqa: PLR0911 — one return per declaration ki
             ),
         )
     if isinstance(node, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 name: _lower_next_output_reads(node=child, next_outputs=next_outputs)
                 for name, child in node.items()
@@ -429,8 +428,8 @@ def rename_split_params(
                 regime_params[target] = _rename_law_params(
                     params=target_params, splits=splits
                 )
-        renamed[regime_name] = MappingProxyType(regime_params)
-    return cast("UserParams", MappingProxyType(renamed))
+        renamed[regime_name] = frozendict(regime_params)
+    return cast("UserParams", frozendict(renamed))
 
 
 def _rename_law_params(
@@ -488,7 +487,7 @@ def _collect_groups(
     *,
     regimes: Mapping[str, Regime],
     state_transitions: Mapping[StateName, StateTransitionEntry],
-) -> MappingProxyType[StateName, tuple[int, ...]]:
+) -> frozendict[StateName, tuple[int, ...]]:
     """Require one declared grouping across all law leaves."""
     groups: dict[str, tuple[int, ...]] = {}
     for laws in (
@@ -508,7 +507,7 @@ def _collect_groups(
                             "differs "
                             "between declarations; one state needs one grouping."
                         )
-    return MappingProxyType(groups)
+    return frozendict(groups)
 
 
 def _create_splits(
@@ -517,8 +516,8 @@ def _create_splits(
     groups: Mapping[str, tuple[int, ...]],
     occupied: set[str],
 ) -> tuple[
-    MappingProxyType[StateName, FixedComponentSplit],
-    MappingProxyType[StateName, np.ndarray],
+    frozendict[StateName, FixedComponentSplit],
+    frozendict[StateName, np.ndarray],
 ]:
     """Resolve every original carrier before replacing any grid or law."""
     splits: dict[str, FixedComponentSplit] = {}
@@ -559,13 +558,13 @@ def _create_splits(
         for rest, codes in enumerate(table):
             rest_of_code[codes] = rest
         splits[name] = FixedComponentSplit(
-            grids=MappingProxyType(grids),
+            grids=frozendict(grids),
             rest_grid=DiscreteGrid(_labels(prefix=f"{name}_rest", n=table.shape[0])),
             fixed_grid=DiscreteGrid(_labels(prefix=f"{name}_fixed", n=table.shape[1])),
             rest_of_code=tuple(int(code) for code in rest_of_code),
             fixed_of_code=grouping,
         )
-    return MappingProxyType(splits), MappingProxyType(parts)
+    return frozendict(splits), frozendict(parts)
 
 
 def _read_initial_codes(
@@ -633,7 +632,7 @@ def _lower_law(
         # Each per-target leaf lowers to a leaf, so the mapping stays per-target.
         return cast(
             "StateTransitionEntry",
-            MappingProxyType(
+            frozendict(
                 {
                     target: _lower_law(
                         law=leaf, name=name, split=split, code_by_parts=code_by_parts

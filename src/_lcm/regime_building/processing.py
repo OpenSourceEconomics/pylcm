@@ -17,7 +17,6 @@ from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from itertools import product
 from math import prod as math_prod
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Literal,
@@ -378,9 +377,9 @@ from lcm.typing import (
     UserFunction,
 )
 
-type _TransitionBundles = MappingProxyType[
+type _TransitionBundles = frozendict[
     RegimeName,
-    MappingProxyType[TransitionFunctionName, UserFunction | _CoarseTransitionCell],
+    frozendict[TransitionFunctionName, UserFunction | _CoarseTransitionCell],
 ]
 
 
@@ -388,19 +387,17 @@ type _TransitionBundles = MappingProxyType[
 class PreparedModelStructure:
     """Construction-time declarations shared by validation and compilation."""
 
-    representative_user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime]
     """Age-normalized user regimes used for phase compilation."""
 
-    value_periods_by_regime: MappingProxyType[RegimeName, tuple[int, ...]] | None = None
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None
     """Actual stored Full periods; query-only contexts publish no value bank."""
-    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = MappingProxyType(
-        {}
-    )
+    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = frozendict({})
     """Physical entry cohorts, before any same-period composition action routes them."""
 
-    query_periods_by_phase: MappingProxyType[
-        str, MappingProxyType[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({})
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]] = (
+        frozendict({})
+    )
     """Canonical query Q/F periods, independent of physical source occupancy."""
 
     composition_action_function_demand: CompositionActionFunctionDemand | None = None
@@ -408,13 +405,13 @@ class PreparedModelStructure:
 
     current_iid_bindings: Mapping[
         tuple[RegimeName, Phase, ShockGroupName], ShockBinding
-    ] = MappingProxyType({})
+    ] = frozendict({})
     """Current-phase innovation bindings supplied by model authority."""
 
     laws: RegimeLaws
     """Each regime's law, bound from `Model(edges=...)`, by regime name."""
 
-    phased_specs: MappingProxyType[RegimeName, PhasedRegimeSpec]
+    phased_specs: frozendict[RegimeName, PhasedRegimeSpec]
     """Age-normalized phase declarations."""
 
     grid_schedule: AgeGridSchedule | None
@@ -426,30 +423,28 @@ class PreparedModelStructure:
     reachability: ModelReachability
     """Static solution and simulation regime graphs."""
 
-    active_periods_by_regime: MappingProxyType[RegimeName, tuple[int, ...]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Periods in which each regime is locally active."""
 
-    gated_source_periods: MappingProxyType[
-        tuple[RegimeName, RegimeName], tuple[int, ...]
-    ]
+    gated_source_periods: frozendict[tuple[RegimeName, RegimeName], tuple[int, ...]]
     """Per `(source, target)` gated edge, the source periods whose selected law
     declares the gate."""
 
-    declared_transitions: MappingProxyType[RegimeName, tuple[Transition, ...]]
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]]
     """Per source regime, its `Transition` declarations in `Model(edges=...)`,
     which the `edges` parameter template is read off."""
 
-    demanded_edge_laws: MappingProxyType[RegimeName, tuple[PhaseLaw, ...]]
+    demanded_edge_laws: frozendict[RegimeName, tuple[PhaseLaw, ...]]
     """Per nonterminal source regime, its declared laws at the demanded periods,
     which decide each `edges` parameter's numeric role."""
 
-    declared_edge_vocabulary: MappingProxyType[RegimeName, EdgeVocabulary]
+    declared_edge_vocabulary: frozendict[RegimeName, EdgeVocabulary]
     """Per regime, the names it declares before demand prunes any, which the
     declared laws read as variables rather than parameters."""
 
-    post_decision_shocks: MappingProxyType[
-        RegimeName, MappingProxyType[StateName, _IIDProcess]
-    ] = MappingProxyType({})
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]] = (
+        frozendict({})
+    )
     """Per regime, the post-decision shocks its transitions read.
 
     They are no states of the regime; a law toward any target that reads one's
@@ -457,8 +452,8 @@ class PreparedModelStructure:
     it from the shock's law unless its process asks for its nodes.
     """
 
-    broadcast_variables: MappingProxyType[RegimeName, frozenset[StateOrActionName]] = (
-        MappingProxyType({})
+    broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]] = (
+        frozendict({})
     )
     """Per regime, state names merged from the model-level state slot.
 
@@ -474,24 +469,20 @@ def prepare_model_structure(
     user_regimes: Mapping[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
-    active_periods_by_regime: MappingProxyType[RegimeName, tuple[int, ...]],
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
     support_by_phase: Mapping[
         str, Mapping[RegimeName, Mapping[int, tuple[RegimeName, ...]]]
     ],
-    gated_source_periods: MappingProxyType[
-        tuple[RegimeName, RegimeName], tuple[int, ...]
-    ],
+    gated_source_periods: frozendict[tuple[RegimeName, RegimeName], tuple[int, ...]],
     declared_transitions: Mapping[RegimeName, tuple[Transition, ...]],
     demanded_edge_laws: Mapping[RegimeName, tuple[PhaseLaw, ...]],
     declared_edge_vocabulary: Mapping[RegimeName, EdgeVocabulary],
     visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = MappingProxyType(
-        {}
-    ),
+    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = frozendict({}),
     query_periods_by_phase: Mapping[
         str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
     composition_action_function_demand: CompositionActionFunctionDemand | None = None,
     post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
     | None = None,
@@ -543,14 +534,14 @@ def prepare_model_structure(
     except ValueError as error:
         raise ModelInitializationError(str(error)) from error
     return PreparedModelStructure(
-        original_periods_by_regime=MappingProxyType(dict(original_periods_by_regime)),
+        original_periods_by_regime=frozendict(dict(original_periods_by_regime)),
         composition_action_function_demand=composition_action_function_demand,
         value_periods_by_regime=None
         if value_periods_by_regime is None
-        else MappingProxyType(dict(value_periods_by_regime)),
-        query_periods_by_phase=MappingProxyType(
+        else frozendict(dict(value_periods_by_regime)),
+        query_periods_by_phase=frozendict(
             {
-                phase: MappingProxyType(dict(steps))
+                phase: frozendict(dict(steps))
                 for phase, steps in query_periods_by_phase.items()
             }
         ),
@@ -562,16 +553,16 @@ def prepare_model_structure(
         reachability=reachability,
         active_periods_by_regime=active_periods_by_regime,
         gated_source_periods=gated_source_periods,
-        declared_transitions=MappingProxyType(dict(declared_transitions)),
-        demanded_edge_laws=MappingProxyType(dict(demanded_edge_laws)),
-        declared_edge_vocabulary=MappingProxyType(dict(declared_edge_vocabulary)),
-        post_decision_shocks=MappingProxyType(
+        declared_transitions=frozendict(dict(declared_transitions)),
+        demanded_edge_laws=frozendict(dict(demanded_edge_laws)),
+        declared_edge_vocabulary=frozendict(dict(declared_edge_vocabulary)),
+        post_decision_shocks=frozendict(
             {
-                name: MappingProxyType(dict(processes))
+                name: frozendict(dict(processes))
                 for name, processes in (post_decision_shocks or {}).items()
             }
         ),
-        broadcast_variables=MappingProxyType(dict(broadcast_variables or {})),
+        broadcast_variables=frozendict(dict(broadcast_variables or {})),
     )
 
 
@@ -583,7 +574,7 @@ def process_regimes(
     enable_jit: bool,
     prepared_structure: PreparedModelStructure,
     execution: ResolvedExecution | None = None,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Preserve the ordinary preparation/finalization schedule."""
     builder = prepare_regime_builder(
         ages=ages,
@@ -722,7 +713,7 @@ def prepare_regime_builder(
     )
     _validate_categoricals(representative_user_regimes, reachability=reachability)
 
-    regime_to_variables = MappingProxyType(
+    regime_to_variables = frozendict(
         {
             regime_name: from_regime(
                 user_regime=user_regime,
@@ -731,7 +722,7 @@ def prepare_regime_builder(
             for regime_name, user_regime in representative_user_regimes.items()
         }
     )
-    all_grids = MappingProxyType(
+    all_grids = frozendict(
         {
             regime_name: get_grids(
                 user_regime=user_regime,
@@ -746,9 +737,9 @@ def prepare_regime_builder(
     # so it has no axis in that regime's value function to place anything on.
     # Every consumer that asks what a target offers a source therefore reads
     # this, never `all_grids`.
-    state_grids = MappingProxyType(
+    state_grids = frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     name: grid
                     for name, grid in grids.items()
@@ -759,7 +750,7 @@ def prepare_regime_builder(
         }
     )
 
-    sharded_state_names_by_regime = MappingProxyType(
+    sharded_state_names_by_regime = frozendict(
         {
             regime_name: resolved_execution.sharded_states.intersection(
                 regime_to_variables[regime_name].state_names
@@ -796,7 +787,7 @@ def prepare_regime_builder(
         device_ids=resolved_execution.device_ids,
     )
 
-    regime_to_v_interpolation_info = MappingProxyType(
+    regime_to_v_interpolation_info = frozendict(
         {
             regime_name: create_v_interpolation_info(
                 user_regime=user_regime,
@@ -805,7 +796,7 @@ def prepare_regime_builder(
             for regime_name, user_regime in representative_user_regimes.items()
         }
     )
-    state_action_spaces = MappingProxyType(
+    state_action_spaces = frozendict(
         {
             regime_name: create_state_action_space(
                 variables=regime_to_variables[regime_name],
@@ -859,7 +850,7 @@ def prepare_regime_builder(
     runtime_edge_vocabulary = create_edge_vocabulary(
         user_regimes=representative_user_regimes
     )
-    edge_vocabulary = MappingProxyType(
+    edge_vocabulary = frozendict(
         {
             name: vocabulary | prepared_structure.declared_edge_vocabulary[name]
             for name, vocabulary in runtime_edge_vocabulary.items()
@@ -882,7 +873,7 @@ def prepare_regime_builder(
     # action only other regimes declare is refused, except in a gate or a route
     # projection, which run on the target's grid.
     variable_owners = create_variable_owners(user_regimes=representative_user_regimes)
-    regime_to_params_template = MappingProxyType(
+    regime_to_params_template = frozendict(
         {
             # The representative regime already carries first-active concrete
             # functions and representative-age grids, so the template is built
@@ -933,7 +924,7 @@ def prepare_regime_builder(
     )
     # Read off the declared laws rather than the bound ones, so the slots do not
     # depend on the horizon or on the cells a fixed zero prunes.
-    regime_to_edge_params_template = MappingProxyType(
+    regime_to_edge_params_template = frozendict(
         {
             regime_name: create_edge_params_template(
                 source=regime_name,
@@ -949,7 +940,7 @@ def prepare_regime_builder(
             for regime_name in representative_user_regimes
         }
     )
-    regime_to_granular_param_expansions = MappingProxyType(
+    regime_to_granular_param_expansions = frozendict(
         {
             regime_name: _granular_param_expansions(
                 nested_transitions_by_phase=(
@@ -967,7 +958,7 @@ def prepare_regime_builder(
             for regime_name in user_regimes
         }
     )
-    regime_to_flat_param_names = MappingProxyType(
+    regime_to_flat_param_names = frozendict(
         {
             regime_name: _engine_flat_param_names(
                 regime_params_template=regime_to_params_template[regime_name],
@@ -980,7 +971,7 @@ def prepare_regime_builder(
         }
     )
 
-    specs = MappingProxyType(
+    specs = frozendict(
         {
             name: _without_undemanded_composition_action_helpers(
                 spec=specs[name],
@@ -1005,7 +996,7 @@ def prepare_regime_builder(
     return _CanonicalRegimeBuilder(
         current_iid_bindings=prepared_structure.current_iid_bindings,
         ages=ages,
-        post_decision_bounds=MappingProxyType(
+        post_decision_bounds=frozendict(
             {
                 name: validate_declared_bounds(
                     user_regime=user_regime,
@@ -1046,8 +1037,8 @@ def prepare_regime_builder(
         query_periods_by_phase=prepared_structure.query_periods_by_phase,
         representative_user_regimes=representative_user_regimes,
         laws=laws,
-        simulate_nested_transitions=MappingProxyType(simulate_nested_transitions),
-        solve_nested_transitions=MappingProxyType(solve_nested_transitions),
+        simulate_nested_transitions=frozendict(simulate_nested_transitions),
+        solve_nested_transitions=frozendict(solve_nested_transitions),
         specs=specs,
         state_action_spaces=state_action_spaces,
         state_grids=state_grids,
@@ -1062,14 +1053,14 @@ def finish_regime_builder(
     prepared_structure: PreparedModelStructure,
     enable_jit: bool,
     regime_names_to_ids: RegimeNamesToIds,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Finish genuine prepared metadata through the original canonical builder."""
     laws = builder.laws
     regime_to_v_interpolation_info = builder.regime_to_v_interpolation_info
     period_to_regime_v_interp = builder.period_to_regime_v_interp
     grid_schedule = builder.grid_schedule
     continuation_demands = builder.continuation_demands
-    canonical_regimes = builder(gated_continuations_by_source=MappingProxyType({}))
+    canonical_regimes = builder(gated_continuations_by_source=frozendict({}))
 
     # Build the gated-edge folds in a second pass, now
     # that every regime's grid and processed functions are known. Each edge's
@@ -1119,7 +1110,7 @@ def finish_regime_builder(
     )
 
     if prepared_structure.value_periods_by_regime is not None:
-        canonical_regimes = MappingProxyType(
+        canonical_regimes = frozendict(
             {
                 name: dataclass_replace(
                     regime,
@@ -1142,7 +1133,7 @@ def _without_undemanded_composition_action_helpers(
         **{
             phase: dataclass_replace(
                 getattr(spec, phase),
-                functions=MappingProxyType(
+                functions=frozendict(
                     {
                         name: function
                         for name, function in getattr(spec, phase).functions.items()
@@ -1163,7 +1154,7 @@ def _ordinary_query_helper_roots(
         root_functions,
     )
 
-    return MappingProxyType(
+    return frozendict(
         {
             phase: tuple(
                 function
@@ -1216,7 +1207,7 @@ def _placement_on_model_devices(
 
     """
     return SubmeshPlacement(
-        device_ids_by_regime=MappingProxyType(
+        device_ids_by_regime=frozendict(
             {
                 regime_name: tuple(device_ids[position] for position in positions)
                 for regime_name, positions in placement.device_ids_by_regime.items()
@@ -1263,7 +1254,7 @@ class RegimeParameterMetadata:
 
     regime_params_template: RegimeParamsTemplate
     edge_params_template: EdgeParamsTemplate
-    granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]]
+    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]]
     active_periods: tuple[int, ...]
     required_periods: tuple[int, ...]
 
@@ -1282,21 +1273,19 @@ class _CanonicalRegimeBuilder:
 
     current_iid_bindings: Mapping[
         tuple[RegimeName, Phase, ShockGroupName], ShockBinding
-    ] = MappingProxyType({})
+    ] = frozendict({})
     """Model-owned innovation declarations by consumer and phase."""
 
-    post_decision_bounds: MappingProxyType[
-        RegimeName, tuple[PostDecisionBoundSpec, ...]
-    ]
+    post_decision_bounds: frozendict[RegimeName, tuple[PostDecisionBoundSpec, ...]]
     """Validated identities from the original model declarations and temporal law."""
 
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]]
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]]
     """Immutable mapping of regime names to their state and action grids."""
 
-    axis_widths: MappingProxyType[str, int]
+    axis_widths: frozendict[str, int]
     """Model-resolved widths, including host loops built by a solver."""
 
-    axis_widths_by_regime: MappingProxyType[RegimeName, MappingProxyType[str, int]]
+    axis_widths_by_regime: frozendict[RegimeName, frozendict[str, int]]
     """Widths overriding the model-resolved ones, by regime name then axis name."""
 
     continuation_demands: tuple[tuple[RegimeName, RegimeName, ArtifactKey], ...]
@@ -1308,9 +1297,7 @@ class _CanonicalRegimeBuilder:
     enable_jit: bool
     """Whether to jit the functions of the canonical regimes."""
 
-    post_decision_shocks: MappingProxyType[
-        RegimeName, MappingProxyType[StateName, _IIDProcess]
-    ]
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     """Per regime, the post-decision shocks its transitions read."""
 
     grid_schedule: AgeGridSchedule | None
@@ -1320,23 +1307,23 @@ class _CanonicalRegimeBuilder:
     """Every regime's declaration resolved at each period, or `None`."""
 
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     )
     """Per-period continuation interpolation info, `None` if no state varies by age."""
 
-    phased_specs: MappingProxyType[RegimeName, PhasedRegimeSpec]
+    phased_specs: frozendict[RegimeName, PhasedRegimeSpec]
     """Immutable mapping of regime names to their age-normalized phase declarations."""
 
     placement: SubmeshPlacement
     """The devices each regime's nodes run on, assigned once for the model."""
 
-    sharded_state_names_by_regime: MappingProxyType[RegimeName, frozenset[StateName]]
+    sharded_state_names_by_regime: frozendict[RegimeName, frozenset[StateName]]
     """Immutable mapping of regime names to their states carrying a device axis."""
 
-    invariant_block_widths: MappingProxyType[StateName, int]
+    invariant_block_widths: frozendict[StateName, int]
     """States the solve evaluates one code at a time, with their block widths."""
 
-    action_partitions: MappingProxyType[RegimeName, int]
+    action_partitions: frozendict[RegimeName, int]
     """Regimes whose action product several devices share, with the count."""
 
     reachability: ModelReachability
@@ -1345,27 +1332,27 @@ class _CanonicalRegimeBuilder:
     regime_names_to_ids: RegimeNamesToIds
     """Immutable mapping of regime names to integer indices."""
 
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]]
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]]
     """Immutable mapping of regime names to their engine-vocabulary param names."""
 
-    regime_to_granular_param_expansions: MappingProxyType[
-        RegimeName, MappingProxyType[FunctionName, tuple[str, ...]]
+    regime_to_granular_param_expansions: frozendict[
+        RegimeName, frozendict[FunctionName, tuple[str, ...]]
     ]
     """Immutable mapping of regime names to their coarse-key granular qname prefixes."""
 
-    regime_to_params_template: MappingProxyType[RegimeName, RegimeParamsTemplate]
+    regime_to_params_template: frozendict[RegimeName, RegimeParamsTemplate]
     """Immutable mapping of regime names to their parameter templates."""
 
-    regime_to_edge_params_template: MappingProxyType[RegimeName, EdgeParamsTemplate]
+    regime_to_edge_params_template: frozendict[RegimeName, EdgeParamsTemplate]
     """Immutable mapping of source regime names to their `edges` templates."""
 
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo]
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo]
     """Immutable mapping of regime names to their value-function state space info."""
 
-    regime_to_variables: MappingProxyType[RegimeName, Variables]
+    regime_to_variables: frozendict[RegimeName, Variables]
     """Immutable mapping of regime names to their states and actions."""
 
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]]
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]]
     """Immutable mapping of regime names to the periods in which they are active."""
 
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None
@@ -1376,28 +1363,28 @@ class _CanonicalRegimeBuilder:
     query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]]
     """Additional actual Q/F periods for each query phase."""
 
-    representative_user_regimes: MappingProxyType[RegimeName, FinalizedUserRegime]
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime]
     """Immutable mapping of regime names to their age-normalized user regimes."""
 
     laws: RegimeLaws
     """Each regime's law, bound from `Model(edges=...)`, by regime name."""
 
-    simulate_nested_transitions: MappingProxyType[RegimeName, _TransitionBundles]
+    simulate_nested_transitions: frozendict[RegimeName, _TransitionBundles]
     """Mapping of regime names to their simulate-phase per-target transition bundles."""
 
-    solve_nested_transitions: MappingProxyType[RegimeName, _TransitionBundles]
+    solve_nested_transitions: frozendict[RegimeName, _TransitionBundles]
     """Mapping of regime names to their solve-phase per-target transition bundles."""
 
-    specs: MappingProxyType[RegimeName, PhasedRegimeSpec]
+    specs: frozendict[RegimeName, PhasedRegimeSpec]
     """Immutable mapping of regime names to their canonical phase specs."""
 
-    state_action_spaces: MappingProxyType[RegimeName, StateActionSpace]
+    state_action_spaces: frozendict[RegimeName, StateActionSpace]
     """Immutable mapping of regime names to their state-action spaces."""
 
-    state_grids: MappingProxyType[RegimeName, MappingProxyType[StateName, Grid]]
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]]
     """Immutable mapping of regime names to the grids of their states only."""
 
-    def _widths_for(self, *, regime_name: RegimeName) -> MappingProxyType[str, int]:
+    def _widths_for(self, *, regime_name: RegimeName) -> frozendict[str, int]:
         """Return the fixed axis widths one regime's solver build is planned at.
 
         Args:
@@ -1410,7 +1397,7 @@ class _CanonicalRegimeBuilder:
         override = self.axis_widths_by_regime.get(regime_name)
         if not override:
             return self.axis_widths
-        return MappingProxyType({**self.axis_widths, **override})
+        return frozendict({**self.axis_widths, **override})
 
     def _prepare_regime_solution(
         self,
@@ -1458,7 +1445,7 @@ class _CanonicalRegimeBuilder:
         )
         # Empty on the first build, and for every regime declaring no
         # gated edge.
-        gated_continuations = MappingProxyType(
+        gated_continuations = frozendict(
             dict(gated_continuations_by_source.get(regime_name, {}))
         )
 
@@ -1466,7 +1453,7 @@ class _CanonicalRegimeBuilder:
             query_periods=self.query_periods_by_phase.get("solution", {}).get(
                 regime_name, ()
             ),
-            current_iid_bindings=MappingProxyType(
+            current_iid_bindings=frozendict(
                 {
                     group: binding
                     for (
@@ -1531,7 +1518,7 @@ class _CanonicalRegimeBuilder:
             invariant_bindings=invariant_bindings,
             action_partitions=self.action_partitions.get(regime_name, 1),
             post_decision_shocks=self.post_decision_shocks.get(
-                regime_name, MappingProxyType({})
+                regime_name, frozendict({})
             ),
             gated_continuations=gated_continuations,
         )
@@ -1547,7 +1534,7 @@ class _CanonicalRegimeBuilder:
         regime_name: RegimeName,
         prepared: _PreparedCanonicalSolution,
         solution_build: _SolutionBuild,
-        member_names_to_ids: MappingProxyType[str, int],
+        member_names_to_ids: frozendict[str, int],
     ) -> tuple[Regime, _SimulationBuild]:
         """Reuse original simulation/context assembly with the real solve phase."""
         user_regime = self.representative_user_regimes[regime_name]
@@ -1569,7 +1556,7 @@ class _CanonicalRegimeBuilder:
             query_periods=self.query_periods_by_phase.get("simulation", {}).get(
                 regime_name, ()
             ),
-            current_iid_bindings=MappingProxyType(
+            current_iid_bindings=frozendict(
                 {
                     name: binding
                     for (
@@ -1588,9 +1575,9 @@ class _CanonicalRegimeBuilder:
             solution_reachability=self.reachability.solution,
             simulation_reachability=self.reachability.simulation,
             nested_transitions=self.simulate_nested_transitions[regime_name],
-            all_grids=MappingProxyType(
+            all_grids=frozendict(
                 {
-                    name: MappingProxyType(
+                    name: frozendict(
                         {
                             **grids,
                             **{
@@ -1642,7 +1629,7 @@ class _CanonicalRegimeBuilder:
             members=members,
             pareto_weights=pareto_weights,
             post_decision_shocks=self.post_decision_shocks.get(
-                regime_name, MappingProxyType({})
+                regime_name, frozendict({})
             ),
             gated_continuations=gated_continuations,
             invariant_bindings=invariant_bindings,
@@ -1678,7 +1665,7 @@ class _CanonicalRegimeBuilder:
         gated_continuations_by_source: Mapping[
             RegimeName, Mapping[RegimeName, GatedContinuationSchedule]
         ],
-    ) -> MappingProxyType[RegimeName, Regime]:
+    ) -> frozendict[RegimeName, Regime]:
         """Build every regime's canonical form, gated continuations included.
 
         Called once with no gated continuations, which is all a model without
@@ -1750,7 +1737,7 @@ class _CanonicalRegimeBuilder:
         canonical_regimes: dict[RegimeName, Regime],
         solution_builds: Mapping[RegimeName, _SolutionBuild],
         simulation_builds: Mapping[RegimeName, _SimulationBuild],
-    ) -> MappingProxyType[RegimeName, Regime]:
+    ) -> frozendict[RegimeName, Regime]:
         """Install the original identity/read/composition_action declarations."""
         declared = _with_declared_continuation_reads(
             canonical_regimes=canonical_regimes, solution_builds=solution_builds
@@ -1787,7 +1774,7 @@ class _CanonicalRegimeBuilder:
 def _prepare_scalar_egm_query_models(
     *,
     processor: _CanonicalRegimeBuilder,
-) -> MappingProxyType[RegimeName, ScalarEGMQueryModel] | None:
+) -> frozendict[RegimeName, ScalarEGMQueryModel] | None:
     """Prepare trusted scalar pools once, independently of produced carry metadata."""
     from _lcm.continuation import build_query_model_authority  # noqa: PLC0415
     from _lcm.solution.egm import _BoundEGM  # noqa: PLC0415
@@ -1803,7 +1790,7 @@ def _prepare_scalar_egm_query_models(
         bound = dataclass_replace(bounds[0], resources_target=solver.resources)
         phase = processor.specs[name].solution
         template = processor.regime_to_params_template[name]
-        functions = MappingProxyType(
+        functions = frozendict(
             {
                 target: _process_one_function(
                     func=func, regime_params_template=template, param_key=target
@@ -1816,7 +1803,7 @@ def _prepare_scalar_egm_query_models(
             regime_params_template=template,
             param_key="koopmans_aggregator",
         )
-        functions = MappingProxyType({**functions, "koopmans_aggregator": aggregator})
+        functions = frozendict({**functions, "koopmans_aggregator": aggregator})
         periods = processor.regimes_to_active_periods[name]
         representative = cast(
             "EconFunctionsMapping",
@@ -1840,7 +1827,7 @@ def _prepare_scalar_egm_query_models(
                 ("koopmans_aggregator", "koopmans_aggregator"),
             ),
             functions=representative,
-            functions_by_period=MappingProxyType(
+            functions_by_period=frozendict(
                 {
                     period: cast(
                         "EconFunctionsMapping",
@@ -1859,13 +1846,13 @@ def _prepare_scalar_egm_query_models(
             koopmans_aggregator=aggregator,
             offsets=nodes - nodes[0],
         )
-    return MappingProxyType(models) if models else None
+    return frozendict(models) if models else None
 
 
 def _prepare_dcegm_query_models(
     *,
     processor: _CanonicalRegimeBuilder,
-) -> MappingProxyType[RegimeName, DCEGMQueryModel] | None:
+) -> frozendict[RegimeName, DCEGMQueryModel] | None:
     """Prepare canonical DC pools from declarations before numerical builders."""
     from _lcm.continuation import (  # noqa: PLC0415
         EGMRowTopologySpec,
@@ -1915,7 +1902,7 @@ def _prepare_dcegm_query_models(
                 for target, constraint in phase.constraints.items()
             },
         }
-        functions = MappingProxyType(
+        functions = frozendict(
             {
                 target: _process_one_function(
                     func=func,
@@ -1930,9 +1917,9 @@ def _prepare_dcegm_query_models(
             regime_params_template=template,
             param_key="koopmans_aggregator",
         )
-        functions = MappingProxyType({**functions, "koopmans_aggregator": aggregator})
+        functions = frozendict({**functions, "koopmans_aggregator": aggregator})
         periods = processor.regimes_to_active_periods[name]
-        by_period = MappingProxyType(
+        by_period = frozendict(
             {
                 period: cast(
                     "EconFunctionsMapping",
@@ -2042,13 +2029,13 @@ def _prepare_dcegm_query_models(
             offsets=nodes - nodes[0],
             literal_nodes=nodes if bound.kind == "literal" else None,
         )
-    return MappingProxyType(models) if models else None
+    return frozendict(models) if models else None
 
 
 def _prepare_nbegm_query_models(
     *,
     processor: _CanonicalRegimeBuilder,
-) -> MappingProxyType[RegimeName, NBEGMQueryModel] | None:
+) -> frozendict[RegimeName, NBEGMQueryModel] | None:
     """Prepare independent NB liquid authority before any numerical core exists."""
     from _lcm.continuation import (  # noqa: PLC0415
         EGMRowTopologySpec,
@@ -2103,7 +2090,7 @@ def _prepare_nbegm_query_models(
             info=info, liquid_name=solver.continuous_state
         )
         action_names = tuple(processor.state_action_spaces[name].discrete_actions)
-        recipes = MappingProxyType(
+        recipes = frozendict(
             {
                 period: build_nbegm_interval_recipe(
                     declarations=declarations_by_period[period],
@@ -2237,7 +2224,7 @@ def _prepare_nbegm_query_models(
             functions_by_period=by_period,
             declarations_by_period=declarations_by_period,
         )
-    return MappingProxyType(models) if models else None
+    return frozendict(models) if models else None
 
 
 def _nbegm_finite_query_spec(
@@ -2303,7 +2290,7 @@ def _nbegm_query_function_pools(
     EconFunctionsMapping,
     EconFunction,
     tuple[int, ...],
-    MappingProxyType[int, EconFunctionsMapping],
+    frozendict[int, EconFunctionsMapping],
     dict[int, Mapping[FunctionName, UserFunction]],
 ]:
     """Process each declaration once and resolve its canonical active-period pools."""
@@ -2315,7 +2302,7 @@ def _nbegm_query_function_pools(
             for target, constraint in phase.constraints.items()
         },
     }
-    functions = MappingProxyType(
+    functions = frozendict(
         {
             target: _process_one_function(
                 func=function, regime_params_template=template, param_key=target
@@ -2328,9 +2315,9 @@ def _nbegm_query_function_pools(
         regime_params_template=template,
         param_key="koopmans_aggregator",
     )
-    functions = MappingProxyType({**functions, "koopmans_aggregator": aggregator})
+    functions = frozendict({**functions, "koopmans_aggregator": aggregator})
     periods = processor.regimes_to_active_periods[name]
-    by_period = MappingProxyType(
+    by_period = frozendict(
         {
             period: cast(
                 "EconFunctionsMapping",
@@ -2402,7 +2389,7 @@ def _nbegm_evaluated_query_predicates(
     info: VInterpolationInfo,
     action_names: tuple[ActionName, ...],
     functions: EconFunctionsMapping,
-    by_period: MappingProxyType[int, EconFunctionsMapping],
+    by_period: frozendict[int, EconFunctionsMapping],
     periods: tuple[int, ...],
     predicate_names: tuple[FunctionName, ...],
     liquid_name: StateName,
@@ -2464,7 +2451,7 @@ def _with_declared_continuation_reads(
     *,
     canonical_regimes: dict[RegimeName, Regime],
     solution_builds: Mapping[RegimeName, _SolutionBuild],
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Let every continuation source declare the leaves it reads.
 
     A solver builds its kernels before any regime has published a carry, so it
@@ -2490,7 +2477,7 @@ def _with_declared_continuation_reads(
         if build.solver.required_continuation_keys
     }
     if not demanding:
-        return MappingProxyType(canonical_regimes)
+        return frozendict(canonical_regimes)
     published_specs = _published_continuation_specs(canonical_regimes=canonical_regimes)
     for regime_name, build in demanding.items():
         declared = build.solver.declare_continuation_reads(
@@ -2517,7 +2504,7 @@ def _with_declared_continuation_reads(
                 regime.solution, period_kernels=declared.period_kernels
             ),
         )
-    return MappingProxyType(canonical_regimes)
+    return frozendict(canonical_regimes)
 
 
 def _fail_if_a_declaration_moved_more_than_the_kernels(
@@ -2660,9 +2647,7 @@ def _fail_if_declaring_kernels_carry_an_engine_produced_continuation(
 
 def _gated_continuation_specs(
     *, canonical_regimes: Mapping[RegimeName, Regime], ages: TimeAxis
-) -> MappingProxyType[
-    RegimeName, MappingProxyType[RegimeName, GatedContinuationSchedule]
-]:
+) -> frozendict[RegimeName, frozendict[RegimeName, GatedContinuationSchedule]]:
     """Read each gated source's per-target continuation spec off its edges.
 
     What the source's kernels need from an edge is not the edge: it is how many
@@ -2690,12 +2675,12 @@ def _gated_continuation_specs(
         [coordinate_at(ages=ages, step=step) for step in range(step_count(ages))],
         dtype=float,
     )
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     target: GatedContinuationSchedule(
-                        by_period=MappingProxyType(
+                        by_period=frozendict(
                             {
                                 fold_period: GatedContinuationSpec(
                                     n_channels=edge.channels.count,
@@ -2730,13 +2715,13 @@ def _attach_gated_edge_folds(
     gated_source_periods: Mapping[tuple[RegimeName, RegimeName], tuple[int, ...]],
     user_regimes: Mapping[RegimeName, UserRegime],
     laws: RegimeLaws,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ),
     grid_schedule: AgeGridSchedule | None,
     enable_jit: bool,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Resolve and compile each source regime's gated-edge folds.
 
     For every source regime with gated edges, resolve each user
@@ -2907,19 +2892,19 @@ def _attach_gated_edge_folds(
             )
         regimes[source_name] = dataclass_replace(
             regimes[source_name],
-            gated_edges=MappingProxyType(resolved),
+            gated_edges=frozendict(resolved),
         )
-    return MappingProxyType(regimes)
+    return frozendict(regimes)
 
 
 def _v_interpolation_info_at_period(
     *,
     period: int,
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ),
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
-) -> MappingProxyType[RegimeName, VInterpolationInfo]:
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
+) -> frozendict[RegimeName, VInterpolationInfo]:
     """Every regime's V-interpolation info as of `period`.
 
     Uses a regime's grid at `period` where it is age-specialized (from the
@@ -2935,9 +2920,9 @@ def _v_interpolation_info_at_period(
     if period_to_regime_v_interp is None:
         return regime_to_v_interpolation_info
     per_period = period_to_regime_v_interp.get(
-        period, cast("MappingProxyType[RegimeName, VInterpolationInfo]", {})
+        period, cast("frozendict[RegimeName, VInterpolationInfo]", {})
     )
-    return MappingProxyType(
+    return frozendict(
         {
             regime_name: per_period.get(regime_name, info)
             for regime_name, info in regime_to_v_interpolation_info.items()
@@ -2985,7 +2970,7 @@ def _merge_deterministic_transitions(
     *,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-) -> MappingProxyType[TransitionFunctionName, TransitionFunction]:
+) -> frozendict[TransitionFunctionName, TransitionFunction]:
     """Merge a target's deterministic `next_<state>` laws across its bundles.
 
     A gated-edge fold projects the source's cell INTO the target's state space,
@@ -3009,7 +2994,7 @@ def _merge_deterministic_transitions(
             if transition_plans[target_regime_name].is_lottery(name):
                 continue
             merged.setdefault(name, func)
-    return MappingProxyType(merged)
+    return frozendict(merged)
 
 
 def _resolve_gated_edge(
@@ -3130,7 +3115,7 @@ def _resolve_pareto_weights(
         objective=user_regime.pareto_objective,
         members=user_regime.members,
         state_names=frozenset(user_regime.states),
-        carried_imputations=MappingProxyType(
+        carried_imputations=frozendict(
             {
                 name: spec.solution.functions[name]
                 for name in spec.carried_only_state_names
@@ -3236,8 +3221,8 @@ def _fail_if_gated_edges_invalid(
     user_regimes: Mapping[RegimeName, UserRegime],
     laws: RegimeLaws,
     representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
     gated_source_periods: Mapping[tuple[RegimeName, RegimeName], tuple[int, ...]],
 ) -> None:
     """Validate every `gated_edges` declaration against the other regimes.
@@ -3368,7 +3353,7 @@ def _fail_if_gated_edge_references_inactive(
     source_name: RegimeName,
     target_name: RegimeName,
     edge: GatedEdge,
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
     gated_periods: tuple[int, ...],
 ) -> None:
     """Reject a gated edge whose fallback is not co-active with its target on
@@ -3543,7 +3528,7 @@ def _fail_if_ref_invalid(
     ref: ProjectedRegimeValue,
     user_regimes: Mapping[RegimeName, UserRegime],
     representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     projection_phase: Literal["solve", "simulate"],
 ) -> None:
     """Reject an edge fallback with an invalid endpoint.
@@ -3623,7 +3608,7 @@ def _period_to_state_nodes(
     regime_name: RegimeName,
     grid_schedule: AgeGridSchedule | None,
     active_periods: tuple[int, ...],
-) -> MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None:
+) -> frozendict[int, frozendict[StateName, Float1D]] | None:
     """Return this regime's age-specialized state nodes, per active period.
 
     `None` when the model has no age-specialized grid, or when this regime declares
@@ -3636,9 +3621,9 @@ def _period_to_state_nodes(
     )
     if not specialized:
         return None
-    return MappingProxyType(
+    return frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {
                     state_name: by_regime[regime_name][state_name].nodes
                     for state_name in sorted(specialized)
@@ -3652,7 +3637,7 @@ def _period_to_state_nodes(
 
 def _period_to_regime_grid_signature(
     *, grid_schedule: AgeGridSchedule | None, period_regimes: PeriodRegimes | None
-) -> MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None:
+) -> frozendict[int, frozendict[RegimeName, Hashable]] | None:
     """Return every regime's user-declared age-specialization signature, per period.
 
     A regime's entry is its grid signature; a regime declaring an
@@ -3675,11 +3660,8 @@ def _period_to_regime_grid_signature(
         for regime_name, signature in signatures.items():
             at_period = by_period.setdefault(period, {})
             at_period[regime_name] = (at_period.get(regime_name, ()), signature)
-    return MappingProxyType(
-        {
-            period: MappingProxyType(signatures)
-            for period, signatures in by_period.items()
-        }
+    return frozendict(
+        {period: frozendict(signatures) for period, signatures in by_period.items()}
     )
 
 
@@ -3688,7 +3670,7 @@ def _build_period_v_interpolation_info(
     representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
     grid_schedule: AgeGridSchedule | None,
     sharded_state_names: frozenset[StateName],
-) -> MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None:
+) -> frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None:
     """Per-period continuation interpolation info, from cached concrete grids.
 
     For every active period holding an age-specialized grid, overlay that period's
@@ -3699,9 +3681,9 @@ def _build_period_v_interpolation_info(
     """
     if grid_schedule is None:
         return None
-    result: dict[int, MappingProxyType[RegimeName, VInterpolationInfo]] = {}
+    result: dict[int, frozendict[RegimeName, VInterpolationInfo]] = {}
     for period, regimes_at_period in grid_schedule.by_period.items():
-        result[period] = MappingProxyType(
+        result[period] = frozendict(
             {
                 regime_name: create_v_interpolation_info(
                     user_regime=representative_user_regimes[regime_name].replace(
@@ -3718,7 +3700,7 @@ def _build_period_v_interpolation_info(
                 for regime_name, states in regimes_at_period.items()
             }
         )
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _state_handoff_errors(
@@ -4026,7 +4008,7 @@ def _has_valid_state_handoff(
     if any(
         state_name in kernel.outputs
         for kernel in source_slice.joint_transitions.get(
-            target, MappingProxyType({})
+            target, frozendict({})
         ).values()
     ):
         return True
@@ -4037,9 +4019,9 @@ def _has_valid_state_handoff(
 
 def _published_continuation_specs(
     *, canonical_regimes: Mapping[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, ContinuationSpec]:
+) -> frozendict[RegimeName, ContinuationSpec]:
     """Return the continuation each regime publishes, keyed by regime name."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: regime.solution.continuation_spec
             for name, regime in canonical_regimes.items()
@@ -4245,7 +4227,7 @@ class _CoreResult:
     """The coarse regime transition function; `None` for terminal regimes and
     for per-target regime transitions."""
 
-    next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None
+    next_regime_cells: frozendict[RegimeName, EconFunction] | None
     """Per-target regime transition probability functions (params renamed),
     or `None` when the regime transition is coarse or absent."""
 
@@ -4271,8 +4253,8 @@ class _PreparedSolutionPhase:
     """Actual processed economics and typed inputs before any solver program."""
 
     action_partitions: int
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]]
-    compute_intermediates: MappingProxyType[
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]]
+    compute_intermediates: frozendict[
         int, Callable[..., Mapping[str, FloatND | Mapping[RegimeName, FloatND]]]
     ]
     compute_regime_transition_probs: RegimeTransitionFunction | None
@@ -4285,15 +4267,13 @@ class _PreparedSolutionPhase:
     grid_schedule: AgeGridSchedule | None
     laws: RegimeLaws
     pareto_weights: ParetoWeights
-    period_to_state_nodes: (
-        MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None
-    )
+    period_to_state_nodes: frozendict[int, frozendict[StateName, Float1D]] | None
     phase_reachability: PhaseReachability
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...]
     query_model: ScalarEGMQueryModel | DCEGMQueryModel | NBEGMQueryModel | None
-    query_Q_and_F_functions: MappingProxyType[int, QAndFFunction]
+    query_Q_and_F_functions: frozendict[int, QAndFFunction]
     regime_name: RegimeName
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]]
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]]
     routing: _ConstraintRoutingResult
     sharded_state_names: frozenset[StateName]
     solver: Solver
@@ -4374,7 +4354,7 @@ def _solver_with_query_authority(
 def _prepare_solution_phase(
     *,
     query_periods: tuple[int, ...] = (),
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = MappingProxyType({}),
+    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
     user_regimes: Mapping[RegimeName, UserRegime],
@@ -4382,25 +4362,25 @@ def _prepare_solution_phase(
     declared_regime_transition: _PhaseRegimeTransition,
     phase_reachability: PhaseReachability,
     nested_transitions: _TransitionBundles,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
-    state_grids: MappingProxyType[RegimeName, MappingProxyType[StateName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]],
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]],
+    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
     grid_schedule: AgeGridSchedule | None = None,
     period_regimes: PeriodRegimes | None = None,
     state_action_space: StateActionSpace,
     submesh_device_ids: tuple[int, ...],
     regimes_on_other_devices: frozenset[RegimeName],
-    axis_widths: MappingProxyType[str, int],
+    axis_widths: frozendict[str, int],
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
@@ -4416,9 +4396,9 @@ def _prepare_solution_phase(
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
     action_partitions: int = 1,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
+    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
-        MappingProxyType({})
+        frozendict({})
     ),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
     scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None,
@@ -4514,7 +4494,7 @@ def _prepare_solution_phase(
 def _prepare_numerical_solution_phase(
     *,
     query_periods: tuple[int, ...] = (),
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = MappingProxyType({}),
+    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
     user_regimes: Mapping[RegimeName, UserRegime],
@@ -4522,25 +4502,25 @@ def _prepare_numerical_solution_phase(
     declared_regime_transition: _PhaseRegimeTransition,
     phase_reachability: PhaseReachability,
     nested_transitions: _TransitionBundles,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
-    state_grids: MappingProxyType[RegimeName, MappingProxyType[StateName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]],
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]],
+    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
     grid_schedule: AgeGridSchedule | None = None,
     period_regimes: PeriodRegimes | None = None,
     state_action_space: StateActionSpace,
     submesh_device_ids: tuple[int, ...],
     regimes_on_other_devices: frozenset[RegimeName],
-    axis_widths: MappingProxyType[str, int],
+    axis_widths: frozendict[str, int],
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
@@ -4556,9 +4536,9 @@ def _prepare_numerical_solution_phase(
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
     action_partitions: int = 1,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
+    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
-        MappingProxyType({})
+        frozendict({})
     ),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
     scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None,
@@ -4663,7 +4643,7 @@ def _prepare_numerical_solution_phase(
     # kernel reads only its device-local slice (no all-gather). Terminal regimes have
     # no continuation, so the set is empty there.
     co_map_state_names: tuple[StateName, ...] = ()
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = ()
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = ()
     counts_raise_landings = _counts_raise_landings(
         gated_continuations=gated_continuations
     )
@@ -4676,7 +4656,7 @@ def _prepare_numerical_solution_phase(
     # Set by whichever branch below builds the decision kernels, to the key
     # their periods were grouped by; `None` where one closure serves every period.
     decision_group_key: _PeriodGroupKey | None = None
-    query_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = MappingProxyType({})
+    query_Q_and_F_functions: frozendict[int, QAndFFunction] = frozendict({})
     zero_node = _is_zero_node_regime(
         law=laws[regime_name],
         regime_name=regime_name,
@@ -4687,14 +4667,14 @@ def _prepare_numerical_solution_phase(
         # gets no transition program, kernel or diagnostic.
         compute_regime_transition_probs = None
         validation_regime_transition_probs = None
-        Q_and_F_functions = MappingProxyType({})
-        compute_intermediates = MappingProxyType({})
+        Q_and_F_functions = frozendict({})
+        compute_intermediates = frozendict({})
     elif laws[regime_name].terminal:
         compute_regime_transition_probs = None
         validation_regime_transition_probs = None
         # The terminal kernel builds one `U^κ`-and-`F` per member and stacks
         # the utilities on a trailing member axis.
-        Q_and_F_functions = MappingProxyType(
+        Q_and_F_functions = frozendict(
             dict.fromkeys(
                 range(step_count(ages)),
                 get_Q_and_F_terminal_collective(
@@ -4708,7 +4688,7 @@ def _prepare_numerical_solution_phase(
                 ),
             )
         )
-        compute_intermediates = MappingProxyType({})
+        compute_intermediates = frozendict({})
     else:
         compute_regime_transition_probs = build_regime_transition_probs_functions(
             functions=core.functions,
@@ -4723,7 +4703,7 @@ def _prepare_numerical_solution_phase(
                 core.next_regime_cells
                 if core.next_regime_func is not None
                 or core.next_regime_cells is not None
-                else MappingProxyType({})
+                else frozendict({})
             ),
         )
         validation_regime_transition_probs = _build_validation_regime_transition_probs(
@@ -4750,7 +4730,7 @@ def _prepare_numerical_solution_phase(
         # A co-mapped state's axis is sliced only off the leaves that carry it; a
         # target regime where the state is pruned keeps its full leaf (`None`).
         co_map_v_arr_in_axes = tuple(
-            MappingProxyType(
+            frozendict(
                 {
                     target: 0
                     if state in regime_to_v_interpolation_info[target].state_names
@@ -4844,7 +4824,7 @@ def _prepare_numerical_solution_phase(
                 co_map_state_names=invariant_bindings,
             ).by_period
             if query_periods
-            else MappingProxyType({})
+            else frozendict({})
         )
         decision_group_key = grouped_Q_and_F.group_key
         # The diagnostics recompute the solve's kernels on the same period
@@ -4866,7 +4846,7 @@ def _prepare_numerical_solution_phase(
     # plus the regime's continuation template. `GridSearch` wraps the
     # max-Q-over-a grid search; `DCEGM` wraps the EGM step.
     context = SolverBuildContext(
-        current_iid_plans=MappingProxyType(
+        current_iid_plans=frozendict(
             {
                 step: CurrentIIDPlan.create(
                     bindings=current_iid_bindings,
@@ -4877,7 +4857,7 @@ def _prepare_numerical_solution_phase(
             }
         )
         if current_iid_bindings
-        else MappingProxyType({}),
+        else frozendict({}),
         regime_name=regime_name,
         scalar_query_models=scalar_query_models,
         dcegm_query_models=dcegm_query_models,
@@ -5022,7 +5002,7 @@ def _finish_solution_phase(
         # No required problem solves this regime, so its solver builds nothing
         # and simulation never enters it.
         solver_kernels = SolutionKernels(
-            period_kernels=MappingProxyType({}),
+            period_kernels=frozendict({}),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
     else:
@@ -5058,7 +5038,7 @@ def _finish_solution_phase(
         member_index = landing_member_index(
             members=user_regime.members, role=user_regime.members[0]
         )
-        period_kernels = MappingProxyType(
+        period_kernels = frozendict(
             {
                 period: _TerminalCarryPeriodKernel(
                     base=kernel,
@@ -5148,17 +5128,13 @@ def _finish_solution_phase(
             law=laws[regime_name],
             grid_schedule=grid_schedule,
         ),
-        solver_period_group_keys=MappingProxyType(
-            dict(solver_kernels.period_group_keys)
-        ),
+        solver_period_group_keys=frozendict(dict(solver_kernels.period_group_keys)),
         validation_regime_transition_probs=validation_regime_transition_probs,
         compute_intermediates=compute_intermediates,
         continuation_spec=continuation_spec,
         external_replay_route=external_replay_route,
         replay_unsupported=solver_kernels.replay_route is DeclaredReplay.UNSUPPORTED,
-        artifact_authorities=MappingProxyType(
-            dict(solver_kernels.artifact_authorities)
-        ),
+        artifact_authorities=frozendict(dict(solver_kernels.artifact_authorities)),
         param_checks=solver_kernels.param_checks,
         pareto_weights=pareto_weights,
         submesh_device_ids=submesh_device_ids,
@@ -5182,7 +5158,7 @@ def _finish_solution_phase(
         context=(
             dataclass_replace(
                 context,
-                Q_and_F_functions=MappingProxyType(
+                Q_and_F_functions=frozendict(
                     {**context.Q_and_F_functions, **prepared.query_Q_and_F_functions}
                 ),
             )
@@ -5196,9 +5172,9 @@ def _simulated_periods(
     *,
     phase_reachability: PhaseReachability,
     regimes_to_active_periods: Mapping[RegimeName, tuple[int, ...]],
-) -> MappingProxyType[RegimeName, tuple[int, ...]]:
+) -> frozendict[RegimeName, tuple[int, ...]]:
     """Per regime, the active periods at which the simulate graph holds it."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: tuple(
                 period
@@ -5226,7 +5202,7 @@ def _build_period_signatures(
     decision_group_key: _PeriodGroupKey | None,
     law: RegimeLaw,
     grid_schedule: AgeGridSchedule | None,
-) -> MappingProxyType[int, Hashable]:
+) -> frozendict[int, Hashable]:
     """Record the signature the engine's per-period groupings assigned each period.
 
     One `(name, value)` component per engine-side grouping:
@@ -5281,7 +5257,7 @@ def _build_period_signatures(
         # the first compilation keyed on the signature if a new one is not.
         hash(signature)
         signatures[period] = signature
-    return MappingProxyType(signatures)
+    return frozendict(signatures)
 
 
 def _gated_edge_group_components(
@@ -5468,7 +5444,7 @@ class _TerminalCarryPeriodKernel:
 def _supplied_edge_kwargs(
     *,
     edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None,
-) -> MappingProxyType[ReferenceName, Mapping[RegimeName, FloatND]]:
+) -> frozendict[ReferenceName, Mapping[RegimeName, FloatND]]:
     """Relay the optional edge argument only when the caller supplied it.
 
     The solve loop passes `edge_regime_to_V_arr` to a source with gated edges
@@ -5480,7 +5456,7 @@ def _supplied_edge_kwargs(
     kwargs: dict[ReferenceName, Mapping[RegimeName, FloatND]] = {}
     if edge_regime_to_V_arr is not None:
         kwargs["edge_regime_to_V_arr"] = edge_regime_to_V_arr
-    return MappingProxyType(kwargs)
+    return frozendict(kwargs)
 
 
 def _build_egm_child_carry_producer(
@@ -5489,7 +5465,7 @@ def _build_egm_child_carry_producer(
     law: RegimeLaw,
     functions: EconFunctionsMapping,
     variables: Variables,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     continuation_demanded: bool,
     solver_produces_carry: bool,
@@ -5641,11 +5617,11 @@ def _replay_axis_lengths_by_period(
     axis_names: tuple[StateOrActionName, ...],
     regime_name: RegimeName,
     active_periods: tuple[int, ...],
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     grid_schedule: AgeGridSchedule | None,
-) -> MappingProxyType[int, tuple[int, ...]]:
+) -> frozendict[int, tuple[int, ...]]:
     """Return exact model-owned lengths for one published axis tuple."""
-    return MappingProxyType(
+    return frozendict(
         {
             period: tuple(
                 _replay_axis_length(
@@ -5667,7 +5643,7 @@ def _replay_axis_length(
     name: StateOrActionName,
     regime_name: RegimeName,
     period: int,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     grid_schedule: AgeGridSchedule | None,
 ) -> int:
     """Return one period's exact axis length without reading a result payload."""
@@ -5686,9 +5662,9 @@ def _outer_state_domain_by_period(
     state_name: StateName,
     regime_name: RegimeName,
     active_periods: tuple[int, ...],
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     grid_schedule: AgeGridSchedule | None,
-) -> MappingProxyType[int, tuple[float, float]]:
+) -> frozendict[int, tuple[float, float]]:
     """Return exact model-owned outer-state endpoints for every active period."""
     representative = grids[state_name].to_jax()
     domains: dict[int, tuple[float, float]] = {}
@@ -5704,7 +5680,7 @@ def _outer_state_domain_by_period(
             else representative
         )
         domains[period] = (float(nodes[0]), float(nodes[-1]))
-    return MappingProxyType(domains)
+    return frozendict(domains)
 
 
 def _share_finite_nbegm_policy_floor(
@@ -5752,7 +5728,7 @@ def _share_finite_nbegm_policy_floor(
             ):
                 raise TypeError("Finite policy floor qualified argument roles differ.")
         shared_names.update(names)
-    return MappingProxyType(
+    return frozendict(
         {
             name: model.functions[name] if name in shared_names else function
             for name, function in functions.items()
@@ -5762,7 +5738,7 @@ def _share_finite_nbegm_policy_floor(
 
 def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     *,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = MappingProxyType({}),
+    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
     query_periods: tuple[int, ...] = (),
     acting_periods: tuple[int, ...] = (),
     spec: PhasedRegimeSpec,
@@ -5772,18 +5748,18 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     solution_reachability: PhaseReachability,
     simulation_reachability: PhaseReachability,
     nested_transitions: _TransitionBundles,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
-    state_grids: MappingProxyType[RegimeName, MappingProxyType[StateName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]],
+    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
     simulation_variables: Variables,
-    regimes_to_active_periods: MappingProxyType[RegimeName, tuple[int, ...]],
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
     grid_schedule: AgeGridSchedule | None = None,
     state_action_space: StateActionSpace,
@@ -5804,9 +5780,9 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     | None,
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
+    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
-        MappingProxyType({})
+        frozendict({})
     ),
     invariant_bindings: tuple[StateName, ...] = (),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
@@ -5893,7 +5869,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         phase_reachability=simulation_reachability,
         regimes_to_active_periods=regimes_to_active_periods,
     )
-    simulated_periods = MappingProxyType(
+    simulated_periods = frozendict(
         {
             **simulated_periods,
             regime_name: tuple(
@@ -5919,7 +5895,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         solver=solver,
         regime_name=regime_name,
         phase="simulate",
-        functions=MappingProxyType(decision_functions),
+        functions=frozendict(decision_functions),
         variables=variables,
         flat_param_names=flat_param_names,
         active_periods=context_periods,
@@ -5991,7 +5967,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             active_periods=simulated_periods[regime_name],
             grids=all_grids[regime_name],
         )
-        constraints = MappingProxyType(
+        constraints = frozendict(
             {
                 **core.constraints,
                 DCEGM_BUDGET_CONSTRAINT_NAME: budget_constraint,
@@ -6010,7 +5986,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     # realized regime draw decide on the imputation instead, declare the
     # imputation under a second name in `functions` and read that.
     if carried_only:
-        simulate_functions: EconFunctionsMapping = MappingProxyType(
+        simulate_functions: EconFunctionsMapping = frozendict(
             {k: v for k, v in core.functions.items() if k not in carried_only}
         )
     else:
@@ -6023,7 +5999,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         for name, grid in spec.simulation.grid_states.items()
         if name in carried_only and isinstance(grid, Grid)
     }
-    simulate_grids = MappingProxyType({**all_grids[regime_name], **carried_grids})
+    simulate_grids = frozendict({**all_grids[regime_name], **carried_grids})
 
     # Forward simulation reuses the SAME Q_and_F builders the solve phase uses
     # (`get_Q_and_F_terminal_collective` / `get_Q_and_F_collective`,
@@ -6031,22 +6007,20 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     # an action the solved value function excluded;
     # `get_argmax_and_max_Q_over_a` (below) recomputes the argmax of the
     # Pareto-weighted objective and gathers each member's own value at it.
-    type_local_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = (
-        MappingProxyType({})
-    )
-    query_Q_and_F_functions: MappingProxyType[int, QAndFFunction] = MappingProxyType({})
+    type_local_Q_and_F_functions: frozendict[int, QAndFFunction] = frozendict({})
+    query_Q_and_F_functions: frozendict[int, QAndFFunction] = frozendict({})
     if not law.terminal and not context_periods:
         # Neither an occupied/acting period nor a query demands this nonterminal.
         # Agent programs remain restricted to simulated_periods below.
         compute_regime_transition_probs = None
         per_agent_route = None
         realized_validation_probs = None
-        Q_and_F_functions = MappingProxyType({})
+        Q_and_F_functions = frozendict({})
     elif law.terminal:
         compute_regime_transition_probs = None
         per_agent_route = None
         realized_validation_probs = None
-        Q_and_F_functions = MappingProxyType(
+        Q_and_F_functions = frozendict(
             dict.fromkeys(
                 range(step_count(ages)),
                 get_Q_and_F_terminal_collective(
@@ -6074,7 +6048,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                 core.next_regime_cells
                 if core.next_regime_func is not None
                 or core.next_regime_cells is not None
-                else MappingProxyType({})
+                else frozendict({})
             ),
         )
         realized_validation_probs = (
@@ -6102,7 +6076,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                     core.next_regime_cells
                     if core.next_regime_func is not None
                     or core.next_regime_cells is not None
-                    else MappingProxyType({})
+                    else frozendict({})
                 ),
             )
         )
@@ -6117,7 +6091,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                 core.next_regime_cells
                 if core.next_regime_func is not None
                 or core.next_regime_cells is not None
-                else MappingProxyType({})
+                else frozendict({})
             ),
         )
         # Q_and_F uses the solve (non-vmapped) regime transition probs since
@@ -6135,7 +6109,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         # The decision functions evaluate the solve representation, so any
         # weight law the solve phase built and this phase did not — the split
         # of a declared entry law into a process — is supplied from there.
-        decision_functions_pool = MappingProxyType(
+        decision_functions_pool = frozendict(
             {
                 name: func
                 for name, func in solve_functions.items()
@@ -6211,7 +6185,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                 ),
             ).by_period
             if query_periods
-            else MappingProxyType({})
+            else frozendict({})
         )
         # Grouped forward simulation reads each continuation carrying a blocked
         # state through the dispatched code's block, which has that axis removed.
@@ -6221,7 +6195,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             ).by_period
 
     # Terminal builders span the horizon; query contexts retain only actual demand.
-    Q_and_F_functions = MappingProxyType(
+    Q_and_F_functions = frozendict(
         {
             step: function
             for step, function in Q_and_F_functions.items()
@@ -6314,7 +6288,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             euler_state_name=bound_nnbegm.inner.continuous_state,
         )
         discrete_action_names = tuple(state_action_space.discrete_actions)
-        discrete_action_code_domains = MappingProxyType(
+        discrete_action_code_domains = frozendict(
             {
                 name: cast("DiscreteGrid", grids[name]).codes
                 for name in discrete_action_names
@@ -6588,7 +6562,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         ),
         # Only demanded composition action queries need integration banks in the forward
         # phase.
-        current_iid_plans=MappingProxyType({}),
+        current_iid_plans=frozendict({}),
         current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
         if current_iid_bindings
         else None,
@@ -6638,7 +6612,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         # A source standing at `period` reads the edges folding at `period + 1`,
         # the same selection the period's Q_and_F was built from, so the channel
         # names exactly the regimes that period's readers interpolate.
-        edge_reference_regimes_by_period=MappingProxyType(
+        edge_reference_regimes_by_period=frozendict(
             {
                 step: _edge_reference_regimes(
                     law=law,
@@ -6664,7 +6638,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         context=(
             dataclass_replace(
                 simulation_context,
-                Q_and_F_functions=MappingProxyType(
+                Q_and_F_functions=frozendict(
                     {**Q_and_F_functions, **query_Q_and_F_functions}
                 ),
             )
@@ -6748,21 +6722,21 @@ def regime_declares_phased(user_regime: UserRegime, *, law: RegimeLaw) -> bool:
 class _PhaseFunctionPartition:
     """One phase's user functions split by what `_process_regime_core` does next."""
 
-    next_regime_cells_by_target: MappingProxyType[
+    next_regime_cells_by_target: frozendict[
         RegimeName, UserFunction | _CoarseTransitionCell
     ]
     """Per-target `next_regime` cells, lifted out of the transition bundles."""
 
-    flat_nested_transitions: MappingProxyType[QualifiedName, UserFunction]
+    flat_nested_transitions: frozendict[QualifiedName, UserFunction]
     """State laws only (no `next_regime`), flattened to qualified names."""
 
-    stochastic_transition_functions: MappingProxyType[str, UserFunction]
+    stochastic_transition_functions: frozendict[str, UserFunction]
     """State laws whose target state is stochastic."""
 
-    deterministic_transition_functions: MappingProxyType[str, UserFunction]
+    deterministic_transition_functions: frozendict[str, UserFunction]
     """State laws whose target state is deterministic."""
 
-    deterministic_functions: MappingProxyType[str, UserFunction]
+    deterministic_functions: frozendict[str, UserFunction]
     """Everything else: ordinary functions and constraints."""
 
 
@@ -6854,15 +6828,13 @@ def _partition_phase_functions(
     }
 
     return _PhaseFunctionPartition(
-        next_regime_cells_by_target=MappingProxyType(next_regime_cells_by_target),
+        next_regime_cells_by_target=frozendict(next_regime_cells_by_target),
         flat_nested_transitions=flat_nested_transitions,
-        stochastic_transition_functions=MappingProxyType(
-            stochastic_transition_functions
-        ),
-        deterministic_transition_functions=MappingProxyType(
+        stochastic_transition_functions=frozendict(stochastic_transition_functions),
+        deterministic_transition_functions=frozendict(
             deterministic_transition_functions
         ),
-        deterministic_functions=MappingProxyType(deterministic_functions),
+        deterministic_functions=frozendict(deterministic_functions),
     )
 
 
@@ -6878,12 +6850,12 @@ def _process_regime_core(
     markov_draw_laws: Mapping[StateName, StochasticTransition],
     joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition]],
     nested_transitions: _TransitionBundles,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
-    state_grids: MappingProxyType[RegimeName, MappingProxyType[StateName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
     variables: Variables,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
+    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
     phase_reachability: PhaseReachability,
     phase_name: PhaseName,
     scalar_query_model: ScalarEGMQueryModel
@@ -6938,7 +6910,7 @@ def _process_regime_core(
 
     """
     flat_grids = flatten_regime_namespace(all_grids)
-    normalized_constraints = MappingProxyType(dict(constraints))
+    normalized_constraints = frozendict(dict(constraints))
 
     # The canonical regime transition rides in the bundles as each target's
     # `"next_regime"` cell. Cells are not state laws: split them off before
@@ -7234,10 +7206,10 @@ def _process_regime_core(
         for key in (*process_transition_keys, *joint_transition_keys, *source_draw_keys)
     }
 
-    all_constraint_functions: ConstraintFunctionsMapping = MappingProxyType(
+    all_constraint_functions: ConstraintFunctionsMapping = frozendict(
         {func_name: processed_functions[func_name] for func_name in constraints}
     )
-    evaluated_constraints: ConstraintFunctionsMapping = MappingProxyType(
+    evaluated_constraints: ConstraintFunctionsMapping = frozendict(
         {name: all_constraint_functions[name] for name in evaluated_constraint_names}
     )
     excluded_from_functions = (
@@ -7247,7 +7219,7 @@ def _process_regime_core(
         | set(joint_transition_keys)
         | set(source_draw_keys)
     )
-    phase_functions = MappingProxyType(
+    phase_functions = frozendict(
         {
             **{
                 func_name: processed_functions[func_name]
@@ -7286,7 +7258,7 @@ def _process_regime_core(
         source_regime_name=source_regime_name,
         transitions=transitions,
         transition_plans=transition_plans,
-        processed_functions=MappingProxyType(processed_functions),
+        processed_functions=frozendict(processed_functions),
         all_grids=all_grids,
     )
 
@@ -7411,7 +7383,7 @@ def _source_draws_read_by_target_laws(
     reads_by_law: Mapping[str, frozenset[str]],
     source_random_grids: Mapping[StateName, Grid],
     state_grids: Mapping[RegimeName, Mapping[StateName, Grid]],
-) -> MappingProxyType[tuple[RegimeName, StateName], Grid]:
+) -> frozendict[tuple[RegimeName, StateName], Grid]:
     """Find the source's random states whose draw a law toward a non-carrier reads.
 
     A random state is a process or a Markov state. A target that carries the
@@ -7436,7 +7408,7 @@ def _source_draws_read_by_target_laws(
                 and f"next_{state}" in reads
             ):
                 draws[(target, state)] = grid
-    return MappingProxyType(draws)
+    return frozendict(draws)
 
 
 def _add_source_draw_functions(
@@ -7446,7 +7418,7 @@ def _add_source_draw_functions(
     source_grids: Mapping[StateOrActionName, Grid],
     markov_draw_laws: Mapping[StateName, StochasticTransition],
     regime_params_template: RegimeParamsTemplate,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
+    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
 ) -> tuple[str, ...]:
     """Add each transition-local draw's node axis, support and weights.
 
@@ -7503,12 +7475,12 @@ def _reads_by_target_law(
     flat_nested_transitions: Mapping[str, UserFunction],
     functions: Mapping[str, UserFunction],
     continuation_targets: Collection[RegimeName],
-) -> MappingProxyType[str, frozenset[str]]:
+) -> frozendict[str, frozenset[str]]:
     """Collect the names each law toward a continuation target reads.
 
     Keyed by the law's qualified name; reads go through `functions`.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             qname: _names_read_by(roots=(law,), functions=functions)
             for qname, law in flat_nested_transitions.items()
@@ -7647,17 +7619,15 @@ def _build_transition_plans(
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     processed_functions: Mapping[str, UserFunction],
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     entered_processes: frozenset[tuple[RegimeName, ProcessName]],
     explicit_entry_processes: frozenset[tuple[RegimeName, ProcessName]],
     support_index_processes: frozenset[tuple[RegimeName, ProcessName]],
     joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition]],
     phase_name: PhaseName,
-    original_lottery_layouts: Mapping[str, OriginalLotteryLayout] = MappingProxyType(
-        {}
-    ),
+    original_lottery_layouts: Mapping[str, OriginalLotteryLayout] = frozendict({}),
     source_draws: frozenset[tuple[RegimeName, ProcessName]] = frozenset(),
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = MappingProxyType({}),
+    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
 ) -> TargetTransitionPlans:
     """Lower ordinary and joint declarations into complete target-edge plans.
 
@@ -7671,7 +7641,7 @@ def _build_transition_plans(
     for target, bundle in transitions.items():
         lotteries: dict[str, TransitionLotteryInfo] = {}
         outputs: dict[StateName, TransitionOutputInfo] = {}
-        joint_kernels = joint_transitions.get(target, MappingProxyType({}))
+        joint_kernels = joint_transitions.get(target, frozendict({}))
 
         for next_state_name in bundle:
             joint_kernel = joint_kernels.get(next_state_name)
@@ -7766,7 +7736,7 @@ def _build_transition_plans(
             qualified_name = qname_from_tree_path((target, next_state_name))
             weight_name = f"weight_{qualified_name}"
             continuous_process = isinstance(
-                all_grids.get(target, MappingProxyType({})).get(state_name),
+                all_grids.get(target, frozendict({})).get(state_name),
                 _ContinuousStochasticProcess,
             )
             emits_support_index = (target, state_name) in support_index_processes
@@ -7881,13 +7851,13 @@ def _build_transition_plans(
             source=source_regime_name,
             target=target,
             phase="solve" if phase_name == "solution" else "simulate",
-            lotteries=MappingProxyType(lotteries),
-            outputs=MappingProxyType(
+            lotteries=frozendict(lotteries),
+            outputs=frozendict(
                 {state_name: outputs[state_name] for state_name in output_order}
             ),
             output_order=output_order,
         )
-    return MappingProxyType(plans)
+    return frozendict(plans)
 
 
 def _process_next_regime_cells(
@@ -7896,9 +7866,7 @@ def _process_next_regime_cells(
         RegimeName, UserFunction | _CoarseTransitionCell
     ],
     edge_params_template: EdgeParamsTemplate,
-) -> tuple[
-    TransitionFunction | None, MappingProxyType[RegimeName, EconFunction] | None
-]:
+) -> tuple[TransitionFunction | None, frozendict[RegimeName, EconFunction] | None]:
     """Process the canonical regime-transition cells of one phase.
 
     Dispatch on the cell type of the canonical per-target mapping:
@@ -7935,7 +7903,7 @@ def _process_next_regime_cells(
             for cell in cells
         ), "Coarse regime-transition cells must share one underlying object."
         return cast("TransitionFunction", first_cell.underlying), None
-    next_regime_cells = MappingProxyType(
+    next_regime_cells = frozendict(
         {
             target_regime_name: _with_cell_param_keys(
                 func=cast("UserFunction", cell),
@@ -7983,7 +7951,7 @@ def _build_validation_regime_transition_probs(
     declared_regime_transition: _PhaseRegimeTransition,
     compute_regime_transition_probs: RegimeTransitionFunction,
     functions: EconFunctionsMapping,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     edge_params_template: EdgeParamsTemplate,
     regime_names_to_ids: RegimeNamesToIds,
     flat_param_names: frozenset[QualifiedName],
@@ -8034,7 +8002,7 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
 
     """
     if phase_slice.regime_transition is None:
-        return MappingProxyType({})
+        return frozendict({})
 
     per_target: dict[
         RegimeName, dict[TransitionFunctionName, UserFunction | _CoarseTransitionCell]
@@ -8050,18 +8018,16 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
     ).items():
         per_target.setdefault(target_regime_name, {})["next_regime"] = cell
 
-    return MappingProxyType(
-        {target: MappingProxyType(bundle) for target, bundle in per_target.items()}
+    return frozendict(
+        {target: frozendict(bundle) for target, bundle in per_target.items()}
     )
 
 
 def _wrap_transitions(
     transitions: dict[RegimeName, dict[TransitionFunctionName, TransitionFunction]],
 ) -> TransitionFunctionsMapping:
-    """Wrap nested transitions dict in MappingProxyType."""
-    return MappingProxyType(
-        {name: MappingProxyType(inner) for name, inner in transitions.items()}
-    )
+    """Wrap nested transitions dict in frozendict."""
+    return frozendict({name: frozendict(inner) for name, inner in transitions.items()})
 
 
 def _get_stochastic_transition_names(
@@ -8123,7 +8089,7 @@ def _process_one_function(
         ]
         return PeriodizedEconFunction(
             representative=processed_by_signature[representative_signature],
-            function_by_signature=MappingProxyType(processed_by_signature),
+            function_by_signature=frozendict(processed_by_signature),
             signature_by_period=func.signature_by_period,
         )
     return _rename_params_to_qnames(
@@ -8186,7 +8152,7 @@ def _rename_params_to_qnames(
 def _engine_flat_param_names(
     *,
     regime_params_template: RegimeParamsTemplate,
-    granular_param_expansions: MappingProxyType[FunctionName, tuple[str, ...]],
+    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
     edge_params_template: EdgeParamsTemplate,
 ) -> frozenset[str]:
     """Return the regime's flat param names in the engine's binding vocabulary.
@@ -8238,7 +8204,7 @@ def _granular_param_expansions(
     nested_transitions_by_phase: tuple[_TransitionBundles, ...],
     regime_params_template: RegimeParamsTemplate,
     declaration_param_expansions: Mapping[FunctionName, tuple[str, ...]],
-) -> MappingProxyType[FunctionName, tuple[str, ...]]:
+) -> frozendict[FunctionName, tuple[str, ...]]:
     """Map each coarse-template law key to its granular qname prefixes.
 
     A state law whose params the template keys coarsely binds them per target
@@ -8262,7 +8228,7 @@ def _granular_param_expansions(
                 )
                 if names_key != qname and regime_params_template.get(names_key):
                     expansions.setdefault(names_key, set()).add(qname)
-    return MappingProxyType(
+    return frozendict(
         {law_name: tuple(sorted(v)) for law_name, v in expansions.items()}
     )
 
@@ -8273,7 +8239,7 @@ def _declaration_param_expansions(
     specs: Mapping[RegimeName, PhasedRegimeSpec],
     all_regime_names: frozenset[RegimeName],
     regime_params_template: RegimeParamsTemplate,
-) -> MappingProxyType[FunctionName, tuple[str, ...]]:
+) -> frozendict[FunctionName, tuple[str, ...]]:
     """Retain granular parameter names as declaration provenance.
 
     A Markov law declared once for every target binds its parameters toward
@@ -8301,7 +8267,7 @@ def _declaration_param_expansions(
                     expansions.setdefault(law_name, set()).add(
                         qname_from_tree_path((target, law_name))
                     )
-    return MappingProxyType(
+    return frozendict(
         {law_name: tuple(sorted(prefixes)) for law_name, prefixes in expansions.items()}
     )
 
@@ -8672,7 +8638,7 @@ def _get_weights_func_for_process(
     *,
     name: str,
     grid: _ContinuousStochasticProcess,
-    grids: Mapping[StateOrActionName, Grid] = MappingProxyType({}),
+    grids: Mapping[StateOrActionName, Grid] = frozendict({}),
     clip_coordinate: bool = False,
     source_grid: Grid | None = None,
 ) -> Callable[..., FloatND]:
@@ -9067,7 +9033,7 @@ def _validate_categoricals(
 
 def compute_merged_discrete_categories(
     user_regimes: Mapping[RegimeName, UserRegime],
-) -> tuple[MappingProxyType[str, tuple[str, ...]], MappingProxyType[str, bool]]:
+) -> tuple[frozendict[str, tuple[str, ...]], frozendict[str, bool]]:
     """Compute merged categories and ordered flags for all discrete variables.
 
     Returns:
@@ -9102,7 +9068,7 @@ def compute_merged_discrete_categories(
         assert merged is not None  # noqa: S101
         categories[var_name] = merged
 
-    return MappingProxyType(categories), MappingProxyType(ordered_flags)
+    return frozendict(categories), frozendict(ordered_flags)
 
 
 def _validate_ordered_flags(
@@ -9254,13 +9220,13 @@ def build_regime_transition_probs_functions(
     *,
     functions: EconFunctionsMapping,
     compute_regime_transition_probs: TransitionFunction | None,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     regime_names_to_ids: RegimeNamesToIds,
     flat_param_names: frozenset[QualifiedName],
     is_stochastic: bool,
     enable_jit: bool,
     shape: Literal["grid", "per_agent"],
-    next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None = None,
+    next_regime_cells: frozendict[RegimeName, EconFunction] | None = None,
 ) -> RegimeTransitionFunction | VmappedRegimeTransitionFunction:
     """Build a regime transition probability function in the given shape.
 
@@ -9314,7 +9280,7 @@ def _concatenated_regime_transition_probs(
     compute_regime_transition_probs: TransitionFunction | None,
     regime_names_to_ids: RegimeNamesToIds,
     is_stochastic: bool,
-    next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None,
+    next_regime_cells: frozendict[RegimeName, EconFunction] | None,
 ) -> RegimeTransitionFunction:
     """Compose one regime's transition probabilities out of the model DAG."""
     if next_regime_cells is not None:
@@ -9355,11 +9321,11 @@ def build_per_agent_regime_transition_probs(
     *,
     functions: EconFunctionsMapping,
     compute_regime_transition_probs: TransitionFunction | None,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     regime_names_to_ids: RegimeNamesToIds,
     flat_param_names: frozenset[QualifiedName],
     is_stochastic: bool,
-    next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None = None,
+    next_regime_cells: frozendict[RegimeName, EconFunction] | None = None,
 ) -> _PerAgentFunction:
     """Build the regime-transition probabilities at one agent's state cell."""
     return per_agent_regime_transition_probs(
@@ -9382,7 +9348,7 @@ def build_per_agent_regime_transition_probs(
 def _route_target_regime_names(
     *,
     regime_names_to_ids: RegimeNamesToIds,
-    next_regime_cells: MappingProxyType[RegimeName, EconFunction] | None,
+    next_regime_cells: frozendict[RegimeName, EconFunction] | None,
 ) -> tuple[RegimeName, ...]:
     """Return the regimes a transition body publishes a probability for, in order.
 
@@ -9403,7 +9369,7 @@ def _route_target_regime_names(
 def per_agent_regime_transition_probs(
     *,
     next_regime: RegimeTransitionFunction,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     flat_param_names: frozenset[QualifiedName],
     target_regime_names: tuple[RegimeName, ...],
 ) -> _PerAgentFunction:
@@ -9431,8 +9397,8 @@ def per_agent_regime_transition_probs(
 
 def _assemble_granular_regime_transition_probs(
     *,
-    next_regime_cells: MappingProxyType[RegimeName, EconFunction],
-) -> Callable[..., MappingProxyType[RegimeName, FloatND]]:
+    next_regime_cells: frozendict[RegimeName, EconFunction],
+) -> Callable[..., frozendict[RegimeName, FloatND]]:
     """Assemble per-target probability cells into the probs-dict contract.
 
     Produces the same regime-name → probability mapping that
@@ -9459,13 +9425,13 @@ def _assemble_granular_regime_transition_probs(
         annotations = get_annotations(cell)
         annotations.pop("return", None)
         merged_annotations |= annotations
-    return_annotation = MappingProxyType[RegimeName, FloatND]
+    return_annotation = frozendict[RegimeName, FloatND]
 
     @with_signature(args=merged_annotations, return_annotation=return_annotation)
     def regime_transition_probs(
         **kwargs: FloatND | IntND | int,
-    ) -> MappingProxyType[RegimeName, FloatND]:
-        return MappingProxyType(
+    ) -> frozendict[RegimeName, FloatND]:
+        return frozendict(
             {
                 target_regime_name: jnp.asarray(
                     cell(
@@ -9492,7 +9458,7 @@ def _wrap_regime_transition_probs(
     *,
     func: TransitionFunction,
     regime_names_to_ids: RegimeNamesToIds,
-) -> Callable[..., MappingProxyType[RegimeName, FloatND]]:
+) -> Callable[..., frozendict[RegimeName, FloatND]]:
     """Wrap next_regime function to convert array output to dict format.
 
     The next_regime function returns a JAX array of probabilities indexed by
@@ -9524,7 +9490,7 @@ def _wrap_regime_transition_probs(
     return _RegimeTransitionProbsByName(
         func=func,
         regime_names=tuple(regime_names),
-        annotations=MappingProxyType(annotations),
+        annotations=frozendict(annotations),
     )
 
 
@@ -9542,11 +9508,11 @@ class _RegimeTransitionProbsByName:
     regime_names: tuple[RegimeName, ...]
     """The regime names in regime-id order."""
     # Annotation objects: classes, aliases or strings, whatever the callable declares.
-    annotations: MappingProxyType[ParameterName, AnnotationForm]
+    annotations: frozendict[ParameterName, AnnotationForm]
     """The transition's argument annotations, without its return."""
 
     def __post_init__(self) -> None:
-        return_annotation = MappingProxyType[RegimeName, FloatND]
+        return_annotation = frozendict[RegimeName, FloatND]
         for name in ("__module__", "__name__", "__qualname__", "__doc__"):
             value = getattr(self.func, name, None)
             if value is not None:
@@ -9576,12 +9542,12 @@ class _RegimeTransitionProbsByName:
     @no_type_check
     def __call__(
         self, *args: EconFunctionArg, **kwargs: EconFunctionArg
-    ) -> MappingProxyType[RegimeName, FloatND]:
+    ) -> frozendict[RegimeName, FloatND]:
         result = self.func(*args, **kwargs)
         _fail_if_not_one_entry_per_regime(
             result=result, n_regimes=len(self.regime_names)
         )
-        return MappingProxyType(
+        return frozendict(
             {name: result[idx] for idx, name in enumerate(self.regime_names)}
         )
 
@@ -9725,7 +9691,7 @@ def _co_map_state_names(
     state_names: tuple[StateName, ...],
     sharded_state_names: frozenset[StateName],
     transitions: TransitionFunctionsMapping,
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[StateName, ...]:
     """Return distributed, identity discrete states in state-axis order.
 
@@ -9767,7 +9733,7 @@ def _counts_raise_landings(
 def _lottery_contraction_source(
     *,
     solver: Solver,
-    state_grids: MappingProxyType[StateName, Grid],
+    state_grids: frozendict[StateName, Grid],
     action_names: tuple[ActionName, ...],
     counts_raise_landings: bool,
     current_values_on_nodes: bool,
@@ -9849,7 +9815,7 @@ def _build_period_state_axes(
     regime_name: RegimeName,
     grid_schedule: AgeGridSchedule | None,
     active_periods: tuple[int, ...],
-) -> MappingProxyType[int, MappingProxyType[StateOrActionName, Float1D]] | None:
+) -> frozendict[int, frozendict[StateOrActionName, Float1D]] | None:
     """Per-period node arrays for this regime's age-specialized continuous states.
 
     Read straight from the schedule: every state declared via `AgeSpecializedGrid`
@@ -9865,9 +9831,9 @@ def _build_period_state_axes(
     )
     if not specialized:
         return None
-    return MappingProxyType(
+    return frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {
                     state_name: grid_schedule.by_period[period][regime_name][
                         state_name
@@ -9884,7 +9850,7 @@ def _build_period_state_axes(
 class _GroupedQAndF:
     """A regime's per-period Q-and-F closures beside the key that grouped them."""
 
-    by_period: MappingProxyType[int, QAndFFunction]
+    by_period: frozendict[int, QAndFFunction]
     """Immutable mapping of period to the closure built for that period's group."""
 
     group_key: _PeriodGroupKey
@@ -9903,7 +9869,7 @@ def _build_Q_and_F_per_period(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     flat_param_names: frozenset[QualifiedName],
     koopmans_aggregator: EconFunction,
     objective_aggregator: EconFunction | None = None,
@@ -9911,14 +9877,14 @@ def _build_Q_and_F_per_period(
     | Mapping[str, CertaintyEquivalent]
     | None,
     period_to_regime_v_interp: (
-        MappingProxyType[int, MappingProxyType[RegimeName, VInterpolationInfo]] | None
+        frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
     co_map_state_names: tuple[StateName, ...] = (),
     members: tuple[str, ...],
     continuation_functions: EconFunctionsMapping | None = None,
     grid_schedule: AgeGridSchedule | None = None,
     gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
-        MappingProxyType({})
+        frozendict({})
     ),
     count_raise_landings: bool = False,
     lottery_contraction_source: LotteryContractionSource | None = None,
@@ -10004,7 +9970,7 @@ def _build_Q_and_F_per_period(
         grid_schedule=grid_schedule,
         continuation_info=continuation_info,
         continuation_functions=continuation_functions,
-        gated_reference_regimes=MappingProxyType(
+        gated_reference_regimes=frozendict(
             {
                 target: schedule.reference_regimes
                 for target, schedule in gated_continuations.items()
@@ -10040,7 +10006,7 @@ def _build_Q_and_F_per_period(
         # group key above. A target absent at that period contributes nothing —
         # its continuation is not read there at all.
         landing_period = representative_period + 1
-        period_gated_continuations = MappingProxyType(
+        period_gated_continuations = frozendict(
             {
                 target: schedule.by_period[landing_period]
                 for target, schedule in gated_continuations.items()
@@ -10114,11 +10080,11 @@ def _build_per_agent_decisions_per_period(
     *,
     current_iid_draw_plan: CurrentIIDDrawPlan | None = None,
     state_action_space: StateActionSpace,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
     has_taste_shocks: bool = False,
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
-) -> MappingProxyType[int, ArgmaxQOverAFunction[BoundedArgmaxOutput]]:
+) -> frozendict[int, ArgmaxQOverAFunction[BoundedArgmaxOutput]]:
     """Build the canonical argmax reducer at one agent's state cell, per period.
 
     The execution planner owns the agent width. Periods sharing a
@@ -10157,15 +10123,15 @@ def _build_per_agent_decisions_per_period(
             if current_iid_draw_plan is not None:
                 built[q_id] = current_iid_draw_plan.wrap(built[q_id])
         result[period] = built[q_id]
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _build_pointwise_Q_and_F_per_period(
     *,
     state_action_space: StateActionSpace,
-    Q_and_F_functions: MappingProxyType[int, QAndFFunction],
+    Q_and_F_functions: frozendict[int, QAndFFunction],
     enable_jit: bool,
-) -> MappingProxyType[int, QAndFFunction[PytreeValue]]:
+) -> frozendict[int, QAndFFunction[PytreeValue]]:
     """Build per-agent pointwise Q-and-feasibility closures for each period.
 
     Unlike `argmax_and_max_Q_over_a`, which maximizes over the Cartesian product
@@ -10210,7 +10176,7 @@ def _build_pointwise_Q_and_F_per_period(
                 _AgentPointwiseQAndF(function=mapped) if bounded else mapped,
             )
         result[period] = built[q_id]
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -10285,7 +10251,7 @@ def _build_nnbegm_outer_target_functions(
     functions: EconFunctionsMapping,
     outer_post_decision: FunctionName,
     outer_no_adjustment_target: FunctionName | None,
-) -> MappingProxyType[int, Callable[..., Mapping[str, FloatND]]]:
+) -> frozendict[int, Callable[..., Mapping[str, FloatND]]]:
     """Build the smallest period-resolved DAG needed for replay inversion."""
     configs = group_periods_by_key(
         active_periods=active_periods,
@@ -10318,10 +10284,10 @@ def _build_nnbegm_outer_target_functions(
 class _NextStateBuild:
     """One regime's next-state bodies, per period, in both mapped forms."""
 
-    by_period: MappingProxyType[int, NextStateSimulationFunction]
+    by_period: frozendict[int, NextStateSimulationFunction]
     """Period to the body already mapped over the agent axis."""
 
-    per_agent_by_period: MappingProxyType[int, _PerAgentFunction]
+    per_agent_by_period: frozendict[int, _PerAgentFunction]
     """Period to the same body at one agent's state cell."""
 
 
@@ -10333,7 +10299,7 @@ def _build_next_state_vmapped(
     functions: EconFunctionsMapping,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     flat_param_names: frozenset[QualifiedName],
     enable_jit: bool,
     supplied_states: frozenset[StateName] = frozenset(),
@@ -10366,7 +10332,7 @@ def _build_next_state_vmapped(
     for key, periods in configs.items():
         period_targets, _ = key
         representative_period = periods[0]
-        period_transitions = MappingProxyType(
+        period_transitions = frozendict(
             {
                 target: transitions[target]
                 for target in period_targets
@@ -10431,10 +10397,8 @@ def _build_next_state_vmapped(
 def _fail_if_phase_state_nodes_disagree(
     *,
     regime_name: RegimeName,
-    solve_nodes: MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None,
-    simulate_axes: (
-        MappingProxyType[int, MappingProxyType[StateOrActionName, Float1D]] | None
-    ),
+    solve_nodes: frozendict[int, frozendict[StateName, Float1D]] | None,
+    simulate_axes: (frozendict[int, frozendict[StateOrActionName, Float1D]] | None),
 ) -> None:
     """Raise if a regime's two phases would resolve different per-period nodes.
 
@@ -10549,18 +10513,16 @@ def _describe_node_disagreement(*, solve_axis: Float1D, simulate_axis: Float1D) 
 def _canonical_constraint_routing_inputs(
     *,
     query_model: ScalarEGMQueryModel | DCEGMQueryModel | NBEGMQueryModel | None,
-    functions: MappingProxyType[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
     active_periods: tuple[int, ...],
-) -> tuple[MappingProxyType[FunctionName, UserFunction], ProcessedConstraintsMapping]:
+) -> tuple[frozendict[FunctionName, UserFunction], ProcessedConstraintsMapping]:
     """Qualify evaluated predicates while retaining structured compiler inputs."""
     if not isinstance(query_model, (DCEGMQueryModel, NBEGMQueryModel)):
         return functions, constraints
-    functions = cast(
-        "MappingProxyType[FunctionName, UserFunction]", query_model.functions
-    )
+    functions = cast("frozendict[FunctionName, UserFunction]", query_model.functions)
     pool = _routing_pool(functions=functions, active_periods=active_periods)
-    return functions, MappingProxyType(
+    return functions, frozendict(
         {
             **constraints,
             **normalize_constraints(
@@ -10587,11 +10549,11 @@ def _route_constraints(
     solver: Solver,
     regime_name: RegimeName,
     phase: Literal["solve", "simulate"],
-    functions: MappingProxyType[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     variables: Variables,
     flat_param_names: frozenset[QualifiedName],
     active_periods: tuple[int, ...],
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> _ConstraintRoutingResult:
     """Retain a route plan and identify constraints every route evaluates.
 
@@ -10658,7 +10620,7 @@ def _route_constraints(
 
 def _routing_pool(
     *,
-    functions: MappingProxyType[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     active_periods: tuple[int, ...],
 ) -> EconFunctionsMapping:
     """The pool constraint routing resolves leaves through.
@@ -10737,7 +10699,7 @@ def _fail_if_a_synthesized_constraint_is_unmet(
     variables: Variables,
     flat_param_names: frozenset[QualifiedName],
     active_periods: tuple[int, ...],
-    grids: MappingProxyType[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> None:
     """Put a synthesized constraint through the same ledger as a declared one.
 

@@ -219,8 +219,8 @@ class _RegimeSimulationInputs(TypedDict):
     states: simulate.StatesPerRegime
     agent_regime_ids: simulate.Int1D
     new_agent_regime_ids: simulate.Int1D
-    period_to_regime_to_V_arr: simulate.MappingProxyType[
-        int, simulate.MappingProxyType[simulate.RegimeName, simulate.FloatND]
+    period_to_regime_to_V_arr: frozendict[
+        int, frozendict[simulate.RegimeName, simulate.FloatND]
     ]
     flat_params: simulate.FlatParams
     regime_names_to_ids: simulate.RegimeNamesToIds

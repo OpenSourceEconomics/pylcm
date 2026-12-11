@@ -2,7 +2,6 @@
 
 import dataclasses
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Never, Unpack, cast
 
 import jax
@@ -630,7 +629,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         execution=ResolvedExecution(
             device_ids=(3, 1),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=None,
         ),
         enable_jit=True,

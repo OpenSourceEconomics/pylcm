@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import TypedDict, Unpack, cast
 
 import cloudpickle
@@ -94,7 +93,7 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
     plan = ContinuationPlan(
         stateful_targets=(),
         scalar_targets=(),
-        child_reads=MappingProxyType({}),
+        child_reads=frozendict({}),
         compute_regime_transition_probs=cast(
             "RegimeTransitionFunction", _probabilities
         ),
@@ -105,11 +104,11 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
     monkeypatch.setattr(asset_row_module, "_get_compute_node", _analytic_compute_node)
     pieces = step_module._build_kernel_pieces(
         solver=solver,
-        user_regimes=MappingProxyType({}),
-        laws=MappingProxyType({}),
+        user_regimes=frozendict({}),
+        laws=frozendict({}),
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType(
+            frozendict(
                 {
                     "utility": _utility,
                     "resources": _resources,
@@ -120,9 +119,9 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
         ),
         utility_name="utility",
         koopmans_aggregator=cast("EconFunction", _aggregator),
-        constraints=MappingProxyType({}),
-        transitions=MappingProxyType({}),
-        transition_plans=MappingProxyType({}),
+        constraints=frozendict({}),
+        transitions=frozendict({}),
+        transition_plans=frozendict({}),
         compute_regime_transition_probs=cast(
             "RegimeTransitionFunction", _probabilities
         ),
@@ -132,9 +131,9 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
         n_carry_rows=32,
         own_discrete_state_names=(),
         own_passive_state_names=("z",),
-        own_discrete_action_values=MappingProxyType({}),
+        own_discrete_action_values=frozendict({}),
         euler_axis_in_V=0,
-        regime_to_v_interpolation_info=MappingProxyType({}),
+        regime_to_v_interpolation_info=frozendict({}),
         age_values=jnp.asarray([0.0, 1.0]),
     )
     return _SolveOneCombo(
@@ -145,11 +144,11 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
             "discount_factor": jnp.asarray(1.0),
         },
         state_grid=jnp.asarray([-0.125, 0.0]),
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         savings_point_width=None,
         stochastic_node_width=None,
         envelope_cell_width=1,
-        resolved_process_grids=MappingProxyType({}),
+        resolved_process_grids=frozendict({}),
     )
 
 
@@ -159,10 +158,10 @@ def _analytic_compute_node(
     combo_pool: EconFunctionKwargs,
     discount_factor: ScalarFloat,
     utility_of_action: Callable[[ScalarFloat], ScalarFloat],
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
     economic_continuation: Callable[
         [ScalarFloat], feasibility.BoundedResult[tuple[ScalarFloat, ScalarFloat]]
     ]
@@ -269,11 +268,11 @@ def test_asset_node_floor_and_direct_channel_have_native_units(
         pieces=producer.pieces,
         combo_pool={**producer.pool, "z": jnp.asarray(z)},
         discount_factor=jnp.asarray(1.0),
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         dtype=jnp.asarray(0.0).dtype,
         stochastic_node_width=None,
         envelope_cell_width=1,
-        resolved_process_grids=MappingProxyType({}),
+        resolved_process_grids=frozendict({}),
         savings_point_width=None,
         own_resources_of_state=_node_resources,
         continuation_of_euler_state=_direct_continuation,
@@ -375,7 +374,7 @@ def test_query_acceptance_retains_target_slots_and_arithmetic_priority(
 
 
 class _KernelRunKwargs(TypedDict):
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
 
 
@@ -419,7 +418,7 @@ def test_invariant_dispatch_keeps_distinct_child_records(
             regime,
             solution=replace(
                 regime.solution,
-                query_input_authorities=MappingProxyType(
+                query_input_authorities=frozendict(
                     {kwargs["period"]: (("early", 1, _bound()), ("late", 1, _bound()))}
                 ),
             ),
@@ -486,7 +485,7 @@ def test_each_invariant_block_must_supply_declared_child_records(
             regime,
             solution=replace(
                 regime.solution,
-                query_input_authorities=MappingProxyType(
+                query_input_authorities=frozendict(
                     {kwargs["period"]: (("done", 1, _bound()),)}
                 ),
             ),
@@ -542,13 +541,13 @@ def test_cell_floor_is_evaluated_once_before_discrete_action_mapping(
         has_taste_shocks=False,
         own_discrete_state_names=(),
         own_passive_state_names=("z",),
-        own_discrete_action_values=MappingProxyType(
+        own_discrete_action_values=frozendict(
             {"choice": jnp.array([0, 1, 2], dtype=jnp.int32)}
         ),
         own_runtime_process_names=(),
     )
     value, _, _ = jax.jit(kernel)(
-        next_regime_to_continuation=MappingProxyType({}),
+        next_regime_to_continuation=frozendict({}),
         wealth=producer.state_grid,
         z=jnp.array([0.0, 1.0]),
         discount_factor=jnp.array(1.0),

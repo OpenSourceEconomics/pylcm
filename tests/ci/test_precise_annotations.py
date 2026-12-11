@@ -605,8 +605,8 @@ BARE_GENERICS = (
         id="qualified",
     ),
     pytest.param(
-        "from types import MappingProxyType\n\n"
-        "def f(*, table: 'MappingProxyType | None') -> None: ...\n",
+        "from types import frozendict\n\n"
+        "def f(*, table: 'frozendict | None') -> None: ...\n",
         [(3, "PAN006", "param")],
         id="string-union-arm",
     ),

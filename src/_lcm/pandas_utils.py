@@ -5,7 +5,6 @@ import inspect
 import warnings
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax.numpy as jnp
@@ -301,7 +300,7 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
             array_writer=array_writer,
         )
 
-    return MappingProxyType(initial_conditions)
+    return frozendict(initial_conditions)
 
 
 def _role_codes_from_labels(
@@ -402,7 +401,7 @@ def convert_series_in_params(
     phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]] | None = None,
     query_periods_by_phase: Mapping[
         str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
     use_categorical_codes: bool = False,
 ) -> FlatParams:
     """Convert pd.Series leaves in already-broadcast internal params to JAX arrays.
@@ -452,9 +451,9 @@ def convert_series_in_params(
     result: dict[RegimeName, Mapping[str, _ConvertedParamsNode]] = {}
     for regime_name, regime_params in flat_params.items():
         if regime_name == EDGES:
-            result[EDGES] = MappingProxyType(
+            result[EDGES] = frozendict(
                 {
-                    source: MappingProxyType(
+                    source: frozendict(
                         _convert_edge_params(
                             source=source,
                             leaves=cast("Mapping[str, UserParamsNode]", leaves),
@@ -568,7 +567,7 @@ def convert_series_in_params(
         result[regime_name] = converted_regime
     return cast(
         "FlatParams",
-        MappingProxyType({k: MappingProxyType(v) for k, v in result.items()}),
+        frozendict({k: frozendict(v) for k, v in result.items()}),
     )
 
 
@@ -588,9 +587,9 @@ def _convert_edge_params(
     declarations_by_phase: Mapping[Phase, Transition] | None = None,
     query_periods_by_phase: Mapping[
         str, Mapping[RegimeName, tuple[int, ...]]
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
     use_categorical_codes: bool = False,
-) -> MappingProxyType[str, _ConvertedParamsNode]:
+) -> frozendict[str, _ConvertedParamsNode]:
     """Convert the Series leaves of one source's `edges` slots.
 
     A slot's key is the declaration path of the callable reading it, so that
@@ -668,7 +667,7 @@ def _convert_edge_params(
                 ),
             ),
         )
-    return MappingProxyType(converted)
+    return frozendict(converted)
 
 
 def _phase_param_periods(
@@ -999,7 +998,7 @@ def _resolve_age_specialized(
     if not periods:
         return functions
     coordinate = specialization_coordinate_at(ages=ages, step=periods[0])
-    return MappingProxyType(
+    return frozendict(
         {
             name: func.build(coordinate)
             if isinstance(func, AgeSpecializedFunction)
@@ -1168,7 +1167,7 @@ def array_from_series(
     user_regimes: Mapping[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None = None,
-    declared_categoricals: Mapping[ReferenceName, DiscreteGrid] = MappingProxyType({}),
+    declared_categoricals: Mapping[ReferenceName, DiscreteGrid] = frozendict({}),
     array_writer: CanonicalArrayWriter | None = None,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
@@ -1335,7 +1334,7 @@ def _resolve_categoricals(
     *,
     user_regimes: Mapping[RegimeName, UserRegime],
     regime_name: RegimeName | None,
-) -> MappingProxyType[str, DiscreteGrid]:
+) -> frozendict[str, DiscreteGrid]:
     """Build combined categorical lookup from model grids and regime overrides.
 
     Collect discrete state and action grids, then merge in the regime's
@@ -1384,7 +1383,7 @@ def _resolve_categoricals(
                     )
                     raise ValueError(msg)
                 grids[name] = grid
-    return MappingProxyType(grids)
+    return frozendict(grids)
 
 
 def _is_runtime_grid_param(*, func_name: FunctionName, user_regime: UserRegime) -> bool:
@@ -1826,7 +1825,7 @@ def _collect_state_names(
 
 def _state_grids_with_carried_domains(
     states: Mapping[StateName, JointStateEntry],
-) -> MappingProxyType[StateName, Grid | AgeSpecializedGrid]:
+) -> frozendict[StateName, Grid | AgeSpecializedGrid]:
     """Replace each carried-state declaration by its simulate-phase grid.
 
     A carried value (declared via `Phased(solve=..., simulate=Grid)`) is a
@@ -1836,7 +1835,7 @@ def _state_grids_with_carried_domains(
     `AgeSpecializedGrid` is passed through unchanged — it is a continuous state,
     so every consumer (all of which filter for `DiscreteGrid`) skips it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: cast("Grid", spec.simulate)
             if isinstance(spec, Phased)
@@ -1849,7 +1848,7 @@ def _state_grids_with_carried_domains(
 
 def _build_discrete_grid_lookup(
     user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[str, DiscreteGrid]:
+) -> frozendict[str, DiscreteGrid]:
     """Collect all DiscreteGrid instances from states and actions across regimes.
 
     Args:
@@ -1881,7 +1880,7 @@ def _build_discrete_grid_lookup(
                             raise ValueError(msg)
                     else:
                         lookup[var_name] = grid
-    return MappingProxyType(lookup)
+    return frozendict(lookup)
 
 
 # Pseudo-function keys in the params template whose parameters are declared as a

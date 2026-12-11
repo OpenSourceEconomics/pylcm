@@ -1,5 +1,3 @@
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 
@@ -35,7 +33,7 @@ def test_get_next_state_function_with_solve_target() -> None:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
@@ -100,13 +98,11 @@ def test_get_next_state_function_with_simulate_target() -> None:
         cat_0: ScalarInt
         cat_1: ScalarInt
 
-    all_grids = MappingProxyType(
-        {"mock": MappingProxyType({"b": DiscreteGrid(category_class=MockCategory)})}
+    all_grids = frozendict(
+        {"mock": frozendict({"b": DiscreteGrid(category_class=MockCategory)})}
     )
-    transitions = MappingProxyType(
-        {"mock": MappingProxyType({"next_a": f_a, "next_b": f_b})}
-    )
-    functions = MappingProxyType({"utility": lambda: 0})
+    transitions = frozendict({"mock": frozendict({"next_a": f_a, "next_b": f_b})})
+    functions = frozendict({"utility": lambda: 0})
 
     got_func = get_next_state_function_for_simulation(
         transitions=transitions,  # ty: ignore[invalid-argument-type]

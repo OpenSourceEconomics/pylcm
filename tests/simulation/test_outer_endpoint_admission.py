@@ -23,7 +23,7 @@ dropped every candidate would satisfy the refusals on its own.
 """
 
 from fractions import Fraction
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 
 # The adaptive leg of this module peaks at 7.3 GB RSS in a fresh process, which
 # is more than a 16 GB runner can host next to three sibling xdist workers: on
@@ -233,7 +233,7 @@ def _falls_back(
     """Replay one agent at `stock` and report whether it fell back."""
     _, fallback = simulation_module._read_nested_policy(
         payload=_payload(domain=domain, nodes=nodes, winner=winner),
-        optimal_actions=MappingProxyType(
+        optimal_actions=frozendict(
             {"consumption": jnp.array([1.0]), "investment": jnp.array([0.0])}
         ),
         regime=_StubRegime(
@@ -246,10 +246,8 @@ def _falls_back(
                 age_specialized_function_names=frozenset(),
             )
         ),
-        states=MappingProxyType(
-            {"wealth": jnp.array([2.0]), "illiquid": jnp.array([stock])}
-        ),
-        flat_params=MappingProxyType({}),
+        states=frozendict({"wealth": jnp.array([2.0]), "illiquid": jnp.array([stock])}),
+        flat_params=frozendict({}),
         period=0,
         age=jnp.asarray(40.0),
     )

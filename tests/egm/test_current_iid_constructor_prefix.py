@@ -1,6 +1,5 @@
 """Original constructor prefix shares entry admission; dated factories stay closed."""
 
-from types import MappingProxyType
 from typing import Never
 
 import jax.numpy as jnp
@@ -64,7 +63,7 @@ def _terminal_utility() -> float:
 
 def test_fixed_zero_pruning_preserves_ordinary_error_but_propagates_admission() -> None:
     regime = Regime(functions={"utility": _terminal_utility})
-    fixed = MappingProxyType({"r__law__value": np.asarray(0.5)})
+    fixed = frozendict({"r__law__value": np.asarray(0.5)})
     owner = _owner()
     try:
         assert (

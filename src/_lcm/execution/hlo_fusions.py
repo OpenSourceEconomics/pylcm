@@ -15,7 +15,6 @@ import dataclasses
 import re
 from collections.abc import Mapping
 from enum import Enum
-from types import MappingProxyType
 
 _HLO_COMPUTATION = re.compile(r"^(?:ENTRY\s+)?%(?P<name>[^\s(]+)\s+\(.*\{\s*$")
 _HLO_INSTRUCTION = re.compile(
@@ -106,7 +105,7 @@ def classify_reduce_fusions(hlo_text: str) -> Mapping[str, ReduceFusionVerdict]:
             verdict = module.classify(call=call, caller=caller)
             if verdict is not None:
                 verdicts[name] = verdict
-    return MappingProxyType(verdicts)
+    return frozendict(verdicts)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

@@ -10,7 +10,6 @@ import logging
 import threading
 from collections.abc import Callable, Hashable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from types import MappingProxyType
 from typing import ClassVar, Literal, TypedDict, Unpack
 
 import jax
@@ -97,13 +96,13 @@ def _wave_kwargs(
         candidate: ResolvedCoreProgram(
             name=str(key),
             function=_program,
-            arguments=MappingProxyType({"wealth": wealth}),
-            static_kwargs=MappingProxyType({"scale": i + 1}),
+            arguments=frozendict({"wealth": wealth}),
+            static_kwargs=frozendict({"scale": i + 1}),
             requirements=CoreExecutionRequirements(),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.PLANNED,
             donation_candidates=(),
-            tile_widths=MappingProxyType({}),
+            tile_widths=frozendict({}),
             specialization_key=(),
             input_transfer_plan=(),
         )

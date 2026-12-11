@@ -13,7 +13,6 @@ import gc
 import itertools
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Any, NoReturn, cast
 
 import cloudpickle
@@ -401,7 +400,7 @@ def test_a_household_keeps_each_members_action_values(
         states=states,
         keep_intermediates=ALL_INTERMEDIATES,
     )
-    actions = cast("MappingProxyType[str, jax.Array]", got.actions)
+    actions = cast("frozendict[str, jax.Array]", got.actions)
     chosen = np.asarray(actions["work"]).astype(int)
     assert tuple(np.asarray(part).shape for part in (got.Q, got.U, got.CE, got.F)) == (
         (2, 2, 2),
@@ -413,9 +412,7 @@ def test_a_household_keeps_each_members_action_values(
         np.stack([chosen, *np.asarray(got.value).T]),
         np.stack(
             [
-                np.asarray(
-                    cast("MappingProxyType[str, jax.Array]", plain.actions)["work"]
-                ),
+                np.asarray(cast("frozendict[str, jax.Array]", plain.actions)["work"]),
                 *np.asarray(plain.value).T,
             ]
         ),

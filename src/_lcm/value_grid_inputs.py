@@ -12,7 +12,6 @@ caller names its nodes by their values. The rules are strict:
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import numpy as np
@@ -121,15 +120,15 @@ def encode_grid_codes(
 
 def value_grids_by_regime(
     user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, DiscreteGrid]]:
+) -> frozendict[RegimeName, frozendict[StateOrActionName, DiscreteGrid]]:
     """Return each regime's states and actions declared with `values`.
 
     A carried state (`Phased(solve=..., simulate=grid)`) counts by its simulate
     grid, the one its initial conditions and outputs use.
     """
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     name: grid
                     for name, entry in {**regime.states, **regime.actions}.items()
@@ -208,7 +207,7 @@ def encode_initial_values(
             error_type=error_type,
         )
         encoded[name] = codes
-    return MappingProxyType(encoded)
+    return frozendict(encoded)
 
 
 def _codes_of_categorical(

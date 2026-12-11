@@ -8,7 +8,6 @@ directly; `test_nested_edge_namespace` covers the NEGM and NNBEGM solve paths.
 Deliberately colliding pools are negative controls, not supported models.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -46,16 +45,16 @@ def _flat_params(*, source: RegimeName, has_own: bool, edge_layout: str) -> Flat
     """Use the alive/retired/dead layout of `test_nested_edge_namespace`."""
     own = {"utility__rho": jnp.asarray(2.0)} if has_own else {}
     root = {
-        source: MappingProxyType(own),
-        _other_source(source): MappingProxyType({"utility__rho": jnp.asarray(3.0)}),
-        "dead": MappingProxyType({}),
+        source: frozendict(own),
+        _other_source(source): frozendict({"utility__rho": jnp.asarray(3.0)}),
+        "dead": frozendict({}),
     }
     if edge_layout != "missing-root":
         edge_root = {}
         if edge_layout != "empty-root":
             # Same spelling as a selected source slot, deliberately different
             # value: binding one source must not borrow the other source's leaf.
-            edge_root[_other_source(source)] = MappingProxyType(
+            edge_root[_other_source(source)] = frozendict(
                 {"final_age_alive": jnp.asarray(30.0)}
             )
         if edge_layout in ("empty-selected-source", "nonempty-selected-source"):
@@ -64,10 +63,10 @@ def _flat_params(*, source: RegimeName, has_own: bool, edge_layout: str) -> Flat
                 if edge_layout == "nonempty-selected-source"
                 else {}
             )
-            edge_root[source] = MappingProxyType(selected)
-        root["edges"] = MappingProxyType(edge_root)
+            edge_root[source] = frozendict(selected)
+        root["edges"] = frozendict(edge_root)
     # The cast names the layout the dict literal builds; ty already infers it.
-    return cast("FlatParams", MappingProxyType(root))  # ty: ignore[redundant-cast]
+    return cast("FlatParams", frozendict(root))  # ty: ignore[redundant-cast]
 
 
 def _bind(*, flat_params: FlatParams, source: RegimeName, value: FloatND) -> FlatParams:
@@ -96,10 +95,10 @@ def _assert_only_the_own_branch_changed(
 ) -> None:
     """The own branch gains the outer node; every other root keeps its object."""
     assert bound is not original
-    assert isinstance(bound, MappingProxyType)
+    assert isinstance(bound, frozendict)
     assert set(bound) == set(original)
     assert bound[source] is not original[source]
-    assert isinstance(bound[source], MappingProxyType)
+    assert isinstance(bound[source], frozendict)
     assert set(bound[source]) == set(original[source]) | {_OUTER_NODE}
     assert bound[source][_OUTER_NODE] is value
     for key, leaf in original[source].items():
@@ -199,14 +198,12 @@ def test_actual_own_edge_collision_remains_refused(
     own = {key: value} if key != _OUTER_NODE else {}
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                source: MappingProxyType(own),
-                _other_source(source): MappingProxyType({}),
-                "dead": MappingProxyType({}),
-                "edges": MappingProxyType(
-                    {source: MappingProxyType({key: edge_value})}
-                ),
+                source: frozendict(own),
+                _other_source(source): frozendict({}),
+                "dead": frozendict({}),
+                "edges": frozendict({source: frozendict({key: edge_value})}),
             }
         ),
     )
@@ -252,10 +249,10 @@ def test_copyback_mutation_is_detected_by_the_strict_resolver(
     copied_leaf = bound["edges"][source][copied_key]  # ty: ignore[not-subscriptable]
     mutant = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
                 **bound,
-                source: MappingProxyType({**bound[source], copied_key: copied_leaf}),
+                source: frozendict({**bound[source], copied_key: copied_leaf}),
             }
         ),
     )

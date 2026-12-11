@@ -11,7 +11,6 @@ import math
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import fields
 from itertools import product
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -49,9 +48,9 @@ def validate_observed_laws(
     target_bindings: Mapping[ShockGroupName, ShockBinding],
     source_domains: Mapping[StateName, StateEntry],
     target_domains: Mapping[StateName, StateEntry],
-    projection_functions: Mapping[FunctionName, UserFunction] = MappingProxyType({}),
-    source_parameter_paths: Mapping[QualifiedName, OperandPath] = MappingProxyType({}),
-    target_parameter_paths: Mapping[QualifiedName, OperandPath] = MappingProxyType({}),
+    projection_functions: Mapping[FunctionName, UserFunction] = frozendict({}),
+    source_parameter_paths: Mapping[QualifiedName, OperandPath] = frozendict({}),
+    target_parameter_paths: Mapping[QualifiedName, OperandPath] = frozendict({}),
 ) -> None:
     """Refuse an observed shock whose law can differ at the source and the landing.
 
