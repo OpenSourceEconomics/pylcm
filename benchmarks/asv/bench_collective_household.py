@@ -43,6 +43,7 @@ def _make_model():
         consumption_n_points=_CONSUMPTION_N_POINTS,
         **_gpu_mem.default_budget_execution_kwargs(),
         **_gpu_mem.lottery_contraction_kwargs(collective_household.get_model),
+        **_gpu_mem.factored_solver_kwargs(collective_household.get_model),
     )
     return model, collective_household.get_params()
 

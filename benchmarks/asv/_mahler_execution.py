@@ -2,7 +2,6 @@
 
 import csv
 import ctypes
-import inspect
 import json
 import os
 import subprocess
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from ._gpu_mem import lottery_contraction_kwargs
+from ._gpu_mem import factored_solver_kwargs, lottery_contraction_kwargs
 
 if TYPE_CHECKING:
     import jax
@@ -44,13 +43,9 @@ def create_mahler_gpu_model() -> tuple[Model, Path]:
         devices=tuple(jax.local_devices()[:1]), report_path=report_path
     )
     _assert_fp64()
-    if "solver" in inspect.signature(create_model).parameters:
-        from lcm.solvers import FactoredGridSearch
-
-        return (
-            create_model(execution_config=config, solver=FactoredGridSearch()),
-            report_path,
-        )
+    solver = factored_solver_kwargs(create_model)
+    if solver:
+        return create_model(execution_config=config, **solver), report_path
     return (
         create_model(
             execution_config=config, **lottery_contraction_kwargs(create_model)

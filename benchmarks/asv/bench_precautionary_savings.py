@@ -21,6 +21,7 @@ def _make_model(*, wealth_grid_type="lin", wealth_n_points=10, consumption_n_poi
     options = {
         **_gpu_mem.default_budget_execution_kwargs(),
         **_gpu_mem.lottery_contraction_kwargs(create_model),
+        **_gpu_mem.factored_solver_kwargs(create_model),
     }
     build = (
         create_model

@@ -129,7 +129,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
-from lcm_examples import with_lottery_contraction
+from lcm_examples import with_lottery_contraction, with_solver
 
 _DATA_DIR = Path(__file__).parent / "data"
 
@@ -762,11 +762,9 @@ def create_model(
         },
         lottery_contraction=lottery_contraction,
     )
-    if solver is not None:
-        regimes = {name: r.replace(solver=solver) for name, r in regimes.items()}
     return Model(
         edges=MODEL_EDGES,
-        regimes=regimes,
+        regimes=with_solver(regimes=regimes, solver=solver),
         ages=ages,
         regime_id_class=RegimeId,
         initial_nodes={ages.exact_values[0]: "working"},

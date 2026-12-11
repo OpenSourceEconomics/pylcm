@@ -217,6 +217,7 @@ def _make_model_and_params(
         functions={"utility": lambda: 0.0},
     )
 
+    regimes = {"working_life": working_life, "retirement": retirement, "dead": dead}
     model = Model(
         edges={
             "working_life": Transition(
@@ -235,8 +236,12 @@ def _make_model_and_params(
                 law=retirement_law,
             ),
         },
-        regimes=_gpu_mem.with_lottery_contraction(
-            {"working_life": working_life, "retirement": retirement, "dead": dead}
+        # DC-EGM keeps its regimes; the grid-search variant is solved by
+        # FactoredGridSearch where the revision has it.
+        regimes=_gpu_mem.with_lottery_contraction(regimes)
+        if solver == "dcegm"
+        else _gpu_mem.with_factored_grid_search(
+            _gpu_mem.with_lottery_contraction(regimes)
         ),
         ages=ages,
         regime_id_class=RegimeId,
