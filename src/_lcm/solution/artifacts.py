@@ -89,7 +89,7 @@ class OwnedSolutionView:
     """The solve's value arrays, by reference."""
     simulation_policies: PeriodToRegimeToSimulationPolicy
     """The published replay policies consumed by a declared route."""
-    replay_artifacts: frozendict[ArtifactRef, ArtifactPayload]
+    replay_artifacts: Mapping[ArtifactRef, ArtifactPayload]
     """Every retained replay-channel payload, by reference, for plugin routes."""
     authority: SolutionAuthority
     """The solution authority bound to this solve."""

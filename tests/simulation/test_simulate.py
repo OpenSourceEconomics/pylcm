@@ -678,10 +678,10 @@ def test_additional_targets_all_with_stochastic_transitions() -> None:
 def test_retrieve_actions() -> None:
     got = _lookup_values_from_indices(
         flat_indices=jnp.array([0, 3, 7], dtype=jnp.int32),
-        grids=frozendict({"a": jnp.linspace(0, 1, 5), "b": jnp.linspace(10, 20, 6)}),
+        grids=(jnp.linspace(0, 1, 5), jnp.linspace(10, 20, 6)),
     )
-    assert_array_equal(got["a"], jnp.array([0, 0, 0.25]))
-    assert_array_equal(got["b"], jnp.array([10, 16, 12]))
+    assert_array_equal(got[0], jnp.array([0, 0, 0.25]))
+    assert_array_equal(got[1], jnp.array([10, 16, 12]))
 
 
 def test_simulation_result_save_load_roundtrip(tmp_path: Path) -> None:

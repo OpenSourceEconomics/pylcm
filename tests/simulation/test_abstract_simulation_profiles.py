@@ -142,7 +142,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     """Action decoding shares its actual dispatch executable with abstract planning."""
     arguments = {
         "flat_indices": jnp.asarray([0, 2, 1], dtype=jnp.int32),
-        "grids": frozendict({"consumption": jnp.asarray([1.0, 3.0, 7.0])}),
+        "grids": (jnp.asarray([1.0, 3.0, 7.0]),),
     }
     expected = _lookup_values_from_indices(**arguments)
     operations = ProfiledSimulationOperations()
@@ -175,8 +175,8 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     )
     assert len(operations.cache) == 1
     assert next(iter(operations.cache.values())) is profile
-    assert isinstance(actual, dict | frozendict)
-    np.testing.assert_array_equal(actual["consumption"], expected["consumption"])
+    assert isinstance(actual, tuple)
+    np.testing.assert_array_equal(actual[0], expected[0])
 
 
 @pytest.mark.parametrize("invalid", ["concrete", "missing_layout", "wrong_layout"])
@@ -210,12 +210,8 @@ def test_abstract_host_operands_cannot_bypass_placement_guards(
                 function=_lookup_values_from_indices,
                 arguments={
                     "flat_indices": value,
-                    "grids": frozendict(
-                        {
-                            "consumption": jax.ShapeDtypeStruct(
-                                (3,), jnp.float32, sharding=sharding
-                            )
-                        }
+                    "grids": (
+                        jax.ShapeDtypeStruct((3,), jnp.float32, sharding=sharding),
                     ),
                 },
                 agent_arg_names=("flat_indices",),

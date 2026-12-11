@@ -30,11 +30,12 @@ from lcm._solver_api.stores import (
     _traverse_public_mapping_items,
 )
 from lcm.typing import FloatND, RegimeName
-lazy from _lcm.solution.artifacts import OwnedSolutionView
-lazy from lcm.model import _ResolvedSolution
 lazy from lcm.persistence import save_solution
 
 if TYPE_CHECKING:
+    from _lcm.solution.artifacts import OwnedSolutionView
+    from lcm.model import _ResolvedSolution
+
     type _SolutionValuesInput = Mapping[int, Mapping[RegimeName, FloatND]] | ValueStore
     type _SolutionOmissionsInput = Mapping[ArtifactRef, OmissionReason]
     type _EngineView = OwnedSolutionView

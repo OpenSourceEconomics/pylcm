@@ -221,6 +221,8 @@ from _lcm.simulation.simulate import (
     _reads_egm_policy_first,
     _referenced_value_kwargs,
     _require_next_period_values,
+    lookup_arguments,
+    name_lookup_values,
     simulate,
 )
 from _lcm.simulation.time_inputs import lower_initial_time
@@ -5831,15 +5833,17 @@ class Model:
         )
         lookup_grids = frozendict({n: grids[n] for n in decoded})
         if unit is None or allocations is None:
-            actions = _lookup_values_from_indices(
-                flat_indices=indices, grids=lookup_grids
+            decoded_values = _lookup_values_from_indices(
+                flat_indices=indices, grids=tuple(lookup_grids.values())
             )
         else:
-            actions = cast(
-                "frozendict[ActionName, FloatND | IntND]",
+            decoded_values = cast(
+                "tuple[FloatND | IntND, ...]",
                 allocations.operations.dispatch(
                     function=_lookup_values_from_indices,
-                    arguments={"flat_indices": indices, "grids": lookup_grids},
+                    arguments=lookup_arguments(
+                        flat_indices=indices, grids=lookup_grids
+                    ),
                     # The one row of a stateless query is not divisible across
                     # agent devices, so it is decoded replicated.
                     agent_arg_names=("flat_indices",) if space.states else (),
@@ -5853,9 +5857,10 @@ class Model:
                     budget_bytes=allocations.budget_bytes,
                 ),
             )
-            jax.block_until_ready(actions)
+            jax.block_until_ready(decoded_values)
             unit.close()
         value = by_role[DECISION_VALUE]
+        actions = name_lookup_values(grids=lookup_grids, values=decoded_values)
         if policy_first is not None:
             policy_actions, policy_value, accepted = policy_first
             actions = frozendict(

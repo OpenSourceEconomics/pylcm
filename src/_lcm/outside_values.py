@@ -355,8 +355,8 @@ class OutsideValueTable:
         plan = node.context.current_iid_plans.get(node.read.period)
         axes = (
             *(
-                values.size
-                for values in node.context.state_action_space.states.values()
+                node.context.state_action_space.states[name].size
+                for name in node.context.state_action_space.state_names
             ),
             *(
                 int(cast("CurrentIIDPlan", plan).bindings[column][2].weights.size)
@@ -428,10 +428,13 @@ class OutsideValueTable:
         if not states:
             values, support, landings = answer({})
             return values, support, _query_landing_totals(counts=landings[None])
-        mesh = jnp.meshgrid(*states.values(), indexing="ij")
+        # The axes follow the destination's state names, as `shapes` lays them
+        # out; `states` is a compiled program's argument and has no order.
+        names = node.context.state_action_space.state_names
+        mesh = jnp.meshgrid(*(states[name] for name in names), indexing="ij")
         points = {
             state: coordinate.reshape(-1)
-            for state, coordinate in zip(states, mesh, strict=True)
+            for state, coordinate in zip(names, mesh, strict=True)
         }
         values, support, landings = map_lanes(
             function=answer, operands=points, batch_size=self.width

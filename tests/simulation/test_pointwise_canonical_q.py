@@ -19,7 +19,10 @@ import numpy as np
 
 from _lcm.params.edges import regime_kernel_params
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.simulation.simulate import _lookup_values_from_indices
+from _lcm.simulation.simulate import (
+    _lookup_values_from_indices,
+    name_lookup_values,
+)
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -164,8 +167,11 @@ def test_pointwise_canonical_q_at_the_grid_argmax_action_reproduces_its_value() 
         },
     )
     grid_indices, grid_values = cast("tuple[IntND, FloatND]", dispatched)
-    grid_actions = _lookup_values_from_indices(
-        flat_indices=grid_indices, grids=action_grids
+    grid_actions = name_lookup_values(
+        grids=action_grids,
+        values=_lookup_values_from_indices(
+            flat_indices=grid_indices, grids=tuple(action_grids.values())
+        ),
     )
 
     pointwise_values, feasible = cast(

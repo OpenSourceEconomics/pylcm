@@ -2886,7 +2886,7 @@ def test_a_failed_block_major_disk_solve_records_its_completed_codes(
     # keyword-only-exempt: primary-argument=self
     def _fail_on_the_second_code(
         self: block_major.ComponentSchedule, *, code: int
-    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
+    ) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
         if solved:
             msg = "injected failure"
             raise RuntimeError(msg)

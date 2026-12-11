@@ -128,8 +128,8 @@ _PROFILED_HELPER_MUTATIONS = {
         "src/_lcm/simulation/simulate.py",
         (
             'agent_arg_names=("flat_indices",)\n'
-            "                if indices_optimal_actions.ndim\n"
-            "                else (),"
+            "                    if indices_optimal_actions.ndim\n"
+            "                    else (),"
         ),
         'agent_arg_names=("flat_indices",),',
     ),

@@ -449,8 +449,6 @@ type EdgeParamsTemplate = frozendict[str, RegimeParamsTemplateNode]
 # its `EdgeParamsTemplate` when any source's edges declare a parameter.
 type ParamsTemplate = frozendict[RegimeName, RegimeParamsTemplate]
 
-# Type aliases for value function arrays
-type PeriodToRegimeToVArr = frozendict[int, frozendict[RegimeName, FloatND]]
 # The payload classes the shipped replay routes declare. A regime's own
 # `SimulationPhase.replay_route` names which one it publishes and under which
 # `ReplayMode`; this alias only spells the union of those declarations.
@@ -460,9 +458,19 @@ type SimulationPolicy = (
 # Sparse over regimes: the inner mapping carries an entry only for regimes
 # whose kernels publish a simulation policy. Regimes that publish none are
 # absent — callers must not assume the full regime keyset.
-type PeriodToRegimeToSimulationPolicy = frozendict[
-    int, frozendict[RegimeName, SimulationPolicy]
-]
+if TYPE_CHECKING:
+    # Value function arrays by period and regime.
+    type PeriodToRegimeToVArr = Mapping[int, Mapping[RegimeName, FloatND]]
+    type PeriodToRegimeToSimulationPolicy = Mapping[
+        int, Mapping[RegimeName, SimulationPolicy]
+    ]
+else:
+    # A stored solution is a read-through view whose entries are read on lookup,
+    # and a supplied one is checked entry by entry with its own messages, so the
+    # claw checks the outer container and reads no entry: naming the inner
+    # mapping's entries would make it look one up.
+    type PeriodToRegimeToVArr = Mapping[int, object]
+    type PeriodToRegimeToSimulationPolicy = Mapping[int, object]
 
 
 @runtime_checkable

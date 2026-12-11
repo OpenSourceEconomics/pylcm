@@ -222,6 +222,7 @@ from _lcm.typing import (
     FlatRegimeParams,
     InitialConditions,
     PeriodToRegimeToSimulationPolicy,
+    PeriodToRegimeToVArr,
     PRNGKeyND,
     QAndFArg,
     QAndFFunction,
@@ -282,7 +283,7 @@ def simulate(  # noqa: C901, PLR0912, PLR0915
     regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     logger: logging.Logger,
-    period_to_regime_to_V_arr: frozendict[int, frozendict[RegimeName, FloatND]],
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
     ages: TimeAxis,
     simulation_output_dtypes: Mapping[str, pd.CategoricalDtype],
     period_to_regime_to_sim_policy: PeriodToRegimeToSimulationPolicy | None = None,
@@ -1073,7 +1074,7 @@ class AgentChunkKwargs(TypedDict):
     regimes: frozendict[RegimeName, Regime]
     regime_names_to_ids: RegimeNamesToIds
     regime_ids_to_names: RegimeIdsToNames
-    period_to_regime_to_V_arr: frozendict[int, frozendict[RegimeName, FloatND]]
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr
     flat_params: FlatParams
     ages: TimeAxis
     seed: int | PRNGKey
@@ -1127,7 +1128,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
     regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_ids_to_names: RegimeIdsToNames,
-    period_to_regime_to_V_arr: frozendict[int, frozendict[RegimeName, FloatND]],
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
     flat_params: FlatParams,
     ages: TimeAxis,
     seed: int | PRNGKey,
@@ -2014,7 +2015,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     states: StatesPerRegime,
     agent_regime_ids: Int1D,
     new_agent_regime_ids: Int1D,
-    period_to_regime_to_V_arr: frozendict[int, frozendict[RegimeName, FloatND]],
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
     flat_params: FlatParams,
     regime_names_to_ids: RegimeNamesToIds,
     decision_targets_next_period: tuple[RegimeName, ...],
@@ -2286,14 +2287,17 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         # final actor advances below; it must never make another Full decision here.
         current_shocks = prepared_decision.physical
         V_arr = prepared_decision.value
-        optimal_actions = run_simulation_operation(
-            memory=memory,
-            function=_lookup_values_from_indices,
-            arguments={
-                "flat_indices": prepared_decision.indices,
-                "grids": state_action_space.actions,
-            },
-            agent_arg_names=("flat_indices",),
+        optimal_actions = name_lookup_values(
+            grids=state_action_space.actions,
+            values=run_simulation_operation(
+                memory=memory,
+                function=_lookup_values_from_indices,
+                arguments=lookup_arguments(
+                    flat_indices=prepared_decision.indices,
+                    grids=state_action_space.actions,
+                ),
+                agent_arg_names=("flat_indices",),
+            ),
         )
         nested_fallback = None
     elif built_reader is not None:
@@ -2638,16 +2642,19 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     f"Regime '{regime_name}', period {reported_period}, state "
                     f"{state} has no feasible action."
                 )
-            optimal_actions = run_simulation_operation(
-                memory=memory,
-                function=_lookup_values_from_indices,
-                arguments={
-                    "flat_indices": indices_optimal_actions,
-                    "grids": state_action_space.actions,
-                },
-                agent_arg_names=("flat_indices",)
-                if indices_optimal_actions.ndim
-                else (),
+            optimal_actions = name_lookup_values(
+                grids=state_action_space.actions,
+                values=run_simulation_operation(
+                    memory=memory,
+                    function=_lookup_values_from_indices,
+                    arguments=lookup_arguments(
+                        flat_indices=indices_optimal_actions,
+                        grids=state_action_space.actions,
+                    ),
+                    agent_arg_names=("flat_indices",)
+                    if indices_optimal_actions.ndim
+                    else (),
+                ),
             )
             V_arr = _egm_member_value(value=V_arr, regime=regime)
             if policy_first is None:
@@ -5569,31 +5576,44 @@ def _first_empty_action_row(*, indices: IntND, in_regime: BoolND) -> IntND:
 def _lookup_values_from_indices(
     *,
     flat_indices: IntND,
-    grids: frozendict[StateOrActionName, FloatND | IntND],
-) -> frozendict[StateOrActionName, FloatND | IntND]:
+    grids: tuple[FloatND | IntND, ...],
+) -> tuple[FloatND | IntND, ...]:
     """Retrieve values from indices.
+
+    The grids come as a tuple, one per axis of the flattened grid in axis order,
+    and the values come back in the same order. A mapping would not do: JAX
+    returns a mapping's entries in sorted key order, which is not the axis order.
 
     Args:
         flat_indices: General indices. Represents the index of the flattened grid.
-        grids: Immutable mapping of grid values.
+        grids: The grid of each axis, in axis order.
 
     Returns:
-        Read-only mapping of values.
+        The value on each axis, in axis order.
 
     """
     # Handle empty grids case (no actions)
     if not grids:
-        return frozendict({})
+        return ()
 
-    grids_shapes = tuple(len(grid) for grid in grids.values())
+    grids_shapes = tuple(len(grid) for grid in grids)
 
     nd_indices = vmapped_unravel_index(flat_indices, grids_shapes)
-    return frozendict(
-        {
-            name: grid[index]
-            for (name, grid), index in zip(grids.items(), nd_indices, strict=True)
-        }
-    )
+    return tuple(grid[index] for grid, index in zip(grids, nd_indices, strict=True))
+
+
+def lookup_arguments(
+    *, flat_indices: IntND, grids: Mapping[StateOrActionName, FloatND | IntND]
+) -> dict[str, IntND | tuple[FloatND | IntND, ...]]:
+    """The arguments of `_lookup_values_from_indices` for grids keyed by name."""
+    return {"flat_indices": flat_indices, "grids": tuple(grids.values())}
+
+
+def name_lookup_values[T](
+    *, grids: Mapping[StateOrActionName, FloatND | IntND], values: Iterable[T]
+) -> frozendict[StateOrActionName, T]:
+    """Key the values `_lookup_values_from_indices` returned by their grids' names."""
+    return frozendict(zip(grids, values, strict=True))
 
 
 # vmap jnp.unravel_index over the first axis of the `indices` argument, while holding

@@ -279,10 +279,10 @@ class SimulationEntryAllocations:
             )
             on_devices = arguments["solve_params"]
             if path[0] == EDGES:
-                # A live view, so each placed source counts toward the next
+                # Recorded at once, so each placed source counts toward the next
                 # placement's footprint.
-                placed.setdefault(EDGES, frozendict(placed_edges))
                 placed_edges[path[-1]] = on_devices
+                placed[EDGES] = frozendict(placed_edges)
             else:
                 placed[path[0]] = on_devices
         flat = frozendict(placed)
@@ -294,7 +294,7 @@ class SimulationEntryAllocations:
     ) -> None:
         """Admit only actual query consumers' copies, retaining every source."""
         views: dict[RegimeName, FlatParams] = {}
-        self.solve_parameter_views = frozendict(views)
+        self.solve_parameter_views = frozendict()
         self._stages["query_solve_params"] = views
         for owner, regime in regimes.items():
             namespaces = frozenset(
@@ -319,16 +319,16 @@ class SimulationEntryAllocations:
                 for path, values in namespace_values.items()
                 if path[0] == EDGES
             }
-            if edges:
-                parameters[EDGES] = frozendict(edges)
-            view = frozendict(parameters)
-            # Publish the live containers before transfers. A later refusal keeps
-            # originals and completed copies owned until the public call closes.
-            views[owner] = view
+            # Publish the originals before the transfers and each copy as it
+            # completes. A later refusal keeps originals and completed copies
+            # owned until the public call closes.
+            originals = self._publish_query_view(
+                views=views, owner=owner, parameters=parameters, edges=edges
+            )
             devices = regime.solution.placed_devices()
             if not regime.solution.sharded_state_names:
                 devices = devices[:1]
-            for path, values in flat_namespaces(view):
+            for path, values in tuple(flat_namespaces(originals)):
                 if path[-1] not in namespaces:
                     continue
                 live = self.snapshot()
@@ -345,6 +345,26 @@ class SimulationEntryAllocations:
                     edges[path[-1]] = copied
                 else:
                     parameters[path[0]] = copied
+                self._publish_query_view(
+                    views=views, owner=owner, parameters=parameters, edges=edges
+                )
+
+    def _publish_query_view(
+        self,
+        *,
+        views: dict[RegimeName, FlatParams],
+        owner: RegimeName,
+        parameters: Mapping[str, FlatRegimeParams | FlatEdgeParams],
+        edges: Mapping[RegimeName, FlatRegimeParams],
+    ) -> FlatParams:
+        """Record one consumer's parameters as they stand and return them."""
+        view = cast(
+            "FlatParams",
+            frozendict({**parameters, **({EDGES: frozendict(edges)} if edges else {})}),
+        )
+        views[owner] = view
+        self.solve_parameter_views = frozendict(views)
+        return view
 
     def copy_solution_leaf(self, *, leaf: jax.Array, label: str) -> jax.Array:
         """Admit and own a private copy in its original source layout."""

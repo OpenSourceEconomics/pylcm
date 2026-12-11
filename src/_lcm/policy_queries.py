@@ -1152,7 +1152,7 @@ def build_policy_query_kernel(
         "_chunks": CoreProgram(
             name="_chunks",
             function=_QueryChunks(
-                source=_source_chunk(width=chunk_size),
+                source=_source_chunk(width=chunk_size, names=root_space.state_names),
                 cores=frozendict(cores),
                 schedule=schedule,
                 raw_sources=_own_raw_evaluation_sources(
@@ -1599,11 +1599,14 @@ class _SourceChunk:
     """Gather a padded source chunk under native compiler/placement admission."""
 
     width: int
+    names: tuple[str, ...]
+    """The source's state names in the order of its value axes."""
 
     def __call__(
         self, *, states: Mapping[str, FloatND | IntND], start: IntND
     ) -> tuple[dict[str, FloatND | IntND], BoolND]:
-        extents = tuple(value.size for value in states.values())
+        # `states` is a compiled program's argument and has no order of its own.
+        extents = tuple(states[name].size for name in self.names)
         size = math.prod(extents)
         positions = jnp.arange(self.width, dtype=jnp.int32) + start
         indices = (
@@ -1613,17 +1616,17 @@ class _SourceChunk:
         )
         return (
             {
-                name: value[index]
-                for (name, value), index in zip(states.items(), indices, strict=True)
+                name: states[name][index]
+                for name, index in zip(self.names, indices, strict=True)
             },
             positions < size,
         )
 
 
 @functools.cache
-def _source_chunk(*, width: int) -> _SourceChunk:
-    """Reuse the identical width-only gather without retaining source arrays."""
-    return _SourceChunk(width=width)
+def _source_chunk(*, width: int, names: tuple[str, ...]) -> _SourceChunk:
+    """Reuse the identical gather without retaining source arrays."""
+    return _SourceChunk(width=width, names=names)
 
 
 @dataclass(frozen=True, kw_only=True)

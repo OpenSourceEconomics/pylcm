@@ -113,7 +113,7 @@ def _operation_case(
         _lookup_values_from_indices,
         {
             "flat_indices": jnp.asarray([0, 3, 7, 12, 1, 14], dtype=jnp.int32),
-            "grids": frozendict({"saving": jnp.arange(3.0), "labour": jnp.arange(5.0)}),
+            "grids": (jnp.arange(3.0), jnp.arange(5.0)),
         },
         ("flat_indices",),
     )

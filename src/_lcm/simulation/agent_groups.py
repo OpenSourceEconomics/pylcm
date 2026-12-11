@@ -13,7 +13,6 @@ A row holding a code outside the state's grid starts where the state is
 irrelevant, never enters a regime carrying it, and joins the first code's group.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -29,8 +28,8 @@ from _lcm.execution.value_transfer import (
     classify_value_transfer,
     resolve_value_transfer,
 )
-from _lcm.typing import RegimeName, StateName
-from lcm.typing import FloatND, ValueND
+from _lcm.typing import PeriodToRegimeToVArr, RegimeName, StateName
+from lcm.typing import ValueND
 
 # Program family named by the binding a grouped read's view selects with.
 _FAMILY = "simulation"
@@ -73,7 +72,7 @@ class ComponentValueSource(Protocol):
         """
         ...
 
-    def acquire(self, *, code: int) -> frozendict[int, frozendict[RegimeName, FloatND]]:
+    def acquire(self, *, code: int) -> PeriodToRegimeToVArr:
         """Return the code's values on the device, by period and regime."""
         ...
 
@@ -85,7 +84,7 @@ class ComponentValueSource(Protocol):
         """Delete the code's device values after its simulation failed."""
         ...
 
-    def values(self) -> Mapping[int, Mapping[RegimeName, FloatND]]:
+    def values(self) -> PeriodToRegimeToVArr:
         """Return the complete logical value store, once every code is released."""
         ...
 

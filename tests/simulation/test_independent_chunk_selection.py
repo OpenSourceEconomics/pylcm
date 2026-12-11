@@ -303,12 +303,8 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
                 "flat_indices": jax.ShapeDtypeStruct(
                     (width,), jnp.int32, sharding=layout
                 ),
-                "grids": frozendict(
-                    {
-                        "consumption": jax.ShapeDtypeStruct(
-                            grid.shape, grid.dtype, sharding=layout
-                        )
-                    }
+                "grids": (
+                    jax.ShapeDtypeStruct(grid.shape, grid.dtype, sharding=layout),
                 ),
             },
             agent_arg_names=("flat_indices",),

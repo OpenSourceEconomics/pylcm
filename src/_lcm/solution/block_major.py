@@ -85,7 +85,7 @@ from lcm._solver_api.stores import ArtifactStore, ValueStore, _ValueStoreBoundar
 from lcm.exceptions import ExecutionPlanningError
 
 if TYPE_CHECKING:
-    type _ComponentBlocks = frozendict[int, frozendict[RegimeName, jax.Array]]
+    type _ComponentBlocks = Mapping[int, Mapping[RegimeName, jax.Array]]
 else:
     # A component's blocks are read and deleted by the schedule itself; the
     # runtime annotation check must not walk them while they are being retired.
@@ -673,9 +673,7 @@ class RetainedComponentValues:
             raise ExecutionPlanningError(msg)
         return value
 
-    def upload(
-        self, *, code: int
-    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
+    def upload(self, *, code: int) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
         """Place one retained component back on the devices it was solved on.
 
         Raises:
@@ -868,7 +866,7 @@ def delete_blocks(*, blocks: _ComponentBlocks) -> None:
 
 def _nested(
     *, flat: Mapping[_Coordinate, jax.Array]
-) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
+) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
     """Return `(period, regime) -> array` as `period -> regime -> array`."""
     nested: dict[int, dict[RegimeName, jax.Array]] = {}
     for (period, regime), array in sorted(flat.items()):
@@ -986,7 +984,7 @@ class ComponentSchedule:
 
     def solve_component(
         self, *, code: int
-    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
+    ) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
         """Run one component through every period; its values stay on the device.
 
         Raises:
@@ -1097,7 +1095,7 @@ class SolvingComponentValues:
     def __init__(self, *, schedule: ComponentSchedule) -> None:
         """Wrap a schedule whose components have not been solved."""
         self._schedule = schedule
-        self._live: dict[int, frozendict[int, frozendict[RegimeName, jax.Array]]] = {}
+        self._live: dict[int, Mapping[int, Mapping[RegimeName, jax.Array]]] = {}
         # Codes retained at acquisition, whose live values are uploaded copies.
         self._read_back: set[int] = set()
 
@@ -1116,9 +1114,7 @@ class SolvingComponentValues:
         """Return the selected codes, or `None` when every code is solved."""
         return self._schedule.agent_codes
 
-    def acquire(
-        self, *, code: int
-    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
+    def acquire(self, *, code: int) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
         """Solve the code's component and return its values on the device.
 
         Under host storage the solve has already moved the values to the host,
@@ -1175,7 +1171,7 @@ class UploadedComponentValues:
         retained.coverage.fail_if_incomplete()
         self._retained = retained
         self._store = store
-        self._live: dict[int, frozendict[int, frozendict[RegimeName, jax.Array]]] = {}
+        self._live: dict[int, Mapping[int, Mapping[RegimeName, jax.Array]]] = {}
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1187,9 +1183,7 @@ class UploadedComponentValues:
         """Every code's agents are simulated from a complete retention."""
         return
 
-    def acquire(
-        self, *, code: int
-    ) -> frozendict[int, frozendict[RegimeName, jax.Array]]:
+    def acquire(self, *, code: int) -> Mapping[int, Mapping[RegimeName, jax.Array]]:
         """Upload the code's retained values onto their solve layout."""
         values = self._retained.upload(code=code)
         self._live[code] = values

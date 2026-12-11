@@ -59,6 +59,7 @@ from lcm.typing import ActionName, ReferenceName, RegimeName
 lazy from _lcm.simulation.simulate import (
     _lookup_values_from_indices,
     _reads_egm_policy_first,
+    name_lookup_values,
     policy_first_operation,
 )
 
@@ -274,7 +275,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         indices, _, current_shocks, _ = prepared_decision
         decoder_arguments = {
             "flat_indices": indices,
-            "grids": _shared_tree(tree=base.actions, devices=devices),
+            "grids": tuple(_shared_tree(tree=base.actions, devices=devices).values()),
         }
         decoded = runtime.operations.prepare_abstract(
             function=_lookup_values_from_indices,
@@ -287,7 +288,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             memory=decoded.memory,
             arguments=frozendict(decoder_arguments),
         )
-        actions = decoded.executable.out_info
+        actions = name_lookup_values(
+            grids=base.actions, values=decoded.executable.out_info
+        )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
         actions, _, _ = cast(
             "_FiniteDecisionOutput",
@@ -446,7 +449,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 "flat_indices": _placed_abstract(
                     leaf=indices, sharding=agent if indices.ndim else shared
                 ),
-                "grids": _shared_tree(tree=base.actions, devices=devices),
+                "grids": tuple(
+                    _shared_tree(tree=base.actions, devices=devices).values()
+                ),
             }
         )
         agent_arg_names = ("flat_indices",) if indices.ndim else ()
@@ -465,19 +470,20 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                     memory=decoded.memory,
                 ),
             )
-            actions = decoded.executable.out_info
+            decoded_info = decoded.executable.out_info
         else:
-            actions = cast(
-                "Mapping[ActionName, ShapeDtypePytree]",
-                runtime.operations.lower_abstract(
-                    function=_lookup_values_from_indices,
-                    arguments=decoder_arguments,
-                    agent_arg_names=agent_arg_names,
-                    devices=devices,
-                    wave=wave,
-                    label=f"{name} action decoder (period {period})",
-                ),
+            decoded_info = runtime.operations.lower_abstract(
+                function=_lookup_values_from_indices,
+                arguments=decoder_arguments,
+                agent_arg_names=agent_arg_names,
+                devices=devices,
+                wave=wave,
+                label=f"{name} action decoder (period {period})",
             )
+        actions = name_lookup_values(
+            grids=base.actions,
+            values=cast("tuple[ShapeDtypePytree, ...]", decoded_info),
+        )
     for family in ("transition", "route"):
         program = getattr(regime.simulation.programs, family).get(period)
         if program is None:

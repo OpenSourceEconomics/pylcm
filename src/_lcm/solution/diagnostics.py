@@ -363,8 +363,8 @@ def _raise_first_nan_row(
     *,
     logger: logging.Logger,
     diagnostic_rows: list[_DiagnosticRow],
-    solution: frozendict[int, frozendict[RegimeName, FloatND]],
-    partial_solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    solution: PeriodToRegimeToVArr,
+    partial_solution: PeriodToRegimeToVArr,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -391,8 +391,8 @@ def _raise_at(
     *,
     logger: logging.Logger,
     row: _DiagnosticRow,
-    solution: frozendict[int, frozendict[RegimeName, FloatND]],
-    partial_solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    solution: PeriodToRegimeToVArr,
+    partial_solution: PeriodToRegimeToVArr,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -486,7 +486,7 @@ def _states_for_period(
 def _reconstruct_next_regime_to_V_arr(
     *,
     period: int,
-    solution: frozendict[int, frozendict[RegimeName, FloatND]],
+    solution: PeriodToRegimeToVArr,
 ) -> frozendict[RegimeName, FloatND]:
     """Recreate the rolling `next_regime_to_V_arr` that was used at `period`.
 
