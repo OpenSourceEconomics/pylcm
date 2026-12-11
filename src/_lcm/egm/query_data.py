@@ -95,7 +95,7 @@ class EGMQueryData:
 
     def leaves(self) -> frozendict[tuple[str, ...], NumericQueryLeaf]:
         """Expose original array objects under their declared nested field paths."""
-        return frozendict(dict(_query_record_leaves(record=self, prefix=())))
+        return frozendict(_query_record_leaves(record=self, prefix=()))
 
 
 type QueryRecord = EGMQueryData | EGMLiquidCornerData

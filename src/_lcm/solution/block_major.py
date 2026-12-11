@@ -424,7 +424,7 @@ class RetainedComponentValues:
         self._coverage = ComponentCoverage(
             state_name=state_name, codes=codes, entries=frozenset(layouts)
         )
-        self._layouts = frozendict(dict(layouts))
+        self._layouts = frozendict(layouts)
         self._coordinates: tuple[_Coordinate, ...] = ()
         self._budget_bytes = budget_bytes
         # A block is a NumPy array, or a pinned host array when the solve kept

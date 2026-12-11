@@ -161,7 +161,7 @@ class ProfiledSimulationOperations:
         # so the `unsafe_buffer_pointer` barrier over the operands is not repeated.
         argument_footprint = measure_buffer_footprint(tree=arguments)
         placed = place_simulation_arguments(
-            arguments=frozendict(dict(sorted(arguments.items()))),
+            arguments=frozendict(sorted(arguments.items())),
             agent_arg_names=agent_arg_names,
             value_reads=(),
             devices=devices,
@@ -578,7 +578,7 @@ def _validated_static_arguments(
     _validated_operation_function(function)
     if any(type(name) is not str for name in (*arguments, *static_arguments)):
         raise ExecutionPlanningError("Operation argument names must be strings.")
-    static = frozendict(dict(sorted(static_arguments.items())))
+    static = frozendict(sorted(static_arguments.items()))
     for value in static.values():
         _static_identity(value)
     if arguments.keys() & static.keys():

@@ -682,10 +682,10 @@ def _split_codes(
         msg = "Every assignment code must be an exact original integer code."
         raise ExecutionPlanningError(msg)
     failures = []
-    unknown = sorted({code for job in jobs for code in job} - set(codes))
+    unknown = sorted({*job for job in jobs} - set(codes))
     if unknown:
         failures.append(f"codes {unknown!r} are not codes of the state {codes!r}")
-    assigned = [code for job in jobs for code in job]
+    assigned = [*job for job in jobs]
     repeated = sorted({code for code in assigned if assigned.count(code) > 1})
     if repeated:
         failures.append(f"codes {repeated!r} are assigned twice")
@@ -1599,5 +1599,5 @@ def _rebuild_data(
         keyed = fields_by_name.get(
             PERSISTED_FIELD_NAMES.get(field.name, field.name), {}
         )
-        values[field.name] = keyed[None] if None in keyed else frozendict(dict(keyed))
+        values[field.name] = keyed[None] if None in keyed else frozendict(keyed)
     return PeriodRegimeSimulationData(**values)  # ty: ignore[invalid-argument-type]

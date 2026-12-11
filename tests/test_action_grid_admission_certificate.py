@@ -29,9 +29,7 @@ def action_grid_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.action_grid_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return frozendict(
-        {name: frozendict(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 def test_action_grid_controls_preserve_historical_mutation_populations() -> None:

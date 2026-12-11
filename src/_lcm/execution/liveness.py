@@ -131,7 +131,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
     @property
     def remaining_counts(self) -> Mapping[ArtifactKey, int]:
         """Return an immutable snapshot of the planned counts for inspection."""
-        return frozendict(dict(self._remaining_by_artifact))
+        return frozendict(self._remaining_by_artifact)
 
     @property
     def retained_artifacts(self) -> frozenset[ArtifactKey]:

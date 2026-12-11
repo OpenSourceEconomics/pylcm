@@ -494,7 +494,7 @@ def mutation_catalog() -> list[Mutation]:
                     func_name="_build_target_continuation",
                     name="weight_functions",
                     occurrence=1,
-                    expression="frozendict(dict(bundle))",
+                    expression="frozendict(bundle)",
                 ),
             ),
             Mutation(

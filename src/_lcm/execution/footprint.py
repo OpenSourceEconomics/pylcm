@@ -427,7 +427,7 @@ def _walk_wave(
     only then do the accesses of the wave commit.
     """
     snapshot = frozendict(
-        {group: frozendict(dict(members)) for group, members in live.items()}
+        {group: frozendict(members) for group, members in live.items()}
     )
     for unit in wave:
         _fail_if_period_disagrees(unit=unit, period=period)

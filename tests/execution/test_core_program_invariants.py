@@ -117,7 +117,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=function,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=CoreExecutionRequirements(
             reduced_axes=(
                 ReducedAxis(
@@ -158,7 +158,7 @@ def _value_program(
     return MaterializedCoreProgram(
         name="main",
         function=_core_with_values,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=CoreExecutionRequirements(
             reduced_axes=(
                 ReducedAxis(

@@ -348,7 +348,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                     for regime_name in regimes
                 }
             ),
-            artifact_descriptors=frozendict(dict(authority.artifact_descriptors)),
+            artifact_descriptors=frozendict(authority.artifact_descriptors),
             value_schemas=frozendict(
                 {
                     (period, regime_name): ValueArraySchema(
@@ -393,7 +393,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     object.__setattr__(
         result,
         "_artifact_authority",
-        frozendict(dict(authority.artifacts)),
+        frozendict(authority.artifacts),
     )
     object.__setattr__(
         result,

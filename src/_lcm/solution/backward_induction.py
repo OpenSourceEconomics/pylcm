@@ -2556,7 +2556,7 @@ def _dated_continuation_templates(
     """Inventory every concrete producer schema under its actual date."""
     return frozendict(
         {
-            name: frozendict(dict(spec.templates_by_period))
+            name: frozendict(spec.templates_by_period)
             for name, regime in regimes.items()
             if (spec := regime.solution.continuation_spec) is not None
             and spec.templates_by_period
@@ -4316,7 +4316,7 @@ class _CellBudgetError(WorkspaceBudgetError):
         super().__init__(message)
         self.triple = triple
         self.reservation_bytes = reservation_bytes
-        self.reservations_by_width = frozendict(dict(reservations_by_width or {}))
+        self.reservations_by_width = frozendict(reservations_by_width or {})
         self.budget_bytes = budget_bytes
         self.floor_bytes = floor_bytes
         self.host_fits = host_fits
@@ -4444,9 +4444,9 @@ def _swap_in_written_periods(
 ) -> None:
     """Replace written periods' host copies by the entries reading them from disk."""
     for period in written:
-        solution[period.period] = frozendict(dict(period.values))
+        solution[period.period] = frozendict(period.values)
         if period.policies:
-            simulation_policies[period.period] = frozendict(dict(period.policies))
+            simulation_policies[period.period] = frozendict(period.policies)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -6216,7 +6216,7 @@ def _bounded_plan(
     executable = compiled_by_width[_width_key(widths=widths)]
     memory = memory_by_compiled_id[id(executable)]
     return WorkspacePlan(
-        widths=frozendict(dict(widths)),
+        widths=frozendict(widths),
         peak_bytes=memory.peak_bytes,
         reservation_bytes=memory.reservation_bytes,
         compiled=executable,
@@ -7188,7 +7188,7 @@ class _LazyCandidateFrontier:
             raise ExecutionPlanningError(msg)
         resolved = resolve_core_program_candidates(
             program=frontier.program,
-            tile_widths=(frozendict(dict(widths)),),
+            tile_widths=(frozendict(widths),),
             input_transfer_plan=frontier.transfer_plan,
             abstract_inputs=True,
         )[0]
@@ -8617,8 +8617,8 @@ def _attach_resolved_output_layout(
     name: str,
 ) -> PlannedCore:
     """Carry one node's resolved output and input plans to runtime dispatch."""
-    tile_widths = frozendict(dict(tile_widths))
-    internal_input_templates = frozendict(dict(internal_input_templates))
+    tile_widths = frozendict(tile_widths)
+    internal_input_templates = frozendict(internal_input_templates)
     return PlannedCore(
         compiled=compiled,
         layout=layout,

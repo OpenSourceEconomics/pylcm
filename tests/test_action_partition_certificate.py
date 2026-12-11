@@ -29,9 +29,7 @@ def action_partition_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.action_partition_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return frozendict(
-        {name: frozendict(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 def test_action_partition_controls_are_complete_and_disjoint() -> None:

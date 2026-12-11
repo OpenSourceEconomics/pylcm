@@ -148,7 +148,7 @@ class ActionOutput:
     """Immutable mapping of action names to their scalar or per-agent values."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "actions", frozendict(dict(self.actions)))
+        object.__setattr__(self, "actions", frozendict(self.actions))
 
 
 @runtime_checkable

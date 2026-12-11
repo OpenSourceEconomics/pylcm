@@ -179,8 +179,8 @@ class QueryRead:
 
     def __post_init__(self) -> None:
         """Snapshot caller containers before any closure is constructed."""
-        object.__setattr__(self, "projection", frozendict(dict(self.projection)))
-        object.__setattr__(self, "operand_paths", frozendict(dict(self.operand_paths)))
+        object.__setattr__(self, "projection", frozendict(self.projection))
+        object.__setattr__(self, "operand_paths", frozendict(self.operand_paths))
         for name in (
             "state_inputs",
             "physical_inputs",
@@ -366,19 +366,17 @@ class QueryNode:
 
     def __post_init__(self) -> None:
         """Freeze edges and require the actual canonical target authority."""
-        object.__setattr__(self, "inputs", frozendict(dict(self.inputs)))
-        object.__setattr__(self, "state_updates", frozendict(dict(self.state_updates)))
-        object.__setattr__(
-            self, "gated_channels", frozendict(dict(self.gated_channels))
-        )
+        object.__setattr__(self, "inputs", frozendict(self.inputs))
+        object.__setattr__(self, "state_updates", frozendict(self.state_updates))
+        object.__setattr__(self, "gated_channels", frozendict(self.gated_channels))
         object.__setattr__(self, "ancestors", tuple(self.ancestors))
         object.__setattr__(
-            self, "source_projection", frozendict(dict(self.source_projection))
+            self, "source_projection", frozendict(self.source_projection)
         )
         object.__setattr__(
             self,
             "observation_sources",
-            frozendict(dict(self.observation_sources)),
+            frozendict(self.observation_sources),
         )
         object.__setattr__(self, "observation_counts", tuple(self.observation_counts))
         if len(self.observation_sources) != len(self.observation_counts):
@@ -397,7 +395,7 @@ class QueryNode:
             "composition_action_targets",
             frozendict(
                 {
-                    identifier: frozendict(dict(targets))
+                    identifier: frozendict(targets)
                     for identifier, targets in self.composition_action_targets.items()
                 }
             ),
@@ -407,7 +405,7 @@ class QueryNode:
             "composition_action_adjustments",
             frozendict(
                 {
-                    identifier: frozendict(dict(adjustments))
+                    identifier: frozendict(adjustments)
                     for identifier, adjustments in (
                         self.composition_action_adjustments.items()
                     )
@@ -3076,10 +3074,7 @@ class _PolicyQueryKernel:
         from _lcm.outside_values import _TableArguments  # noqa: PLC0415
 
         frozen = frozendict(
-            {
-                name: frozendict(dict(values))
-                for name, values in fixed_flat_params.items()
-            }
+            {name: frozendict(values) for name, values in fixed_flat_params.items()}
         )
         builders = frozendict(
             {

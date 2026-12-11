@@ -406,7 +406,7 @@ def resolve_execution_config(
         sharded_states=frozenset(config.sharded_states),
         axis_widths=model_wide_widths,
         axis_widths_by_regime=widths_by_regime,
-        axis_width_ceilings=frozendict(dict(config.axis_width_ceilings)),
+        axis_width_ceilings=frozendict(config.axis_width_ceilings),
         covered_axes=frozenset(config.covered_axes),
         device_memory_bytes=hardware.device_memory_bytes,
         requested_device_memory_bytes=requested_bytes,
@@ -417,10 +417,10 @@ def resolve_execution_config(
         halve_on_materialised_gather=config.halve_on_materialised_gather,
         width_search=config.width_search,
         simulation_sharding=config.simulation_sharding,
-        invariant_block_widths=frozendict(dict(config.invariant_block_widths)),
+        invariant_block_widths=frozendict(config.invariant_block_widths),
         invariant_block_schedule=config.invariant_block_schedule,
         value_storage=config.value_storage,
-        action_partitions=frozendict(dict(config.action_partitions)),
+        action_partitions=frozendict(config.action_partitions),
     )
     if requested_bytes is not None:
         summary = resolved.device_memory_budget_summary()
@@ -878,26 +878,24 @@ def build_core_plan_record(
         state_extents=frozendict(
             dict(zip(state_names, value_shape, strict=False)) if named else {}
         ),
-        selected_block=(
-            None if selected_block is None else frozendict(dict(selected_block))
-        ),
+        selected_block=(None if selected_block is None else frozendict(selected_block)),
         logical_value_shape=tuple(value_shape),
         physical_value_shape=tuple(value_sharding.shard_shape(tuple(value_shape))),
         device_ids=tuple(sorted(device.id for device in value_sharding.device_set)),
-        axis_extents=frozendict(dict(axis_extents)),
-        widths=frozendict(dict(widths)),
+        axis_extents=frozendict(axis_extents),
+        widths=frozendict(widths),
         dispatch=frozendict(
             {
                 name: "dense" if widths.get(name, 1) >= extent else "streamed"
                 for name, extent in axis_extents.items()
             }
         ),
-        stored_owner_bytes=frozendict(dict(stored_owner_bytes)),
+        stored_owner_bytes=frozendict(stored_owner_bytes),
         resident_bytes=resident_bytes,
         active_replica_bytes=transfers["active_replica_bytes"],
         logical_gathered_bytes=transfers["logical_gathered_bytes"],
         transfer_workspace_bytes=transfers["transfer_workspace_bytes"],
-        period_transfer_scratch_bytes=frozendict(dict(period_transfer_scratch_bytes)),
+        period_transfer_scratch_bytes=frozendict(period_transfer_scratch_bytes),
         compiler_peak_bytes=compiler_peak_bytes,
         compiler_reservation_bytes=compiler_reservation_bytes,
         compiled_collectives=count_hlo_collectives(hlo_text=hlo_text),
@@ -949,7 +947,7 @@ def count_hlo_collectives(*, hlo_text: str | None) -> frozendict[str, int]:
     counts: dict[str, int] = {}
     for match in _HLO_COLLECTIVE.finditer(hlo_text or ""):
         counts[match["opcode"]] = counts.get(match["opcode"], 0) + 1
-    return frozendict(dict(sorted(counts.items())))
+    return frozendict(sorted(counts.items()))
 
 
 def _jsonable(value: _RecordField) -> JSONValue:

@@ -1049,7 +1049,7 @@ def _base_productmap_batched(
         _ProductMapBatched(
             func=func,
             product_axes=product_axes,
-            batch_sizes=frozendict(dict(batch_sizes)),
+            batch_sizes=frozendict(batch_sizes),
             bound_summary=bound_summary,
         ),
     )

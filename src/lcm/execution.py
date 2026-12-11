@@ -472,7 +472,7 @@ def _frozen_nested(
     """Copy a validated mapping, and each mapping value, into read-only mappings."""
     return frozendict(
         {
-            key: frozendict(dict(value)) if isinstance(value, Mapping) else value
+            key: frozendict(value) if isinstance(value, Mapping) else value
             for key, value in mapping.items()
         }
     )

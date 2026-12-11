@@ -315,7 +315,7 @@ class Product:
 
     @beartype(conf=SHOCK_CONF)
     def __init__(self, **per_shock_rule: ScalarRule) -> None:
-        object.__setattr__(self, "rules", frozendict(dict(per_shock_rule)))
+        object.__setattr__(self, "rules", frozendict(per_shock_rule))
 
 
 @beartype(conf=SHOCK_CONF)
@@ -467,7 +467,7 @@ class ShockGroup:
             for law in self.shocks.values()
         ):
             raise ShockDeclarationError("Every shock must declare a supported law.")
-        object.__setattr__(self, "shocks", frozendict(dict(self.shocks)))
+        object.__setattr__(self, "shocks", frozendict(self.shocks))
         continuous = {
             name for name, law in self.shocks.items() if not isinstance(law, Discrete)
         }

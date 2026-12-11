@@ -250,7 +250,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
 
     A law or helper that reads `period` reads it through `clock_grids`.
     """
-    groups = frozendict(dict(shocks))
+    groups = frozendict(shocks)
     names = (
         frozenset(
             name

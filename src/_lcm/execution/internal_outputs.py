@@ -97,8 +97,8 @@ def resolve_producer(
     return ResolvedProducer(
         name=program.name,
         function=program.function,
-        internal_input_templates=frozendict(dict(templates)),
-        static_kwargs=frozendict(dict(program.static_kwargs)),
+        internal_input_templates=frozendict(templates),
+        static_kwargs=frozendict(program.static_kwargs),
         internal_outputs=program.internal_outputs,
         abstract_output=jax.eval_shape(invocation, **program.arguments, **templates),
     )

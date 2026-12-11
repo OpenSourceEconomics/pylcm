@@ -648,7 +648,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         fixed_reservation=frozendict(permanent),
         output_reservation=frozendict(output_bank),
         host_stages=host_stages,
-        axis_widths=frozendict(dict(widths)),
+        axis_widths=frozendict(widths),
         setup_reservation=frozendict(setup),
     )
 

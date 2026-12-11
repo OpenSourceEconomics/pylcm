@@ -522,7 +522,7 @@ def _query_arguments(
                 context=CoreBuildContext(
                     state_action_space=replace(
                         context.state_action_space,
-                        states=frozendict(dict(states)),
+                        states=frozendict(states),
                     ),
                     next_regime_to_V_arr=values.get(period + 1, {}),
                     next_regime_to_continuation={},

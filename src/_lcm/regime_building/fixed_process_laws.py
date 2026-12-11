@@ -87,14 +87,14 @@ def bind_fixed_process_laws(
 
     """
     if not fixed_params:
-        return frozendict(dict(user_regimes)), fixed_params, frozenset()
+        return frozendict(user_regimes), fixed_params, frozenset()
 
     params_flat = flatten_regime_namespace(fixed_params)
     bound_values, consumed_keys = _resolve_process_law_params(
         user_regimes=user_regimes, params_flat=params_flat
     )
     if not bound_values:
-        return frozendict(dict(user_regimes)), fixed_params, frozenset()
+        return frozendict(user_regimes), fixed_params, frozenset()
 
     bound_regimes = {
         regime_name: _bind_regime(

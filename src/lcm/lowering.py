@@ -34,7 +34,7 @@ class PeriodCandidate:
             raise ExecutionPlanningError("Candidate regime and core must be nonempty.")
         if any(type(width) is not int or width <= 0 for width in self.widths.values()):
             raise ExecutionPlanningError("Candidate widths must be positive integers.")
-        object.__setattr__(self, "widths", frozendict(dict(self.widths)))
+        object.__setattr__(self, "widths", frozendict(self.widths))
 
 
 @dataclass(frozen=True, kw_only=True)

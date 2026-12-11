@@ -293,7 +293,7 @@ def _fold_output(
     }
     engine_values = {
         **supplied,
-        EDGE_REF_V_ARG: frozendict(dict(solution[1])),
+        EDGE_REF_V_ARG: frozendict(solution[1]),
         EDGE_REF_PARAMS_ARG: flat_params,
     }
     edge_fold = edge.fold_at(period=1).combine

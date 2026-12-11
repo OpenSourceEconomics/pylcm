@@ -8,7 +8,6 @@ lookups several build stages share.
 
 from collections import Counter
 from collections.abc import Iterable, Mapping
-from itertools import chain
 from typing import TypeVar, cast, overload
 
 from _lcm.params.mapping_leaf import LeafEntry
@@ -48,8 +47,7 @@ def ensure_containers_are_immutable[K, V](
 
 def find_duplicates(*containers: Iterable[T]) -> set[T]:
     """Return elements that appear more than once across all containers."""
-    combined = chain.from_iterable(containers)
-    counts = Counter(combined)
+    counts = Counter(*container for container in containers)
     return {v for v, count in counts.items() if count > 1}
 
 

@@ -494,7 +494,7 @@ def _reconstruct_next_regime_to_V_arr(
     `period + 1`, which are the only ones those programs read; the last period
     reads none.
     """
-    return frozendict(dict(solution.get(period + 1, {})))
+    return frozendict(solution.get(period + 1, {}))
 
 
 def _warn_inf_rows(

@@ -605,7 +605,7 @@ class SimulationRuntime:
             )
             with nested_phase(name="simulation_compilation"):
                 compiled = dataclasses.replace(
-                    compile_candidate(widths), widths=frozendict(dict(widths))
+                    compile_candidate(widths), widths=frozendict(widths)
                 )
             if isinstance(compiled.executable, jax.stages.Compiled):
                 compiled = _with_compiler_memory(compiled=compiled)
@@ -632,7 +632,7 @@ class SimulationRuntime:
             compiled=CompiledSimulationProgram(
                 executable=executable,
                 static_kwargs=frozendict({}),
-                widths=frozendict(dict(widths)),
+                widths=frozendict(widths),
             )
         )
         with self.lock:
@@ -1180,5 +1180,5 @@ def _build_context(
         flat_params={},
         period=period,
         ages=None,
-        call_arguments=frozendict(dict(sorted(arguments.items()))),
+        call_arguments=frozendict(sorted(arguments.items())),
     )

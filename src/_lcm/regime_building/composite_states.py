@@ -149,7 +149,7 @@ def lower_composite_states(
 
     """
     if not composite_states:
-        return frozendict(dict(regimes)), frozendict({}), frozenset()
+        return frozendict(regimes), frozendict({}), frozenset()
     if len(composite_states) > 1:
         msg = f"Only one composite state is supported; got {sorted(composite_states)}."
         raise ModelInitializationError(msg)

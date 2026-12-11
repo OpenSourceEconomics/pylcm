@@ -105,7 +105,7 @@ class CompositionSimulationPlan:
 
     def __post_init__(self) -> None:
         """Retain a stable destination roster independent of caller mutation."""
-        object.__setattr__(self, "participating", frozendict(dict(self.participating)))
+        object.__setattr__(self, "participating", frozendict(self.participating))
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         """Bind target operands without assuming they are ordinary edge targets."""
@@ -113,7 +113,7 @@ class CompositionSimulationPlan:
             self,
             fixed_flat_params=frozendict(
                 {
-                    owner: frozendict(dict(values))
+                    owner: frozendict(values)
                     for owner, values in fixed_flat_params.items()
                 }
             ),

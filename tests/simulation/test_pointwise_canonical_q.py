@@ -143,7 +143,7 @@ def test_pointwise_canonical_q_at_the_grid_argmax_action_reproduces_its_value() 
             for name in action_names
         }
     )
-    next_regime_to_V_arr = frozendict(dict(period_to_regime_to_V_arr[period + 1]))
+    next_regime_to_V_arr = frozendict(period_to_regime_to_V_arr[period + 1])
 
     executor = SimulationRuntime(
         execution=model._execution,

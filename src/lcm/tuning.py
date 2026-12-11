@@ -220,7 +220,7 @@ class TunedSettings:
             changed=raw["changed"],
             reason=raw["reason"],
             axis_widths=_decode_axis_widths(raw["axis_widths"]),
-            axis_width_ceilings=frozendict(dict(raw["axis_width_ceilings"])),
+            axis_width_ceilings=frozendict(raw["axis_width_ceilings"]),
             ulp_allowance=raw["ulp_allowance"],
             baseline_ulp_gap=raw["baseline_ulp_gap"],
             baseline_resolved_widths=tuple(raw["baseline_resolved_widths"]),
@@ -850,7 +850,7 @@ def _decode_axis_widths(
     """Freeze decoded axis widths the way `ExecutionConfig` stores them."""
     return frozendict(
         {
-            axis: width if isinstance(width, int) else frozendict(dict(width))
+            axis: width if isinstance(width, int) else frozendict(width)
             for axis, width in raw.items()
         }
     )

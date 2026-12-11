@@ -402,7 +402,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 "sim_policy": jax.tree.map(
                     partial(_abstract_policy_leaf, devices=devices), policy
                 ),
-                "states": frozendict(dict(_shared_tree(tree=current, devices=devices))),
+                "states": frozendict(_shared_tree(tree=current, devices=devices)),
                 "canonical_states": frozendict(
                     dict(_shared_tree(tree=states, devices=devices))
                 ),

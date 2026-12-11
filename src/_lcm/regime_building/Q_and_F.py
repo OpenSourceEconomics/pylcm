@@ -2036,7 +2036,7 @@ def _get_pointwise_gated_interpolator(
         landing_counter=landing_counter,
         landing_counter_args=tuple(sorted(landing_counter_args)),
         fallback_checks=fallback_checks,
-        process_nodes=frozendict(dict(process_nodes)),
+        process_nodes=frozendict(process_nodes),
         arg_names=tuple(outer_arg_names),
     )
 

@@ -1770,7 +1770,7 @@ def _read_external_replay(
     )
     try:
         replay_output = reader(
-            states=frozendict(dict(states)),
+            states=frozendict(states),
             fallback_actions=fallback_actions,
         )
     except Exception as error:
@@ -3459,14 +3459,14 @@ def _read_egm_policy_first(
     dtypes = tuple((name, jnp.dtype(action_dtypes[name]).name) for name in action_names)
     operands = {
         "sim_policy": sim_policy,
-        "states": frozendict(dict(states)),
-        "canonical_states": frozendict(dict(canonical_states)),
+        "states": frozendict(states),
+        "canonical_states": frozendict(canonical_states),
         "next_regime_to_V_arr": next_regime_to_V_arr,
         "flat_params": flat_params,
         "period": jnp.asarray(period, dtype=jnp.int32),
         "age": age,
         "in_regime": in_regime,
-        "referenced_value_kwargs": frozendict(dict(referenced_value_kwargs)),
+        "referenced_value_kwargs": frozendict(referenced_value_kwargs),
     }
     if memory is None:
         output = _policy_first_program(
@@ -3612,7 +3612,7 @@ def _policy_first_body(
                 regime=regime,
                 canonical_states=canonical_states,
                 action_names=action_names,
-                next_regime_to_V_arr=frozendict(dict(next_regime_to_V_arr)),
+                next_regime_to_V_arr=frozendict(next_regime_to_V_arr),
                 flat_params=flat_params,
                 referenced_value_kwargs=referenced_value_kwargs,
                 period=period,
@@ -3640,7 +3640,7 @@ def _policy_first_body(
         regime=regime,
         canonical_states=canonical_states,
         action_names=action_names,
-        next_regime_to_V_arr=frozendict(dict(next_regime_to_V_arr)),
+        next_regime_to_V_arr=frozendict(next_regime_to_V_arr),
         flat_params=flat_params,
         referenced_value_kwargs=referenced_value_kwargs,
         period=period,

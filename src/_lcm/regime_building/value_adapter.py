@@ -930,7 +930,7 @@ def _adapt_age_specialized(
         entry,
         build=AdaptedBuild(
             build=entry.build,
-            value_grids=frozendict(dict(value_grids)),
+            value_grids=frozendict(value_grids),
             encode=encode,
         ),
     )

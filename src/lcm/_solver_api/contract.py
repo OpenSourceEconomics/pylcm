@@ -441,7 +441,7 @@ class SolutionMetadata:
             raise ValueError(
                 "SolutionMetadata.value_schemas contains an invalid coordinate."
             )
-        object.__setattr__(self, "solver_types", frozendict(dict(self.solver_types)))
+        object.__setattr__(self, "solver_types", frozendict(self.solver_types))
         object.__setattr__(self, "value_schemas", frozendict(value_schemas))
         identities = dict(self.solver_identities) or {
             regime: SolverIdentity(

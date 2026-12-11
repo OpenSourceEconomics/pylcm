@@ -125,7 +125,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=_hard_max_core,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=CoreExecutionRequirements(
             reduced_axes=(_axis() if axis is None else axis,)
         ),
@@ -239,7 +239,7 @@ def _value_consumer_program(
     return MaterializedCoreProgram(
         name="main",
         function=_unused_value_consumer_core,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=CoreExecutionRequirements(value_reads=accesses),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,

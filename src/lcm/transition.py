@@ -283,10 +283,10 @@ class Transition:
                 f"regimes to source-age selectors; got {self.targets!r}."
             )
         else:
-            object.__setattr__(self, "targets", frozendict(dict(self.targets)))
+            object.__setattr__(self, "targets", frozendict(self.targets))
         object.__setattr__(self, "law", snapshot_transition_containers(self.law))
-        object.__setattr__(self, "gates", frozendict(dict(self.gates)))
-        object.__setattr__(self, "roles", frozendict(dict(self.roles)))
+        object.__setattr__(self, "gates", frozendict(self.gates))
+        object.__setattr__(self, "roles", frozendict(self.roles))
 
 
 @overload
@@ -597,7 +597,7 @@ class JointTransition:
                 )
             object.__setattr__(self, "support", _freeze_joint_support(self.support))
 
-        object.__setattr__(self, "outputs", frozendict(dict(self.outputs)))
+        object.__setattr__(self, "outputs", frozendict(self.outputs))
 
 
 @dataclass(frozen=True)
@@ -989,7 +989,7 @@ class ByAge:
                     law_by_period.setdefault(step, self._default)
         return ResolvedSchedule(
             ages=ages,
-            law_by_period=frozendict(dict(sorted(law_by_period.items()))),
+            law_by_period=frozendict(sorted(law_by_period.items())),
         )
 
 

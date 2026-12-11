@@ -333,7 +333,7 @@ class SimulationProcessGrids:
                 )
             )
         self.bindings[binding_key] = _GridBinding(
-            parameters=frozendict(dict(parameters)), key=key
+            parameters=frozendict(parameters), key=key
         )
         return self.grids[key]
 

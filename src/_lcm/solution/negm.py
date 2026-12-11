@@ -1995,7 +1995,7 @@ class _CreditedCoHShifts:
                 cost_arg_names=self.cost_arg_names,
                 durable_state_name=self.durable_state_name,
                 outer_post_decision=self.outer_post_decision,
-                params=frozendict(dict(params)),
+                params=frozendict(params),
             ),
             no_adjustment_func=self.no_adjustment_func,
         )

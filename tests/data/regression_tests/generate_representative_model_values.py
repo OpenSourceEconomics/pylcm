@@ -235,10 +235,7 @@ def write_regression_solution(output: Path) -> None:
     with output.open("wb") as stream:
         cloudpickle.dump(
             frozendict(
-                {
-                    period: frozendict(dict(by_regime))
-                    for period, by_regime in values.items()
-                }
+                {period: frozendict(by_regime) for period, by_regime in values.items()}
             ),
             stream,
         )

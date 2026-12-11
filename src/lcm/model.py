@@ -2334,7 +2334,7 @@ class Model:
         self._fixed_component_splits = frozendict(
             dict(state["_fixed_component_splits"])
         )
-        self._composite_states = frozendict(dict(state.get("_composite_states", {})))
+        self._composite_states = frozendict(state.get("_composite_states", {}))
         if "durable_identity" not in state:
             self.durable_identity = True
         if "_time" not in state:

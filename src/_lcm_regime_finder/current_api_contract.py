@@ -28,14 +28,14 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '8b605c446a3f246daee1ee95d5a843af8f3e23194c9877e25a6cb597e555aa29'
+_TRANSITION_FILE = '916103a6d08195f8d75e69d8ed44b1200c455f0808232460a0de497819da860b'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
-    '32a4248fa6cba1f3a10c7fd09ca2ca89004a142b073c180c73408ffe5a2a6bb8',
+    '12d58bba740b4a0d8cf842fecbc7e249562d5aa5603de1af675ef3ba78a591c4',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -66,7 +66,7 @@ _AUTHORITIES = {
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('41b271bc0869a68b615a64478d9127358000cc280b5f1e95796b99494c618e8a',
-         ('f041c6814e6e1f065aea4b0faa6db4ad1f86c7ee9fcefd381b635b89eeffd9b1',)),
+         ('9975e278ecddab43ee0a3222b3cad51bbd4dc3cd18c60d04808da113914faf5e',)),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -85,14 +85,14 @@ _AUTHORITIES = {
     # The finder reads `targets`, `law`, `gates` and `arrivals` of this class;
     # `validate_original_types` refuses a non-empty `roles`.
     "lcm.transition.Transition": (
-        "9f077896108a1d1ac64e9111a439a7a13f8a872613267a2eac52c6848334bec7",
+        "15a71ffc7516ce6bcc9d5c8accf1a7fdfef89a352d2a84ba655e6d5b6203fcec",
         (_TRANSITION_FILE,),
     ),
 }
 
 _NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({
-        ('f041c6814e6e1f065aea4b0faa6db4ad1f86c7ee9fcefd381b635b89eeffd9b1',
+        ('9975e278ecddab43ee0a3222b3cad51bbd4dc3cd18c60d04808da113914faf5e',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),

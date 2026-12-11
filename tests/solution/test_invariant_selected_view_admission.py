@@ -184,7 +184,7 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only,
-        arguments=frozendict(dict(args)),
+        arguments=frozendict(args),
         static_kwargs=frozendict({}),
         requirements=requirements,
         output_roles=VALUE,

@@ -1428,7 +1428,7 @@ def _prepare_payload(
         array.flags.writeable = False
         arrays.append(array)
     return _PreparedPayload(
-        identity=frozendict(dict(identity)),
+        identity=frozendict(identity),
         payload_kind=(
             "array" if tree.num_leaves == 1 and tuple(leaf_paths) == ((),) else "pytree"
         ),
@@ -1465,7 +1465,7 @@ def _prepare_canonical_artifact_payload(
         array.flags.writeable = False
         arrays.append(array)
     return _PreparedPayload(
-        identity=frozendict(dict(identity)),
+        identity=frozendict(identity),
         payload_kind=canonical.payload_kind,
         leaf_paths=canonical.leaf_paths,
         leaves=tuple(arrays),
@@ -1869,7 +1869,7 @@ def _lazy_entry(  # noqa: C901, PLR0912
             address=address,
             label=label,
             payload_kind=payload_kind,
-            identity=frozendict(dict(identity)),
+            identity=frozendict(identity),
             leaves=tuple(leaves),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -3186,8 +3186,8 @@ class _SolutionArchiveFile:
         """
         snapshot = _prepare_solution_for_save(
             solution=solution,
-            written_values=frozendict(dict(written)),
-            written_artifacts=frozendict(dict(artifact_entries)),
+            written_values=frozendict(written),
+            written_artifacts=frozendict(artifact_entries),
         )
         with self._file.lock:
             # A written artifact the result does not persist leaves the file, so

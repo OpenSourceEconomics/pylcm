@@ -534,14 +534,14 @@ def prepare_model_structure(
     except ValueError as error:
         raise ModelInitializationError(str(error)) from error
     return PreparedModelStructure(
-        original_periods_by_regime=frozendict(dict(original_periods_by_regime)),
+        original_periods_by_regime=frozendict(original_periods_by_regime),
         composition_action_function_demand=composition_action_function_demand,
         value_periods_by_regime=None
         if value_periods_by_regime is None
-        else frozendict(dict(value_periods_by_regime)),
+        else frozendict(value_periods_by_regime),
         query_periods_by_phase=frozendict(
             {
-                phase: frozendict(dict(steps))
+                phase: frozendict(steps)
                 for phase, steps in query_periods_by_phase.items()
             }
         ),
@@ -553,16 +553,16 @@ def prepare_model_structure(
         reachability=reachability,
         active_periods_by_regime=active_periods_by_regime,
         gated_source_periods=gated_source_periods,
-        declared_transitions=frozendict(dict(declared_transitions)),
-        demanded_edge_laws=frozendict(dict(demanded_edge_laws)),
-        declared_edge_vocabulary=frozendict(dict(declared_edge_vocabulary)),
+        declared_transitions=frozendict(declared_transitions),
+        demanded_edge_laws=frozendict(demanded_edge_laws),
+        declared_edge_vocabulary=frozendict(declared_edge_vocabulary),
         post_decision_shocks=frozendict(
             {
-                name: frozendict(dict(processes))
+                name: frozendict(processes)
                 for name, processes in (post_decision_shocks or {}).items()
             }
         ),
-        broadcast_variables=frozendict(dict(broadcast_variables or {})),
+        broadcast_variables=frozendict(broadcast_variables or {}),
     )
 
 
@@ -5128,13 +5128,13 @@ def _finish_solution_phase(
             law=laws[regime_name],
             grid_schedule=grid_schedule,
         ),
-        solver_period_group_keys=frozendict(dict(solver_kernels.period_group_keys)),
+        solver_period_group_keys=frozendict(solver_kernels.period_group_keys),
         validation_regime_transition_probs=validation_regime_transition_probs,
         compute_intermediates=compute_intermediates,
         continuation_spec=continuation_spec,
         external_replay_route=external_replay_route,
         replay_unsupported=solver_kernels.replay_route is DeclaredReplay.UNSUPPORTED,
-        artifact_authorities=frozendict(dict(solver_kernels.artifact_authorities)),
+        artifact_authorities=frozendict(solver_kernels.artifact_authorities),
         param_checks=solver_kernels.param_checks,
         pareto_weights=pareto_weights,
         submesh_device_ids=submesh_device_ids,
@@ -6910,7 +6910,7 @@ def _process_regime_core(
 
     """
     flat_grids = flatten_regime_namespace(all_grids)
-    normalized_constraints = frozendict(dict(constraints))
+    normalized_constraints = frozendict(constraints)
 
     # The canonical regime transition rides in the bundles as each target's
     # `"next_regime"` cell. Cells are not state laws: split them off before

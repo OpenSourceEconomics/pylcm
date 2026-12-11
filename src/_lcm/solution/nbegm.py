@@ -2545,7 +2545,7 @@ class _RideAlongNBEGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the two scoped programs."""
-        programs = frozendict(dict(self._core_programs))
+        programs = frozendict(self._core_programs)
         if tuple(programs) != ("main", "replay"):
             msg = (
                 "A ride-along NB-EGM kernel publishes exactly the programs 'main' "
@@ -3765,7 +3765,7 @@ def _branch_bindings(
     names = tuple(name for name, _ in discrete_actions)
     code_sets = tuple(codes for _, codes in discrete_actions)
     return tuple(
-        frozendict(dict(zip(names, combination, strict=True)))
+        frozendict(zip(names, combination, strict=True))
         for combination in itertools.product(*code_sets)
     )
 
@@ -9273,7 +9273,7 @@ class _NBEGMCellSolver:
                 "Owned NB ride points require continuous literal-floor "
                 "ordinary-child cells without extra feasibility boundaries."
             )
-        cell = frozendict(dict(zip(statics.ride_names, ride_values, strict=True)))
+        cell = frozendict(zip(statics.ride_names, ride_values, strict=True))
         branch_solver = _NBEGMBranchSolver(
             cell_solver=self,
             cell=cell,
@@ -9376,7 +9376,7 @@ class _NBEGMCellSolver:
             savings_grid=binder.savings_grid,
             cliff_savings=cliff_savings,
         )
-        cell = frozendict(dict(zip(statics.ride_names, ride_values, strict=True)))
+        cell = frozendict(zip(statics.ride_names, ride_values, strict=True))
 
         # With published jump breakpoints, the cell publishes each jump's preimage
         # and its exact one-sided value limits: the liquid query grid is augmented

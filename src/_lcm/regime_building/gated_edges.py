@@ -342,9 +342,7 @@ class _ProvenanceBuilder:
                 "tell which regime's parameters resolve them."
             )
             raise ValueError(msg)
-        return EdgeArgProvenance(
-            states=self._states, params=frozendict(dict(self._params))
-        )
+        return EdgeArgProvenance(states=self._states, params=frozendict(self._params))
 
 
 def _uncompiled_edge_callable(*_args: QAndFArg, **_kwargs: QAndFArg) -> NoReturn:

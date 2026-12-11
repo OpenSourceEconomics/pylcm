@@ -460,7 +460,7 @@ class _LazyReadMapping[K, V](Mapping[K, V]):
         entries: Mapping[K, V | _LazyEntry],
         read: Callable[[_LazyEntry], V] | None = None,
     ) -> None:
-        self.entries: frozendict[K, V | _LazyEntry] = frozendict(dict(entries))
+        self.entries: frozendict[K, V | _LazyEntry] = frozendict(entries)
         self._read = read
 
     def __getitem__(self, key: K) -> V:

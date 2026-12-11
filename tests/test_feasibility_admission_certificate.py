@@ -30,9 +30,7 @@ def feasibility_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.feasibility_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return frozendict(
-        {name: frozendict(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 _EXACT_COUNT_CONTROL_ERRORS = {

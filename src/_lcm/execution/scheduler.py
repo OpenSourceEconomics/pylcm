@@ -667,7 +667,7 @@ class PeriodTransferCache:
             ledger=self._ledger,
             registry=self._registry,
             artifacts=registered,
-            arrays_by_artifact=frozendict(dict(self._arrays)),
+            arrays_by_artifact=frozendict(self._arrays),
             pending_outputs=tuple(self._pending_outputs),
             closing_dispatch=dispatch,
             logger=self._logger,

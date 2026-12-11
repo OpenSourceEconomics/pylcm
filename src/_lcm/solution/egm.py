@@ -1563,7 +1563,7 @@ class _EGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the `main` program."""
-        programs = frozendict(dict(self._core_programs))
+        programs = frozendict(self._core_programs)
         if tuple(programs) != ("main",):
             msg = (
                 "An EGM kernel publishes exactly the program 'main'; got "

@@ -511,25 +511,25 @@ class CoreBuildContext:
         object.__setattr__(
             self,
             "next_regime_to_V_arr",
-            frozendict(dict(self.next_regime_to_V_arr)),
+            frozendict(self.next_regime_to_V_arr),
         )
         object.__setattr__(
             self,
             "next_regime_to_continuation",
-            frozendict(dict(self.next_regime_to_continuation)),
+            frozendict(self.next_regime_to_continuation),
         )
-        object.__setattr__(self, "flat_params", frozendict(dict(self.flat_params)))
+        object.__setattr__(self, "flat_params", frozendict(self.flat_params))
         if self.edge_regime_to_V_arr is not None:
             object.__setattr__(
                 self,
                 "edge_regime_to_V_arr",
-                frozendict(dict(self.edge_regime_to_V_arr)),
+                frozendict(self.edge_regime_to_V_arr),
             )
         if self.same_period_regime_to_V_arr is not None:
             object.__setattr__(
                 self,
                 "same_period_regime_to_V_arr",
-                frozendict(dict(self.same_period_regime_to_V_arr)),
+                frozendict(self.same_period_regime_to_V_arr),
             )
 
 
@@ -629,7 +629,7 @@ class CoreProgram:
         object.__setattr__(
             self,
             "retained_artifact_payload_types",
-            frozendict(dict(self.retained_artifact_payload_types)),
+            frozendict(self.retained_artifact_payload_types),
         )
         _validate_checked_variant(program=self)
 
@@ -1172,7 +1172,7 @@ def materialize_core_program(
         name=program.name,
         function=program.function,
         # A solver's argument builder may return any mapping; freeze a copy here.
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=program.requirements,
         output_roles=program.output_roles,
         disposition=program.disposition,

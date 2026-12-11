@@ -65,11 +65,11 @@ def make_eager_core(
         # Both trees were checked above to hold only shape descriptors.
         arguments=cast(
             "Mapping[ReferenceName, ShapeDtypePytree]",
-            frozendict(dict(program.arguments)),
+            frozendict(program.arguments),
         ),
         internal_input_templates=cast(
             "Mapping[ReferenceName, ShapeDtypePytree]",
-            frozendict(dict(internal_input_templates)),
+            frozendict(internal_input_templates),
         ),
         device=devices[0],
         mesh=mesh,

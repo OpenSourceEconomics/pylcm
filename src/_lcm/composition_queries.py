@@ -142,7 +142,7 @@ class _CompositionReducer:
                 "Composition action alternatives must fit stable int32 IDs."
             )
         for name in ("targets", "adjustments"):
-            object.__setattr__(self, name, frozendict(dict(getattr(self, name))))
+            object.__setattr__(self, name, frozendict(getattr(self, name)))
 
     def composition_actions(
         self,

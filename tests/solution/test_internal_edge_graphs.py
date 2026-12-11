@@ -393,7 +393,7 @@ def _chain(*, depth: int, planned: bool, reverse: bool) -> Mapping[str, CoreProg
             planned=planned and is_root,
         )
     if reverse:
-        return frozendict(dict(reversed(tuple(programs.items()))))
+        return frozendict(reversed(tuple(programs.items())))
     return frozendict(programs)
 
 

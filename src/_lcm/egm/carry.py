@@ -841,7 +841,7 @@ def shard_carry_template(
     from _lcm.engine import _build_regime_sharding  # noqa: PLC0415
 
     plan = _build_regime_sharding(
-        grids=frozendict(dict(grids)),
+        grids=frozendict(grids),
         sharded_state_names=sharded_state_names,
         devices=devices,
     )

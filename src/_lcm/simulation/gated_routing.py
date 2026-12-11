@@ -236,7 +236,7 @@ def simulation_gate_route(
             period_solution=edge_values[target],
         )
         if on_derived is not None:
-            on_derived({"same_period_mappings": frozendict(dict(mappings))})
+            on_derived({"same_period_mappings": frozendict(mappings)})
     outputs = route_gated_edges(
         regime=regime,
         fold_period=fold_period,
@@ -429,7 +429,7 @@ def substitute_gated_edge_continuations(
         `route_gated_edges` which edges fired.
     """
     if not regime.gated_edges:
-        return frozendict(dict(next_regime_to_V_arr)), frozendict({})
+        return frozendict(next_regime_to_V_arr), frozendict({})
     next_period_V = period_to_regime_to_V_arr.get(period + 1, frozendict({}))
     substituted = dict(next_regime_to_V_arr)
     same_period_mappings: dict[RegimeName, frozendict[RegimeName, FloatND]] = {}
@@ -456,8 +456,8 @@ def substitute_gated_edge_continuations(
         if on_derived is not None:
             on_derived(
                 {
-                    "same_period_mappings": frozendict(dict(same_period_mappings)),
-                    "next_values": frozendict(dict(substituted)),
+                    "same_period_mappings": frozendict(same_period_mappings),
+                    "next_values": frozendict(substituted),
                 }
             )
         wbar = _evaluate_edge_fold(
@@ -501,8 +501,8 @@ def substitute_gated_edge_continuations(
         if on_derived is not None:
             on_derived(
                 {
-                    "same_period_mappings": frozendict(dict(same_period_mappings)),
-                    "next_values": frozendict(dict(substituted)),
+                    "same_period_mappings": frozendict(same_period_mappings),
+                    "next_values": frozendict(substituted),
                 }
             )
     return frozendict(substituted), frozendict(same_period_mappings)
@@ -733,7 +733,7 @@ def route_gated_edges(
             states = _advance_states_for_agents(
                 states_per_regime=states,
                 next_states_per_regime=frozendict(
-                    {leg.realized_fallback.regime: frozendict(dict(fallback_states))}
+                    {leg.realized_fallback.regime: frozendict(fallback_states)}
                 ),
                 agent_indices=dissolving_mask,
             )

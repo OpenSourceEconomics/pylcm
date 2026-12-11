@@ -126,7 +126,7 @@ def _case(*, shared: bool) -> _Case:
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(
             value_reads=tuple(

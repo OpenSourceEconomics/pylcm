@@ -850,7 +850,7 @@ def apply_value_transfer_plan(
         raise TypeError(msg)
     transfers = tuple(plan)
     seen: set[tuple[str, tuple[str | int, ...]]] = set()
-    result = frozendict(dict(arguments))
+    result = frozendict(arguments)
     for transfer in transfers:
         if not isinstance(transfer, ResolvedValueTransfer):
             msg = "A value-transfer plan may contain only ResolvedValueTransfer items."

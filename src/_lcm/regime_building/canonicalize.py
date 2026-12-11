@@ -301,7 +301,7 @@ def _canonicalize_joint_transitions(
                     )
                 else:
                     owners[output] = kernel_name
-        canonical[target] = frozendict(dict(kernels))
+        canonical[target] = frozendict(kernels)
 
     return frozendict(canonical), errors
 

@@ -1415,7 +1415,7 @@ class _DCEGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require the two retention-scoped variants."""
-        programs = frozendict(dict(self._core_programs))
+        programs = frozendict(self._core_programs)
         if tuple(programs) != ("main", "replay"):
             msg = (
                 "A DC-EGM kernel publishes exactly 'main' and 'replay'; got "

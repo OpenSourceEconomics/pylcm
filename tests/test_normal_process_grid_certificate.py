@@ -29,9 +29,7 @@ def normal_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.normal_process_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return frozendict(
-        {name: frozendict(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 # Sources the nested, scalar-query and state-dependent borrowing corridor adds

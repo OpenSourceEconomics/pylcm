@@ -969,7 +969,7 @@ def test_solution_result_rejects_constructor_bypassed_nested_value_mapping() -> 
     malformed = replace(solution)
     bypassed_values = frozendict(
         {
-            period: frozendict(dict(regime_to_value))
+            period: frozendict(regime_to_value)
             for period, regime_to_value in solution.values.items()
         }
     )

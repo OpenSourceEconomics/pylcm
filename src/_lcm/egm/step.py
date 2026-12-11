@@ -378,7 +378,7 @@ def build_egm_step_functions(
         v_interpolation_info=own_v_info,
         euler_state_name=solver.continuous_state,
     )
-    own_discrete_action_values = frozendict(dict(state_action_space.discrete_actions))
+    own_discrete_action_values = frozendict(state_action_space.discrete_actions)
     # Process states whose distribution params arrive at runtime have their
     # grids resolved per solve; thread those resolved grids into the
     # continuation so a process-reading resources function integrates over the
@@ -598,8 +598,8 @@ def build_egm_step_functions(
             group_keys[step] = key
 
     return EGMStepBuild(
-        steps=frozendict(dict(sorted(result.items()))),
-        step_group_keys=frozendict(dict(sorted(group_keys.items()))),
+        steps=frozendict(sorted(result.items())),
+        step_group_keys=frozendict(sorted(group_keys.items())),
         carry_template=carry_template,
         stateful_targets=stateful_targets_union,
         row_discrete_state_names=own_discrete_state_names,

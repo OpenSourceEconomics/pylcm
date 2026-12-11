@@ -102,7 +102,7 @@ def _negm_route_context(*, phase: str) -> ConstraintRouteContext:
         phase=phase,  # ty: ignore[invalid-argument-type]
         functions=cast(
             "EconFunctionsMapping",
-            frozendict(dict(_NEGM_REGIME.functions)),
+            frozendict(_NEGM_REGIME.functions),
         ),
         variables=_NEGM_VARIABLES,
         flat_param_names=frozenset(),

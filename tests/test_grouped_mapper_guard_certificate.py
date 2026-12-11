@@ -29,9 +29,7 @@ def grouped_guard_mutations() -> Mapping[str, Mapping[str, str]]:
     population = direct_flow.grouped_guard_mutation_specs(
         repo_root=Path(__file__).parents[1]
     )
-    return frozendict(
-        {name: frozendict(dict(spec)) for name, spec in population.items()}
-    )
+    return frozendict({name: frozendict(spec) for name, spec in population.items()})
 
 
 def test_grouped_guard_population_is_independent() -> None:

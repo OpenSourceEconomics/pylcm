@@ -327,7 +327,7 @@ def _recover_factor(
     )
     valid &= mixed_valid
     return (
-        frozendict(dict(zip(group.shocks, independent, strict=True))),
+        frozendict(zip(group.shocks, independent, strict=True)),
         valid,
         jnp.any(jnp.diag(factor) == 0) | mixed,
     )

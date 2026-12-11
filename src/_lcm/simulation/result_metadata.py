@@ -252,7 +252,7 @@ def _compute_metadata(
         regime_to_joint_normals=frozendict(
             {name: _output_joint_laws(regime) for name, regime in regimes.items()}
         ),
-        randomness=frozendict(dict(randomness)),
+        randomness=frozendict(randomness),
     )
 
 

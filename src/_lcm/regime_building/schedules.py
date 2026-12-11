@@ -1305,7 +1305,7 @@ def _period_dispatch(
     case_by_period: tuple[int, ...],
 ) -> Callable[..., FloatND | IntND]:
     """Evaluate the case callable selected for the current period."""
-    names = tuple(sorted({name for names in case_names for name in names}))
+    names = tuple(sorted({*names for names in case_names}))
     return _with_signature(
         _PeriodDispatch(
             cases=cases,
@@ -1657,7 +1657,7 @@ def _masked(
 def _period_sum(parts: tuple[UserFunction, ...]) -> Callable[..., FloatND]:
     """Sum of period-masked cells whose periods never overlap."""
     part_names = tuple(_argument_names(part) for part in parts)
-    names = tuple(sorted({name for names in part_names for name in names}))
+    names = tuple(sorted({*names for names in part_names}))
     return _with_signature(
         _PeriodSum(parts=parts, part_names=part_names),
         names=_with_period(names),

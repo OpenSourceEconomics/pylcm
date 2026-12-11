@@ -872,7 +872,7 @@ def _joint_phase_closure(
     Being the least fixed point of both operators, the result is the same for
     either `phase_order`.
     """
-    grown = frozendict(dict(kept))
+    grown = frozendict(kept)
     while True:
         before = grown
         for phase_name in phase_order:

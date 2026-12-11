@@ -681,7 +681,7 @@ def _device_substitution(
             f"({tuple(device.id for device in given)!r})."
         )
         raise ValueError(msg)
-    return frozendict(dict(zip(recorded_ids, given, strict=True)))
+    return frozendict(zip(recorded_ids, given, strict=True))
 
 
 def _substitute_sharding(

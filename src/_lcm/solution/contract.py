@@ -801,7 +801,7 @@ class SolutionKernels:
             object.__setattr__(
                 self,
                 "query_input_authorities",
-                frozendict(dict(self.query_input_authorities)),
+                frozendict(self.query_input_authorities),
             )
         if self.continuation_reader_capabilities is not None:
             object.__setattr__(
@@ -809,18 +809,16 @@ class SolutionKernels:
                 "continuation_reader_capabilities",
                 frozendict(
                     {
-                        period: frozendict(dict(targets))
+                        period: frozendict(targets)
                         for period, targets in (
                             self.continuation_reader_capabilities.items()
                         )
                     }
                 ),
             )
+        object.__setattr__(self, "period_kernels", frozendict(self.period_kernels))
         object.__setattr__(
-            self, "period_kernels", frozendict(dict(self.period_kernels))
-        )
-        object.__setattr__(
-            self, "period_group_keys", frozendict(dict(self.period_group_keys))
+            self, "period_group_keys", frozendict(self.period_group_keys)
         )
         authorities = dict(self.artifact_authorities)
         if any(

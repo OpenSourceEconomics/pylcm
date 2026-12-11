@@ -45,7 +45,7 @@ def eager_program(
     return ResolvedCoreProgram(
         name="main",
         function=function,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,

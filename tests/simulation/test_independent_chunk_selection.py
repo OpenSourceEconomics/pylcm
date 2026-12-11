@@ -111,7 +111,7 @@ def _selector(
                 {device: costs[n_agents, widths["action_product"]]}
             ),
             output_reservation=frozendict({device: 5}),
-            axis_widths=frozendict(dict(widths)),
+            axis_widths=frozendict(widths),
         )
         profiles.append(profile)
         return profile
@@ -487,8 +487,8 @@ class _UnpinnedTile:
             "runtime": SimpleNamespace(
                 execution=SimpleNamespace(
                     device_memory_bytes=max_block + 20,
-                    axis_widths=frozendict(dict(axis_widths)),
-                    axis_width_ceilings=frozendict(dict(axis_width_ceilings)),
+                    axis_widths=frozendict(axis_widths),
+                    axis_width_ceilings=frozendict(axis_width_ceilings),
                     device_memory_cap_note=lambda: "",
                 )
             ),
@@ -552,7 +552,7 @@ class _UnpinnedTile:
                     }
                 ),
                 output_reservation=frozendict({device: 5}),
-                axis_widths=frozendict(dict(widths)),
+                axis_widths=frozendict(widths),
             )
 
         monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", profile_widths)

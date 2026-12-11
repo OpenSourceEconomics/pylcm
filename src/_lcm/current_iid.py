@@ -234,7 +234,7 @@ class CurrentIIDDrawPlan:
             addressed_bases.update(addressed)
             resolved_bases.update(override.bases)
             source_params[name] = source_law_params(binding=binding, supplied=supplied)
-            source_inputs[name] = frozendict(dict(inputs))
+            source_inputs[name] = frozendict(inputs)
             base = jnp.stack(tuple(override.bases.values()))[None]
             realised, _ = binding.group._realise(  # noqa: SLF001 - shared internal law kernel
                 base_nodes=base,

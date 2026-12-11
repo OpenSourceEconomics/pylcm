@@ -248,7 +248,7 @@ def admit_invariant_blocking(
 
     """
     if not block_widths:
-        return frozendict(dict(regimes))
+        return frozendict(regimes)
     if schedule is InvariantBlockSchedule.BLOCK_MAJOR:
         _fail_if_a_regime_drops_the_component_state(
             regimes=regimes, block_widths=block_widths
@@ -274,7 +274,7 @@ def admit_invariant_blocking(
         or regime.simulation.external_replay_route is not None
         for regime in regimes.values()
     ):
-        return frozendict(dict(regimes))
+        return frozendict(regimes)
     route = AgentGroupingRoute(
         state_name=state_name,
         codes=component.codes,

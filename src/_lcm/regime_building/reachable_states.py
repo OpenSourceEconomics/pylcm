@@ -138,7 +138,7 @@ def enumerate_reachable_states(
         ),
         union=tuple(sorted(set().union(*by_node.values()))),
         carriers=carriers,
-        skipped_constraints=frozendict(dict(sorted(evaluator.skipped.items()))),
+        skipped_constraints=frozendict(sorted(evaluator.skipped.items())),
     )
 
 

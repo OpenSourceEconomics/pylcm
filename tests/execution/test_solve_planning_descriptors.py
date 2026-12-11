@@ -53,7 +53,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=_identity,
-        arguments=frozendict(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=CoreExecutionRequirements(),
         output_roles="value",
         disposition=CoreExecutionDisposition.PLANNED,

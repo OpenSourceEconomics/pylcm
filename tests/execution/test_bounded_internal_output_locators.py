@@ -271,7 +271,7 @@ def _planned_cores(
             state_order=("wealth",),
             output_roles=program.output_roles,
         )
-        inputs = frozendict(dict(templates)) if name == "consumer" else frozendict({})
+        inputs = frozendict(templates) if name == "consumer" else frozendict({})
         compiled = (
             jax.jit(program.function, out_shardings=layout.out_shardings)
             .lower(**program.arguments, **inputs)

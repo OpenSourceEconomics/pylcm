@@ -160,7 +160,7 @@ def policy_prepare_arguments(
     return {
         "payload": payload,
         # A copy of a concrete or an abstract mapping is that same kind of tree.
-        "states": cast("PytreeValue | ShapeDtypePytree", frozendict(dict(states))),
+        "states": cast("PytreeValue | ShapeDtypePytree", frozendict(states)),
         "params": params,
         "age": age,
     }
@@ -183,7 +183,7 @@ def policy_rank_arguments(
         "payload": payload,
         "bank": bank,
         "canonical_states": cast(
-            "PytreeValue | ShapeDtypePytree", frozendict(dict(canonical_states))
+            "PytreeValue | ShapeDtypePytree", frozendict(canonical_states)
         ),
         "params": params,
         "age": age,

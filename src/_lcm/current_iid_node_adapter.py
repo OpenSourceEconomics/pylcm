@@ -714,7 +714,7 @@ def adapt_declaration(
             {name: group for name, group in shocks.items() if name not in adapted}
         ),
         NodeAxisAdapter(
-            declared_groups=frozendict(dict(shocks)),
+            declared_groups=frozendict(shocks),
             groups=frozendict(adapted),
             processes=frozendict(processes),
             regime_shocks=frozendict(
@@ -906,7 +906,7 @@ def _realise_group_paths(
             "supplied physical value lies outside the law's support, or a base "
             "coordinate is not finite."
         )
-    return frozendict(dict(physical))
+    return frozendict(physical)
 
 
 # Realisation programs by shock group and override kinds. A model's groups are

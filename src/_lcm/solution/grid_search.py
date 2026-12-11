@@ -1006,7 +1006,7 @@ class _FlattenBoundedGridSearch:
                 "A runtime-bound core must produce mandatory integrity records."
             )
         outputs = cast("tuple[jax.Array, ...]", result.output)
-        flags = tuple(flag for status in result.bound_status for flag in status)
+        flags = tuple(*status for status in result.bound_status)
         if self.landings:
             return (*outputs[:-1], *flags, outputs[-1])
         return (*outputs, *flags)
@@ -1037,7 +1037,7 @@ class _GridSearchPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot and require the one mathematical GridSearch core family."""
-        programs = frozendict(dict(self._core_programs))
+        programs = frozendict(self._core_programs)
         blocked = bool(programs) and all(
             program.invariant_binding is not None
             and program.invariant_binding.family == "main"

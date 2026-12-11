@@ -61,7 +61,7 @@ class _Builder:
     def __call__(self, context: CoreBuildContext) -> Mapping[str, PytreeValue]:
         """Return the fixed arguments, ignoring the build context."""
         del context
-        return frozendict(dict(self.arguments))
+        return frozendict(self.arguments)
 
 
 def _core[Ignored](**_kwargs: Ignored) -> jax.Array:

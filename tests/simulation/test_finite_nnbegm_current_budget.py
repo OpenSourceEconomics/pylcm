@@ -180,7 +180,7 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
         age=age,
         canonical_states=states,
         action_names=regime.simulation.action_names,
-        next_regime_to_V_arr=frozendict(dict(solution.values[1])),
+        next_regime_to_V_arr=frozendict(solution.values[1]),
         referenced_value_kwargs=frozendict({}),
     )
     assert type(ranked) is tuple
@@ -232,7 +232,7 @@ def test_public_finite_replay_retains_invalid_flags_for_an_excluded_bank(
         **states,
         consumption=bank[0][0],
         investment=bank[1][0],
-        next_regime_to_V_arr=frozendict(dict(solution.values[1])),
+        next_regime_to_V_arr=frozendict(solution.values[1]),
         **flat,
         period=jnp.int32(0),
         age=model.ages.values[0],

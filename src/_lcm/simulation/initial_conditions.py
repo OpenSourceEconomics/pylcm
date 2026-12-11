@@ -2151,7 +2151,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     # substituted. The base grid's `to_jax()` raises for runtime-supplied
     # `IrregSpacedGrid`s declared with `pass_points_at_runtime=True`, so the
     # validator must read points from `state_action_space(regime_params=...)`.
-    flat_regime_params = frozendict(dict(regime_params))
+    flat_regime_params = frozendict(regime_params)
     state_action_space = (
         regime.solution.state_action_space(
             regime_params=flat_regime_params,
