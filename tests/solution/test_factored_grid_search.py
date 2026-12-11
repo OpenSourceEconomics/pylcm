@@ -27,7 +27,8 @@ from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.context import ModelContext
 from _lcm.bellman_compiler.ir import facts
-from _lcm.bellman_compiler.ir.graph import BellmanIR, Period
+from _lcm.bellman_compiler.ir import params as ir_params
+from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.primitives import tables
 from _lcm.bellman_compiler.solver import (
@@ -44,6 +45,7 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.grids import Grid
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
+from _lcm.typing import ArgumentTree
 from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
 from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
@@ -81,6 +83,8 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
     )
 
     return {
+        # composition actions under `Consent` (the singles' formation, with a
+        # counterparty) and `PCOnActions` (the couple's divorce)
         "collective_household": lambda: (
             collective_household.get_model(
                 n_periods=4, wealth_n_points=8, consumption_n_points=6
@@ -146,6 +150,10 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         "phased_law": fm.phased_model,
         "grid_points_from_params": fm.runtime_points_model,
         "switching_cost": fm.switching_cost_model,
+        "switching_cost_changed": functools.partial(fm.switching_cost_model, "changed"),
+        "switching_cost_function": functools.partial(
+            fm.switching_cost_model, "cost_function"
+        ),
         "two_targets": fm.two_target_model,
         "couple_equal_weights": fm.couple_model,
         "couple_pareto_weights": lambda: fm.couple_model(
@@ -908,16 +916,44 @@ def _swapped_twice(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:
     return jnp.log(a) - 0.4 * w + 0.1 * b
 
 
+def _constant_summand(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:  # noqa: ARG001
+    return jnp.log(c) - 0.4 * w + 0.7
+
+
+def _crra(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:  # noqa: ARG001
+    return (c ** (1 - 2.0) - 1) / (1 - 2.0) - 0.4 * w
+
+
+def _leisure_product(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:  # noqa: ARG001
+    return jnp.log(c) + 0.3 * (1 - w)
+
+
+def _negated(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:  # noqa: ARG001
+    return jnp.log(c) - 0.1 * w + 0.3 * ~(w == 1)
+
+
+def _integer_cast(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:
+    return jnp.log(c) - 0.4 * w + 0.1 * x.astype(int)
+
+
+def _select(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:
+    return jnp.where(w > 0, 1.0, -x) + jnp.log(c) - 3.0
+
+
+def _quadratic(*, c: ValueND, w: ValueND, x: ValueND) -> ValueND:
+    return -((c - x) ** 2) + w * x - 3.0
+
+
 # Utility bodies of `c`, `w` and `x`; some read only two of them.
 _SPLIT_BODIES: dict[str, Callable[..., ValueND]] = {
-    "constant_summand": lambda *, c, w, x: jnp.log(c) - 0.4 * w + 0.7,  # noqa: ARG005
-    "crra": lambda *, c, w, x: (c ** (1 - 2.0) - 1) / (1 - 2.0) - 0.4 * w,  # noqa: ARG005
-    "leisure_product": lambda *, c, w, x: jnp.log(c) + 0.3 * (1 - w),  # noqa: ARG005
-    "negated": lambda *, c, w, x: jnp.log(c) - 0.1 * w + 0.3 * ~(w == 1),  # noqa: ARG005
-    "integer_cast": lambda *, c, w, x: jnp.log(c) - 0.4 * w + 0.1 * x.astype(int),
+    "constant_summand": _constant_summand,
+    "crra": _crra,
+    "leisure_product": _leisure_product,
+    "negated": _negated,
+    "integer_cast": _integer_cast,
     "loop": _swapped_twice,
-    "select": lambda *, c, w, x: jnp.where(w > 0, 1.0, -x) + jnp.log(c) - 3.0,
-    "quadratic": lambda *, c, w, x: -((c - x) ** 2) + w * x - 3.0,
+    "select": _select,
+    "quadratic": _quadratic,
 }
 
 
@@ -956,6 +992,98 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
             n_ulp=_N_ULP,
             operand_magnitude=float(max(np.max(np.abs(np.asarray(v))) for v in values)),
         )
+
+
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_split_terms_sum_to_the_utility_of_each_model(
+    *, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each model's split utility terms sum to its unsplit utility at random points.
+
+    Every period group is lowered with `additive_split` and without; at random grid
+    points (states, actions and draws, shocks and members included) and random
+    parameter values, the term factors of the one sum to those of the other. The
+    identity holds for any parameter values, so they are drawn from the shapes.
+    """
+    whole = _term_irs(case=case, monkeypatch=monkeypatch, disabled=("additive_split",))
+    split = _term_irs(case=case, monkeypatch=monkeypatch, disabled=())
+    assert split.keys() == whole.keys()
+    rng = np.random.default_rng(0)
+    for key, (flat, ir_whole) in whole.items():
+        _, ir_split = split[key]
+        variables = {**ir_whole.vars, **ir_split.vars}
+        with ir_params.runtime(_random_params(flat=flat, seed=len(key[1]))):
+            for _ in range(5):
+                values = {
+                    name: jnp.asarray(var.values)[rng.integers(var.size)]
+                    for name, var in variables.items()
+                }
+                period = jnp.asarray(key[1][0], jnp.int32)
+                np.testing.assert_allclose(
+                    np.asarray(_terms_sum(ir=ir_split, values=values, period=period)),
+                    np.asarray(_terms_sum(ir=ir_whole, values=values, period=period)),
+                    rtol=1e-12,
+                    atol=1e-12,
+                    equal_nan=True,
+                    err_msg=f"{key}",
+                )
+
+
+def _term_irs(
+    *, case: str, monkeypatch: pytest.MonkeyPatch, disabled: tuple[str, ...]
+) -> dict[tuple[RegimeName, tuple[int, ...]], tuple[FlatParamsView, BellmanIR]]:
+    """Solve `case` with `disabled` rules; return each group's parameters and IR."""
+    irs: dict[tuple[RegimeName, tuple[int, ...]], tuple[FlatParamsView, BellmanIR]] = {}
+    options = functools.partial(PlanOptions, disable_rules=disabled)
+
+    def recording(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+        log: Callable[[str], None] | None = None,
+    ) -> CompiledGroup:
+        group = _COMPILE_GROUP(
+            ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts, log=log
+        )
+        irs[(regime, tuple(periods))] = (ctx.flat, group.plan.ir)
+        return group
+
+    with monkeypatch.context() as patch:
+        patch.setattr(program, "PlanOptions", options)
+        patch.setattr(program, "compile_group", recording)
+        with _factored_regimes():
+            model, model_params = CASES[case]()
+        model.solve(params=model_params, log_level="off")
+    return irs
+
+
+def _terms_sum(
+    *, ir: BellmanIR, values: Mapping[VarName, ValueND], period: Period
+) -> ValueND:
+    """Return the sum of the IR's term factors at `values`."""
+    terms = [
+        jnp.asarray(f.fn(values=values, period=period))
+        for f in ir.factors
+        if f.kind == "term" and f.fn is not None
+    ]
+    return sum(terms, start=jnp.asarray(0.0))
+
+
+def _random_params(*, flat: FlatParamsView, seed: int) -> FlatParamsView:
+    """Return concrete parameters of the shapes in `flat`: floats in [0.5, 1.5]."""
+    rng = np.random.default_rng(seed)
+
+    def concrete(leaf: jax.ShapeDtypeStruct | ArgumentTree) -> ArgumentTree:
+        if not isinstance(leaf, jax.ShapeDtypeStruct):
+            return leaf
+        if jnp.issubdtype(leaf.dtype, jnp.floating):
+            return jnp.asarray(rng.uniform(0.5, 1.5, leaf.shape), leaf.dtype)
+        return jnp.ones(leaf.shape, leaf.dtype)
+
+    return cast("FlatParamsView", jax.tree.map(concrete, dict(flat)))
 
 
 def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
@@ -1212,6 +1340,83 @@ def _assert_simulations_agree(
             operand_magnitude=float(np.max(np.abs(expected_value[finite]))),
             err_msg=column,
         )
+
+
+@pytest.mark.parametrize("width", [None, 2, 4])
+def test_a_smoothed_max_over_an_unread_action_adds_scale_log_n(
+    *, width: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the last period nothing reads `colour`: the value is the max plus 0.7·log 4.
+
+    `GridSearch` cannot lower that period, so the reference is the closed form,
+    `max_c log c + 0.1 · favourite + scale · log 4` over the affordable consumption
+    (the target, `dead`, is worth zero). `width`: the max over `colour` streamed in
+    blocks of that width, each block adding `scale · log(width)` and the fold the
+    rest.
+    """
+    streamed: list[CompiledGroup] = []
+    if width is not None:
+        streamed = _stream_unread_max(
+            monkeypatch=monkeypatch, action="colour", width=width
+        )
+    with _factored_regimes():
+        model, params = fm.unread_action_model()
+    # the values' axes: favourite, wealth
+    got = _values(model=model, params=params)[(2, "alive")].reshape(4, 8)
+    assert len(streamed) == (width is not None)
+    wealth = np.linspace(1.0, 10.0, 8)
+    consumption = np.linspace(0.5, 10.0, 12)
+    best = np.array([np.log(consumption[consumption <= w]).max() for w in wealth])
+    favourite = 0.1 * np.arange(4.0)
+    expected = favourite[:, None] + best + fm.UNREAD_ACTION_SCALE * np.log(4.0)
+    np.testing.assert_allclose(got, expected, rtol=1e-12)
+
+
+def _stream_unread_max(
+    *, monkeypatch: pytest.MonkeyPatch, action: VarName, width: int
+) -> list[CompiledGroup]:
+    """Force the max over `action` that no input reads to stream in `width` blocks.
+
+    Returns the groups compiled with that schedule.
+    """
+    forced_groups: list[CompiledGroup] = []
+
+    def streamed(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: Sequence[int],
+        targets: Sequence[RegimeName],
+        opts: PlanOptions,
+        log: Callable[[str], None] | None = None,
+    ) -> CompiledGroup:
+        group = _COMPILE_GROUP(
+            ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts, log=log
+        )
+        unread = [
+            step.id
+            for step in group.plan.steps
+            if step.kind == "max" and step.reduces == (action,) and not step.inputs
+        ]
+        if not unread:
+            return group
+        forced = dataclasses.replace(
+            opts, schedule={regime: Schedule(stream=(unread[0], width))}
+        )
+        group = _COMPILE_GROUP(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=forced,
+            log=log,
+        )
+        assert group.plan.schedule.stream == (unread[0], width)
+        forced_groups.append(group)
+        return group
+
+    monkeypatch.setattr(program, "compile_group", streamed)
+    return forced_groups
 
 
 def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:

@@ -13,7 +13,14 @@ _N_AGENTS = 1_000
 _WARM_SAMPLES = 3
 
 
-def _make_model(*, wealth_grid_type="lin", wealth_n_points=10, consumption_n_points=10):
+def _make_model(
+    *,
+    wealth_grid_type="lin",
+    wealth_n_points=10,
+    consumption_n_points=10,
+    factored: bool = True,
+):
+    """Build the model and its params; `factored=False` keeps `GridSearch` regimes."""
     from lcm_examples import precautionary_savings
 
     # Historical revisions the paired harness builds have only `get_model`.
@@ -21,7 +28,7 @@ def _make_model(*, wealth_grid_type="lin", wealth_n_points=10, consumption_n_poi
     options = {
         **_gpu_mem.default_budget_execution_kwargs(),
         **_gpu_mem.lottery_contraction_kwargs(create_model),
-        **_gpu_mem.factored_solver_kwargs(create_model),
+        **(_gpu_mem.factored_solver_kwargs(create_model) if factored else {}),
     }
     build = (
         create_model

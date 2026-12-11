@@ -405,18 +405,14 @@ class LazyGroupProgram:
         is per thread. Only shapes cross over.
         """
         if self.program is None:
-            try:
-                _run_outside_trace(
-                    functools.partial(
-                        self.compile, flat_params=_shapes(self.with_fixed(flat_params))
-                    )
+            # a construct the lowering does not represent raises `NotRepresentable`
+            # where it is recognised, which `compile` reports as a refusal; any other
+            # error is a bug and propagates as it is
+            _run_outside_trace(
+                functools.partial(
+                    self.compile, flat_params=_shapes(self.with_fixed(flat_params))
                 )
-            except (KeyError, IndexError, ValueError) as e:
-                # a construct the lowering does not know: refused, as any other
-                raise UnsupportedModelError(
-                    regime=self.build.regime_name,
-                    reason=f"lowering failed ({type(e).__name__}: {e})",
-                ) from e
+            )
 
     def _composed(
         self,

@@ -124,6 +124,55 @@ class Conceive:
     yes: ScalarInt
 
 
+@categorical(ordered=False)
+class Colour:
+    red: ScalarInt
+    green: ScalarInt
+    blue: ScalarInt
+    yellow: ScalarInt
+
+
+UNREAD_ACTION_SCALE = 0.7
+
+
+def unread_action_model() -> ModelAndParams:
+    """Taste shocks over an action `colour` that only `favourite`'s law reads.
+
+    In the last period the only target, `dead`, has no states, so nothing reads
+    `colour`: the smoothed max over its four options is the value plus
+    `scale * log(4)`. The utility reads the state `favourite`, not the action.
+    """
+    from lcm.taste_shocks import ExtremeValueTasteShocks  # noqa: PLC0415
+
+    alive = Regime(
+        states={
+            "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8),
+            "favourite": DiscreteGrid(category_class=Colour),
+        },
+        state_transitions={"wealth": _next_wealth, "favourite": _next_favourite},
+        actions={
+            "consumption": CONSUMPTION,
+            "colour": DiscreteGrid(category_class=Colour),
+        },
+        functions={"utility": _utility_favourite},
+        constraints={"affordable": _affordable},
+        taste_shocks=ExtremeValueTasteShocks(),
+    )
+    return _model(alive=alive), _interest_params(
+        alive={"taste_shocks": {"scale": UNREAD_ACTION_SCALE}}
+    )
+
+
+def _next_favourite(*, colour: DiscreteAction) -> DiscreteState:
+    return colour
+
+
+def _utility_favourite(
+    *, consumption: ContinuousAction, favourite: DiscreteState
+) -> FloatND:
+    return jnp.log(consumption) + 0.1 * favourite
+
+
 def piecewise_grid_model(kind: str) -> ModelAndParams:
     """Wealth on a piecewise linear (`"lin"`) or log (`"log"`) spaced grid."""
     grid_class = PiecewiseLinSpacedGrid if kind == "lin" else PiecewiseLogSpacedGrid
@@ -350,13 +399,31 @@ def specialized_model(kind: str) -> ModelAndParams:
     return _period_model(alive=alive, edges=PERIOD_EDGES), {"discount_factor": 0.95}
 
 
-def switching_cost_model() -> ModelAndParams:
+def switching_cost_model(through: str = "body") -> ModelAndParams:
     """An occupation chosen every period, at a cost when it differs from the last one.
 
     The penalty is a function of its own, `where(occupation != last_occupation, cost,
     0)`, over an action and a state on the same grid: the stay/switch split of the
-    max reads a select fact from a whole function body.
+    max reads a select fact from a whole function body. `through` moves part of it
+    into another regime function:
+    - `"body"` ⇒ the penalty compares the occupations itself;
+    - `"changed"` ⇒ a function `changed` compares them, the penalty reads it;
+    - `"cost_function"` ⇒ the cost comes from a function `cost` of the parameter.
     """
+    functions, params = {
+        "body": (
+            {"switching_penalty": _switching_penalty},
+            {"switching_penalty": {"switching_cost": 0.3}},
+        ),
+        "changed": (
+            {"switching_penalty": _penalty_if_changed, "changed": _changed},
+            {"switching_penalty": {"switching_cost": 0.3}},
+        ),
+        "cost_function": (
+            {"switching_penalty": _penalty_of_cost, "cost": _cost},
+            {"cost": {"switching_cost": 0.3}},
+        ),
+    }[through]
     occupations = DiscreteGrid(category_class=Occupation)
     alive = Regime(
         states={
@@ -368,15 +435,10 @@ def switching_cost_model() -> ModelAndParams:
             "last_occupation": _next_last_occupation,
         },
         actions={"consumption": CONSUMPTION, "occupation": occupations},
-        functions={
-            "utility": _utility_switching,
-            "switching_penalty": _switching_penalty,
-        },
+        functions={"utility": _utility_switching, **functions},
         constraints={"affordable": _affordable},
     )
-    return _model(alive=alive), _interest_params(
-        alive={"switching_penalty": {"switching_cost": 0.3}}
-    )
+    return _model(alive=alive), _interest_params(alive=params)
 
 
 def two_target_model() -> ModelAndParams:
@@ -1074,6 +1136,24 @@ def _switching_penalty(
     switching_cost: float,
 ) -> FloatND:
     return jnp.where(occupation != last_occupation, switching_cost, 0.0)
+
+
+def _changed(*, occupation: DiscreteAction, last_occupation: DiscreteState) -> BoolND:
+    return occupation != last_occupation
+
+
+def _penalty_if_changed(*, changed: BoolND, switching_cost: float) -> FloatND:
+    return jnp.where(changed, switching_cost, 0.0)
+
+
+def _cost(*, switching_cost: float) -> FloatND:
+    return jnp.asarray(switching_cost)
+
+
+def _penalty_of_cost(
+    *, occupation: DiscreteAction, last_occupation: DiscreteState, cost: FloatND
+) -> FloatND:
+    return jnp.where(occupation != last_occupation, cost, 0.0)
 
 
 def _utility_her(*, consumption: ContinuousAction, work: DiscreteAction) -> FloatND:

@@ -54,8 +54,12 @@ def _make_model_and_params(
     wealth_n_points: int,
     consumption_n_points: int,
     solver: str = "brute_force",
+    factored: bool = True,
 ):
     """Build the taste-shock retirement model and its parameters.
+
+    The `"brute_force"` variant is solved by `FactoredGridSearch` where the revision
+    has it; `factored=False` keeps its `GridSearch` regimes.
 
     The `"dcegm"` solver variant is the same economic model in the DC-EGM
     contract: the wealth transition consumes the post-decision savings, the
@@ -239,7 +243,7 @@ def _make_model_and_params(
         # DC-EGM keeps its regimes; the grid-search variant is solved by
         # FactoredGridSearch where the revision has it.
         regimes=_gpu_mem.with_lottery_contraction(regimes)
-        if solver == "dcegm"
+        if solver == "dcegm" or not factored
         else _gpu_mem.with_factored_grid_search(
             _gpu_mem.with_lottery_contraction(regimes)
         ),

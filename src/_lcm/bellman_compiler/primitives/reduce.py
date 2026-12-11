@@ -7,11 +7,13 @@
 """
 
 import math
+from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir.graph import MEMBER
+from _lcm.bellman_compiler.ir.algebra import Semiring
+from _lcm.bellman_compiler.ir.graph import MEMBER, VarName
 from _lcm.bellman_compiler.ir.steps import Step
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
@@ -27,25 +29,38 @@ from _lcm.bellman_compiler.primitives.registry import (
     masked_table_bytes,
     register,
 )
-from lcm.typing import ScalarInt, ValueND
+from lcm.typing import LoopIndex, ValueND
 
 
 def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
     return tb.add(tables=[as_table(env[i]) for i in step.inputs], order=ctx.order)
 
 
+def _with_unread(
+    *, out: tb.Table, added: tb.Table, sizes: Mapping[VarName, int], semiring: Semiring
+) -> tb.Table:
+    """Return `out` lifted by `scale * log(n)` for the `n` options no input reads.
+
+    The smoothed max over n equal options is the value plus `scale * log(n)`: an
+    action no input reads still widens the choice set, as under GridSearch. `sizes`:
+    the options each reduced action contributes (a streamed block counts its width).
+    """
+    n = math.prod(size for a, size in sizes.items() if a not in added.axes)
+    if semiring.name == "max" or n == 1:
+        return out
+    lift = semiring.scale_value() * jnp.log(jnp.asarray(n, value_of(out).dtype))
+    return tb.Table(value_of(out) + lift, out.axes, out.feas)
+
+
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     semiring = ctx.ir.semiring_of(step.reduces[0])
     added = _added(ctx=ctx, step=step, env=env)
-    out = tb.reduce(t=added, axes_out=step.axes, semiring=semiring)
-    unread = [a for a in step.reduces if a not in added.axes]
-    if semiring.name != "max" and unread:
-        # the smoothed max over n equal options is the value plus scale * log(n): an
-        # action no input reads still widens the choice set, as under GridSearch
-        n = math.prod(ctx.ir.vars[a].size for a in unread)
-        lift = semiring.scale_value() * jnp.log(jnp.asarray(n, value_of(out).dtype))
-        out = tb.Table(value_of(out) + lift, out.axes, out.feas)
-    return out
+    return _with_unread(
+        out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring),
+        added=added,
+        sizes={a: ctx.ir.vars[a].size for a in step.reduces},
+        semiring=semiring,
+    )
 
 
 def _members(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
@@ -78,11 +93,19 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     a = step.reduces[0]
     semiring = ctx.ir.semiring_of(a)
 
-    def part(b: ScalarInt | int) -> tb.Table:
+    # each block adds scale * log(width) for an unread streamed action; folding the
+    # n / width blocks by the semiring adds the rest of scale * log(n)
+    sizes = {x: width if x == a else ctx.ir.vars[x].size for x in step.reduces}
+
+    def part(b: LoopIndex) -> tb.Table:
         here = {a: (b * width, width)}
         blk = [as_table(slice_table(obj=t, blocks=here)) for t in tables]
-        r = tb.reduce(
-            t=tb.add(tables=blk, order=ctx.order), axes_out=step.axes, semiring=semiring
+        added = tb.add(tables=blk, order=ctx.order)
+        r = _with_unread(
+            out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring),
+            added=added,
+            sizes=sizes,
+            semiring=semiring,
         )
         f = r.feas if r.feas is not None else jnp.ones(value_of(r).shape, bool)
         return tb.Table(r.value, r.axes, f)
@@ -91,7 +114,7 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
 
     # keyword-only-exempt: library-callback=jax.lax.fori_loop
     def body(
-        b: ScalarInt | int, carry: tuple[ValueND, ValueND | None]
+        b: LoopIndex, carry: tuple[ValueND, ValueND | None]
     ) -> tuple[ValueND, ValueND | None]:
         acc = tb.combine(
             a=tb.Table(carry[0], init.axes, carry[1]), b=part(b), semiring=semiring

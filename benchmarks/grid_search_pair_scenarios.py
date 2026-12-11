@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 from benchmarks.asv import _gpu_mem
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from _lcm.typing import DataclassInstance
     from lcm import Model
     from lcm.typing import UserParams
@@ -174,10 +176,27 @@ def _build_aca_baseline(
     return model, params
 
 
+def _grid_search(builder: Callable[..., tuple[Model, UserParams]]) -> dict[str, bool]:
+    """Return `factored=False` where the ASV builder takes it, else nothing.
+
+    The ASV benchmarks solve with `FactoredGridSearch`; these pairs measure
+    `GridSearch`. A revision whose builder predates the keyword builds `GridSearch`.
+    """
+    import inspect
+
+    return (
+        {"factored": False}
+        if "factored" in inspect.signature(builder).parameters
+        else {}
+    )
+
+
 def _build_singleton_hard_max() -> tuple[Model, UserParams]:
     from benchmarks.asv.bench_precautionary_savings import _make_model
 
-    return _make_model(wealth_n_points=500, consumption_n_points=500)
+    return _make_model(
+        wealth_n_points=500, consumption_n_points=500, **_grid_search(_make_model)
+    )
 
 
 def _build_singleton_ev1() -> tuple[Model, UserParams]:
@@ -187,13 +206,14 @@ def _build_singleton_ev1() -> tuple[Model, UserParams]:
         wealth_n_points=1_000,
         consumption_n_points=5_000,
         solver="brute_force",
+        **_grid_search(_make_model_and_params),
     )
 
 
 def _build_collective_gs_vd() -> tuple[Model, UserParams]:
     from benchmarks.asv.bench_collective_household import _make_model
 
-    return _make_model()
+    return _make_model(**_grid_search(_make_model))
 
 
 def _build_distributed_co_map() -> tuple[Model, UserParams]:
