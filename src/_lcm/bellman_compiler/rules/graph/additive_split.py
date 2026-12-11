@@ -74,7 +74,7 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
     new_factors: list[Factor] = []
     labels: list[str] = []
     counts: dict[FunctionName, int] = {}
-    for i, (scope, group) in enumerate(groups.items()):
+    for i, (scope, group) in enumerate(groups.items()):  # noqa: MOR004 - local grouping; keys in the order of the utility's terms
         functions: list[tuple[FactorFunction, int]] = []
         names = []
         for p in group:
