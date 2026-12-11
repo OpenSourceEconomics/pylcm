@@ -93,6 +93,7 @@ def _wrap(output: object) -> _TerminalCarryPeriodKernel:  # noqa: PAN001 - rejec
         carry_producer=lambda **kwargs: _carry(),  # noqa: ARG005
         regime_name="dead",
         member_index=0,
+        row_state_names=(),
     )
 
 

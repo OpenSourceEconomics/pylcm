@@ -75,6 +75,7 @@ from _lcm.egm.nbegm_query_model import NBEGMQueryModel
 from _lcm.egm.regime_introspection import (
     _get_discrete_state_names,
     _get_passive_state_names,
+    _get_source_euler_state_name,
 )
 from _lcm.egm.scalar_query import ScalarEGMQueryModel
 
@@ -4922,10 +4923,24 @@ def _prepare_child_carry_publication(
     *,
     prepared: _PreparedSolutionPhase,
     solver_produces_carry: bool,
-) -> tuple[EGMCarryProducer | None, EGMCarry | None]:
+) -> tuple[EGMCarryProducer | None, EGMCarry | None, tuple[StateName, ...]]:
     """Prepare the genuine existing terminal publisher from canonical economics."""
+    # The carry's Euler axis is the state its EGM sources solve over, by name.
+    source_euler_state_names = {
+        _get_source_euler_state_name(user_regime=prepared.user_regimes[source])
+        for source, target, key in _continuation_demands(
+            user_regimes=prepared.user_regimes,
+            phase_reachability=prepared.phase_reachability,
+        )
+        if target == prepared.regime_name and key == EGM_CONTINUATION
+    } - {None}
     return _build_egm_child_carry_producer(
         user_regime=prepared.user_regimes[prepared.regime_name],
+        euler_state_name=(
+            next(iter(source_euler_state_names))
+            if len(source_euler_state_names) == 1
+            else None
+        ),
         law=prepared.laws[prepared.regime_name],
         functions=prepared.core.functions,
         variables=prepared.variables,
@@ -4996,9 +5011,11 @@ def _finish_solution_phase(
     # and marginal utility. Build the producer engine-side and compose it as an
     # output decorator around each period adapter, so the solver stays unaware
     # of the continuation it is being asked to emit.
-    egm_carry_producer, egm_carry_template = _prepare_child_carry_publication(
-        prepared=prepared,
-        solver_produces_carry=solver_kernels.continuation_spec is not None,
+    egm_carry_producer, egm_carry_template, carry_row_state_names = (
+        _prepare_child_carry_publication(
+            prepared=prepared,
+            solver_produces_carry=solver_kernels.continuation_spec is not None,
+        )
     )
     period_kernels = solver_kernels.period_kernels
     continuation_spec = solver_kernels.continuation_spec
@@ -5015,6 +5032,7 @@ def _finish_solution_phase(
                     carry_producer=egm_carry_producer,
                     regime_name=regime_name,
                     member_index=member_index,
+                    row_state_names=carry_row_state_names,
                 )
                 for period, kernel in period_kernels.items()
             }
@@ -5323,6 +5341,9 @@ class _TerminalCarryPeriodKernel:
     member_index: int
     """Index of the regime's one member on its value's trailing member axis."""
 
+    row_state_names: tuple[StateName, ...]
+    """State names of the carry's leading axes, in order; the Euler state trails."""
+
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Delegate the wrapped GridSearch kernel's exact native program graph."""
         if not isinstance(self.base, CoreProgramGraphAware):
@@ -5432,6 +5453,7 @@ def _supplied_edge_kwargs(
 def _build_egm_child_carry_producer(
     *,
     user_regime: UserRegime,
+    euler_state_name: StateName | None,
     law: RegimeLaw,
     functions: EconFunctionsMapping,
     variables: Variables,
@@ -5441,7 +5463,7 @@ def _build_egm_child_carry_producer(
     solver_produces_carry: bool,
     enable_jit: bool,
     devices: tuple[jax.Device, ...],
-) -> tuple[EGMCarryProducer | None, EGMCarry | None]:
+) -> tuple[EGMCarryProducer | None, EGMCarry | None, tuple[StateName, ...]]:
     """Build the carry producer and template for an EGM regime's carry target.
 
     A regime an endogenous-grid regime transitions into must publish its value
@@ -5461,13 +5483,14 @@ def _build_egm_child_carry_producer(
       is rejected by the EGM kernel builder)
 
     Returns:
-        Tuple of the producer and the regime's carry template, both `None` for
-        regimes without incoming continuation demand, for regimes whose own
+        Tuple of the producer, the regime's carry template, and the state names
+        of the carry's leading axes in order. Producer and template are `None`
+        for regimes without incoming continuation demand, for regimes whose own
         solver already produces a carry, and for unsupported shapes.
 
     """
     if not continuation_demanded or solver_produces_carry:
-        return None, None
+        return None, None, ()
     producer: EGMCarryProducer
     discrete_state_names = tuple(
         name
@@ -5475,7 +5498,7 @@ def _build_egm_child_carry_producer(
         if name in set(variables.discrete_state_names)
     )
     continuous_state_names = tuple(variables.continuous_state_names)
-    euler_state_name = next(iter(user_regime.states), None)
+    passive_state_names: tuple[StateName, ...] = ()
     if law.terminal:
         has_only_fixed_discrete_states = all(
             not isinstance(grids[name], _ContinuousStochasticProcess)
@@ -5490,10 +5513,10 @@ def _build_egm_child_carry_producer(
             and not user_regime.actions
             and euler_state_name in continuous_state_names
         ):
-            # The parent's child read picks the terminal's Euler state as its
-            # first declared state (`_get_child_state_name`); the remaining
-            # continuous states are the passive (durable / outer) margins it
-            # interpolates as leading carry axes — the NEGM housing-bequest shape.
+            # The parent's child read takes the state its sources solve over as
+            # the Euler axis (`_get_child_state_name`); the remaining continuous
+            # states are the passive (durable / outer) margins it interpolates as
+            # leading carry axes — the NEGM housing-bequest shape.
             passive_state_names = tuple(
                 name for name in continuous_state_names if name != euler_state_name
             )
@@ -5522,7 +5545,7 @@ def _build_egm_child_carry_producer(
                 devices=devices,
             )
         else:
-            return None, None
+            return None, None, ()
     elif (
         len(continuous_state_names) >= 1 and euler_state_name in continuous_state_names
     ):
@@ -5554,10 +5577,10 @@ def _build_egm_child_carry_producer(
             devices=devices,
         )
     else:
-        return None, None
+        return None, None, ()
     if enable_jit:
         producer = jax.jit(producer)
-    return producer, template
+    return producer, template, discrete_state_names + passive_state_names
 
 
 def _validated_bound_nnbegm(

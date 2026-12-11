@@ -780,6 +780,7 @@ def build_continuation_plan(
     scalar_targets: tuple[RegimeName, ...],
     compute_regime_transition_probs: RegimeTransitionFunction,
     post_decision_name: FunctionName,
+    source_euler_state_name: StateName,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     risk_aversion_param_name: QualifiedName | None = None,
@@ -809,6 +810,7 @@ def build_continuation_plan(
         transition_plans=transition_plans,
         stateful_targets=stateful_targets,
         post_decision_name=post_decision_name,
+        source_euler_state_name=source_euler_state_name,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
         age_values=age_values,
         dcegm_query_models=dcegm_query_models,
@@ -2950,6 +2952,7 @@ def _build_child_reads(
     transition_plans: TargetTransitionPlans,
     stateful_targets: tuple[RegimeName, ...],
     post_decision_name: FunctionName,
+    source_euler_state_name: StateName,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
@@ -2981,7 +2984,9 @@ def _build_child_reads(
         )
         target_info = regime_to_v_interpolation_info[target]
         target_regime = user_regimes[target]
-        euler_state_name = _get_child_state_name(user_regime=target_regime)
+        euler_state_name = _get_child_state_name(
+            user_regime=target_regime, source_euler_state_name=source_euler_state_name
+        )
         discrete_state_names = _get_discrete_state_names(
             v_interpolation_info=target_info
         )
@@ -3079,7 +3084,10 @@ def _build_child_reads(
         else:
             action_names, action_values = (), ()
         resources_func, resources_arg_names = _get_child_resources(
-            regime_name=target, user_regime=target_regime, law=laws[target]
+            regime_name=target,
+            user_regime=target_regime,
+            law=laws[target],
+            source_euler_state_name=source_euler_state_name,
         )
         # Everything the resources function reads beyond the child's own
         # states and discrete actions is a (qualified) param or `age` /

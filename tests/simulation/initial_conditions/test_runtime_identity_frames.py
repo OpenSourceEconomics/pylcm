@@ -103,9 +103,12 @@ def test_complete_base_frame_still_uses_the_correlated_transform() -> None:
     )
     assert bool(valid)
     assert set(physical) == {"eps", "other"}
-    np.testing.assert_array_equal(physical["eps"], 11.0)
+    # The declared shock order, `other` then `eps`, orders the correlation rows.
+    np.testing.assert_array_equal(physical["other"], 4.0)
     np.testing.assert_allclose(
-        physical["other"], 0.75 + 4.0 * np.sqrt(1.0 - 0.25**2), rtol=1e-6
+        physical["eps"],
+        2.0 + 3.0 * (0.25 * 4.0 + 3.0 * np.sqrt(1.0 - 0.25**2)),
+        rtol=1e-6,
     )
 
 

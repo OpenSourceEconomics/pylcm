@@ -18266,7 +18266,6 @@
   "tests/solution/test_solution_result.py::test_value_frame_categorical_action_does_not_relabel_members",
   "tests/solution/test_solution_result.py::test_value_frame_labels_grid_nodes",
   "tests/solution/test_solution_result_snapshot.py::test_pickled_authority_rebinds_without_template_callbacks",
-  "tests/solution/test_solution_result_snapshot.py::test_save_normalizes_mapping_failure_before_lazy_load",
   "tests/solution/test_workspace_budget_solve.py::test_budget_above_every_candidate_lowers_only_the_full_action_product",
   "tests/solution/test_workspace_budget_solve.py::test_budget_below_every_candidate_fails_closed",
   "tests/solution/test_workspace_budget_solve.py::test_budget_lowers_widths_descending_until_one_fits",

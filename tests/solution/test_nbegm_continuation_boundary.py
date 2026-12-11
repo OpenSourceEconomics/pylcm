@@ -174,10 +174,13 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
 
     # Isolate only the factory seam: real NB consumers vmap the real aggregator,
     # which publishes the genuine registered BoundedResult and mandatory status.
+    # Patch the consumer first: it imports `bind_continuation` lazily, and the
+    # patch's own read resolves that import. Resolved after the provider were
+    # patched, it would bind the stub, which undoing the patch then restores.
+    monkeypatch.setattr(nbegm_consumer, "bind_continuation", bind_fixed_continuation)
     monkeypatch.setattr(
         continuation_module, "bind_continuation", bind_fixed_continuation
     )
-    monkeypatch.setattr(nbegm_consumer, "bind_continuation", bind_fixed_continuation)
     cell = _cell(continuation=continuation)
 
     def read_rows() -> _NBEGMContinuationRows:

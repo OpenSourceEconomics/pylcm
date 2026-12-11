@@ -37,6 +37,9 @@ from lcm.typing import (
     UserFunction,
 )
 lazy from _lcm.regime_building import processing as _proc
+lazy from _lcm.solution.egm import _BoundEGM
+lazy from _lcm.solution.nbegm import _BoundNBEGM
+lazy from _lcm.solution.nnbegm import _BoundNNBEGM
 
 
 def _as_dcegm(user_regime: UserRegime) -> _BoundDCEGM | None:
@@ -97,39 +100,56 @@ def _get_process_state_names(
     )
 
 
-def _get_child_state_name(*, user_regime: UserRegime) -> StateName:
-    """Name of a carry target's continuous (Euler) state.
+def _get_source_euler_state_name(*, user_regime: UserRegime) -> StateName | None:
+    """Name of the liquid (Euler) state an endogenous-grid source solves over.
 
-    For a DC-EGM or NEGM target this is its configured (inner) Euler state; for a
-    terminal target it is the first non-process continuous state, matching the
-    carry's Euler axis (passive continuous states, e.g. a ride-along wage, follow
-    it). A model-level distributed state (e.g. a permanent type sharded across
-    devices) is broadcast into the terminal regime as an extra discrete axis, so
-    the Euler state is the first continuous state, never an int-coded discrete
-    state that happens to iterate first.
+    `None` for a solver without one liquid Euler state.
     """
     dcegm = _as_dcegm(user_regime)
     if dcegm is not None:
         return dcegm.continuous_state
+    solver = user_regime.solver
+    if isinstance(solver, _BoundEGM | _BoundNBEGM):
+        return solver.continuous_state
+    if isinstance(solver, _BoundNNBEGM):
+        return solver.inner.continuous_state
+    return None
+
+
+def _get_child_state_name(
+    *, user_regime: UserRegime, source_euler_state_name: StateName
+) -> StateName:
+    """Name of a carry target's continuous (Euler) state.
+
+    For an endogenous-grid target (DC-EGM, NEGM, NBEGM) this is its configured
+    (inner) Euler state. A target without its own Euler state (a terminal or a
+    brute regime) carries the source's Euler state by name: that state is the
+    carry's Euler axis, and any further continuous states are passive margins.
+    The name, not the target's declaration order, identifies the axis.
+
+    Raises:
+        ValueError: If such a target has no grid-backed continuous state of the
+            source's Euler-state name.
+    """
+    own_euler_state_name = _get_source_euler_state_name(user_regime=user_regime)
+    if own_euler_state_name is not None:
+        return own_euler_state_name
     grids = get_grids(user_regime=user_regime)
     # A carried state (imputed in solve, seeded in simulate) has no solve grid, so
-    # it never appears in `grids` and is not the Euler axis; skip it. The Euler axis
-    # is a genuine grid-backed continuous state.
-    continuous = tuple(
-        name
-        for name in user_regime.states
-        if name in grids
-        and isinstance(grids[name], ContinuousGrid)
-        and not isinstance(grids[name], _ContinuousStochasticProcess)
+    # it never appears in `grids` and is not the Euler axis. The Euler axis is a
+    # genuine grid-backed continuous state.
+    grid = grids.get(source_euler_state_name)
+    is_euler_axis = isinstance(grid, ContinuousGrid) and not isinstance(
+        grid, _ContinuousStochasticProcess
     )
-    if not continuous:
+    if not is_euler_axis:
         msg = (
-            f"A terminal carry target must have at least one continuous (Euler) "
-            f"state; regime states {tuple(user_regime.states)} resolve to no "
-            f"continuous states."
+            f"A carry target without its own Euler state must carry the source's "
+            f"Euler state '{source_euler_state_name}' as a grid-backed continuous "
+            f"state; its states are {tuple(user_regime.states)}."
         )
         raise ValueError(msg)
-    return continuous[0]
+    return source_euler_state_name
 
 
 def _get_child_discrete_actions(
@@ -148,7 +168,11 @@ def _get_child_discrete_actions(
 
 
 def _get_child_resources(
-    *, regime_name: RegimeName, user_regime: UserRegime, law: RegimeLaw
+    *,
+    regime_name: RegimeName,
+    user_regime: UserRegime,
+    law: RegimeLaw,
+    source_euler_state_name: StateName,
 ) -> tuple[Callable[..., ScalarFloat], frozenset[StateOrActionName]]:
     """Build the closed-over resources map of one carry target and its arguments.
 
@@ -166,7 +190,9 @@ def _get_child_resources(
         )
         return resources, frozenset(get_union_of_args([resources]))
 
-    state_name = _get_child_state_name(user_regime=user_regime)
+    state_name = _get_child_state_name(
+        user_regime=user_regime, source_euler_state_name=source_euler_state_name
+    )
     return _IdentityResources(state_name=state_name), frozenset({state_name})
 
 

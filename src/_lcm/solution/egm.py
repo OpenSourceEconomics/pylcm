@@ -1026,7 +1026,10 @@ def _build_literal_dc_resource_transport(
             f"its discrete actions are {action_names}."
         )
     resources, inputs = _get_child_resources(
-        regime_name=target, user_regime=user_regime, law=context.laws[target]
+        regime_name=target,
+        user_regime=user_regime,
+        law=context.laws[target],
+        source_euler_state_name=solver.continuous_state,
     )
     return _LiteralDCResourceTransport(
         resources=resources,

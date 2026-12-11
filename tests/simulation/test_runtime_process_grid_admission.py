@@ -820,6 +820,9 @@ def test_automatic_solution_keeps_supplied_axis_zero_signs(
     *state_axes, member_axis = result.solution.metadata.value_schemas[
         (0, "done")
     ].named_axes
+    # The table is tabulated over (x, y); compare it in the published axis order.
+    axis_names = tuple(axis.name for axis in state_axes)
+    nodes = {"x": x_nodes, "y": y_nodes}
     observed = (
         _array_identity(result.solution.values[0]["done"]),
         *(
@@ -829,8 +832,11 @@ def test_automatic_solution_keeps_supplied_axis_zero_signs(
         tuple(member_axis.coordinates),
     )
     assert observed == (
-        _array_identity(expected[..., None]),
-        _array_identity(jax.numpy.asarray(x_nodes)),
-        _array_identity(jax.numpy.asarray(y_nodes)),
+        _array_identity(
+            jax.numpy.transpose(
+                expected, [("x", "y").index(name) for name in axis_names]
+            )[..., None]
+        ),
+        *(_array_identity(jax.numpy.asarray(nodes[name])) for name in axis_names),
         ("self",),
     )

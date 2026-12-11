@@ -166,7 +166,9 @@ def test_get_grids_reorder(binary_category_class: type[DataclassInstance]) -> No
     )
 
     got = get_grids(user_regime=mock_regime, sharded_state_names=frozenset({"c"}))
-    assert list(got.keys()) == ["c", "b", "d", "e", "f", "a"]
+    # Sharded first, then discrete before continuous states, each group in
+    # declaration order; actions last.
+    assert list(got.keys()) == ["c", "b", "f", "e", "d", "a"]
 
 
 def test_process_regimes() -> None:

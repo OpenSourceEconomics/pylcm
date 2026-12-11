@@ -111,6 +111,7 @@ from lcm.typing import ActionName, FloatND, IntND
 lazy from _lcm.egm.budget import DCEGM_BUDGET_CONSTRAINT_NAME
 lazy from _lcm.params.processing import get_flat_param_names
 lazy from _lcm.post_decision_bound import PostDecisionBoundSpec
+lazy from _lcm.regime_building.processing import _TerminalCarryPeriodKernel
 
 _EGM_CONTINUATION_ROUTE = ReplayRouteIdentity(
     route_id="pylcm.egm_continuation",
@@ -2105,6 +2106,9 @@ def _declared_carry_row_state_names(
 ) -> tuple[str, ...]:
     """Read the row-state declaration from the core, with terminal convention."""
     for kernel in regime.solution.period_kernels.values():
+        if isinstance(kernel, _TerminalCarryPeriodKernel):
+            # The engine-side carry producer names its leading axes itself.
+            return kernel.row_state_names
         graph = core_program_graph(kernel=kernel)
         for program in graph.values():
             with_paths, _tree = jax.tree_util.tree_flatten_with_path(

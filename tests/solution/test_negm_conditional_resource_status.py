@@ -94,7 +94,8 @@ def test_nested_nonfinite_resources_survive_false_current_predicate(
         directory=tmp_path, monkeypatch=monkeypatch
     )
     healthy = _run_child(kernel=kernel, context=context)
-    np.testing.assert_array_equal(healthy.value, np.full((4, 2, 1), -np.inf))
+    # Declared states `stock` (2 nodes), then `liquid` (4), then the member.
+    np.testing.assert_array_equal(healthy.value, np.full((2, 4, 1), -np.inf))
     assert healthy.bound_status
     for status in healthy.bound_status:
         np.testing.assert_array_equal(status, [False, False])
@@ -126,7 +127,7 @@ def test_nested_nonfinite_resources_survive_false_current_predicate(
         ),
     }
     output = _run_child(kernel=kernel, context=changed)
-    np.testing.assert_array_equal(output.value, np.full((4, 2, 1), -np.inf))
+    np.testing.assert_array_equal(output.value, np.full((2, 4, 1), -np.inf))
     for status in output.bound_status:
         np.testing.assert_array_equal(status, [False, False])
     assert output.query_status is not None

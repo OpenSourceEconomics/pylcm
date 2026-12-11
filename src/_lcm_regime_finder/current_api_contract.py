@@ -35,7 +35,7 @@ _TRANSITION_FILE = '916103a6d08195f8d75e69d8ed44b1200c455f0808232460a0de497819da
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
-    '12d58bba740b4a0d8cf842fecbc7e249562d5aa5603de1af675ef3ba78a591c4',
+    'dae75a4b903e91ad8a464146c5bef71d4b9320a8cf408c4f9a9c63e30b737774',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -61,12 +61,12 @@ _AUTHORITIES = {
         (_TRANSITION_FILE,),
     ),
     'lcm.temporal._TemporalDecorator': (
-        'c73722027a1fcdf9b30823e45e5e6111f3b05aa44045505fbab2a6abae4a92ad',
-        ('4d4c9125844b0e0612a28eeb20288dbcc0d2591a0a91c89f12f4528605e415a0',),
+        '72fb50d9b78c9df75f8b0c3f27e8d85511a8904872c915cf955ef6a91bfc0e2d',
+        ('a2bd816d02958513d9349679ee7c72b4954e9b99fc2b0732a524051a4db9b419',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
-        ('41b271bc0869a68b615a64478d9127358000cc280b5f1e95796b99494c618e8a',
-         ('9975e278ecddab43ee0a3222b3cad51bbd4dc3cd18c60d04808da113914faf5e',)),
+        ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
+         ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',)),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -92,7 +92,7 @@ _AUTHORITIES = {
 
 _NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({
-        ('9975e278ecddab43ee0a3222b3cad51bbd4dc3cd18c60d04808da113914faf5e',
+        ('1c6b01ae4b8b785ede75b72778292fe43c1f8b7a15da05d4053957f7988b52e8',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
@@ -109,8 +109,8 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = 'ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e'
-_TEMPORAL_FILE = '4d4c9125844b0e0612a28eeb20288dbcc0d2591a0a91c89f12f4528605e415a0'
-_TEMPORAL_FACTORY = 'ce0fe5eb97d9ba8983f58a3d2fe4ec573269d0213a7b5324b86f0e6e9dab1aac'
+_TEMPORAL_FILE = 'a2bd816d02958513d9349679ee7c72b4954e9b99fc2b0732a524051a4db9b419'
+_TEMPORAL_FACTORY = '065d40e2f74288155ea220b19c7a451ff8ef4896f1b709eec7ab83bf266e95cf'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
 
@@ -535,7 +535,7 @@ def inspect_native_first_array_return(
         return None
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
-        if hashlib.sha256(source).hexdigest() != 'ce6c96e1640806276d8f6d9ef9f5a3c7887b1a7b1b551df25f0ea01e6501669e':
+        if hashlib.sha256(source).hexdigest() != 'bde7efc18a1531e8fa5fd4b95dc99980088c0db95379d78c49d68d1b498f0ac9':
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -834,7 +834,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
     try:
         source, file_hash = _source_file(filename)
         _, array_hash = _source_file(array_filename)
-        if (file_hash not in {'ce6c96e1640806276d8f6d9ef9f5a3c7887b1a7b1b551df25f0ea01e6501669e',
+        if (file_hash not in {'bde7efc18a1531e8fa5fd4b95dc99980088c0db95379d78c49d68d1b498f0ac9',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None

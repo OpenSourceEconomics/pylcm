@@ -1088,7 +1088,10 @@ class NBEGM(OneMarginSolver):
         ).get(context.regime_name)
         plans = {
             period: _build_nbegm_continuation_plan(
-                context=context, period=period, post_decision_name=post_decision_name
+                context=context,
+                period=period,
+                post_decision_name=post_decision_name,
+                source_euler_state_name=liquid_state_name,
             )
             for period, target in period_to_target.items()
             if current_model is not None
@@ -1455,6 +1458,7 @@ class NBEGM(OneMarginSolver):
                 context=resolved,
                 period=period,
                 post_decision_name=bound.post_decision_function,
+                source_euler_state_name=bound.continuous_state,
             )
             for period, resolved in contexts.items()
         }
@@ -6428,6 +6432,7 @@ def _build_nbegm_continuation_plan(
     context: SolverBuildContext,
     period: int,
     post_decision_name: FunctionName,
+    source_euler_state_name: StateName,
 ) -> ContinuationPlan:
     """Assemble the period's continuation plan for the ride-along case-piece core."""
     # A regime running the case-piece solver is non-terminal, so it always has a
@@ -6477,6 +6482,7 @@ def _build_nbegm_continuation_plan(
         scalar_targets=scalar_targets,
         compute_regime_transition_probs=compute_regime_transition_probs,
         post_decision_name=post_decision_name,
+        source_euler_state_name=source_euler_state_name,
         regime_to_v_interpolation_info=v_interpolation_info,
         age_values=context.ages.values,
         risk_aversion_param_name=risk_aversion_param_name,

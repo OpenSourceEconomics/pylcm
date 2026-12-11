@@ -167,9 +167,14 @@ def _find_unsupported_target_feature(
                 f"'{target}' has no intrinsic transition from this regime "
                 "(both regimes must carry the same process state)."
             )
-    child_state_name = _get_child_state_name(user_regime=user_regimes[target])
+    child_state_name = _get_child_state_name(
+        user_regime=user_regimes[target], source_euler_state_name=euler_state_name
+    )
     _resources, resources_arg_names = _get_child_resources(
-        regime_name=target, user_regime=user_regimes[target], law=laws[target]
+        regime_name=target,
+        user_regime=user_regimes[target],
+        law=laws[target],
+        source_euler_state_name=euler_state_name,
     )
     child_action_names, _ = _get_child_discrete_actions(
         user_regime=user_regimes[target]
@@ -250,7 +255,6 @@ def _find_unsupported_terminal_target_feature(
             )
     continuous_message = _find_unsupported_terminal_continuous_state(
         target=target,
-        user_regime=user_regime,
         target_info=target_info,
         euler_state_name=euler_state_name,
         own_passive_state_names=own_passive_state_names,
@@ -269,7 +273,6 @@ def _find_unsupported_terminal_target_feature(
 def _find_unsupported_terminal_continuous_state(
     *,
     target: RegimeName,
-    user_regime: UserRegime,
     target_info: VInterpolationInfo,
     euler_state_name: StateName,
     own_passive_state_names: tuple[StateName, ...],
@@ -277,9 +280,9 @@ def _find_unsupported_terminal_continuous_state(
     """Return a message if the terminal's continuous states are out of scope.
 
     The terminal carry's endogenous grid is the parent's Euler-state grid, so
-    the terminal must declare that state first (the parent's child read takes
-    the first state as the Euler axis); any further continuous states must be
-    passive states the parent itself carries (the durable / outer margin).
+    the terminal must carry that state (the parent's child read finds the Euler
+    axis by name); any further continuous states must be passive states the
+    parent itself carries (the durable / outer margin).
     """
     continuous_state_names = list(target_info.continuous_states)
     if euler_state_name not in continuous_state_names:
@@ -288,12 +291,6 @@ def _find_unsupported_terminal_continuous_state(
             f"{continuous_state_names}, none of which is the parent's Euler "
             f"state '{euler_state_name}'; the terminal carry's endogenous grid "
             "is the parent's Euler-state grid."
-        )
-    if next(iter(user_regime.states), None) != euler_state_name:
-        return (
-            f"its terminal target regime '{target}' must declare the parent's "
-            f"Euler state '{euler_state_name}' as its first state; the parent's "
-            "child read takes the terminal's first state as the Euler axis."
         )
     unsupported_extra = [
         name

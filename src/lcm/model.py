@@ -5637,7 +5637,14 @@ class Model:
             require_all=False,
             check_range=True,
         )
-        grids.update({name: jnp.asarray(g) for name, g in (action_grids or {}).items()})
+        # A replacement grid lies on the declared grid, so it takes its dtype: a
+        # discrete action's codes stay int32 whatever integer type was supplied.
+        grids.update(
+            {
+                name: jnp.asarray(g, dtype=grids[name].dtype)
+                for name, g in (action_grids or {}).items()
+            }
+        )
         space = create_regime_state_action_space(
             regime=regime,
             regime_states=frozendict(
