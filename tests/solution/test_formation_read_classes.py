@@ -299,10 +299,10 @@ def _model(
         for member in ("f", "m")
     }
     regimes["couple"] = Regime(
-        states={"experience_f": experience, "experience_m": experience},
-        actions={"work_f": work, "work_m": work},
+        states={"experience_m": experience, "experience_f": experience},
+        actions={"work_m": work, "work_f": work},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _couple_f, "m": _couple_m}),
+            "utility": CollectiveUtility(utilities={"m": _couple_m, "f": _couple_f}),
             "consumption": _consumption,
         },
         state_transitions={

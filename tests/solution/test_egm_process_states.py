@@ -253,7 +253,7 @@ def _get_model(*, solver: str, shock_type: str) -> Model:
             functions=shared_functions,
         )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=ages,
         edges={
             "alive": Transition(

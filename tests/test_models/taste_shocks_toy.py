@@ -113,7 +113,7 @@ done = UserRegime(
 def get_model(*, execution_config: ExecutionConfig | None = None) -> Model:
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=ToyRegimeId,
         execution_config=ExecutionConfig()
@@ -178,7 +178,7 @@ def get_household_model(*, weights: Mapping[str, float]) -> Model:
     )
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive_household, "done": done_household},
+        regimes={"done": done_household, "alive": alive_household},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=ToyRegimeId,
         initial_nodes={40: "alive"},

@@ -697,7 +697,7 @@ def _solve_with_age_varying_discount(
         functions={"utility": _wealth_bequest},
     )
     model = Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=42, step="Y"),
         regime_id_class=_AgeIndexedRegimeId,
         initial_nodes={40: "alive"},
@@ -748,7 +748,7 @@ def _solve_with_aggregator_slot(
         functions={"utility": _wealth_bequest},
     )
     model = Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_AgeIndexedRegimeId,
         initial_nodes={0: "alive"},

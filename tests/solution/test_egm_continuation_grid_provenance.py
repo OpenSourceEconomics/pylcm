@@ -141,7 +141,7 @@ def _renamed_one_asset_model(
         solver=GridSearch(),
     )
     return Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         ages=ages,
         edges={"alive": {"alive": (0, 1), "gone": 2}},
         regime_id_class=RenamedRegimeId,

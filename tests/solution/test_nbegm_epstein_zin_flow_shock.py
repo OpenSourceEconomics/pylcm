@@ -131,7 +131,7 @@ def _build_model(
     )
     return Model(
         execution_config=execution_config,
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (_N_PERIODS - 1) * 5, step="5Y"),
         fixed_params={"final_age_alive": final_age_alive},

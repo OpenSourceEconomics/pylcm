@@ -108,6 +108,13 @@ def _build_model(
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                    "income": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                },
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 functions={"utility": _zero_utility},
                 joint_transitions={
@@ -123,13 +130,6 @@ def _build_model(
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={
-                    "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                    "income": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                },
-                functions={"utility": _target_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
@@ -418,8 +418,8 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _bdy_couple_utility_f,
                             "m": _bdy_couple_utility_m,
+                            "f": _bdy_couple_utility_f,
                         }
                     )
                 },

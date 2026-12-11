@@ -87,7 +87,7 @@ def _model(width: int | None = None) -> Model:
         ),
     )
     return Model(
-        regimes={"alive": working, "dead": dead},
+        regimes={"dead": dead, "alive": working},
         ages=ages,
         regime_id_class=ProcessRegimeId,
         execution_config=config,

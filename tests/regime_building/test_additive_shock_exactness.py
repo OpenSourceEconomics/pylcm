@@ -93,7 +93,7 @@ def _zero_shock() -> FloatND:
 
 def _one_step(*, alive: Regime, dead: Regime, enable_jit: bool) -> Model:
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": Transition(targets={"dead": (0,)}, law="dead")},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,

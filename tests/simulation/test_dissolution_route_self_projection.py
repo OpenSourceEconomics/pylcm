@@ -114,7 +114,7 @@ def _build_model(
             states={"x": grid},
             actions={"work": work},
             functions={
-                "utility": CollectiveUtility(utilities={"f": _utility, "m": _utility})
+                "utility": CollectiveUtility(utilities={"m": _utility, "f": _utility})
             },
             constraints={"feasible": _feasible},
         ),

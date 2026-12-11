@@ -53,11 +53,17 @@ def _model(
     wealth = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)
     return Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth}, functions={"utility": _outside}
+            ),
+            "single_f": Regime(
+                states={"wealth": wealth}, functions={"utility": _outside}
+            ),
             "couple": Regime(
                 states={"wealth": wealth},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": wife, "m": husband}, objective=objective
+                        utilities={"m": husband, "f": wife}, objective=objective
                     )
                 },
                 composition_action=CompositionAction(
@@ -70,12 +76,6 @@ def _model(
                         for member in ("f", "m")
                     },
                 ),
-            ),
-            "single_f": Regime(
-                states={"wealth": wealth}, functions={"utility": _outside}
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth}, functions={"utility": _outside}
             ),
         },
         n_periods=1,

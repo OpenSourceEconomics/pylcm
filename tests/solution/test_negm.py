@@ -197,7 +197,7 @@ def test_negm_configuration_does_not_change_reachability() -> None:
     }
     negm_model = Model(
         edges=edges,
-        regimes={"alive": alive, "dead": negm_kinked_toy.build_dead_regime()},
+        regimes={"dead": negm_kinked_toy.build_dead_regime(), "alive": alive},
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=ages,
         fixed_params={"final_age_alive": final_age_alive},
@@ -206,6 +206,7 @@ def test_negm_configuration_does_not_change_reachability() -> None:
     grid_search_model = Model(
         edges=edges,
         regimes={
+            "dead": negm_kinked_toy.build_dead_regime(),
             "alive": alive.replace(
                 solver=GridSearch(),
                 functions={
@@ -214,7 +215,6 @@ def test_negm_configuration_does_not_change_reachability() -> None:
                     if name != "inverse_marginal_utility"
                 },
             ),
-            "dead": negm_kinked_toy.build_dead_regime(),
         },
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=ages,

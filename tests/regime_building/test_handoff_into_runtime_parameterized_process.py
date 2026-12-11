@@ -61,13 +61,13 @@ def _build(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"shock": _RUNTIME_PROCESS},
+                functions={"utility": _shock_utility},
+            ),
             "source": Regime(
                 states=source_states,
                 state_transitions=source_state_transitions,
-                functions={"utility": _shock_utility},
-            ),
-            "target": Regime(
-                states={"shock": _RUNTIME_PROCESS},
                 functions={"utility": _shock_utility},
             ),
         },

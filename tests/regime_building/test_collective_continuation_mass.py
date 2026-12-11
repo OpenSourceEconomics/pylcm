@@ -273,7 +273,7 @@ def _build_model(
         "couple_terminal": tuple(range(source_ends_at_age)),
     }
     return Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
         initial_nodes={0: "couple"},

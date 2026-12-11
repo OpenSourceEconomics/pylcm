@@ -208,10 +208,10 @@ def _health_cost_model(
         )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": _SAVINGS_GRID}, functions={"utility": _log_wealth}
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -489,8 +489,8 @@ def _effort_regime(*, income: Callable[..., FloatND], declared: bool) -> Regime:
     return Regime(
         states=states,
         actions={
-            "effort": DiscreteGrid(category_class=_Effort),
             "saving": LinSpacedGrid(start=0.0, stop=4.0, n_points=9),
+            "effort": DiscreteGrid(category_class=_Effort),
         },
         functions={
             "utility": _effort_utility,
@@ -662,7 +662,7 @@ def _carried_health_model(*, declared: bool) -> Model:
         functions={"utility": _health_bequest},
     )
     return Model(
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={"alive": {"done": Periods(values=(0,))}},
@@ -1057,8 +1057,8 @@ def _folding_aca_consumer(*, max_runs: int) -> Model:
             "good_health": health,
         },
         actions={
-            "consumption": LinSpacedGrid(start=0.05, stop=22.0, n_points=20),
             "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.05, stop=22.0, n_points=20),
         },
         functions={
             "utility": _work_utility,
@@ -1084,11 +1084,11 @@ def _folding_aca_consumer(*, max_runs: int) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": savings, "good_health": health},
                 functions={"utility": _health_bequest},
             ),
+            "alive": alive,
         },
         n_periods=5,
         initial_nodes=InitialNodes(by_period={0: "alive"}),

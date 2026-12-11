@@ -185,20 +185,20 @@ def _model(
     health = DiscreteGrid(values=jnp.asarray([0, 1]))
     work = {"work": DiscreteGrid(values=jnp.asarray([0, 1]))}
     single = Regime(
-        states={"health": health, "income": _INCOME},
+        states={"income": _INCOME, "health": health},
         actions=work,
         functions={"utility": _single},
         state_transitions={"health": StochasticTransition(func=_probs)},
         solver=GridSearch(lottery_contraction=contract),
     )
     couple = Regime(
-        states={"health_f": health, "health_m": health, "income": _INCOME},
+        states={"income": _INCOME, "health_m": health, "health_f": health},
         actions=work,
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _wife_with_offer if observe_offer else _wife,
                     "m": _husband,
+                    "f": _wife_with_offer if observe_offer else _wife,
                 }
             ),
             **(
@@ -209,12 +209,12 @@ def _model(
         },
         shocks=("offers",) if observe_offer else (),
         state_transitions={
+            "health_m": StochasticTransition(func=_probs_m),
             "health_f": StochasticTransition(
                 func=_OFFER_MOVES_HEALTH[offer_moves_health]
                 if offer_moves_health
                 else _probs_f
             ),
-            "health_m": StochasticTransition(func=_probs_m),
         },
         solver=GridSearch(lottery_contraction=contract),
     )

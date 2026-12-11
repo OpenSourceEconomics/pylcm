@@ -102,8 +102,8 @@ def _model(
         constraints["borrowing_constraint"] = opaque_constraint
     saving_regime = ConsumptionSavingsRegime(
         actions={
-            "consumption": _ACTION_GRID,
             "work": DiscreteGrid(category_class=Work),
+            "consumption": _ACTION_GRID,
         },
         states={"wealth": _WEALTH_GRID},
         state_transitions={"wealth": {"done": next_wealth}},
@@ -294,8 +294,8 @@ def _grid_search_model(
     )
     saving_regime = Regime(
         actions={
-            "consumption": _ACTION_GRID,
             "work": DiscreteGrid(category_class=Work),
+            "consumption": _ACTION_GRID,
         },
         states={"wealth": _WEALTH_GRID},
         state_transitions={"wealth": {"done": next_wealth}},
@@ -353,8 +353,8 @@ def _replace_constraints(*, constraints: dict[str, UserFunction]) -> Model:
     """Build the grid-search model with an explicitly supplied constraint pool."""
     saving_regime = Regime(
         actions={
-            "consumption": _ACTION_GRID,
             "work": DiscreteGrid(category_class=Work),
+            "consumption": _ACTION_GRID,
         },
         states={"wealth": _WEALTH_GRID},
         state_transitions={"wealth": {"done": next_wealth}},

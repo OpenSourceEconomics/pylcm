@@ -124,7 +124,7 @@ def _solve_coarse_into_process_only_target(
         functions={"utility": _level_plus_shock},
     )
     model = Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": 20, "gone": (20, 21)},
@@ -215,7 +215,7 @@ def _solve_with_entry_law(level: float) -> Mapping[int, Mapping[str, FloatND]]:
         functions={"utility": _level_plus_shock},
     )
     model = Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": 20, "gone": (20, 21)},
@@ -319,7 +319,7 @@ def _solve_tiny_certainty_equivalent(
         functions={"utility": _tiny_terminal_utility},
     )
     model = Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": {"dead": 40}},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=_TinyRegimeId,

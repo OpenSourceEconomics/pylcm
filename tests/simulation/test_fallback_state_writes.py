@@ -367,7 +367,7 @@ def _make_regimes(*, carrying_fallback: bool) -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_married_f, "m": _utility_married_m}
+                utilities={"m": _utility_married_m, "f": _utility_married_f}
             )
         },
     )
@@ -376,7 +376,7 @@ def _make_regimes(*, carrying_fallback: bool) -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_married_f, "m": _utility_married_m}
+                utilities={"m": _utility_married_m, "f": _utility_married_f}
             )
         },
     )

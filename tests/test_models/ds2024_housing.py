@@ -414,8 +414,8 @@ def build_model(
                 "income": StochasticTransition(func=income_transition),
             },
             actions={
-                "consumption": consumption_grid,
                 "housing_investment": housing_investment_grid,
+                "consumption": consumption_grid,
             },
             constraints={
                 "borrowing_constraint": borrowing_constraint,
@@ -431,7 +431,7 @@ def build_model(
             solver=GridSearch(),
         )
         return Model(
-            regimes={"alive": alive, "dead": dead},
+            regimes={"dead": dead, "alive": alive},
             ages=ages,
             regime_id_class=DS2024HousingRegimeId,
             initial_nodes={ages.exact_values[0]: "alive"},
@@ -457,8 +457,8 @@ def build_model(
             "income": StochasticTransition(func=income_transition),
         },
         actions={
-            "consumption": consumption_grid,
             "housing_investment": housing_investment_grid,
+            "consumption": consumption_grid,
         },
         constraints={"housing_stays_in_bounds": housing_stays_in_bounds},
         functions={
@@ -491,7 +491,7 @@ def build_model(
         ),
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=ages,
         regime_id_class=DS2024HousingRegimeId,
         initial_nodes={ages.exact_values[0]: "alive"},

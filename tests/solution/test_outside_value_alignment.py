@@ -183,8 +183,8 @@ def _eps_group() -> ShockGroup:
 def _pair_group() -> ShockGroup:
     return ShockGroup(
         shocks={
-            "first": Normal(mu=0.0, sigma=1.0),
             "second": Normal(mu=0.0, sigma=0.5),
+            "first": Normal(mu=0.0, sigma=1.0),
         },
         nodes=Product(first=GaussHermite(n=2), second=GaussHermite(n=2)),
     )
@@ -532,10 +532,10 @@ def _marriage_model() -> Model:
                 functions={"utility": _experience_utility},
             ),
             "couple": Regime(
-                states={"experience_f": knots, "experience_m": knots},
+                states={"experience_m": knots, "experience_f": knots},
                 actions={"work": DiscreteGrid(values=jnp.arange(2))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(utilities={"m": _husband, "f": _wife})
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -555,8 +555,8 @@ def _marriage_model() -> Model:
         shocks={
             "marriage": ShockGroup(
                 shocks={
-                    "offer": Discrete(categories=_Offer, probs=(0.4, 0.6)),
                     "offered_m": Discrete(categories=_Offered, probs=(0.5, 0.5)),
+                    "offer": Discrete(categories=_Offer, probs=(0.4, 0.6)),
                 }
             )
         },

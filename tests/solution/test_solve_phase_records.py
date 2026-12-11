@@ -96,7 +96,7 @@ def get_model(*, budget_bytes: int | None = None) -> Model:
         functions={"utility": _terminal_utility},
     )
     return Model(
-        regimes={"acting": acting, "done": done},
+        regimes={"done": done, "acting": acting},
         edges={
             "acting": Transition(
                 targets={"acting": (0, 1), "done": (0, 1, 2)},

@@ -180,9 +180,9 @@ def make_model(
         "inverse_marginal_utility": inverse_marginal_utility,
     }
     parent = NestedConsumptionSavingsRegime(
-        states={"liquid": _LIQUID, "stock": _STOCK},
-        actions={"consumption": _CONSUMPTION, "investment": _INVESTMENT},
-        state_transitions={"liquid": next_liquid, "stock": next_parent_stock},
+        states={"stock": _STOCK, "liquid": _LIQUID},
+        actions={"investment": _INVESTMENT, "consumption": _CONSUMPTION},
+        state_transitions={"stock": next_parent_stock, "liquid": next_liquid},
         functions={**common, "resources": parent_resources, "new_stock": new_stock},
         constraints={
             "borrowing": post_decision_lower_bound(margin=margin, lower=floor)
@@ -204,9 +204,9 @@ def make_model(
     child = ConsumptionSavingsRegime(
         koopmans_aggregator=parent.koopmans_aggregator,
         certainty_equivalent=parent.certainty_equivalent,
-        states={"liquid": _LIQUID, "stock": _STOCK},
+        states={"stock": _STOCK, "liquid": _LIQUID},
         actions={"consumption": _CONSUMPTION},
-        state_transitions={"liquid": next_liquid, "stock": next_child_stock},
+        state_transitions={"stock": next_child_stock, "liquid": next_liquid},
         functions={**common, "resources": resources},
         constraints={
             "borrowing": post_decision_lower_bound(margin=margin, lower=floor)
@@ -219,7 +219,7 @@ def make_model(
             "parent": parent,
             "child": child,
             "done": Regime(
-                states={"liquid": _LIQUID, "stock": _STOCK},
+                states={"stock": _STOCK, "liquid": _LIQUID},
                 functions={"utility": terminal},
             ),
         },

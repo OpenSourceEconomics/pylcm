@@ -96,13 +96,13 @@ def _make_model() -> Model:
     household = Regime(
         states={"wage": _WAGE},
         state_transitions={"wage": fixed_transition("wage")},
-        functions={"utility": CollectiveUtility(utilities={"f": _zero, "m": _zero})},
+        functions={"utility": CollectiveUtility(utilities={"m": _zero, "f": _zero})},
     )
     household_next = Regime(
         states={"wage": _WAGE},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _wage_payoff, "m": _wage_payoff}
+                utilities={"m": _wage_payoff, "f": _wage_payoff}
             )
         },
     )
@@ -110,7 +110,7 @@ def _make_model() -> Model:
         states={"wage": _WAGE},
         functions={
             "utility": CollectiveUtility(
-                utilities={"carer": _wage_payoff, "ward": _zero}
+                utilities={"ward": _zero, "carer": _wage_payoff}
             )
         },
     )

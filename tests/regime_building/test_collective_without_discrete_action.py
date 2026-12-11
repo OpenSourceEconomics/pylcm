@@ -81,7 +81,7 @@ def test_collective_regime_with_no_action_solves_to_its_own_utilities() -> None:
         actions={},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _flow_utility_f, "m": _flow_utility_m}
+                utilities={"m": _flow_utility_m, "f": _flow_utility_f}
             )
         },
     )
@@ -90,12 +90,12 @@ def test_collective_regime_with_no_action_solves_to_its_own_utilities() -> None:
         actions={},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_utility_f, "m": _terminal_utility_m}
+                utilities={"m": _terminal_utility_m, "f": _terminal_utility_f}
             )
         },
     )
     model = Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         edges={"couple": {"couple_terminal": 0}},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
@@ -129,7 +129,7 @@ def test_collective_regime_with_only_a_continuous_action_solves() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _consumption_utility_f, "m": _consumption_utility_m}
+                utilities={"m": _consumption_utility_m, "f": _consumption_utility_f}
             )
         },
     )
@@ -138,12 +138,12 @@ def test_collective_regime_with_only_a_continuous_action_solves() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _consumption_utility_f, "m": _consumption_utility_m}
+                utilities={"m": _consumption_utility_m, "f": _consumption_utility_f}
             )
         },
     )
     model = Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         edges={"couple": {"couple_terminal": 0}},
         ages=AGES,
         regime_id_class=CoupleRegimeId,

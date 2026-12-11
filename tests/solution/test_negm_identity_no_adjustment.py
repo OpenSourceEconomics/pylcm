@@ -50,6 +50,7 @@ def _model(*, no_adjustment: str) -> Model:
             )
         },
         regimes={
+            "dead": negm_kinked_toy.build_dead_regime(),
             "alive": alive.replace(
                 functions=functions,
                 outer_continuous=OuterContinuousMargin(
@@ -59,7 +60,6 @@ def _model(*, no_adjustment: str) -> Model:
                     no_adjustment=no_adjustment,
                 ),
             ),
-            "dead": negm_kinked_toy.build_dead_regime(),
         },
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=AgeGrid(

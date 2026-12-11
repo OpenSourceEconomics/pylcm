@@ -37,12 +37,12 @@ def _next_regime_probs(
 
 alive = UserRegime(
     states={
-        "health": DiscreteGrid(category_class=Health),
         "wealth": LinSpacedGrid(start=0, stop=100, n_points=5, off_grid="extrapolate"),
+        "health": DiscreteGrid(category_class=Health),
     },
     state_transitions={
-        "health": fixed_transition("health"),
         "wealth": lambda wealth: wealth,
+        "health": fixed_transition("health"),
     },
     functions={"utility": lambda wealth, health: wealth + health},
 )
@@ -65,7 +65,7 @@ def get_model() -> Model:
     """Create a model with StochasticTransition on regime transitions."""
     return Model(
         edges=EDGES,
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=60, inclusive_stop=62, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={60: "alive"},

@@ -52,12 +52,12 @@ def _model() -> Model:
     wealth = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)
     return Model(
         regimes={
+            "done": Regime(states={"wealth": wealth}, functions={"utility": _utility}),
             "alive": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _utility},
                 state_transitions={"wealth": fixed_transition("wealth")},
             ),
-            "done": Regime(states={"wealth": wealth}, functions={"utility": _utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,

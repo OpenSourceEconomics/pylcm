@@ -147,14 +147,14 @@ def _make_offer_regimes() -> dict[str, Regime]:
     single_f = Regime(
         states={"education": DiscreteGrid(category_class=Education)},
         state_transitions={
-            "education": fixed_transition("education"),
+            "spouse_type": {
+                "married_terminal": StochasticTransition(func=_offer_probs)
+            },
             # Target-only state: "spouse_type" does not exist in single_f's
             # own state space. It is BORN at the single_f -> married_terminal
             # transition, drawn from the offer distribution conditioned on
             # the single's own (carried) education.
-            "spouse_type": {
-                "married_terminal": StochasticTransition(func=_offer_probs)
-            },
+            "education": fixed_transition("education"),
         },
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={"utility": _u_single_f},
@@ -165,12 +165,12 @@ def _make_offer_regimes() -> dict[str, Regime]:
     )
     married_terminal = Regime(
         states={
-            "education": DiscreteGrid(category_class=Education),
             "spouse_type": DiscreteGrid(category_class=Education),
+            "education": DiscreteGrid(category_class=Education),
         },
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_married, "m": _u_married})
+            "utility": CollectiveUtility(utilities={"m": _u_married, "f": _u_married})
         },
     )
     return {
@@ -451,12 +451,12 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
     regimes = _make_offer_regimes()
     regimes["single_f"] = regimes["single_f"].replace(
         state_transitions={
-            "education": fixed_transition("education"),
             "spouse_type": {
                 "married_terminal": StochasticTransition(
                     func=_self_referential_offer_probs
                 )
             },
+            "education": fixed_transition("education"),
         },
     )
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")

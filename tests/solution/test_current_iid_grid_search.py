@@ -643,8 +643,8 @@ def _correlated_model() -> Model:
         shocks={
             "joint": ShockGroup(
                 shocks={
-                    "first": Normal(mu=0, sigma=1),
                     "second": Normal(mu=0, sigma=1),
+                    "first": Normal(mu=0, sigma=1),
                 },
                 correlation=None,
                 nodes=UserNodes(
@@ -816,8 +816,8 @@ def _rare_model(*, infinite: bool = False) -> Model:
         shocks={
             "joint": ShockGroup(
                 shocks={
-                    "first": Discrete(categories=_Outcome),
                     "second": Discrete(categories=_Outcome),
+                    "first": Discrete(categories=_Outcome),
                 }
             )
         },
@@ -1276,24 +1276,24 @@ def test_current_law_replay_uses_actual_carried_state(*, budgeted: bool) -> None
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _solve_scale},
+            ),
             "alive": Regime(
                 states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                     "years": Phased(
                         solve=_impute_years,
                         simulate=LinSpacedGrid(start=0, stop=10, n_points=2),
                     ),
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                 },
                 functions={
                     "utility": _squared_shock,
                     "scale_helper": Phased(solve=_solve_scale, simulate=_actual_scale),
                 },
-                state_transitions={"wealth": _fixed_wealth, "years": _fixed_years},
+                state_transitions={"years": _fixed_years, "wealth": _fixed_wealth},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _solve_scale},
             ),
         },
         n_periods=2,
@@ -1442,21 +1442,21 @@ def test_solve_law_reads_carried_imputation_without_a_grid_axis() -> None:
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _solve_scale},
+            ),
             "alive": Regime(
                 states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                     "years": Phased(
                         solve=_impute_years,
                         simulate=LinSpacedGrid(start=0, stop=10, n_points=2),
                     ),
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                 },
                 functions={"utility": _wealth_plus_shock},
-                state_transitions={"wealth": _fixed_wealth, "years": _fixed_years},
+                state_transitions={"years": _fixed_years, "wealth": _fixed_wealth},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _solve_scale},
             ),
         },
         n_periods=2,
@@ -1547,7 +1547,7 @@ def test_runtime_correlation_mask_upload_uses_entry_admission(
 def test_nonproduct_joint_rows_are_not_reconstructed_from_marginals() -> None:
     base = _correlated_model()
     group = ShockGroup(
-        shocks={"first": Normal(mu=0, sigma=1), "second": Normal(mu=0, sigma=1)},
+        shocks={"second": Normal(mu=0, sigma=1), "first": Normal(mu=0, sigma=1)},
         nodes=UserNodes(
             nodes=np.array([[-1.0, -2.0], [1.0, 2.0]]), weights=np.array([0.5, 0.5])
         ),
@@ -1860,13 +1860,13 @@ def test_current_iid_refuses_uncomposed_action_partitions() -> None:
         Model(
             states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
             regimes={
+                "last": Regime(functions={"utility": _solve_scale}),
                 "alive": Regime(
                     actions={"action": DiscreteGrid(category_class=_Action)},
                     functions={"utility": _utility},
                     state_transitions={"wealth": _next_wealth},
                     shocks=("innovation",),
                 ),
-                "last": Regime(functions={"utility": _solve_scale}),
             },
             n_periods=2,
             regime_id_class=_TwoId,

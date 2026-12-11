@@ -76,12 +76,12 @@ def _entered_process_model(
     """Build a source entering a target process whose law it does not carry."""
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": NormalIIDProcess(n_points=3, gauss_hermite=False)},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -168,12 +168,12 @@ def test_a_broadcast_that_binds_a_law_still_reaches_a_function() -> None:
 
     model = Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _mu_utility},
-            ),
             "target": Regime(
                 states={"shock": NormalIIDProcess(n_points=3, gauss_hermite=False)},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _mu_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -222,12 +222,12 @@ def test_a_lognormal_law_pins_from_a_broadcast_too() -> None:
     """
     model = Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": LogNormalIIDProcess(n_points=3, gauss_hermite=True)},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -260,12 +260,12 @@ def test_a_coarse_regime_transition_pins_the_same_law() -> None:
 
     model = Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": NormalIIDProcess(n_points=3, gauss_hermite=False)},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -316,6 +316,10 @@ def test_a_carried_state_elsewhere_does_not_block_binding() -> None:
     """
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": NormalIIDProcess(n_points=3, gauss_hermite=False)},
+                functions={"utility": _shock_utility},
+            ),
             "source": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
@@ -329,10 +333,6 @@ def test_a_carried_state_elsewhere_does_not_block_binding() -> None:
                     "carried": _evolve_carried,
                 },
                 functions={"utility": _zero_utility},
-            ),
-            "target": Regime(
-                states={"shock": NormalIIDProcess(n_points=3, gauss_hermite=False)},
-                functions={"utility": _shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

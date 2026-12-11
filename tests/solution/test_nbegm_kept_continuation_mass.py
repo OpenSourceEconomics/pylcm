@@ -175,7 +175,7 @@ def _build_model(
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": _FIRST_AGE, "dead": (_FIRST_AGE, _LAST_LIVING_AGE)},
@@ -266,7 +266,7 @@ def test_nbegm_refuses_a_ces_aggregator_under_expected_utility() -> None:
     )
     with pytest.raises(RegimeInitializationError, match="LinearAggregator"):
         Model(
-            regimes={"alive": alive, "dead": dead},
+            regimes={"dead": dead, "alive": alive},
             edges={"alive": {"dead": _FIRST_AGE}},
             regime_id_class=_RegimeId,
             ages=AgeGrid(start=_FIRST_AGE, inclusive_stop=_LAST_LIVING_AGE, step="5Y"),
@@ -431,7 +431,7 @@ def _expected_utility_model(*, koopmans_aggregator: UserFunction) -> Model:
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": {"dead": _FIRST_AGE}},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=_FIRST_AGE, inclusive_stop=_LAST_LIVING_AGE, step="5Y"),

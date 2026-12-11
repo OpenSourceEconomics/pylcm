@@ -102,7 +102,7 @@ def _model(
                 points=floor + scale * np.linspace(lower_wealth, 5.0, 5)
             )
         },
-        actions={"consumption": action_grid, "job": DiscreteGrid(category_class=_Job)},
+        actions={"job": DiscreteGrid(category_class=_Job), "consumption": action_grid},
         functions={
             "utility": _utility,
             "resources": _resources,
@@ -120,10 +120,10 @@ def _model(
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": savings_grid}, functions={"utility": _bequest}
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),

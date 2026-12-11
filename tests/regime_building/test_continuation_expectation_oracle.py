@@ -294,7 +294,7 @@ def _model(
         functions={"utility": _final_utility},
     )
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
@@ -646,7 +646,7 @@ def _finite_range_model(
         },
     )
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},
@@ -832,7 +832,7 @@ def _outer_weighted_model(
     )
     nothing = Regime(functions={"utility": _nothing_value})
     return Model(
-        regimes={"alive": alive, "high": high, "nothing": nothing},
+        regimes={"nothing": nothing, "high": high, "alive": alive},
         regime_id_class=_OuterRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={

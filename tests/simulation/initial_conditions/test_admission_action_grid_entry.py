@@ -76,8 +76,8 @@ def _inputs(
             states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
             state_transitions={"wealth": fixed_transition("wealth")},
             actions={
-                "choice": DiscreteGrid(_Choice),
                 "saving": LinSpacedGrid(start=0, stop=2, n_points=3),
+                "choice": DiscreteGrid(_Choice),
             },
             functions={"utility": _utility},
             constraints={"budget": _feasible},
@@ -91,8 +91,8 @@ def _inputs(
         regimes["other"] = dataclasses.replace(
             regimes["alive"],
             actions={
-                "choice": DiscreteGrid(_Choice),
                 "saving": LinSpacedGrid(start=0, stop=3, n_points=4),
+                "choice": DiscreteGrid(_Choice),
             },
         )
     model = Model(

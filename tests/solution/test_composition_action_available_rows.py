@@ -197,8 +197,8 @@ def _unilateral(
         ),
         "partnered": Regime(
             states={
-                "experience": experience,
                 "partner": DiscreteGrid(category_class=_Partner),
+                "experience": experience,
             },
             actions={"work": work},
             functions={"utility": _flat_partnered if one_period else _partnered},
@@ -232,8 +232,8 @@ def _unilateral(
             ),
             "marriage": Group(
                 shocks={
-                    "offer": Discrete(categories=_Offer, probs=offer_probs),
                     "offered": Discrete(categories=_Partner, probs=partner_probs),
+                    "offer": Discrete(categories=_Offer, probs=offer_probs),
                 }
             ),
         },

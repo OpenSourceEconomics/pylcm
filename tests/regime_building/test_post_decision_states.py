@@ -160,7 +160,7 @@ def _model(
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": (0, 1), "dead": (0, 1, 2)},

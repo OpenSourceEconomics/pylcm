@@ -139,6 +139,9 @@ def _model(
     return lcm.Model(
         n_periods=3,
         regimes={
+            "end": lcm.Regime(
+                states={"wealth": wealth}, functions={"utility": terminal_utility}
+            ),
             "decide": lcm.Regime(
                 actions={"choice": lcm.DiscreteGrid(Choice)},
                 states={"wealth": wealth},
@@ -146,9 +149,6 @@ def _model(
                 constraints={"can_afford": can_afford},
                 functions={"utility": utility},
                 koopmans_aggregator=koopmans_aggregator,
-            ),
-            "end": lcm.Regime(
-                states={"wealth": wealth}, functions={"utility": terminal_utility}
             ),
         },
         regime_id_class=RegimeId,
@@ -453,21 +453,21 @@ def _household_model(single: lcm.Model) -> lcm.Model:
     return lcm.Model(
         n_periods=3,
         regimes={
-            "decide": regime.replace(
-                functions={
-                    "utility": lcm.CollectiveUtility(
-                        utilities={"f": utility, "m": indifferent_utility},
-                        objective=lcm.ParetoObjective(weights={"f": 1.0, "m": 0.0}),
-                    )
-                }
-            ),
             "end": lcm.Regime(
                 states={"wealth": lcm.DiscreteGrid(Wealth)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": terminal_utility, "m": terminal_utility}
+                        utilities={"m": terminal_utility, "f": terminal_utility}
                     )
                 },
+            ),
+            "decide": regime.replace(
+                functions={
+                    "utility": lcm.CollectiveUtility(
+                        utilities={"m": indifferent_utility, "f": utility},
+                        objective=lcm.ParetoObjective(weights={"f": 1.0, "m": 0.0}),
+                    )
+                }
             ),
         },
         regime_id_class=RegimeId,
@@ -525,6 +525,10 @@ def _mood_model(
     return lcm.Model(
         n_periods=3,
         regimes={
+            "end": lcm.Regime(
+                states={"wealth": lcm.DiscreteGrid(Wealth)},
+                functions={"utility": terminal_utility},
+            ),
             "decide": lcm.Regime(
                 actions={"choice": lcm.DiscreteGrid(Choice)},
                 states={
@@ -538,10 +542,6 @@ def _mood_model(
                 constraints={"can_afford": can_afford},
                 functions={"utility": utility},
                 koopmans_aggregator=koopmans_aggregator,
-            ),
-            "end": lcm.Regime(
-                states={"wealth": lcm.DiscreteGrid(Wealth)},
-                functions={"utility": terminal_utility},
             ),
         },
         regime_id_class=RegimeId,
@@ -652,6 +652,7 @@ def test_simulation_rejects_an_objective_with_no_feasible_action(
     model = lcm.Model(
         n_periods=3,
         regimes={
+            "end": lcm.Regime(functions={"utility": zero_utility}),
             "decide": lcm.Regime(
                 actions={"choice": lcm.DiscreteGrid(Choice)},
                 states={"funds": lcm.DiscreteGrid(Funds)},
@@ -664,7 +665,6 @@ def test_simulation_rejects_an_objective_with_no_feasible_action(
                 functions={"utility": first_choice_utility},
                 koopmans_aggregator=lcm.Decoupled(objective=additive, value=additive),
             ),
-            "end": lcm.Regime(functions={"utility": zero_utility}),
         },
         regime_id_class=RegimeId,
         initial_nodes=lcm.InitialNodes(by_period={0: "decide"}),
@@ -913,10 +913,18 @@ def _tie_model(
     return lcm.Model(
         n_periods=2,
         regimes={
+            "end": lcm.Regime(
+                states={"s": s},
+                functions={
+                    "utility": end_utilities["self"]
+                    if single
+                    else lcm.CollectiveUtility(utilities=dict(end_utilities))
+                },
+            ),
             "decide": lcm.Regime(
                 actions={
-                    "alternative": lcm.DiscreteGrid(Alternative),
                     "c": lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                    "alternative": lcm.DiscreteGrid(Alternative),
                 },
                 states={"s": s},
                 state_transitions={"s": lands_at_c},
@@ -932,14 +940,6 @@ def _tie_model(
                     objective=objective_is_utility, value=value_is_CE
                 ),
                 taste_shocks=lcm.ExtremeValueTasteShocks() if taste_shocks else None,
-            ),
-            "end": lcm.Regime(
-                states={"s": s},
-                functions={
-                    "utility": end_utilities["self"]
-                    if single
-                    else lcm.CollectiveUtility(utilities=dict(end_utilities))
-                },
             ),
         },
         regime_id_class=RegimeId,
@@ -1047,12 +1047,12 @@ def _ev1_model(
     return lcm.Model(
         n_periods=3,
         regimes={
-            "decide": model.user_regimes["decide"].replace(
-                taste_shocks=lcm.ExtremeValueTasteShocks()
-            ),
             "end": lcm.Regime(
                 states={"wealth": lcm.DiscreteGrid(Wealth)},
                 functions={"utility": terminal_utility},
+            ),
+            "decide": model.user_regimes["decide"].replace(
+                taste_shocks=lcm.ExtremeValueTasteShocks()
             ),
         },
         regime_id_class=RegimeId,
@@ -1226,6 +1226,7 @@ def _gate_model(*, objective: UserFunction, enable_jit: bool) -> lcm.Model:
     return lcm.Model(
         n_periods=2,
         regimes={
+            "end": lcm.Regime(functions={"utility": zero_utility}),
             "decide": lcm.Regime(
                 actions={"choice": lcm.DiscreteGrid(Gate)},
                 functions={"utility": gate_utility},
@@ -1233,7 +1234,6 @@ def _gate_model(*, objective: UserFunction, enable_jit: bool) -> lcm.Model:
                 koopmans_aggregator=lcm.Decoupled(objective=objective, value=additive),
                 taste_shocks=lcm.ExtremeValueTasteShocks(),
             ),
-            "end": lcm.Regime(functions={"utility": zero_utility}),
         },
         regime_id_class=RegimeId,
         initial_nodes=lcm.InitialNodes(by_period={0: "decide"}),
@@ -1607,7 +1607,7 @@ def _composition_action_model(
                 state_transitions={"s": _s_is_c, "mu": lcm.fixed_transition("mu")},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": _her_utility, "m": _his_utility}
+                        utilities={"m": _his_utility, "f": _her_utility}
                     )
                 },
                 koopmans_aggregator=additive if forms else aggregator,
@@ -1619,7 +1619,7 @@ def _composition_action_model(
                 states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
                 functions={
                     "utility": lcm.CollectiveUtility(
-                        utilities={"f": _end_s_mu, "m": _end_s_mu}
+                        utilities={"m": _end_s_mu, "f": _end_s_mu}
                     )
                 },
             ),
@@ -1792,8 +1792,8 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
                 functions={
                     "utility": lcm.CollectiveUtility(
                         utilities={
-                            "f": _end_s_mu,
                             "m": _end_zero_mu if forms else _end_s_mu,
+                            "f": _end_s_mu,
                         }
                     )
                 },
@@ -1964,8 +1964,8 @@ def _bounded_decoupled_model(*, taste_shocks: bool, invalid_income: float) -> lc
         liquid=margin,
         states=states,
         actions={
-            "choice": lcm.DiscreteGrid(Choice),
             "consumption": lcm.LinSpacedGrid(start=0.25, stop=2.0, n_points=8),
+            "choice": lcm.DiscreteGrid(Choice),
         },
         state_transitions={
             "wealth": next_wealth,
@@ -1982,8 +1982,8 @@ def _bounded_decoupled_model(*, taste_shocks: bool, invalid_income: float) -> lc
     return lcm.Model(
         n_periods=2,
         regimes={
-            "decide": decide,
             "end": lcm.Regime(states=states, functions={"utility": terminal}),
+            "decide": decide,
         },
         regime_id_class=RegimeId,
         initial_nodes=lcm.InitialNodes(by_period={0: "decide"}),

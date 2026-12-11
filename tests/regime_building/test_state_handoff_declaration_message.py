@@ -255,17 +255,17 @@ def _build_provenance_model(
     )
     return Model(
         regimes={
-            "source": Regime(functions={"utility": source_utility}),
+            "terminal": Regime(
+                actions={action_name: None},
+                functions={"utility": _provenance_terminal_utility},
+            ),
             "target": Regime(
                 states={"x": declaration},
                 actions={action_name: None},
                 state_transitions={"x": fixed_transition("x")},
                 functions={"utility": _provenance_state_utility},
             ),
-            "terminal": Regime(
-                actions={action_name: None},
-                functions={"utility": _provenance_terminal_utility},
-            ),
+            "source": Regime(functions={"utility": source_utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=ProvenanceRegimeId,

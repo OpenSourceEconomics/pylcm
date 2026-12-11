@@ -143,13 +143,13 @@ def _model(
     utility = (
         _utility
         if kind == _SINGLETON
-        else CollectiveUtility(utilities={"f": _utility, "m": _utility_m})
+        else CollectiveUtility(utilities={"m": _utility_m, "f": _utility})
     )
     terminal_utility = (
         _terminal_utility
         if kind == _SINGLETON
         else CollectiveUtility(
-            utilities={"f": _terminal_utility, "m": _terminal_utility}
+            utilities={"m": _terminal_utility, "f": _terminal_utility}
         )
     )
     alive = Regime(
@@ -167,7 +167,7 @@ def _model(
     )
     width = _N_X * n_nodes if dispatch == _DENSE else 2 * n_nodes
     return Model(
-        regimes={"alive": alive, "terminal": terminal},
+        regimes={"terminal": terminal, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=_N_AGES, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive"},

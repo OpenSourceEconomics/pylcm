@@ -828,8 +828,8 @@ def _dormant_selector_model(*, variable: str, n_periods: int) -> Model:
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(functions={"utility": _constant_utility}),
             "dead": Regime(functions={"utility": _constant_utility}),
+            "alive": Regime(functions={"utility": _constant_utility}),
         },
         regime_id_class=_LifeId,
         initial_nodes={0: "alive"},
@@ -875,16 +875,16 @@ def _dormant_scored_selector_model(*, function_level: str, n_periods: int) -> Mo
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(
-                functions={
-                    "utility": _constant_utility,
-                    **({"score": _score} if on_regime else {}),
-                }
-            ),
             "dead": Regime(
                 functions={
                     "utility": _constant_utility,
                     **({"score": None} if not on_regime else {}),
+                }
+            ),
+            "alive": Regime(
+                functions={
+                    "utility": _constant_utility,
+                    **({"score": _score} if on_regime else {}),
                 }
             ),
         },

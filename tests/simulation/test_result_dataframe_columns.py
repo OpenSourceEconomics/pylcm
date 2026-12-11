@@ -217,7 +217,7 @@ def _make_reverse_alphabetical_collective_model() -> Model:
         },
     )
     return Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
         initial_nodes={0: "couple"},
@@ -266,7 +266,7 @@ def _make_collective_model_with_colliding_state() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _colliding_utility_f, "m": _colliding_utility_m}
+                utilities={"m": _colliding_utility_m, "f": _colliding_utility_f}
             )
         },
     )
@@ -275,12 +275,12 @@ def _make_collective_model_with_colliding_state() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _colliding_utility_f, "m": _colliding_utility_m}
+                utilities={"m": _colliding_utility_m, "f": _colliding_utility_f}
             )
         },
     )
     return Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
         initial_nodes={0: "couple"},
@@ -302,7 +302,7 @@ def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_wife, "m": _utility_husband}
+                utilities={"m": _utility_husband, "f": _utility_wife}
             )
         },
     )
@@ -311,7 +311,7 @@ def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_wife, "m": _utility_husband}
+                utilities={"m": _utility_husband, "f": _utility_wife}
             )
         },
     )

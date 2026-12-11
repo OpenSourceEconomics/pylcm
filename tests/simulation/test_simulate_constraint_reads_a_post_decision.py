@@ -79,7 +79,7 @@ def model() -> Model:
         functions={"utility": lambda: 0.0},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=_N_PERIODS, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive"},
@@ -148,7 +148,7 @@ def model_with_a_renamed_constraint() -> Model:
         functions={"utility": lambda: 0.0},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=_N_PERIODS, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive"},

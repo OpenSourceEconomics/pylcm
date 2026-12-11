@@ -422,8 +422,8 @@ def build_model(
             "housing": next_housing,
         },
         actions={
-            "consumption": consumption_grid,
             "housing_investment": housing_investment_grid,
+            "consumption": consumption_grid,
         },
         functions={
             **shared_functions,
@@ -443,8 +443,8 @@ def build_model(
             "housing": next_housing,
         },
         actions={
-            "consumption": consumption_grid,
             "housing_investment": housing_investment_grid,
+            "consumption": consumption_grid,
         },
         functions={**shared_functions, "income": _retirement_income},
         constraints={"housing_stays_in_bounds": housing_stays_in_bounds},

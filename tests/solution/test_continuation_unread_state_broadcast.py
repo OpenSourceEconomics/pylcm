@@ -231,7 +231,7 @@ def _model(*, n_habits: int, execution_config: ExecutionConfig) -> Model:
     )
     dead = Regime(functions={"utility": _dead_utility})
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=_FINAL_AGE_ALIVE + 1, step="Y"),
         regime_id_class=RegimeId,
         execution_config=execution_config,

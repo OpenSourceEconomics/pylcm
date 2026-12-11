@@ -74,11 +74,11 @@ def _next_wealth(*, wealth: ContinuousState, saving: ContinuousAction) -> FloatN
 def _budgeted_model(*, device_memory_bytes: int = 2**32) -> Model:
     return Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 functions={"utility": _utility},
                 actions={"saving": LinSpacedGrid(start=1, stop=2, n_points=2)},
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=5, n_points=5)},
         state_transitions={"wealth": _next_wealth},

@@ -153,7 +153,7 @@ def _build_model(*, solver: NBEGM | NNBEGM) -> Model:
         functions={"utility": terminal_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": {"dead": 20}},
         regime_id_class=RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=25, step="5Y"),

@@ -115,7 +115,7 @@ def _simulate(
         actions={"move": DiscreteGrid(category_class=Move)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _flat_utility, "m": _flat_utility}
+                utilities={"m": _flat_utility, "f": _flat_utility}
             )
         },
     )
@@ -152,7 +152,7 @@ def test_collective_flow_reads_the_simulate_variant_of_a_phased_chosen_stock() -
     df = _simulate(
         live_functions={
             "utility": CollectiveUtility(
-                utilities={"f": _service_flow, "m": _service_flow}
+                utilities={"m": _service_flow, "f": _service_flow}
             ),
             "new_stock": Phased(solve=_new_stock_belief, simulate=_new_stock_actual),
         },
@@ -188,7 +188,7 @@ def test_collective_flow_reads_the_simulate_variant_of_a_phased_helper() -> None
     df = _simulate(
         live_functions={
             "utility": CollectiveUtility(
-                utilities={"f": _service_flow, "m": _service_flow}
+                utilities={"m": _service_flow, "f": _service_flow}
             ),
             "new_stock": new_stock,
             "stay_target": Phased(

@@ -92,7 +92,7 @@ def _build_model(*, enable_jit: bool = True) -> Model:
         functions={"utility": _terminal_utility},
     )
     return Model(
-        regimes={"acting": acting, "done": done},
+        regimes={"done": done, "acting": acting},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=RegimeId,
         enable_jit=enable_jit,

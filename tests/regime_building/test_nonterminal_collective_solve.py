@@ -130,14 +130,14 @@ def _make_couple_regimes() -> dict[str, Regime]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
         },
     )
     couple_terminal = Regime(
         states={"wage": _WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
         },
     )
     return {"couple": couple, "couple_terminal": couple_terminal}
@@ -201,15 +201,15 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
       (m, wage=40): work analogously -> V=(80.375+5m, 156)
     """
     couple = Regime(
-        states={"mood": DiscreteGrid(category_class=Mood), "wage": _WAGE_GRID},
+        states={"wage": _WAGE_GRID, "mood": DiscreteGrid(category_class=Mood)},
         state_transitions={
-            "mood": StochasticTransition(func=_next_mood),
             "wage": _next_wage,
+            "mood": StochasticTransition(func=_next_mood),
         },
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f_mood, "m": _utility_m}
+                utilities={"m": _utility_m, "f": _utility_f_mood}
             )
         },
     )
@@ -226,11 +226,11 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
         }
     )
     couple_terminal = Regime(
-        states={"mood": DiscreteGrid(category_class=Mood), "wage": _WAGE_GRID},
+        states={"wage": _WAGE_GRID, "mood": DiscreteGrid(category_class=Mood)},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f_mood, "m": _utility_m}
+                utilities={"m": _utility_m, "f": _utility_f_mood}
             )
         },
     )
@@ -313,7 +313,7 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
         },
     )
     laws = bind_laws(
@@ -400,7 +400,7 @@ def _epstein_zin(
                 law=StochasticTransition(func=epstein_zin.next_regime),
             )
         },
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=25, inclusive_stop=28, step="Y"),
         regime_id_class=epstein_zin.EZRegimeId,
         initial_nodes={25: "alive"},
@@ -452,11 +452,11 @@ def test_each_member_aggregates_with_its_own_w_and_certainty_equivalent(
     )
     household = _epstein_zin(
         alive_utility=CollectiveUtility(
-            utilities={"f": epstein_zin.utility_alive, "m": epstein_zin.utility_alive},
+            utilities={"m": epstein_zin.utility_alive, "f": epstein_zin.utility_alive},
             objective=ParetoObjective(weights=weights),
         ),
         dead_utility=CollectiveUtility(
-            utilities={"f": epstein_zin.utility_dead, "m": epstein_zin.utility_dead}
+            utilities={"m": epstein_zin.utility_dead, "f": epstein_zin.utility_dead}
         ),
         koopmans_aggregator={"f": CESAggregator(), "m": LinearAggregator()},
         certainty_equivalent={"f": PowerMean(), "m": LinearExpectation()},
@@ -550,13 +550,13 @@ def _scalar_W_model(
 
     return Model(
         regimes={
+            "couple_terminal": Regime(functions={"utility": declare(2)}),
             "couple": Regime(
                 actions={"work": DiscreteGrid(Work)} if with_action else {},
                 functions={"utility": declare(flow_index)},
                 koopmans_aggregator=koopmans_aggregator,
                 certainty_equivalent=LinearExpectation() if with_ce else None,
             ),
-            "couple_terminal": Regime(functions={"utility": declare(2)}),
         },
         edges={"couple": {"couple_terminal": 0}},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -668,6 +668,14 @@ def test_a_labelled_parameter_of_a_member_aggregator_is_read_by_label(
     )
     model = Model(
         regimes={
+            "couple_terminal": Regime(
+                states={"wealth": _INVESTED_WEALTH_GRID},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities=dict.fromkeys(members, _keep_wealth)
+                    )
+                },
+            ),
             "couple": Regime(
                 states={"wealth": _INVESTED_WEALTH_GRID, "mood": DiscreteGrid(Mood)},
                 state_transitions={
@@ -677,14 +685,6 @@ def test_a_labelled_parameter_of_a_member_aggregator_is_read_by_label(
                 actions={"investment": _INVESTMENT_GRID},
                 functions={"utility": household},
                 koopmans_aggregator=aggregators,
-            ),
-            "couple_terminal": Regime(
-                states={"wealth": _INVESTED_WEALTH_GRID},
-                functions={
-                    "utility": CollectiveUtility(
-                        utilities=dict.fromkeys(members, _keep_wealth)
-                    )
-                },
             ),
         },
         edges={"couple": {"couple_terminal": (0, 1)}},

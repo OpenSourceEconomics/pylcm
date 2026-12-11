@@ -178,8 +178,8 @@ def _build_model(
             "illiquid": negm_kinked_toy.durable_transition,
         },
         actions={
-            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
             "illiquid_investment": negm_kinked_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
         },
         functions=functions,
         solver=replace(NEGM_SOLVER),
@@ -201,7 +201,7 @@ def _build_model(
         ),
     )
     return Model(
-        regimes={"alive": alive, "dead": build_dead_regime()},
+        regimes={"dead": build_dead_regime(), "alive": alive},
         edges={
             "alive": Transition(
                 targets={
@@ -381,8 +381,8 @@ def _negm_regime(
             "illiquid": negm_kinked_toy.durable_transition,
         },
         actions={
-            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
             "illiquid_investment": negm_kinked_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
         },
         functions=functions,
         solver=replace(NEGM_SOLVER),

@@ -191,10 +191,10 @@ def _model(
             "y": StochasticTransition(func=_y_probs),
         },
         actions={
+            "labor": DiscreteGrid(category_class=_Binary),
             "consumption": LinSpacedGrid(
                 start=_CONSUMPTION[0], stop=_CONSUMPTION[1], n_points=_CONSUMPTION[2]
             ),
-            "labor": DiscreteGrid(category_class=_Binary),
         },
         functions={"utility": _alive_utility},
         solver=solver,
@@ -207,7 +207,7 @@ def _model(
         functions={"utility": _final_utility},
     )
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"alive": {"final": 0}},

@@ -200,15 +200,15 @@ def _model(
     regimes = {
         **singles,
         "couple": Regime(
-            states={"experience_f": experience, "experience_m": experience},
-            actions={"work_f": work, "work_m": work},
+            states={"experience_m": experience, "experience_f": experience},
+            actions={"work_m": work, "work_f": work},
             functions={
-                "utility": CollectiveUtility(utilities={"f": couple_f, "m": _couple_m}),
+                "utility": CollectiveUtility(utilities={"m": _couple_m, "f": couple_f}),
                 "consumption": _consumption,
             },
             state_transitions={
-                "experience_f": _next_f,
                 "experience_m": _next_m,
+                "experience_f": _next_f,
             },
             shocks=("wage_f", "wage_m", "match"),
             composition_action=_dissolve() if dissolution else None,

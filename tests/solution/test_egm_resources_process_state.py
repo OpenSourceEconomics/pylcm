@@ -187,7 +187,7 @@ def _get_model(solver: str) -> Model:
             functions={"utility": utility, "wage_income": wage_income},
         )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=ages,
         edges={
             "alive": Transition(

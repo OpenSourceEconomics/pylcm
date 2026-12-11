@@ -285,16 +285,16 @@ def _household_model() -> Model:
     regimes = {
         **singles,
         "couple": Regime(
-            states={"experience_f": experience, "experience_m": experience},
-            actions={"work_f": work, "work_m": work},
+            states={"experience_m": experience, "experience_f": experience},
+            actions={"work_m": work, "work_f": work},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _couple_f, "m": _couple_m}
+                    utilities={"m": _couple_m, "f": _couple_f}
                 ),
                 "consumption": _consumption,
                 "z": _wage_value,
             },
-            state_transitions={"experience_f": _next_f, "experience_m": _next_m},
+            state_transitions={"experience_m": _next_m, "experience_f": _next_f},
             shocks=("wage",),
             composition_action=CompositionAction(
                 destinations={
@@ -528,7 +528,7 @@ def test_collective_prices_hidden_target_policy_with_original_joint_law(
 ) -> None:
     """Caller observations preserve independent hidden rows or refuse conditioning."""
     joint = ShockGroup(
-        shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+        shocks={"y": Normal(mu=0, sigma=1), "x": Normal(mu=0, sigma=1)},
         **({"correlation": ((1.0, 0.5), (0.5, 1.0))} if correlated else {}),
         nodes=UserNodes(
             nodes=np.asarray([[-1.0, -1.0], [1.0, 1.0]]), weights=np.asarray([0.5, 0.5])
@@ -740,7 +740,7 @@ def test_formation_shares_both_current_offers_at_mapped_marital_history(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _female_offer, "m": _male_offer}
+                    utilities={"m": _male_offer, "f": _female_offer}
                 )
             },
         ),
@@ -839,7 +839,7 @@ def _iid_household(*, unavailable_composition_action: bool) -> Model:
             },
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _iid_female, "m": _iid_male},
+                    utilities={"m": _iid_male, "f": _iid_female},
                     objective=ParetoObjective(weights={"f": 0.4, "m": 0.6}),
                 ),
                 "income": _iid_income,

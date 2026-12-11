@@ -122,12 +122,12 @@ def _make_model() -> Model:
     return Model(
         regimes={
             "worker": Regime(
-                states={"wealth": _WEALTH, "years": _carried_years()},
+                states={"years": _carried_years(), "wealth": _WEALTH},
                 state_transitions=_KEEP,
                 functions={"utility": _zero},
             ),
             "retired": Regime(
-                states={"wealth": _WEALTH, "years": _carried_years()},
+                states={"years": _carried_years(), "wealth": _WEALTH},
                 state_transitions=_KEEP,
                 functions={"utility": _wealth_payoff},
             ),
@@ -135,7 +135,7 @@ def _make_model() -> Model:
                 states={"wealth": _WEALTH}, functions={"utility": _wealth_payoff}
             ),
             "shelter": Regime(
-                states={"wealth": _WEALTH, "years": _carried_years()},
+                states={"years": _carried_years(), "wealth": _WEALTH},
                 state_transitions=_KEEP,
                 functions={"utility": _wealth_payoff},
             ),

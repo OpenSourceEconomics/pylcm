@@ -74,14 +74,14 @@ def test_width_keyword_selector_covers_every_runtime_namespace(
     monkeypatch.setattr(processing, "SolverBuildContext", spy)
     Model(
         regimes={
+            "done": Regime(
+                functions={"utility": _terminal_utility},
+            ),
             "acting": Regime(
                 actions={
                     "action": LinSpacedGrid(start=1.0, stop=3.0, n_points=3),
                 },
                 functions={"utility": _selector_model_utility},
-            ),
-            "done": Regime(
-                functions={"utility": _terminal_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -156,12 +156,12 @@ def test_width_keyword_collision_keeps_grid_search_streamed(
     """Actions spelled like the planner width keyword stay model-owned inputs."""
     model = Model(
         regimes={
+            "done": Regime(
+                functions={"utility": _terminal_utility},
+            ),
             "acting": Regime(
                 actions=actions,
                 functions={"utility": utility},
-            ),
-            "done": Regime(
-                functions={"utility": _terminal_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

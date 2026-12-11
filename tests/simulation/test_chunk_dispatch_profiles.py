@@ -53,8 +53,8 @@ def test_profile_preserves_same_kind_categorical_storage_dtype(
     """Same-kind integer updates retain the carrier's canonical integer storage."""
     model = Model(
         regimes={
-            "alive": Regime(functions={"utility": _flag_utility}),
             "done": Regime(functions={"utility": _flag_utility}),
+            "alive": Regime(functions={"utility": _flag_utility}),
         },
         states={"flag": DiscreteGrid(_Flag)},
         state_transitions={

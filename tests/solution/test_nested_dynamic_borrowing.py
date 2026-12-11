@@ -189,7 +189,7 @@ def _model(*, family: Family, lower: float | UserFunction) -> Model:
         )
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": _LIQUID, "illiquid": _STOCK},
-        actions={"consumption": _CONSUMPTION, "investment": _INVESTMENT},
+        actions={"investment": _INVESTMENT, "consumption": _CONSUMPTION},
         state_transitions={"liquid": next_liquid, "illiquid": next_illiquid},
         functions=functions,
         constraints={
@@ -206,11 +206,11 @@ def _model(*, family: Family, lower: float | UserFunction) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"liquid": _LIQUID, "illiquid": _STOCK},
                 functions={"utility": terminal},
             ),
+            "alive": alive,
         },
         ages=AgeGrid(exact_values=(10, 20)),
         edges={"alive": {"done": (10,)}},
@@ -512,10 +512,10 @@ def _ces_model(*, lower: float | UserFunction) -> Model:
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": liquid, "illiquid": stock},
         actions={
+            "investment": _INVESTMENT,
             "consumption": IrregSpacedGrid(
                 points=np.array([0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0])
             ),
-            "investment": _INVESTMENT,
         },
         state_transitions={"liquid": next_liquid, "illiquid": next_illiquid},
         functions={
@@ -542,11 +542,11 @@ def _ces_model(*, lower: float | UserFunction) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"liquid": liquid, "illiquid": stock},
                 functions={"utility": _ces_terminal},
             ),
+            "alive": alive,
         },
         ages=AgeGrid(exact_values=(10, 20, 30)),
         edges={"alive": {"alive": (10,), "done": (20,)}},

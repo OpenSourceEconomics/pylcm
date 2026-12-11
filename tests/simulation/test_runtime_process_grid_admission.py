@@ -279,15 +279,15 @@ def test_runtime_process_support_changes_public_value_and_saving() -> None:
     }
     model = Model(
         regimes={
+            "done": Regime(
+                states=states,
+                functions={"utility": _support_terminal_payoff},
+            ),
             "alive": Regime(
                 states=states,
                 actions={"saving": LinSpacedGrid(start=0, stop=1, n_points=2)},
                 state_transitions={"assets": _support_next_assets},
                 functions={"utility": _support_current_payoff},
-            ),
-            "done": Regime(
-                states=states,
-                functions={"utility": _support_terminal_payoff},
             ),
         },
         regime_id_class=_LifecycleRegimeId,
@@ -788,8 +788,8 @@ def test_automatic_solution_keeps_supplied_axis_zero_signs(
         regimes={
             "done": Regime(
                 states={
-                    "x": TauchenAR1Process.on_nodes(nodes=np.array(x_nodes), sigma=0.1),
                     "y": TauchenAR1Process.on_nodes(nodes=np.array(y_nodes), sigma=0.1),
+                    "x": TauchenAR1Process.on_nodes(nodes=np.array(x_nodes), sigma=0.1),
                 },
                 functions={"utility": _sign_sensitive_utility},
             )

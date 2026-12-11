@@ -112,8 +112,8 @@ def test_continuous_physical_shock_has_no_code_alias(*, where: str) -> None:
     with pytest.raises(ShockDeclarationError, match=r"eps_code.*continuous"):
         Model(
             regimes={
-                "alive": Regime(functions={"utility": utility}, shocks=("innovation",)),
                 "last": Regime(functions={"utility": _last_utility}),
+                "alive": Regime(functions={"utility": utility}, shocks=("innovation",)),
             },
             n_periods=3,
             regime_id_class=_TwoRegimeId,
@@ -214,6 +214,10 @@ def test_carried_categorical_law_uses_its_canonical_domain(
     }[mode]
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _fixed_wealth},
+            ),
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
@@ -230,10 +234,6 @@ def test_carried_categorical_law_uses_its_canonical_domain(
                     "status": _flip_status if value_grid else _flip_status_code,
                 },
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _fixed_wealth},
             ),
         },
         n_periods=3,
@@ -327,13 +327,13 @@ def test_categorical_law_uses_current_date_and_original_uniform(width: int) -> N
 
     model = Model(
         regimes={
+            "last": Regime(
+                functions={"utility": _shock_payoff}, shocks=("innovation",)
+            ),
             "alive": Regime(
                 functions={"utility": _shock_payoff},
                 state_transitions={"state": _next_state},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                functions={"utility": _shock_payoff}, shocks=("innovation",)
             ),
         },
         states={"state": LinSpacedGrid(start=0, stop=2, n_points=3)},
@@ -409,6 +409,10 @@ def test_invalid_carried_code_cannot_be_hidden_by_a_finite_law() -> None:
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _fixed_wealth},
+            ),
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
@@ -420,10 +424,6 @@ def test_invalid_carried_code_cannot_be_hidden_by_a_finite_law() -> None:
                 functions={"utility": _shock_payoff},
                 state_transitions={"wealth": _fixed_wealth, "status": _fixed_status},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _fixed_wealth},
             ),
         },
         n_periods=2,
@@ -541,6 +541,10 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _fixed_wealth},
+            ),
             "alive": Regime(
                 actions={"action": DiscreteGrid(_Outcome)},
                 functions={
@@ -552,10 +556,6 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
                 output_only_functions=("reported",),
                 state_transitions={"wealth": _wealth_from_code},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _fixed_wealth},
             ),
         },
         n_periods=2,

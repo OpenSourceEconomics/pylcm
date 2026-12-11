@@ -326,6 +326,11 @@ def _hidden_offer_model(
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                functions={"utility": _target},
+                actions={"choice": DiscreteGrid(category_class=_Binary)},
+                shocks=("innovation",),
+            ),
             "source": Regime(
                 functions={"utility": _stay},
                 shocks=("unused",) if permit_unused else (),
@@ -340,11 +345,6 @@ def _hidden_offer_model(
                     rule=PCOnActions(),
                     observes=("offer",) if observed else (),
                 ),
-            ),
-            "target": Regime(
-                functions={"utility": _target},
-                actions={"choice": DiscreteGrid(category_class=_Binary)},
-                shocks=("innovation",),
             ),
         },
         shocks={
@@ -612,6 +612,11 @@ def test_target_only_correlated_physical_frame_uses_mapped_producer(
     """A complete low physical frame reveals after leaving; a partial frame refuses."""
     model = Model(
         regimes={
+            "target": Regime(
+                functions={"utility": _correlated_override_utility},
+                actions={"choice": DiscreteGrid(category_class=_Binary)},
+                shocks=("signals",),
+            ),
             "source": Regime(
                 functions={"utility": _stay},
                 composition_action=CompositionAction(
@@ -619,17 +624,12 @@ def test_target_only_correlated_physical_frame_uses_mapped_producer(
                     rule=PCOnActions(),
                 ),
             ),
-            "target": Regime(
-                functions={"utility": _correlated_override_utility},
-                actions={"choice": DiscreteGrid(category_class=_Binary)},
-                shocks=("signals",),
-            ),
         },
         shocks={
             "signals": ShockGroup(
                 shocks={
-                    "first_signal": Normal(mu=2, sigma=2),
                     "second_signal": Normal(mu=4, sigma=2),
+                    "first_signal": Normal(mu=2, sigma=2),
                 },
                 correlation=((1.0, 0.5), (0.5, 1.0)),
                 nodes=Product(
@@ -1132,18 +1132,18 @@ def test_public_composition_action_replay_uses_simulation_phase_helper_closure()
     """A target's actual helper yields3 while its solve-period price was2."""
     model = Model(
         regimes={
+            "target": Regime(
+                functions={
+                    "utility": _helper_flow,
+                    "benefit": Phased(solve=_two, simulate=_three),
+                }
+            ),
             "source": Regime(
                 functions={"utility": _solve_flow},
                 composition_action=CompositionAction(
                     destinations={"self": Destination(regime="target", projection={})},
                     rule=PCOnActions(),
                 ),
-            ),
-            "target": Regime(
-                functions={
-                    "utility": _helper_flow,
-                    "benefit": Phased(solve=_two, simulate=_three),
-                }
             ),
         },
         n_periods=1,

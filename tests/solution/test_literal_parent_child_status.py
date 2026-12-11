@@ -145,14 +145,14 @@ def make_literal_parent_model(
         "inverse_marginal_utility": fixture.inverse_marginal_utility,
     }
     parent = NestedConsumptionSavingsRegime(
-        states={"liquid": fixture._LIQUID, "stock": fixture._STOCK},
+        states={"stock": fixture._STOCK, "liquid": fixture._LIQUID},
         actions={
-            "consumption": fixture._CONSUMPTION,
             "investment": fixture._INVESTMENT,
+            "consumption": fixture._CONSUMPTION,
         },
         state_transitions={
-            "liquid": fixture.next_liquid,
             "stock": fixture.next_parent_stock,
+            "liquid": fixture.next_liquid,
         },
         functions={
             **common,
@@ -176,11 +176,11 @@ def make_literal_parent_model(
     child = ConsumptionSavingsRegime(
         koopmans_aggregator=parent.koopmans_aggregator,
         certainty_equivalent=parent.certainty_equivalent,
-        states={"liquid": fixture._LIQUID, "stock": fixture._STOCK},
+        states={"stock": fixture._STOCK, "liquid": fixture._LIQUID},
         actions={"consumption": fixture._CONSUMPTION},
         state_transitions={
-            "liquid": fixture.next_liquid,
             "stock": fixture.next_child_stock,
+            "liquid": fixture.next_liquid,
         },
         functions={**common, "resources": resources},
         constraints={
@@ -194,7 +194,7 @@ def make_literal_parent_model(
             "parent": parent,
             "child": child,
             "done": Regime(
-                states={"liquid": fixture._LIQUID, "stock": fixture._STOCK},
+                states={"stock": fixture._STOCK, "liquid": fixture._LIQUID},
                 functions={"utility": fixture.terminal},
             ),
         },

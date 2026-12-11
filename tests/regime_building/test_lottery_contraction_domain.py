@@ -127,15 +127,15 @@ def _model(
     alive = Regime(
         states=states,
         state_transitions={
-            "wealth": next_wealth,
             "z": StochasticTransition(func=probabilities),
+            "wealth": next_wealth,
         },
         functions={"utility": _utility},
         solver=GridSearch(lottery_contraction=contract),
     )
     final = Regime(states=states, functions={"utility": final_utility})
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         initial_nodes=((0, "alive"),),
@@ -298,15 +298,15 @@ def _transposed_model(*, contract: bool) -> Model:
         states=states,
         actions={"landing": DiscreteGrid(category_class=_Binary)},
         state_transitions={
-            "wealth": _next_wealth_by_landing,
             "z": StochasticTransition(func=_equal_probabilities),
+            "wealth": _next_wealth_by_landing,
         },
         functions={"utility": _transposed_alive_utility},
         solver=GridSearch(lottery_contraction=contract),
     )
     final = Regime(states=states, functions={"utility": _transposed_terminal_utility})
     return Model(
-        regimes={"alive": alive, "final": final},
+        regimes={"final": final, "alive": alive},
         regime_id_class=_Regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         initial_nodes=((0, "alive"),),

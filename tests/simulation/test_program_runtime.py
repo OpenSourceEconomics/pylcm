@@ -208,12 +208,12 @@ def test_user_agent_width_name_remains_an_economic_action() -> None:
     """A legal user action cannot be consumed as an internal static tile width."""
     model = Model(
         regimes={
+            "done": UserRegime(
+                functions={"utility": _width_collision_terminal_utility},
+            ),
             "alive": UserRegime(
                 functions={"utility": _width_collision_utility},
                 actions={"lcm_agent_width": LinSpacedGrid(start=1, stop=2, n_points=2)},
-            ),
-            "done": UserRegime(
-                functions={"utility": _width_collision_terminal_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

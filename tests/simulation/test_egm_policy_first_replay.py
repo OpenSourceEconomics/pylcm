@@ -408,13 +408,13 @@ def _node_state_model(
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states=done_states,
                 functions={
                     "utility": _health_bequest if with_health else _node_bequest
                 },
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -539,8 +539,8 @@ def _work_branch_model(*, work_cost: float = 0.1) -> Model:
     alive = ConsumptionSavingsRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=5.0, n_points=5)},
         actions={
-            "consumption": LinSpacedGrid(start=0.5, stop=6.0, n_points=12),
             "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.5, stop=6.0, n_points=12),
         },
         functions={
             "utility": _work_utility,
@@ -559,11 +559,11 @@ def _work_branch_model(*, work_cost: float = 0.1) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": _NODE_SAVINGS_GRID},
                 functions={"utility": _node_bequest},
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),

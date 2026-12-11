@@ -223,7 +223,7 @@ def _build_model(
         solver=GridSearch(),
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": {"dead": 0}},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=toy.RegimeId,

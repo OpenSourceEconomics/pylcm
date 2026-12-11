@@ -114,7 +114,7 @@ def _helper_model() -> Model:
     )
     return Model(
         edges={"source": {"target": 0}},
-        regimes={"source": source, "target": target},
+        regimes={"target": target, "source": source},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_OneTargetRegimeId,
         enable_jit=False,
@@ -203,7 +203,7 @@ def test_nontransition_consumers_cannot_read_a_joint_node(
     ):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -242,7 +242,7 @@ def test_joint_probabilities_cannot_read_a_joint_node() -> None:
     ):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -305,9 +305,9 @@ def test_joint_node_is_scoped_to_its_declared_target() -> None:
                 )
             },
             regimes={
-                "source": source,
-                "target_a": target_a,
                 "target_b": target_b,
+                "target_a": target_a,
+                "source": source,
             },
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_TwoTargetRegimeId,
@@ -402,7 +402,7 @@ def test_joint_support_cannot_read_runtime_transition_values(
     with pytest.raises(InvalidNameError, match=message):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -442,7 +442,7 @@ def test_joint_probabilities_cannot_read_a_next_output() -> None:
     ):
         Model(
             edges={"source": {"target": 0}},
-            regimes={"source": source, "target": target},
+            regimes={"target": target, "source": source},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_OneTargetRegimeId,
             enable_jit=False,
@@ -492,7 +492,7 @@ def test_callable_phased_support_keeps_one_static_schema() -> None:
     )
     model = Model(
         edges={"source": {"target": 0}},
-        regimes={"source": source, "target": target},
+        regimes={"target": target, "source": source},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_OneTargetRegimeId,
         enable_jit=False,

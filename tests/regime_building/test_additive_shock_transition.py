@@ -201,7 +201,7 @@ def _model(
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": (0, 1), "dead": (0, 1, 2)},
@@ -623,7 +623,7 @@ def _ce_model(
         if ce_at_model and ce is not None
         else Model
     )(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": Transition(targets={"dead": (0,)}, law="dead")},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,

@@ -51,7 +51,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
         states={"wage": LinSpacedGrid(start=10.0, stop=40.0, n_points=2)},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+            "utility": CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
         },
     )
     laws = bind_laws({"couple": None})

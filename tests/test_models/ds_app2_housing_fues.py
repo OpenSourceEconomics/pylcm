@@ -385,8 +385,8 @@ def build_model(
             },
             state_transitions={"liquid": next_liquid_brute, "housing": next_housing},
             actions={
-                "consumption": consumption_grid,
                 "housing_choice": housing_grid,
+                "consumption": consumption_grid,
             },
             constraints={"borrowing_constraint": borrowing_constraint},
             functions={
@@ -400,8 +400,8 @@ def build_model(
             states={"liquid": liquid_grid, "housing": housing_grid},
             state_transitions={"liquid": next_liquid_brute, "housing": next_housing},
             actions={
-                "consumption": consumption_grid,
                 "housing_choice": housing_grid,
+                "consumption": consumption_grid,
             },
             constraints={"borrowing_constraint": borrowing_constraint},
             functions={**shared_econ, "income": _retirement_income},
@@ -429,8 +429,8 @@ def build_model(
         },
         state_transitions={"liquid": next_liquid, "housing": next_housing},
         actions={
-            "consumption": consumption_grid,
             "housing_choice": housing_grid,
+            "consumption": consumption_grid,
         },
         functions={
             **shared_econ,
@@ -452,8 +452,8 @@ def build_model(
         states={"liquid": liquid_grid, "housing": housing_grid},
         state_transitions={"liquid": next_liquid, "housing": next_housing},
         actions={
-            "consumption": consumption_grid,
             "housing_choice": housing_grid,
+            "consumption": consumption_grid,
         },
         functions={
             **shared_econ,

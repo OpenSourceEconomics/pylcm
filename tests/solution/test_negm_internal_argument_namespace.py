@@ -36,8 +36,8 @@ def _alive_regime_with_outer_node_named(
             ),
         },
         actions={
-            "consumption": toy.CONSUMPTION_GRID,
             "illiquid_investment": toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": toy.CONSUMPTION_GRID,
         },
         functions={
             "utility": toy.utility,
@@ -81,8 +81,8 @@ def _model_with_outer_node_named(*, outer_node: str) -> Model:
             )
         },
         regimes={
-            "alive": _alive_regime_with_outer_node_named(outer_node=outer_node),
             "dead": toy.build_dead_regime(),
+            "alive": _alive_regime_with_outer_node_named(outer_node=outer_node),
         },
         regime_id_class=toy.RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (toy.N_PERIODS - 1) * 5, step="5Y"),

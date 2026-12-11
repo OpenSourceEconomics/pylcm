@@ -633,7 +633,7 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective}
             )
         },
     )
@@ -643,7 +643,7 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_married_ir_f, "m": _u_married_ir_m}
+                utilities={"m": _u_married_ir_m, "f": _u_married_ir_f}
             )
         },
     )
@@ -652,7 +652,7 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective}
             )
         },
     )
@@ -671,13 +671,13 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
     )
     model = Model(
         regimes={
-            "married": married,
-            "married_ir": married_ir,
-            "married_terminal": married_terminal,
-            "single_f": single_f,
-            "single_f_terminal": single_f_terminal,
-            "single_m": single_m,
             "single_m_terminal": single_f_terminal.replace(),
+            "single_m": single_m,
+            "single_f_terminal": single_f_terminal,
+            "single_f": single_f,
+            "married_terminal": married_terminal,
+            "married_ir": married_ir,
+            "married": married,
         },
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=DissolutionRegimeId,

@@ -294,8 +294,8 @@ def _action_model(width: int | None = None) -> Model:
     ages = _ages()
     working = ConsumptionSavingsRegime(
         actions={
-            "consumption": CONSUMPTION_GRID,
             "works": DiscreteGrid(category_class=Work),
+            "consumption": CONSUMPTION_GRID,
         },
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=N_WEALTH),

@@ -70,7 +70,7 @@ def _build_model() -> Model:
     )
     gone = Regime(functions={"utility": _gone_utility})
     return Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         ages=AgeGrid(start=20, inclusive_stop=_LAST_AGE, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={20: "alive"},

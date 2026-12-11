@@ -228,13 +228,13 @@ def test_other_current_group_keeps_its_tagged_path_and_entry_precedence(
         edges={"child": {"done": (1,)}},
         regime_id_class=_MixedIds,
         shocks={
-            "income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
             "other": ShockGroup(
                 shocks={"eta": Uniform(start=0.0, stop=1.0)},
                 nodes=UserNodes(
                     nodes=np.asarray([[0.0], [1.0]]), weights=np.asarray([0.5, 0.5])
                 ),
             ),
+            "income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
         },
         execution_config=ExecutionConfig(
             axis_widths={"agent": 1},

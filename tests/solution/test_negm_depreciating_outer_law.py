@@ -92,8 +92,8 @@ def _build_negm_model(
             "illiquid": durable_law if durable_law is not None else _scaled_law(alpha),
         },
         actions={
-            "consumption": toy.CONSUMPTION_GRID,
             "illiquid_investment": toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": toy.CONSUMPTION_GRID,
         },
         functions={
             "utility": toy.utility,
@@ -134,8 +134,8 @@ def _build_brute_model(alpha: float) -> Model:
             "illiquid": _scaled_law_brute(alpha),
         },
         actions={
-            "consumption": toy.CONSUMPTION_GRID_BRUTE,
             "new_durable": toy.OUTER_GRID,
+            "consumption": toy.CONSUMPTION_GRID_BRUTE,
         },
         functions={
             "utility": toy.utility,
@@ -148,7 +148,7 @@ def _build_brute_model(alpha: float) -> Model:
 
 def _model(alive: Regime) -> Model:
     return Model(
-        regimes={"alive": alive, "dead": toy._build_dead_regime()},
+        regimes={"dead": toy._build_dead_regime(), "alive": alive},
         edges=_EDGES,
         regime_id_class=toy.RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=_FINAL_AGE, step="5Y"),

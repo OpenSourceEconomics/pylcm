@@ -69,9 +69,9 @@ def _inputs(
     )
     model = Model(
         regimes={
-            "alive": Regime(functions={"utility": _utility}),
-            "done": Regime(functions={"utility": _utility}),
             "gone": Regime(functions={"utility": _utility}),
+            "done": Regime(functions={"utility": _utility}),
+            "alive": Regime(functions={"utility": _utility}),
         },
         regime_id_class=_LotteryRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -177,9 +177,9 @@ def _numerical_inputs(
     """
     model = Model(
         regimes={
-            "alive": Regime(functions={"utility": _alive_payoff}),
-            "done": Regime(functions={"utility": _done_payoff}),
             "gone": Regime(functions={"utility": _done_payoff}),
+            "done": Regime(functions={"utility": _done_payoff}),
+            "alive": Regime(functions={"utility": _alive_payoff}),
         },
         regime_id_class=_LotteryRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

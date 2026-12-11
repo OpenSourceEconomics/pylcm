@@ -823,8 +823,8 @@ def _categorical_pair(*, mixed: bool) -> Model:
     group = (
         ShockGroup(
             shocks={
-                "luck": Discrete(categories=_Luck, probs=(0.3, 0.7)),
                 "seen": Normal(mu=0.0, sigma=_SEEN_SIGMA),
+                "luck": Discrete(categories=_Luck, probs=(0.3, 0.7)),
             },
             nodes=Product(seen=GaussHermite(n=3)),
         )
@@ -840,8 +840,8 @@ def _categorical_pair(*, mixed: bool) -> Model:
         destination_shocks=("kept", "unseen"),
         observes=shocks,
         shocks={
-            "kept": group,
             "unseen": _gauss(name="unseen", n=2, sigma=_UNSEEN_SIGMA),
+            "kept": group,
         },
     )
 
@@ -1281,7 +1281,7 @@ def _leaving_destination(
         actions={"work": _work()},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _poor_at_the_top_f, "m": _poor_at_the_top_m}
+                utilities={"m": _poor_at_the_top_m, "f": _poor_at_the_top_f}
             )
             if collective
             else _poor_at_the_top

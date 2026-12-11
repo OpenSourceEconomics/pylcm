@@ -127,7 +127,7 @@ def _build_model(*, solver: OneMarginSolver | GridSearch) -> Model:
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         regime_id_class=_RegimeId,
         ages=AgeGrid(
             start=_FIRST_AGE,

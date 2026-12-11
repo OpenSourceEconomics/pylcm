@@ -74,6 +74,11 @@ def _model(
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                functions={"utility": _target},
+                states={"y": LinSpacedGrid(start=10, stop=11, n_points=3)},
+                shocks=("risk",),
+            ),
             "source": Regime(
                 functions={"utility": _stay},
                 states={"x": LinSpacedGrid(start=10, stop=11, n_points=3)},
@@ -87,11 +92,6 @@ def _model(
                     observes=("signal",),
                     available=_available,
                 ),
-            ),
-            "target": Regime(
-                functions={"utility": _target},
-                states={"y": LinSpacedGrid(start=10, stop=11, n_points=3)},
-                shocks=("risk",),
             ),
         },
         shocks={

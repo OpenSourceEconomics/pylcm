@@ -56,12 +56,12 @@ def test_target_only_lognormal_iid_uses_quadrature_weights(*, enable_jit: bool) 
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": _shock},
+            ),
+            "source": Regime(
+                functions={"utility": _zero},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

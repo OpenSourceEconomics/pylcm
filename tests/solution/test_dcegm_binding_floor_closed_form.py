@@ -109,7 +109,7 @@ def _model(*, n_savings: int, asset_rows: bool) -> Model:
         states={"wealth": savings_grid}, functions={"utility": _terminal_utility}
     )
     return Model(
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={"alive": {"done": Periods(values=(0,))}},

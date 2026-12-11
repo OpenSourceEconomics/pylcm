@@ -110,12 +110,12 @@ def _build_model(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": target_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -429,10 +429,6 @@ def _build_explicit_entry_model(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at}},
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -444,6 +440,10 @@ def _build_explicit_entry_model(
                     )
                 },
                 functions={"utility": _squared_shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at}},
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

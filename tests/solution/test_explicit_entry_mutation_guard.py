@@ -90,11 +90,6 @@ class _TransitionPlanKwargs(TypedDict):
 def _build_model() -> Model:
     return Model(
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_between_nodes}},
-                functions={"utility": _zero_utility},
-                certainty_equivalent=PowerMean(),
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -102,6 +97,11 @@ def _build_model() -> Model:
                     )
                 },
                 functions={"utility": _squared_shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_between_nodes}},
+                functions={"utility": _zero_utility},
+                certainty_equivalent=PowerMean(),
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

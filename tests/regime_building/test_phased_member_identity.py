@@ -56,12 +56,12 @@ def _single_utility(*, bonus: DiscreteState) -> FloatND:
 def test_model_preserves_an_unchanged_phased_member(*, value_grid: bool) -> None:
     """A singleton's value grid cannot replace a household's authored utility."""
     body = Phased(solve=_solve_utility, simulate=_simulate_utility)
-    declaration = CollectiveUtility(utilities={"f": _other_utility, "m": body})
+    declaration = CollectiveUtility(utilities={"m": body, "f": _other_utility})
     couple = Regime(functions={"utility": declaration})
     terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _other_utility, "m": _solve_utility}
+                utilities={"m": _solve_utility, "f": _other_utility}
             )
         }
     )
@@ -74,7 +74,7 @@ def test_model_preserves_an_unchanged_phased_member(*, value_grid: bool) -> None
         states={"bonus": bonus_grid}, functions={"utility": _single_utility}
     )
     model = Model(
-        regimes={"couple": couple, "couple_terminal": terminal, "single": single},
+        regimes={"single": single, "couple_terminal": terminal, "couple": couple},
         edges={"couple": {"couple_terminal": 0}},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=RegimeId,
@@ -99,7 +99,7 @@ def test_replacing_one_phase_of_an_owned_member_is_refused(
     body = Phased(solve=_solve_utility, simulate=_simulate_utility)
     regime = Regime(
         functions={
-            "utility": CollectiveUtility(utilities={"f": _other_utility, "m": body})
+            "utility": CollectiveUtility(utilities={"m": body, "f": _other_utility})
         }
     )
     replacement = Phased(

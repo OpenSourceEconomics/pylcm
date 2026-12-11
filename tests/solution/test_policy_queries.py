@@ -943,7 +943,7 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
                 states={},
                 actions={},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _unit, "m": _two})
+                    "utility": CollectiveUtility(utilities={"m": _two, "f": _unit})
                 },
                 solver=_CaptureGridSearch(),
             )

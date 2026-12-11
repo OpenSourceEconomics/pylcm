@@ -169,7 +169,7 @@ def get_model(
         functions={"utility": lambda: 0.0},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         regime_id_class=RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=n_periods - 1, step="Y"),
         fixed_params={"final_age_alive": final_age_alive},

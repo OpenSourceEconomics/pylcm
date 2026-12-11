@@ -144,12 +144,12 @@ def _public_choices(
     """Return period-0 work codes in original agent order."""
     model = Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 functions={"utility": _utility},
                 actions={"work": DiscreteGrid(category_class=_Work)},
                 taste_shocks=ExtremeValueTasteShocks(),
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
         state_transitions={"wealth": _next_wealth},

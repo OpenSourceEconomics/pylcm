@@ -284,8 +284,8 @@ def test_hand_over_without_an_edge_to_the_reader_is_rejected() -> None:
 def test_hand_over_to_a_target_with_a_same_named_action_is_rejected() -> None:
     retired_with_skill_action = Regime(
         actions={
-            "consumption": CONSUMPTION_GRID,
             "skill": DiscreteGrid(category_class=_Skill),
+            "consumption": CONSUMPTION_GRID,
         },
         states={"wealth": WEALTH_GRID},
         state_transitions={"wealth": _next_wealth},

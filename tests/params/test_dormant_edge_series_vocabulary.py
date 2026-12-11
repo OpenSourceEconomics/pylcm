@@ -67,8 +67,8 @@ def model(*, n_periods: int, fixed_params: UserParams) -> Model:
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(functions={"utility": utility}),
             "dead": Regime(functions={"utility": utility}),
+            "alive": Regime(functions={"utility": utility}),
         },
         regime_id_class=LifeId,
         initial_nodes={0: "alive"},

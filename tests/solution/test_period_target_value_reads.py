@@ -124,12 +124,12 @@ def _three_regime_model(
 ) -> Model:
     return Model(
         regimes={
-            "a": _working_regime(),
-            "b": _working_regime(),
             "c": UserRegime(
                 functions={"utility": _terminal_utility},
                 states=_states(),
             ),
+            "b": _working_regime(),
+            "a": _working_regime(),
         },
         ages=AgeGrid(start=0, inclusive_stop=4, step="Y"),
         regime_id_class=_RegimeId,

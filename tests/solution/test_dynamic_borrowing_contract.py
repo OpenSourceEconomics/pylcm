@@ -87,7 +87,7 @@ def make_model(*, dynamic: bool) -> Model:
     target_grid = IrregSpacedGrid(points=np.array([0.0, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0]))
     income_grid = DiscreteGrid(category_class=Income)
     saving = ConsumptionSavingsRegime(
-        states={"income": income_grid, "liquid": source_grid},
+        states={"liquid": source_grid, "income": income_grid},
         actions={
             "consumption": IrregSpacedGrid(
                 points=np.array([0.01, 0.25, 0.5, 1.0, 2.0, 4.0])

@@ -133,7 +133,7 @@ def _alive_regime(
 
 def _model(wealth_grid: ContinuousGrid | AgeSpecializedGrid) -> Model:
     return Model(
-        regimes={"alive": _alive_regime(wealth_grid=wealth_grid), "dead": _DEAD},
+        regimes={"dead": _DEAD, "alive": _alive_regime(wealth_grid=wealth_grid)},
         ages=_AGES,
         regime_id_class=RegimeId,
         fixed_params={"last": _N - 2},
@@ -525,8 +525,8 @@ def test_age_specialized_marker_on_never_solved_regime_is_rejected(
     with pytest.raises(ModelInitializationError, match="no age of the model"):
         Model(
             regimes={
-                "alive": _alive_regime(wealth_grid=grid, functions=functions),
                 "dead": _DEAD,
+                "alive": _alive_regime(wealth_grid=grid, functions=functions),
             },
             ages=_AGES,
             regime_id_class=RegimeId,

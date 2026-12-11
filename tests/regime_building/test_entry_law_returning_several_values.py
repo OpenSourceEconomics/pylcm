@@ -41,10 +41,6 @@ def _enter_at_several_values() -> FloatND:
 def _build() -> Model:
     return Model(
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at_several_values}},
-                functions={"utility": _no_utility},
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -52,6 +48,10 @@ def _build() -> Model:
                     )
                 },
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at_several_values}},
+                functions={"utility": _no_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

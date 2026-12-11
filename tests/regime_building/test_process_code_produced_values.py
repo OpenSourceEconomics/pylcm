@@ -159,14 +159,14 @@ def _entry_model(
     entry = law or (_entry_on_node if on_node else _entry_off_node)
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero},
-                state_transitions={"z": {"target": entry}},
-            ),
             "target": Regime(
                 states={"z": _process()},
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={"utility": _code_utility if code else _value_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero},
+                state_transitions={"z": {"target": entry}},
             ),
         },
         edges={"source": {"target": 0}},
@@ -248,7 +248,7 @@ def _dissolution_model(*, on_node: bool, enable_jit: bool) -> Model:
         regimes={
             "source": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _zero, "m": _zero})
+                    "utility": CollectiveUtility(utilities={"m": _zero, "f": _zero})
                 },
                 state_transitions={"z": {"a": _entry_zero}},
             ),
@@ -257,7 +257,7 @@ def _dissolution_model(*, on_node: bool, enable_jit: bool) -> Model:
                 actions={"work": work},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _code_utility, "m": _code_utility}
+                        utilities={"m": _code_utility, "f": _code_utility}
                     )
                 },
                 constraints={"feasible": _off_middle_node},
@@ -290,7 +290,7 @@ def _two_period_model(*, enable_jit: bool) -> Model:
         )
 
     return Model(
-        regimes={"a": reading(), "b": reading()},
+        regimes={"b": reading(), "a": reading()},
         edges={"a": {"b": 0}},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         initial_nodes={0: "a"},
@@ -516,8 +516,8 @@ def test_foreign_discrete_declaration_leaves_process_reads_local(
 ) -> None:
     model = Model(
         regimes={
-            "a": Regime(states={"z": _process()}, functions={"utility": reader}),
             "b": _foreign_regime(kind),
+            "a": Regime(states={"z": _process()}, functions={"utility": reader}),
         },
         edges={},
         ages=AgeGrid(exact_values=(0,)),

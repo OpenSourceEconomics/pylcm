@@ -154,7 +154,7 @@ def _model(
                     "done": Regime(
                         functions={
                             "utility": CollectiveUtility(
-                                utilities={"f": _outside, "m": _outside}
+                                utilities={"m": _outside, "f": _outside}
                             )
                         }
                     )
@@ -495,7 +495,7 @@ def test_renegotiation_adjusts_after_the_state_weighted_raw_choice() -> None:
                 actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _female_tradeoff, "m": _male_tradeoff},
+                        utilities={"m": _male_tradeoff, "f": _female_tradeoff},
                         objective=lcm.ParetoObjective(
                             weights={"f": 1.0, "m": _state_weight}
                         ),
@@ -580,17 +580,17 @@ def _gated_outside_model(
     return Model(
         regimes={
             "couple": Regime(
-                states={"assets": assets, "mu": DiscreteGrid(_Weight)},
+                states={"mu": DiscreteGrid(_Weight), "assets": assets},
                 actions={"choice": DiscreteGrid(_Weight)},
                 state_transitions={
-                    "assets": fixed_transition("assets"),
                     "mu": fixed_transition("mu"),
+                    "assets": fixed_transition("assets"),
                 },
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _Payoff(values=(0, 2, 3, 4)),
                             "m": _Payoff(values=(5, 4, 3, 2)),
+                            "f": _Payoff(values=(0, 2, 3, 4)),
                         }
                     )
                 },
@@ -611,7 +611,7 @@ def _gated_outside_model(
                 state_transitions={"assets": fixed_transition("assets")},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _outside, "m": _outside}
+                        utilities={"m": _outside, "f": _outside}
                     )
                 },
             ),
@@ -647,7 +647,7 @@ def _gated_outside_model(
             "done": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _outside, "m": _outside}
+                        utilities={"m": _outside, "f": _outside}
                     )
                 }
             ),
@@ -1005,6 +1005,8 @@ def build_model(
     )
     return Model(
         regimes={
+            "single_m": Regime(functions={"utility": outside}),
+            "single_f": Regime(functions={"utility": outside}),
             "couple": Regime(
                 states={
                     "mu": DiscreteGrid({1: OneNode, 2: TwoNodes, 4: FourNodes}[case.n])
@@ -1021,8 +1023,6 @@ def build_model(
                     },
                 ),
             ),
-            "single_f": Regime(functions={"utility": outside}),
-            "single_m": Regime(functions={"utility": outside}),
         },
         n_periods=1,
         edges={},

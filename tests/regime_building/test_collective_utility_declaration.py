@@ -92,7 +92,7 @@ def test_a_none_body_takes_the_utility_already_present_under_its_name() -> None:
     """`utilities={"f": None}` means f's utility is the regime's `utility_f`."""
     regime = _couple(
         functions={
-            "utility": CollectiveUtility(utilities={"f": None, "m": _u_m}),
+            "utility": CollectiveUtility(utilities={"m": _u_m, "f": None}),
             "utility_f": _u_f,
         }
     )
@@ -108,19 +108,19 @@ def test_a_none_body_may_still_arrive_from_the_model_level() -> None:
     body arrives and where its absence would be reported.
     """
     couple = _couple(
-        functions={"utility": CollectiveUtility(utilities={"f": None, "m": _u_m})}
+        functions={"utility": CollectiveUtility(utilities={"m": _u_m, "f": None})}
     )
     terminal = Regime(
         states={"wealth": _WEALTH},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_f_terminal, "m": _u_m_terminal}
+                utilities={"m": _u_m_terminal, "f": _u_f_terminal}
             ),
         },
     )
 
     model = Model(
-        regimes={"couple": couple, "couple_terminal": terminal},
+        regimes={"couple_terminal": terminal, "couple": couple},
         edges={"couple": {"couple_terminal": 0}},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=RegimeId,
@@ -134,20 +134,20 @@ def test_a_none_body_may_still_arrive_from_the_model_level() -> None:
 def test_a_none_body_with_nothing_to_delegate_to_is_refused_by_name() -> None:
     """A member left undeclared everywhere names the entry that is missing."""
     couple = _couple(
-        functions={"utility": CollectiveUtility(utilities={"f": None, "m": _u_m})}
+        functions={"utility": CollectiveUtility(utilities={"m": _u_m, "f": None})}
     )
     terminal = Regime(
         states={"wealth": _WEALTH},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_f_terminal, "m": _u_m_terminal}
+                utilities={"m": _u_m_terminal, "f": _u_f_terminal}
             ),
         },
     )
 
     with pytest.raises(ModelInitializationError, match="utility_f"):
         Model(
-            regimes={"couple": couple, "couple_terminal": terminal},
+            regimes={"couple_terminal": terminal, "couple": couple},
             edges={"couple": {"couple_terminal": 0}},
             ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
             regime_id_class=RegimeId,
@@ -160,7 +160,7 @@ def test_the_utilities_keys_fix_the_member_order() -> None:
     regime = _couple(
         functions={
             "utility_m": _u_m,
-            "utility": CollectiveUtility(utilities={"f": _u_f, "m": None}),
+            "utility": CollectiveUtility(utilities={"m": None, "f": _u_f}),
         }
     )
 
@@ -193,7 +193,7 @@ def test_a_phased_member_utility_solves_and_simulates_its_own_variant() -> None:
     couple = _couple(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_f, "m": Phased(solve=_u_m, simulate=_u_m_simulate)}
+                utilities={"m": Phased(solve=_u_m, simulate=_u_m_simulate), "f": _u_f}
             )
         }
     )
@@ -201,12 +201,12 @@ def test_a_phased_member_utility_solves_and_simulates_its_own_variant() -> None:
         states={"wealth": _WEALTH},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_f_terminal, "m": _u_m_terminal}
+                utilities={"m": _u_m_terminal, "f": _u_f_terminal}
             ),
         },
     )
     model = Model(
-        regimes={"couple": couple, "couple_terminal": terminal},
+        regimes={"couple_terminal": terminal, "couple": couple},
         edges={"couple": {"couple_terminal": 0}},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=RegimeId,

@@ -697,29 +697,29 @@ def _household_model(*, execution_config: ExecutionConfig) -> Model:
     return Model(
         regimes={
             "working": Regime(
-                states={"pref_type": pref_type, "wealth": wealth},
+                states={"wealth": wealth, "pref_type": pref_type},
                 state_transitions={
-                    "pref_type": fixed_transition("pref_type"),
                     "wealth": _next_wealth,
+                    "pref_type": fixed_transition("pref_type"),
                 },
                 actions={"consumption": wealth},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _household_utility_f,
                             "m": _household_utility_m,
+                            "f": _household_utility_f,
                         }
                     )
                 },
                 constraints={"affordable": _affordable},
             ),
             "terminal": Regime(
-                states={"pref_type": pref_type, "wealth": wealth},
+                states={"wealth": wealth, "pref_type": pref_type},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _household_bequest_f,
                             "m": _household_bequest_m,
+                            "f": _household_bequest_f,
                         }
                     )
                 },
@@ -813,10 +813,10 @@ def _two_carrier_regime() -> Regime:
     pref_type = DiscreteGrid(category_class=independent_types.PrefType)
     wealth = LinSpacedGrid(start=0, stop=10, n_points=11)
     return Regime(
-        states={"pref_type": pref_type, "wealth": wealth},
+        states={"wealth": wealth, "pref_type": pref_type},
         state_transitions={
-            "pref_type": fixed_transition("pref_type"),
             "wealth": _next_wealth,
+            "pref_type": fixed_transition("pref_type"),
         },
         actions={"consumption": wealth},
         functions={"utility": _two_carrier_utility},
@@ -830,17 +830,17 @@ def _two_carrier_model(*, execution_config: ExecutionConfig) -> Model:
     return Model(
         edges={name: {name: (0,), "terminal": (1,)} for name in ("left", "right")},
         regimes={
-            "left": _two_carrier_regime(),
-            "right": _two_carrier_regime(),
             "terminal": Regime(
                 states={
+                    "wealth": LinSpacedGrid(start=0, stop=10, n_points=11),
                     "pref_type": DiscreteGrid(
                         category_class=independent_types.PrefType
                     ),
-                    "wealth": LinSpacedGrid(start=0, stop=10, n_points=11),
                 },
                 functions={"utility": _typed_bequest},
             ),
+            "right": _two_carrier_regime(),
+            "left": _two_carrier_regime(),
         },
         ages=ages,
         regime_id_class=_TwoCarrierRegimeId,

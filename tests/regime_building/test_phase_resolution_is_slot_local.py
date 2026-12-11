@@ -121,7 +121,7 @@ _STATES = {
 
 def _simulate(tag_law: UserFunction | Phased) -> pd.DataFrame:
     live = Regime(
-        state_transitions={"stock": carry_new_stock, "tag": tag_law},
+        state_transitions={"tag": tag_law, "stock": carry_new_stock},
         states=_STATES,
         actions={"move": DiscreteGrid(category_class=Move)},
         functions={

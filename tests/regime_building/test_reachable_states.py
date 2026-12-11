@@ -147,8 +147,8 @@ def _alive_regime(
         states=states,
         state_transitions=transitions | dict(state_transitions or {}),
         actions={
-            "choice": DiscreteGrid(_Choice),
             "consumption": LinSpacedGrid(start=0.5, stop=3, n_points=4),
+            "choice": DiscreteGrid(_Choice),
         },
         functions={"utility": _utility},
         constraints={

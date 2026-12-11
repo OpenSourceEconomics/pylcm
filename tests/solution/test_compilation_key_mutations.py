@@ -73,8 +73,8 @@ def _reordered_actions_model() -> Model:
             "working_life": working_life.replace(
                 states={"wealth": LinSpacedGrid(start=1, stop=3, n_points=3)},
                 actions={
-                    "consumption": LinSpacedGrid(start=1, stop=3, n_points=3),
                     "labor_supply": DiscreteGrid(category_class=LaborSupply),
+                    "consumption": LinSpacedGrid(start=1, stop=3, n_points=3),
                 },
                 solver=GridSearch(),
             ),

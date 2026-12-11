@@ -924,6 +924,10 @@ def test_action_values_keep_an_action_named_taste_shock_key() -> None:
     model = Model(
         edges={"alive": {"done": 40}},
         regimes={
+            "done": Regime(
+                states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
+                functions={"utility": _zero_bequest},
+            ),
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2)},
                 state_transitions={"wealth": _next_wealth_with_key},
@@ -933,10 +937,6 @@ def test_action_values_keep_an_action_named_taste_shock_key() -> None:
                 },
                 constraints={"budget": _budget},
                 functions={"utility": _utility_with_key},
-            ),
-            "done": Regime(
-                states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
-                functions={"utility": _zero_bequest},
             ),
         },
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),

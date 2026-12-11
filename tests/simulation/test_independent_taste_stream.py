@@ -38,15 +38,15 @@ def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
     for enabled in (False, True):
         model = Model(
             regimes={
+                "done": Regime(
+                    states={"shock": process},
+                    functions={"utility": lambda shock: shock},
+                ),
                 "alive": Regime(
                     states={"shock": process},
                     actions={"work": DiscreteGrid(taste_shocks_toy.WorkChoice)},
                     functions={"utility": lambda shock, work: shock + work},
                     taste_shocks=ExtremeValueTasteShocks() if enabled else None,
-                ),
-                "done": Regime(
-                    states={"shock": process},
-                    functions={"utility": lambda shock: shock},
                 ),
             },
             n_periods=2,

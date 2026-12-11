@@ -168,6 +168,13 @@ def _inputs(
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     model = Model(
         regimes={
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
+                    "income": LinSpacedGrid(start=0, stop=1, n_points=2),
+                },
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 functions={"utility": _utility},
                 joint_transitions={
@@ -183,13 +190,6 @@ def _inputs(
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
-                    "income": LinSpacedGrid(start=0, stop=1, n_points=2),
-                },
-                functions={"utility": _target_utility},
             ),
         },
         regime_id_class=_RegimeId,

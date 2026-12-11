@@ -302,9 +302,9 @@ def make_model(*, kind: ResourceKind) -> Model:
         functions={**common, "utility": utility, "resources": RESOURCES[kind]},
         constraints={"borrowing": borrowing, "eligibility": eligibility},
         state_transitions={
-            "liquid": next_liquid,
-            "stock": fixed_transition("stock"),
             "z": fixed_transition("z"),
+            "stock": fixed_transition("stock"),
+            "liquid": next_liquid,
         },
         solver=NBEGM(
             savings_grid=IrregSpacedGrid(points=jnp.array((0.0, 0.25, 0.5, 1.0, 2.0)))
@@ -322,7 +322,7 @@ def make_model(*, kind: ResourceKind) -> Model:
             "resources": parent_resources,
         },
         constraints={"borrowing": borrowing},
-        state_transitions={"liquid": next_liquid, "stock": next_stock, "z": next_z},
+        state_transitions={"z": next_z, "stock": next_stock, "liquid": next_liquid},
         solver=NBEGM(
             savings_grid=IrregSpacedGrid(points=jnp.array((0.0, 0.25, 0.5, 1.0)))
         ),

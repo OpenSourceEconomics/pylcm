@@ -124,7 +124,7 @@ def _single_power_model(*, probe_schedule: ProbeSchedule) -> Model:
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": {"dead": 40}},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=_RegimeId,

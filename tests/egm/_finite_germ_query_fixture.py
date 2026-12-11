@@ -54,12 +54,12 @@ def make_canonical_model(
     return Model(
         regimes={
             "parent": NestedConsumptionSavingsRegime(
-                states={"liquid": liquid, "stock": stock},
+                states={"stock": stock, "liquid": liquid},
                 actions={
-                    "consumption": action,
                     "investment": IrregSpacedGrid(
                         points=np.array([-1.0, 0.0, 1.0, 2.0])
                     ),
+                    "consumption": action,
                 },
                 functions={
                     "gross": original._gross,
@@ -74,8 +74,8 @@ def make_canonical_model(
                     )
                 },
                 state_transitions={
-                    "liquid": original._next_liquid,
                     "stock": original._same_stock,
+                    "liquid": original._next_liquid,
                 },
                 liquid=nested_margin,
                 outer_continuous=OuterContinuousMargin(
@@ -90,12 +90,12 @@ def make_canonical_model(
                 ),
             ),
             "child": NestedConsumptionSavingsRegime(
-                states={"liquid": liquid, "stock": stock},
+                states={"stock": stock, "liquid": liquid},
                 actions={
-                    "consumption": action,
                     "investment": IrregSpacedGrid(
                         points=np.array([-1.0, 0.0, 1.0, 2.0])
                     ),
+                    "consumption": action,
                 },
                 functions={
                     "gross": original._gross if child_gross is None else child_gross,
@@ -118,8 +118,8 @@ def make_canonical_model(
                     ),
                 },
                 state_transitions={
-                    "liquid": original._next_liquid,
                     "stock": original._next_stock,
+                    "liquid": original._next_liquid,
                 },
                 liquid=nested_margin,
                 outer_continuous=OuterContinuousMargin(
@@ -134,7 +134,7 @@ def make_canonical_model(
                 ),
             ),
             "done": Regime(
-                states={"liquid": liquid, "stock": stock},
+                states={"stock": stock, "liquid": liquid},
                 functions={"utility": original._terminal},
             ),
         },

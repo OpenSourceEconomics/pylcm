@@ -81,6 +81,14 @@ def test_a_model_whose_joint_node_underflows_still_solves() -> None:
     model = Model(
         edges={"alive": {"dead": 20}},
         regimes={
+            "dead": Regime(
+                states={
+                    "wealth": _WEALTH,
+                    "health": DiscreteGrid(category_class=_Binary),
+                    "mood": DiscreteGrid(category_class=_Binary),
+                },
+                functions={"utility": _wealth_utility},
+            ),
             "alive": Regime(
                 states={
                     "wealth": _WEALTH,
@@ -93,14 +101,6 @@ def test_a_model_whose_joint_node_underflows_still_solves() -> None:
                     "mood": StochasticTransition(func=_mood_probs),
                 },
                 functions={"utility": _no_utility},
-            ),
-            "dead": Regime(
-                states={
-                    "wealth": _WEALTH,
-                    "health": DiscreteGrid(category_class=_Binary),
-                    "mood": DiscreteGrid(category_class=_Binary),
-                },
-                functions={"utility": _wealth_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),

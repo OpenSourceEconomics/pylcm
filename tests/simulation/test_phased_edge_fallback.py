@@ -125,7 +125,7 @@ def _make_model() -> Model:
     shelter = Regime(
         states={"wealth": _WEALTH},
         functions={
-            "utility": CollectiveUtility(utilities={"guest": _lavish, "host": _zero})
+            "utility": CollectiveUtility(utilities={"host": _zero, "guest": _lavish})
         },
     )
     return Model(

@@ -73,8 +73,8 @@ def model() -> Model:
             "source": Regime(
                 states={"wealth": _WEALTH},
                 state_transitions={
-                    "shock": {"target": _enter_shock},
                     "wealth": {"other": _keep_wealth},
+                    "shock": {"target": _enter_shock},
                 },
                 functions={"utility": _wealth_utility},
             ),

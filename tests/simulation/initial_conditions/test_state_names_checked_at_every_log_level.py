@@ -66,6 +66,7 @@ def _next_regime(age: float) -> ScalarInt:
 
 _MODEL = Model(
     regimes={
+        "dead": Regime(functions={"utility": lambda: 0.0}),
         "alive": Regime(
             states={
                 "wealth": LinSpacedGrid(start=1, stop=10, n_points=4),
@@ -76,7 +77,6 @@ _MODEL = Model(
             constraints={"feasible": _feasible},
             state_transitions={"wealth": _next_wealth, "health": _next_health},
         ),
-        "dead": Regime(functions={"utility": lambda: 0.0}),
     },
     ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
     regime_id_class=_RegimeId,

@@ -186,7 +186,7 @@ def _household(
                 },
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _female, "m": _male})
+                    "utility": CollectiveUtility(utilities={"m": _male, "f": _female})
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -317,10 +317,10 @@ def test_query_only_temporal_params_cover_the_consuming_phase_date(
                     functions={
                         "utility": CollectiveUtility(
                             utilities={
+                                "m": _male,
                                 "f": lcm.Phased(
                                     solve=_dated_female, simulate=_dated_replay_female
                                 ),
-                                "m": _male,
                             }
                         )
                     },
@@ -480,6 +480,12 @@ def _offer_model(
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     return Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _hidden_offer},
+                shocks=("offers",),
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _stay_with_offer if shared else _stay},
@@ -495,12 +501,6 @@ def _offer_model(
                     rule=PCOnActions(),
                     observes=("offer",) if observed else (),
                 ),
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _hidden_offer},
-                shocks=("offers",),
             ),
         },
         regime_id_class=_Singles,
@@ -629,6 +629,12 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     model = Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _taste_target},
+                taste_shocks=ExtremeValueTasteShocks(),
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _taste_stay},
@@ -640,12 +646,6 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
                     },
                     rule=PCOnActions(),
                 ),
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _taste_target},
-                taste_shocks=ExtremeValueTasteShocks(),
             ),
         },
         regime_id_class=_Singles,
@@ -710,6 +710,12 @@ def _joint_information_model(*, observes: tuple[str, ...], correlated: bool) -> 
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     return Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _joint_value},
+                shocks=("joint",),
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _quarter},
@@ -723,16 +729,10 @@ def _joint_information_model(*, observes: tuple[str, ...], correlated: bool) -> 
                     observes=observes,
                 ),
             ),
-            "single_m": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _joint_value},
-                shocks=("joint",),
-            ),
         },
         shocks={
             "joint": ShockGroup(
-                shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+                shocks={"y": Normal(mu=0, sigma=1), "x": Normal(mu=0, sigma=1)},
                 **({"correlation": ((1.0, 0.5), (0.5, 1.0))} if correlated else {}),
                 nodes=UserNodes(
                     nodes=np.asarray([[-1.0, -1.0], [1.0, 1.0]]),
@@ -885,14 +885,6 @@ def _rule_model(
     target = Destination(regime="single_m", projection={"wealth": _wealth})
     return Model(
         regimes={
-            "single_f": Regime(
-                states={"wealth": wealth},
-                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                functions={"utility": _strict_stay},
-                composition_action=CompositionAction(
-                    destinations={"self": target}, rule=rule, available=available
-                ),
-            ),
             "single_m": Regime(
                 states={"wealth": wealth},
                 actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))}
@@ -900,6 +892,14 @@ def _rule_model(
                 else {},
                 functions={"utility": _taste_target if target_taste else _single_tie},
                 taste_shocks=ExtremeValueTasteShocks() if target_taste else None,
+            ),
+            "single_f": Regime(
+                states={"wealth": wealth},
+                actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                functions={"utility": _strict_stay},
+                composition_action=CompositionAction(
+                    destinations={"self": target}, rule=rule, available=available
+                ),
             ),
         },
         regime_id_class=_Singles,
@@ -1031,7 +1031,7 @@ def test_formation_requires_target_policy_information_at_the_actual_choice(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _female_offer, "m": _male_offer}
+                    utilities={"m": _male_offer, "f": _female_offer}
                 )
             },
         ),
@@ -1072,6 +1072,7 @@ def test_statically_false_composition_needs_no_inactive_destination_context() ->
     """A proof of false guards the same missing context admitted by graph validation."""
     model = Model(
         regimes={
+            "single_m": Regime(functions={"utility": _one}),
             "single_f": Regime(
                 functions={"utility": _one},
                 composition_action=CompositionAction(
@@ -1082,7 +1083,6 @@ def test_statically_false_composition_needs_no_inactive_destination_context() ->
                     available=_never_available,
                 ),
             ),
-            "single_m": Regime(functions={"utility": _one}),
         },
         regime_id_class=_Singles,
         n_periods=3,
@@ -1149,6 +1149,9 @@ def test_outside_choice_ignores_padded_query_lanes(*, n_points: int) -> None:
     wealth = LinSpacedGrid(start=0.0, stop=1.0, n_points=n_points)
     model = Model(
         regimes={
+            "single_m": Regime(
+                states={"wealth": wealth}, functions={"utility": _single}
+            ),
             "single_f": Regime(
                 states={"wealth": wealth},
                 actions={
@@ -1163,9 +1166,6 @@ def test_outside_choice_ignores_padded_query_lanes(*, n_points: int) -> None:
                     },
                     rule=PCOnActions(),
                 ),
-            ),
-            "single_m": Regime(
-                states={"wealth": wealth}, functions={"utility": _single}
             ),
         },
         regime_id_class=_Singles,
@@ -1274,7 +1274,7 @@ def test_nested_information_uses_each_ancestors_transfer_operands(
             states={"wealth": wealth},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _information_wealth, "m": _information_wealth}
+                    utilities={"m": _information_wealth, "f": _information_wealth}
                 )
             },
             shocks=("middle_noise",),
@@ -1978,7 +1978,7 @@ def _household_model(
                 state_transitions={"wage": _moved_wage if with_move else _keep},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": source_utility, "m": source_utility},
+                        utilities={"m": source_utility, "f": source_utility},
                         objective=ParetoObjective(weights={"f": 0.0, "m": 1.0}),
                     )
                 },
@@ -1986,7 +1986,7 @@ def _household_model(
             "pair": Regime(
                 states={"wage": grid},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(utilities={"m": _husband, "f": _wife})
                 },
                 shocks=pair_shocks,
                 composition_action=CompositionAction(
@@ -2301,7 +2301,7 @@ def _formation_model(*, rule: Literal["extrapolate", "clip_state"]) -> Model:
                 states={"wage": grid},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _couple_f, "m": _couple_m}
+                        utilities={"m": _couple_m, "f": _couple_f}
                     )
                 },
                 composition_action=CompositionAction(

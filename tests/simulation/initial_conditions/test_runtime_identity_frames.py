@@ -25,7 +25,7 @@ from lcm.typing import BoolND, FloatND, IntND, ScalarInt
 def test_one_compiled_partial_producer_rechecks_identity_and_law(*, base: bool) -> None:
     """The same executable retains only supplied outputs and fresh law status."""
     group = ShockGroup(
-        shocks={"eps": Normal(mu=None, sigma=None), "other": Normal(mu=0, sigma=1)},
+        shocks={"other": Normal(mu=0, sigma=1), "eps": Normal(mu=None, sigma=None)},
         correlation=None,
         nodes=MonteCarlo(2, seed=7),
     )
@@ -87,7 +87,7 @@ def test_one_compiled_partial_producer_rechecks_identity_and_law(*, base: bool) 
 def test_complete_base_frame_still_uses_the_correlated_transform() -> None:
     """Runtime identity support must not reinterpret a complete nonidentity frame."""
     group = ShockGroup(
-        shocks={"eps": Normal(mu=2, sigma=3), "other": Normal(mu=0, sigma=1)},
+        shocks={"other": Normal(mu=0, sigma=1), "eps": Normal(mu=2, sigma=3)},
         correlation=None,
         nodes=MonteCarlo(2, seed=7),
     )
@@ -148,8 +148,8 @@ def _model(*, needs_other: bool = False) -> Model:
         shocks={
             "entry": ShockGroup(
                 shocks={
-                    "eps": Normal(mu=_location, sigma=None),
                     "other": Normal(mu=0, sigma=1),
+                    "eps": Normal(mu=_location, sigma=None),
                 },
                 correlation=None,
                 nodes=MonteCarlo(2, seed=7),

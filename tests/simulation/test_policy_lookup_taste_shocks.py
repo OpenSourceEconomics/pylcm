@@ -152,7 +152,7 @@ def get_model(
     )
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={40: "alive"},
@@ -547,7 +547,7 @@ def get_two_axis_model() -> Model:
     )
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={40: "alive"},

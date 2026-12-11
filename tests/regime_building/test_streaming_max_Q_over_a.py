@@ -974,7 +974,7 @@ def _next_wealth(
 
 def _width_regime(*, household: bool, terminal: bool) -> Regime:
     utility = (
-        CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+        CollectiveUtility(utilities={"m": _utility_m, "f": _utility_f})
         if household
         else _utility_f
     )
@@ -996,10 +996,10 @@ def _solve_and_simulate_at_action_width(
     """Solve and simulate a couple and a single, both on the household kernels."""
     model = Model(
         regimes={
-            "couple": _width_regime(household=True, terminal=False),
-            "couple_terminal": _width_regime(household=True, terminal=True),
-            "single": _width_regime(household=False, terminal=False),
             "single_terminal": _width_regime(household=False, terminal=True),
+            "single": _width_regime(household=False, terminal=False),
+            "couple_terminal": _width_regime(household=True, terminal=True),
+            "couple": _width_regime(household=True, terminal=False),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_WidthRegimeId,

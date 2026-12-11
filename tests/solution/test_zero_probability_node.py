@@ -74,6 +74,13 @@ def _build(
 
     return Model(
         regimes={
+            "target": Regime(
+                states={
+                    "income": UniformIIDProcess(start=0.0, stop=2.0, n_points=3),
+                    "health": DiscreteGrid(category_class=Health),
+                },
+                functions={"utility": _income_utility},
+            ),
             "source": Regime(
                 states={},
                 state_transitions={
@@ -84,13 +91,6 @@ def _build(
                 },
                 functions={"utility": _zero_utility},
                 certainty_equivalent=certainty_equivalent,
-            ),
-            "target": Regime(
-                states={
-                    "income": UniformIIDProcess(start=0.0, stop=2.0, n_points=3),
-                    "health": DiscreteGrid(category_class=Health),
-                },
-                functions={"utility": _income_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),

@@ -164,8 +164,8 @@ def _make_model(
             "passive_a": IrregSpacedGrid(points=np.array([0.0, 1.0])),
         },
         actions={
-            "consumption": IrregSpacedGrid(points=np.array([0.1, 0.5, 1.0])),
             "work": DiscreteGrid(category_class=Work),
+            "consumption": IrregSpacedGrid(points=np.array([0.1, 0.5, 1.0])),
         },
         functions={
             "utility": _utility,

@@ -136,7 +136,7 @@ def _route_model(*, reverse: bool, enable_jit: bool) -> Model:
     married = Regime(
         states={"z": _process(mu=0.0)},
         actions={"work": DiscreteGrid(category_class=Work)},
-        functions={"utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})},
+        functions={"utility": CollectiveUtility(utilities={"m": _husband, "f": _wife})},
     )
     single = Regime(
         states={"z": _process(mu=0.0)}, functions={"utility": _single_utility}
@@ -289,6 +289,7 @@ def test_an_age_specialized_reader_of_a_process_code_is_refused() -> None:
     with pytest.raises(RegimeInitializationError, match=r"age-specialized.*z_code"):
         Model(
             regimes={
+                "b": Regime(functions={"utility": _zero_utility}),
                 "a": Regime(
                     states={"z": _process(mu=0.0)},
                     functions={
@@ -299,7 +300,6 @@ def test_an_age_specialized_reader_of_a_process_code_is_refused() -> None:
                         ),
                     },
                 ),
-                "b": Regime(functions={"utility": _zero_utility}),
             },
             edges={
                 "a": Transition(
@@ -319,11 +319,11 @@ def test_a_foreign_continuous_process_does_not_refuse_a_local_code_read() -> Non
     )
     model = Model(
         regimes={
-            "a": Regime(
-                states={"z": _process(mu=0.0)}, functions={"utility": _position_payoff}
-            ),
             "b": Regime(
                 states={"z": continuous}, functions={"utility": _single_utility}
+            ),
+            "a": Regime(
+                states={"z": _process(mu=0.0)}, functions={"utility": _position_payoff}
             ),
         },
         edges={},

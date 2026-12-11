@@ -91,8 +91,8 @@ def test_nbegm_regime_declaring_taste_shocks_is_rejected() -> None:
         states={"wealth": WEALTH_GRID},
         state_transitions={"wealth": next_wealth},
         actions={
-            "consumption": CONSUMPTION_GRID,
             "labor_supply": DiscreteGrid(category_class=Work),
+            "consumption": CONSUMPTION_GRID,
         },
         taste_shocks=ExtremeValueTasteShocks(),
         functions={
@@ -115,7 +115,7 @@ def test_nbegm_regime_declaring_taste_shocks_is_rejected() -> None:
     )
     with pytest.raises(RegimeInitializationError, match="does not implement taste"):
         Model(
-            regimes={"alive": alive, "dead": dead},
+            regimes={"dead": dead, "alive": alive},
             edges={"alive": {"dead": 20}},
             regime_id_class=RegimeId,
             ages=AgeGrid(start=20, inclusive_stop=25, step="5Y"),
@@ -135,9 +135,9 @@ def test_nnbegm_regime_declaring_taste_shocks_is_rejected() -> None:
             "illiquid": n_nbegm_toy.durable_transition,
         },
         actions={
-            "consumption": n_nbegm_toy.CONSUMPTION_GRID,
-            "illiquid_investment": n_nbegm_toy.ILLIQUID_INVESTMENT_GRID,
             "labor_supply": DiscreteGrid(category_class=Work),
+            "illiquid_investment": n_nbegm_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": n_nbegm_toy.CONSUMPTION_GRID,
         },
         taste_shocks=ExtremeValueTasteShocks(),
         functions={
@@ -170,7 +170,7 @@ def test_nnbegm_regime_declaring_taste_shocks_is_rejected() -> None:
     )
     with pytest.raises(RegimeInitializationError, match="does not implement taste"):
         Model(
-            regimes={"alive": alive, "dead": dead},
+            regimes={"dead": dead, "alive": alive},
             edges={"alive": {"dead": 20}},
             regime_id_class=RegimeId,
             ages=AgeGrid(start=20, inclusive_stop=25, step="5Y"),

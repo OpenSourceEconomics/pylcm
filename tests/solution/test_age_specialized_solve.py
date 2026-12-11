@@ -105,12 +105,12 @@ def _is_under_thirty(age: float) -> bool:
 def _make_model(policy_bonus: UserFunction) -> Model:
     working_life = UserRegime(
         states={
-            "health": DiscreteGrid(category_class=Health),
             "wealth": LinSpacedGrid(start=0, stop=100, n_points=6),
+            "health": DiscreteGrid(category_class=Health),
         },
         state_transitions={
-            "health": fixed_transition("health"),
             "wealth": _unchanged_wealth,
+            "health": fixed_transition("health"),
         },
         functions={
             "utility": _utility_with_bonus,

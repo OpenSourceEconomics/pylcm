@@ -81,7 +81,7 @@ def test_collective_composition_action_names_every_source_member() -> None:
         lcm.Regime(
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"f": _utility, "m": _utility}
+                    utilities={"m": _utility, "f": _utility}
                 )
             },
             composition_action=CompositionAction(
@@ -128,6 +128,7 @@ def _declared_model(
     return Model(
         fixed_params={} if fixed_params is None else fixed_params,
         regimes={
+            "target": Regime(functions={"utility": _wealth_utility}),
             "source": Regime(
                 functions={"utility": _utility},
                 composition_action=CompositionAction(
@@ -145,7 +146,6 @@ def _declared_model(
                     available=_available,
                 ),
             ),
-            "target": Regime(functions={"utility": _wealth_utility}),
         },
         states={
             "wealth": LinSpacedGrid(start=0, stop=2, n_points=3)
@@ -207,6 +207,7 @@ def test_transfer_reads_physical_grid_values_and_returns_target_codes() -> None:
 
     model = Model(
         regimes={
+            "target": Regime(functions={"utility": _wealth_utility}),
             "source": Regime(
                 functions={"utility": _utility},
                 composition_action=CompositionAction(
@@ -218,7 +219,6 @@ def test_transfer_reads_physical_grid_values_and_returns_target_codes() -> None:
                     rule=PCOnActions(),
                 ),
             ),
-            "target": Regime(functions={"utility": _wealth_utility}),
         },
         states={"wealth": DiscreteGrid(values=jnp.asarray([10.0, 20.0]))},
         n_periods=1,
@@ -256,20 +256,20 @@ def test_composition_action_destination_must_be_a_complete_declared_policy_conte
     with pytest.raises(RegimeInitializationError, match=r"[Cc]omposition action"):
         Model(
             regimes={
+                "target": Regime(
+                    functions={
+                        "utility": lcm.CollectiveUtility(
+                            utilities={"m": _wealth_utility, "f": _wealth_utility}
+                        )
+                    }
+                    if kind in {"missing_role", "bad_role"}
+                    else {"utility": _wealth_utility}
+                ),
                 "source": Regime(
                     functions={"utility": _wealth_utility},
                     composition_action=CompositionAction(
                         destinations={"self": target}, rule=PCOnActions()
                     ),
-                ),
-                "target": Regime(
-                    functions={
-                        "utility": lcm.CollectiveUtility(
-                            utilities={"f": _wealth_utility, "m": _wealth_utility}
-                        )
-                    }
-                    if kind in {"missing_role", "bad_role"}
-                    else {"utility": _wealth_utility}
                 ),
             },
             states={"wealth": LinSpacedGrid(start=0, stop=2, n_points=3)},
@@ -362,7 +362,7 @@ def test_consent_counterparty_is_a_coherent_declared_policy_context(kind: str) -
                 "couple": lcm.Regime(
                     functions={
                         "utility": lcm.CollectiveUtility(
-                            utilities={"f": _wealth_utility, "m": _wealth_utility}
+                            utilities={"m": _wealth_utility, "f": _wealth_utility}
                         )
                     }
                 ),
@@ -425,6 +425,7 @@ def test_composition_action_observed_shock_and_helper_reads_are_not_parameters()
 
     model = Model(
         regimes={
+            "target": lcm.Regime(functions={"utility": _utility}),
             "source": lcm.Regime(
                 functions={
                     "utility": _utility,
@@ -443,7 +444,6 @@ def test_composition_action_observed_shock_and_helper_reads_are_not_parameters()
                     available=_signal_available,
                 ),
             ),
-            "target": lcm.Regime(functions={"utility": _utility}),
         },
         shocks={
             "innovation": ShockGroup(
@@ -795,16 +795,30 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
     def build() -> Model:
         return Model(
             regimes={
+                "m_alone": Regime(functions={"utility": _zero_utility}),
+                "f_alone": Regime(
+                    states={"gain": grid}, functions={"utility": _gain_utility}
+                )
+                if form == "projection"
+                else Regime(functions={"utility": _zero_utility}),
+                "couple_done": Regime(
+                    states={"gain": grid},
+                    functions={
+                        "utility": CollectiveUtility(
+                            utilities={"m": _gain_utility, "f": _gain_utility}
+                        )
+                    },
+                ),
                 "couple": Regime(
                     states=states,
                     state_transitions=laws,
                     functions={
                         "utility": CollectiveUtility(
                             utilities={
+                                "m": _gain_utility,
                                 "f": Phased(
                                     solve=_gain_utility, simulate=_other_gain_utility
                                 ),
-                                "m": _gain_utility,
                             }
                         ),
                         **helpers,
@@ -832,20 +846,6 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
                         available=_open_at_penalty if form == "available" else None,
                     ),
                 ),
-                "couple_done": Regime(
-                    states={"gain": grid},
-                    functions={
-                        "utility": CollectiveUtility(
-                            utilities={"f": _gain_utility, "m": _gain_utility}
-                        )
-                    },
-                ),
-                "f_alone": Regime(
-                    states={"gain": grid}, functions={"utility": _gain_utility}
-                )
-                if form == "projection"
-                else Regime(functions={"utility": _zero_utility}),
-                "m_alone": Regime(functions={"utility": _zero_utility}),
             },
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=RegimeId,

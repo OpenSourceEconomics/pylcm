@@ -124,18 +124,18 @@ def _model(*, node_is_reachable: bool = True) -> Model:
     return Model(
         edges={"alive": {"dead": 20}},
         regimes={
+            "dead": Regime(
+                states={"mood": levels, "health": levels},
+                functions={"utility": _terminal_payoff},
+            ),
             "alive": Regime(
                 actions={"bet": DiscreteGrid(category_class=_Bet)},
-                states={"health": levels, "mood": levels},
+                states={"mood": levels, "health": levels},
                 state_transitions={
-                    "health": StochasticTransition(func=health_probs),
                     "mood": StochasticTransition(func=mood_probs),
+                    "health": StochasticTransition(func=health_probs),
                 },
                 functions={"utility": _bet_payoff},
-            ),
-            "dead": Regime(
-                states={"health": levels, "mood": levels},
-                functions={"utility": _terminal_payoff},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),

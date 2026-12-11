@@ -69,7 +69,7 @@ def _couple(*, functions: Mapping[FunctionName, FunctionEntry]) -> Regime:
 def _declaring_regime() -> Regime:
     """A regime whose household is written as a `CollectiveUtility`."""
     return _couple(
-        functions={"utility": CollectiveUtility(utilities={"f": _u_f, "m": _u_m})}
+        functions={"utility": CollectiveUtility(utilities={"m": _u_m, "f": _u_f})}
     )
 
 
@@ -138,7 +138,7 @@ def test_a_delegated_body_may_be_updated_because_it_is_the_regimes_own() -> None
     """A `None` member's body is the regime's own, so the engine may compose it."""
     regime = _couple(
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_f, "m": None}),
+            "utility": CollectiveUtility(utilities={"m": None, "f": _u_f}),
             "utility_m": _u_m,
         }
     )

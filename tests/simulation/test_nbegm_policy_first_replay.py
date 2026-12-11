@@ -144,8 +144,8 @@ def _nbegm_model(
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(states=done_states, functions={"utility": bequest}),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),

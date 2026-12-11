@@ -582,10 +582,10 @@ def _nb_model(*, resource_scale: int) -> Model:
     )
     return Model(
         regimes={
-            "child": child,
             "done": Regime(
                 states={"wealth": savings}, functions={"utility": _terminal}
             ),
+            "child": child,
         },
         ages=AgeGrid(exact_values=(0, 1, 2)),
         initial_nodes=InitialNodes(by_age={1: "child"}),

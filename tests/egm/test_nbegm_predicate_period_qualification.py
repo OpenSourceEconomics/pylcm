@@ -322,7 +322,6 @@ def _model(
     )
     return Model(
         regimes={
-            "child": child,
             "done": Regime(
                 states={
                     "liquid": IrregSpacedGrid(points=np.array([0.0, 16.0])),
@@ -331,6 +330,7 @@ def _model(
                 },
                 functions={"utility": original._terminal},
             ),
+            "child": child,
         },
         ages=AgeGrid(start=40, inclusive_stop=42, step="Y"),
         edges={"child": {"child": 40, "done": 41}},

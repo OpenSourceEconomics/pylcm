@@ -133,14 +133,14 @@ CONSUMPTION_GRID = LinSpacedGrid(start=1, stop=100, n_points=200)
 
 working_life = _base_working_life.replace(
     states={
-        "health": DiscreteGrid(category_class=Health),
-        "partner": DiscreteGrid(category_class=PartnerStatus),
         "wealth": WEALTH_GRID,
+        "partner": DiscreteGrid(category_class=PartnerStatus),
+        "health": DiscreteGrid(category_class=Health),
     },
     state_transitions={
-        "health": StochasticTransition(func=next_health),
-        "partner": StochasticTransition(func=next_partner),
         "wealth": next_wealth,
+        "partner": StochasticTransition(func=next_partner),
+        "health": StochasticTransition(func=next_health),
     },
     actions={
         "labor_supply": DiscreteGrid(category_class=LaborSupply),
@@ -155,14 +155,14 @@ working_life = _base_working_life.replace(
 
 retirement = _base_retirement.replace(
     states={
-        "health": DiscreteGrid(category_class=Health),
-        "partner": DiscreteGrid(category_class=PartnerStatus),
         "wealth": WEALTH_GRID,
+        "partner": DiscreteGrid(category_class=PartnerStatus),
+        "health": DiscreteGrid(category_class=Health),
     },
     state_transitions={
-        "health": StochasticTransition(func=next_health),
-        "partner": StochasticTransition(func=next_partner),
         "wealth": next_wealth,
+        "partner": StochasticTransition(func=next_partner),
+        "health": StochasticTransition(func=next_health),
     },
     actions={"consumption": CONSUMPTION_GRID},
     functions={"utility": utility_retirement, "labor_supply": retired_labor_supply},

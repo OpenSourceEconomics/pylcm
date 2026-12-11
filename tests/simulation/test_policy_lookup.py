@@ -203,11 +203,11 @@ def solved_stateless() -> Solved:
     """`choose` has one action and no states; it is followed by the terminal `dead`."""
     model = Model(
         regimes={
+            "dead": dead,
             "choose": Regime(
                 actions={"labor_supply": DiscreteGrid(category_class=LaborSupply)},
                 functions={"utility": utility_of_labor_supply},
             ),
-            "dead": dead,
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=StatelessRegimeId,

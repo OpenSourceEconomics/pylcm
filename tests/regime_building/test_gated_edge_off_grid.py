@@ -215,18 +215,17 @@ def _make_categorical_process_fallback_model(
     return Model(
         regimes={
             "source": Regime(
-                states={"category": categories, "x": _X},
-                state_transitions={"category": _project_category, "x": _next_x},
+                states={"x": _X, "category": categories},
+                state_transitions={"x": _next_x, "category": _project_category},
                 actions={"saving": IrregSpacedGrid(points=np.array([1.0, 1.5]))},
                 functions={"utility": _utility_source},
             ),
             "target": Regime(
-                states={"category": categories, "x": _X},
+                states={"x": _X, "category": categories},
                 functions={"utility": _utility_target},
             ),
             "fallback": Regime(
                 states={
-                    "category": categories,
                     "shock": NormalIIDProcess(
                         n_points=3,
                         gauss_hermite=False,
@@ -234,6 +233,7 @@ def _make_categorical_process_fallback_model(
                         sigma=1.0,
                         n_std=1.0,
                     ),
+                    "category": categories,
                 },
                 functions={"utility": _utility_categorical_fallback},
             ),
