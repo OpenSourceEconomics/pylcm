@@ -155,7 +155,7 @@ def _get_output_dtypes(
                 )
 
     dtypes["regime_name"] = pd.CategoricalDtype(
-        categories=list(regime_names_to_ids.keys()),  # noqa: MOR002 - output categories in declaration order
+        categories=sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__),
         ordered=False,
     )
 
@@ -177,7 +177,8 @@ def _compute_metadata(
     `NestedEGMSimPolicy`. It is a property of the solved MODEL, not of the
     simulated agents, so the dataframe schema it gates stays data-independent.
     """
-    regime_names = tuple(regimes.keys())  # noqa: MOR002 - the regime declaration fixes the output layout
+    # The regime ids, not the written order of `regimes`, fix the output layout.
+    regime_names = tuple(simulation_output_dtypes["regime_name"].categories)
 
     all_states: set[StateName] = set()
     all_actions: set[ActionName] = set()

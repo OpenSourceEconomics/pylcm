@@ -4,9 +4,9 @@ A mapping carries names and no order. Writing a model's `regimes` or `shocks`,
 or a regime's `states`, `state_transitions`, `actions` or collective
 `utilities`, with the keys in another order yields the same value functions and
 the same simulated panel, once both are aligned by name: a value array may
-order its axes by declaration, and the `regime_name` column lists its
-categories in `regimes` declaration order, but every axis keeps its name and
-coordinates and every row its labels.
+order its axes by declaration, but every axis keeps its name and coordinates
+and every row its labels. The `regime_name` column lists its categories in the
+order of the regime ids.
 """
 
 from collections.abc import Callable
@@ -255,13 +255,7 @@ def test_declaration_order_changes_no_value_and_no_simulated_path(
                 context=column,
             )
         else:
-            # The regime labels are categories in `regimes` declaration order, an
-            # output-boundary choice; the labels themselves must agree.
-            pd.testing.assert_series_equal(
-                got_panel[column],
-                expected_panel[column],
-                check_categorical=column != "regime_name",
-            )
+            pd.testing.assert_series_equal(got_panel[column], expected_panel[column])
 
 
 def _panel(
