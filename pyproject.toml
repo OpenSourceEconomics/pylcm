@@ -18,7 +18,7 @@ keywords = [
   "Life cycle models",
   "Statistics",
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
@@ -28,7 +28,7 @@ classifiers = [
   "Operating System :: POSIX",
   "Operating System :: Unix",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
@@ -107,7 +107,7 @@ platforms = [
 asv = "*"
 hatch-vcs = "*"
 hatchling = "*"
-python = "~=3.14.0"
+python = "~=3.15.0"
 cloudpickle = ">=3.1.2"
 h5py = ">=3.12"
 jupyterlab = "*"
@@ -253,7 +253,7 @@ tests-cuda13 = { features = [ "tests", "cuda13" ], solve-group = "cuda13" }
 type-checking = { features = [ "type-checking", "tests" ], solve-group = "default" }
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py315"
 exclude = [ "src/lcm/sandbox" ]
 fix = true
 unsafe-fixes = false
@@ -436,7 +436,7 @@ skip = "*.lock,*.svg,*.bib,*.ipynb"
 
 [tool.pyproject-fmt]
 column_width = 88
-max_supported_python = "3.14"
+max_supported_python = "3.15"
 table_format = "long"
 expand_tables = [
   "tool.pixi.dependencies",

@@ -415,17 +415,17 @@ def test_concurrent_requests_share_one_immutable_build() -> None:
     started = threading.Event()
     release = threading.Event()
     build_calls = [0]
-    sentinel = _CacheWitness()
+    witness = _CacheWitness()
 
     def slow_build() -> _CacheWitness:
         build_calls[0] += 1
         started.set()
         release.wait(timeout=5)
-        return sentinel
+        return witness
 
     def fast_build() -> _CacheWitness:
         build_calls[0] += 1
-        return sentinel
+        return witness
 
     results: list[_CacheWitness] = []
 
@@ -444,7 +444,7 @@ def test_concurrent_requests_share_one_immutable_build() -> None:
     second.join(timeout=5)
 
     assert build_calls[0] == 1
-    assert results == [sentinel, sentinel]
+    assert results == [witness, witness]
 
 
 def test_failed_build_publishes_nothing() -> None:

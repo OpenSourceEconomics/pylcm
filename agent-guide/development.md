@@ -116,7 +116,7 @@ generics without type arguments and aliases outside `type` statements; see
 - Google-style docstrings
 - All functions require type annotations
 - Pre-commit hooks ensure code quality
-- Never use `from __future__ import annotations` — this project requires Python 3.14+
+- Never use `from __future__ import annotations` — this project requires Python 3.15+
 
 ### Keyword-Only Arguments
 

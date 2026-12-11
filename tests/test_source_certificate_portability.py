@@ -5,7 +5,7 @@ The two exhaustive source-certificate campaigns
 `tests/test_uniform_process_grid_certificate.py`) verify Python AST, string,
 path and hash properties of the certified corridor. Nothing in them executes
 JAX or depends on the working floating-point precision, so the full mutation
-population runs once, on the Linux/Python-3.14 source-contract lane, instead of
+population runs once, on the Linux/Python-3.15 source-contract lane, instead of
 four times across the numerical matrix.
 
 That consolidation is only sound if the *source-I/O and path* layer really is

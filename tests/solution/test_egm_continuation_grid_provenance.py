@@ -54,7 +54,7 @@ _ONE_ASSET_SENTINEL = _CONTRACT["workloads"]["one_asset_egm"]["sentinel"]
 
 
 def _assert_within_sentinel(
-    *, rel: npt.NDArray[np.floating], sentinel: Mapping[str, float]
+    *, rel: npt.NDArray[np.floating], bounds: Mapping[str, float]
 ) -> None:
     """Both declared statistics of the regret sample are inside the sentinel.
 
@@ -63,8 +63,8 @@ def _assert_within_sentinel(
     sees, so the two together are what detect a mask that stops covering its
     interior. Neither is an accuracy claim; see the contract's own preamble.
     """
-    assert np.median(rel) < sentinel["median_value_regret"]
-    assert np.max(rel) < sentinel["max_value_regret"]
+    assert np.median(rel) < bounds["median_value_regret"]
+    assert np.max(rel) < bounds["max_value_regret"]
 
 
 def _renamed_one_asset_model(
@@ -185,4 +185,4 @@ def test_w5_egm_does_not_require_the_state_to_be_named_liquid() -> None:
         egm_v = np.asarray(egm[period]["alive"])[_RENAMED_UNCONSTRAINED]
         brute_v = np.asarray(brute[period]["alive"])[_RENAMED_UNCONSTRAINED]
         rel = np.abs(egm_v - brute_v) / np.abs(brute_v)
-        _assert_within_sentinel(rel=rel, sentinel=_ONE_ASSET_SENTINEL)
+        _assert_within_sentinel(rel=rel, bounds=_ONE_ASSET_SENTINEL)
