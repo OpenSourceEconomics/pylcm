@@ -34,6 +34,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   carries both income states. A test solves and simulates both on a small grid and
   checks that values, choices and simulated paths agree.
 
+### An argument naming another regime's state or action is refused
+
+- An argument of a regime function, constraint, state law, joint transition, composition
+  action function or regime law that names a state or action declared only by other
+  regimes of the model became a free parameter without notice. It now raises
+  `ModelInitializationError` at model creation, naming the regime, the function, the
+  argument and the regimes that declare it, also when `fixed_params` supplies the name.
+- Gate predicates and route projections keep reading such a name as an edge parameter:
+  they run on the target's grid, not the source's.
+
 ### A shock observed through a pass-through is refused by name
 
 - A composition action that enters a pass-through and observes a shock drawn in a later
