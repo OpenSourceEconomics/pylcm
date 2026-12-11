@@ -2,6 +2,7 @@
 
 import csv
 import ctypes
+import inspect
 import json
 import os
 import subprocess
@@ -27,7 +28,12 @@ _RECEIPT_DIRECTORY = Path(__file__).resolve().parents[2] / ".asv" / "mahler-rece
 
 
 def create_mahler_gpu_model() -> tuple[Model, Path]:
-    """Build one fp64 model after recording its selected GPU capacity."""
+    """Build one fp64 model after recording its selected GPU capacity.
+
+    Every regime is solved by `FactoredGridSearch`. A revision whose model takes no
+    `solver` (main before it, say) keeps its `GridSearch` regimes, so a PR's table
+    compares the base's `GridSearch` with the head's `FactoredGridSearch`.
+    """
     _establish_fp64_before_workload_import()
     import jax
 
@@ -38,6 +44,13 @@ def create_mahler_gpu_model() -> tuple[Model, Path]:
         devices=tuple(jax.local_devices()[:1]), report_path=report_path
     )
     _assert_fp64()
+    if "solver" in inspect.signature(create_model).parameters:
+        from lcm.solvers import FactoredGridSearch
+
+        return (
+            create_model(execution_config=config, solver=FactoredGridSearch()),
+            report_path,
+        )
     return (
         create_model(
             execution_config=config, **lottery_contraction_kwargs(create_model)
