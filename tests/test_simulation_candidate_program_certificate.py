@@ -183,11 +183,13 @@ _PROFILED_HELPER_MUTATIONS = {
         (
             '            labels=df["own_member"],\n'
             "            user_regimes=user_regimes,\n"
+            "            regime_names_to_ids=regime_names_to_ids,\n"
             "            array_writer=array_writer,"
         ),
         (
             '            labels=df["own_member"],\n'
             "            user_regimes=user_regimes,\n"
+            "            regime_names_to_ids=regime_names_to_ids,\n"
             "            array_writer=None,"
         ),
     ),

@@ -35,7 +35,14 @@ from _lcm.regime_building.argmax import (
     _move_axes_to_back,
     max_lexicographic_and_smallest_id,
 )
-from _lcm.typing import FunctionName, ParamsLeaf, QualifiedName, RegimeName, StateName
+from _lcm.typing import (
+    FunctionName,
+    ParamsLeaf,
+    QualifiedName,
+    RegimeName,
+    RegimeNamesToIds,
+    StateName,
+)
 from _lcm.utils.containers import values_in_order
 from _lcm.utils.functools import get_union_of_args, is_user_function
 from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
@@ -493,7 +500,9 @@ def member_slots[T](
 
 
 def build_role_vocabulary(
+    *,
     members_by_regime: frozendict[RegimeName, tuple[str, ...]],
+    regime_names_to_ids: RegimeNamesToIds,
 ) -> frozendict[str, int]:
     """Assign one code to every role any regime of the model declares.
 
@@ -504,19 +513,24 @@ def build_role_vocabulary(
     of the vocabulary. The member `"self"` is no role, so a model whose
     regimes all have the one member `"self"` has an empty vocabulary.
 
+    Codes are numbered in the order of the regime ids, and within a regime in the
+    order of its `members` tuple; the written order of the regimes plays no part.
+
     Args:
         members_by_regime: Mapping of regime names to their member tuples.
+        regime_names_to_ids: Mapping of regime names to their ids.
 
     Returns:
-        Immutable mapping of role name to code, in declaration order across
-        regimes taken in their own order.
+        Immutable mapping of role name to code.
     """
-    names: dict[str, None] = {}
-    for members in members_by_regime.values():
-        for name in members:
-            if name != "self":
-                names.setdefault(name, None)
-    return frozendict({name: code for code, name in enumerate(names)})
+    roles: list[str] = []
+    for regime_name in sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__):
+        roles.extend(
+            name
+            for name in members_by_regime[regime_name]
+            if name != "self" and name not in roles
+        )
+    return frozendict({name: code for code, name in enumerate(roles)})
 
 
 @dataclass(frozen=True, kw_only=True)

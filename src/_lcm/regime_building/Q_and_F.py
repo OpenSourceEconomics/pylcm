@@ -4654,13 +4654,15 @@ def _raise_rule_grids(
     A stochastic process is read on its own nodes rather than at a raw landing,
     so its grid carries no landing to count.
     """
+    grids = v_interpolation_info.continuous_states
     return tuple(
-        (state, grid)
-        for state, grid in v_interpolation_info.continuous_states.items()
-        if state in state_names
-        and isinstance(grid, ContinuousGrid)
-        and not isinstance(grid, _ContinuousStochasticProcess)
-        and grid.off_grid == "raise"
+        (state, grids[state])
+        for state in v_interpolation_info.state_names
+        if state in grids
+        and state in state_names
+        and isinstance(grids[state], ContinuousGrid)
+        and not isinstance(grids[state], _ContinuousStochasticProcess)
+        and grids[state].off_grid == "raise"
     )
 
 

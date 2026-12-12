@@ -36,7 +36,10 @@ continuous-state law `next_<state> = base + shock` in `state_transitions`. Both 
 refer to functions of the source regime. The shock may read next period's stochastic
 draws; the base must not read them. `conditioners` declares the finite integer or
 Boolean support of every source function or discrete variable that the shock reads. Its
-other inputs must be draws, time coordinates, or parameters.
+other inputs must be draws, time coordinates, or parameters. The averaged value carries
+one axis per conditioner, in the order in which the shock's signature, and the
+signatures of the helpers it reads, declare them; the order of the `conditioners` keys
+plays no part.
 
 The solve averages the target's value over the shock on the merged points
 `{a_j - shock_k}`, where `a_j` are the target's continuous-state nodes, and reads that

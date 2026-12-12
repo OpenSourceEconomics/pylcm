@@ -34,7 +34,7 @@ from typing import NoReturn, no_type_check
 import jax
 import jax.numpy as jnp
 import numpy as np
-from dags import concatenate_functions
+from dags import concatenate_functions, get_free_arguments
 from dags.tree import qname_from_tree_path
 
 from _lcm.additive_shock_transition import AdditiveShockTransition
@@ -287,10 +287,12 @@ def plan_shock_average(
         )
 
     shock_args = get_union_of_args([_shock_function(functions=functions, law=law)])
+    # The averaged value's leading axes follow the order in which the shock's
+    # signatures declare its inputs, not the written order of `conditioners`.
     conditioners = tuple(
-        (name, support)
-        for name, support in law.conditioners.items()  # noqa: MOR002 - the averaged value's leading axes follow the declared conditioners, an array layout like the state order
-        if name in shock_args
+        (name, law.conditioners[name])
+        for name in _declared_reads(functions=functions, name=law.shock)
+        if name in law.conditioners and name in shock_args
     )
     shock_param_names = tuple(
         sorted(shock_args - set(law.conditioners) - set(lottery_variables))
@@ -860,6 +862,26 @@ def _shock_function(
         enforce_signature=False,
         set_annotations=True,
     )
+
+
+def _declared_reads(
+    *,
+    functions: EconFunctionsMapping,
+    name: FunctionName,
+    seen: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Return every name `name` reads, directly or through helpers.
+
+    Depth first through each function's declared parameters, so the order is the
+    signatures' and no mapping's.
+    """
+    reads = seen
+    for arg in get_free_arguments(functions[name]):
+        if arg not in reads:
+            reads = (*reads, arg)
+            if arg in functions:
+                reads = _declared_reads(functions=functions, name=arg, seen=reads)
+    return reads
 
 
 def _reads(

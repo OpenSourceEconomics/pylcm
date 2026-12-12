@@ -6,11 +6,13 @@ the `shocks` of a `ShockGroup`, or a regime's `states`, `state_transitions`,
 same value functions and the same simulated panel, once both are aligned by
 name: a value array may order its axes by declaration, but every axis keeps its
 name and coordinates and every row its labels. The `regime_name` column lists
-its categories in the order of the regime ids.
+its categories in the order of the regime ids, and the member roles are numbered
+by regime id, then by each regime's member order.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -19,17 +21,22 @@ import pytest
 
 from lcm import (
     AgeGrid,
+    CollectiveUtility,
+    DiscreteGrid,
+    InitialNodes,
     LinSpacedGrid,
     Model,
     Regime,
     categorical,
 )
+from lcm.persistence import load_solution, save_solution
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
 from lcm.solver_api import SolutionResult
 from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     FloatND,
     IntND,
     ScalarInt,
@@ -149,6 +156,62 @@ def _collective_model() -> Model:
     return make_two_member_model()[0]
 
 
+@categorical(ordered=False)
+class _TwoCouplesRegimeId:
+    couple_fm: ScalarInt
+    couple_mf: ScalarInt
+
+
+@categorical(ordered=True)
+class _Work:
+    leisure: ScalarInt
+    work: ScalarInt
+
+
+def _likes_work(work: DiscreteAction) -> FloatND:
+    return 2.0 * work
+
+
+def _likes_leisure(work: DiscreteAction) -> FloatND:
+    return 1.0 - work
+
+
+def _couple(tie_order: tuple[str, str]) -> Regime:
+    return Regime(
+        actions={"work": DiscreteGrid(_Work)},
+        functions={
+            "utility": CollectiveUtility(
+                utilities={"m": _likes_leisure, "f": _likes_work}, tie_order=tie_order
+            )
+        },
+    )
+
+
+def _mixed_member_orders_model() -> Model:
+    """Two collective regimes naming their members in opposite orders."""
+    return Model(
+        regimes={
+            "couple_fm": _couple(("f", "m")),
+            "couple_mf": _couple(("m", "f")),
+        },
+        n_periods=1,
+        regime_id_class=_TwoCouplesRegimeId,
+        initial_nodes=InitialNodes(by_period={0: ("couple_fm", "couple_mf")}),
+        edges={},
+    )
+
+
+def _mixed_member_orders_start(model: Model) -> _InitialConditions:
+    ids = model.regime_names_to_ids
+    return {
+        "period": jnp.zeros(4, dtype=jnp.int32),
+        "regime_id": jnp.asarray(
+            [ids["couple_mf"], ids["couple_fm"], ids["couple_mf"], ids["couple_fm"]],
+            dtype=jnp.int32,
+        ),
+    }
+
+
 def _many_actions_start(model: Model) -> _InitialConditions:
     return {
         "wealth": jnp.asarray([2.0, 5.0, 8.0]),
@@ -207,6 +270,11 @@ _CASES = {
         factory=_collective_model,
         params=make_two_member_model()[1],
         initial_conditions=_collective_start,
+    ),
+    "collective_mixed_member_orders": _Case(
+        factory=_mixed_member_orders_model,
+        params={},
+        initial_conditions=_mixed_member_orders_start,
     ),
 }
 
@@ -346,3 +414,69 @@ def test_reordering_only_the_regimes_keeps_the_model_fingerprint() -> None:
     assert (
         reordered._model_structure_fingerprint == declared._model_structure_fingerprint
     )
+
+
+@pytest.mark.parametrize("order", [reversed_order, rotated_order])
+def test_role_codes_follow_the_regime_ids(order: KeyOrder) -> None:
+    """Roles are numbered by regime id, then by each regime's member order.
+
+    `couple_fm` (id 0) names `("f", "m")` and `couple_mf` (id 1) `("m", "f")`,
+    so writing `couple_mf` first must not hand `m` the first code, neither in the
+    vocabulary nor in the simulated role column.
+    """
+    case = _CASES["collective_mixed_member_orders"]
+    declared = case.factory()
+    reordered = build_permuted(factory=case.factory, order=order)
+    assert tuple(reordered.user_regimes) != tuple(declared.user_regimes)
+
+    assert dict(declared.member_names_to_ids) == {"f": 0, "m": 1}
+    assert dict(reordered.member_names_to_ids) == {"f": 0, "m": 1}
+
+    roles = [
+        model.simulate(
+            params=case.params,
+            initial_conditions=case.initial_conditions(model),
+            solution=model.solve(params=case.params, log_level="off"),
+            seed=_SEED,
+            log_level="off",
+        )
+        .to_dataframe()
+        .set_index(["agent_id", "period"])["own_member"]
+        .sort_index()
+        for model in (declared, reordered)
+    ]
+    assert list(roles[0].cat.categories) == ["f", "m"]
+    pd.testing.assert_series_equal(roles[1], roles[0])
+
+
+@pytest.mark.parametrize("saver_is_declared", [True, False])
+def test_a_saved_solution_loads_in_a_model_with_reordered_regimes(
+    *, tmp_path: Path, saver_is_declared: bool
+) -> None:
+    """A stored solution names its regimes by id and fits either written order.
+
+    The archive lists the regimes in the order of their ids, so a model whose
+    `regimes` are written in another order, and that has the same fingerprint,
+    accepts it, and simulating from it gives the saver's panel.
+    """
+    regime_names = frozenset(_stochastic_model().user_regimes)
+
+    def regimes_reversed(names: tuple[str, ...]) -> tuple[str, ...]:
+        return names[::-1] if frozenset(names) == regime_names else names
+
+    declared = _stochastic_model()
+    reordered = build_permuted(factory=_stochastic_model, order=regimes_reversed)
+    saver, loader = (
+        (declared, reordered) if saver_is_declared else (reordered, declared)
+    )
+    case = _CASES["three_regimes"]
+    solution = saver.solve(params=case.params, log_level="off")
+    path = tmp_path / "solution.lcm"
+    save_solution(solution=solution, path=path)
+    loaded = load_solution(path=path)
+
+    ids = loader.regime_names_to_ids
+    assert loaded.metadata.regime_names == tuple(sorted(ids, key=ids.__getitem__))
+    expected = _panel(model=saver, case=case, solution=solution)
+    got = _panel(model=loader, case=case, solution=loaded)
+    pd.testing.assert_frame_equal(got.loc[expected.index, expected.columns], expected)

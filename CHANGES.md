@@ -41,6 +41,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The categories of the `regime_name` column, and the order of the regimes in the
   simulation output, follow the ids of `regime_id_class`. They used to follow the order
   in which the `regimes` mapping was written.
+- The member roles are numbered by regime id, and within a regime in the order of its
+  members: the codes of `model.member_names_to_ids`, of the simulated `own_member`
+  column and of `initial_conditions["own_member"]`, and the order of the `own_member`
+  categories. They used to follow the order in which the `regimes` mapping was
+  written.
+- A saved solution lists its regimes in the order of their ids, and a model accepts a
+  stored solution whose regimes it writes in another order. Two models that differed
+  only in the written order of their regimes used to refuse each other's solutions.
+- The leading axes of an `AdditiveShockTransition`'s averaged value follow the order
+  in which the shock's signatures declare its conditioners, not the order in which the
+  `conditioners` keys are written.
 
 ### A collective regime names its member order
 

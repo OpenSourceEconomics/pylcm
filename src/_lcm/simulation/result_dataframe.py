@@ -613,14 +613,15 @@ def _roles_to_categorical(
         member_names_to_ids: The model's role vocabulary.
 
     Returns:
-        The column as an unordered Categorical over the declared roles.
+        The column as an unordered Categorical over the declared roles, in
+        the order of their codes.
     """
-    names = list(member_names_to_ids)
-    positions = {code: names.index(name) for name, code in member_names_to_ids.items()}
+    # The categories follow the role codes, never the vocabulary's key order.
+    names = sorted(member_names_to_ids, key=member_names_to_ids.__getitem__)
     raw = codes.to_numpy()
     labels = np.full(raw.shape, -1, dtype=np.int64)
-    for code, position in positions.items():
-        labels[raw == code] = position
+    for position, name in enumerate(names):
+        labels[raw == member_names_to_ids[name]] = position
     return pd.Categorical.from_codes(  # ty: ignore[invalid-explicit-return]
         labels, categories=pd.Index(names), ordered=False
     )

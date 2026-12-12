@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "33b569357ad49859aebdf7fd25a44164bd102788a7dc6e4dc975170da850cf89",
+  "source_inventory_sha256": "f4d498e881eacaa182482818de77efe8953abc6e11abae66351863b0a2463db1",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -270,7 +270,7 @@
     },
     {
       "path": "src/_lcm/pandas_utils.py",
-      "sha256": "288ef4e57e57e4ac3f9220c5aa9c81fd602e3d65c781ba11f85a45c30a92936a"
+      "sha256": "05ca172ab9bbf125d137d46ce6c8eec7a97a87f8a2442e2cbd57ac87664dd7bc"
     },
     {
       "path": "src/_lcm/params/processing.py",
@@ -322,7 +322,7 @@
     },
     {
       "path": "src/_lcm/regime_building/Q_and_F.py",
-      "sha256": "454f0c1163cc14549169902a680a1a84cc851c3eeae510df36abdcf0374862aa"
+      "sha256": "a871892ca64848793f2b4cd57b3f82f798a60fdf57fa9c3f60811a5add043a17"
     },
     {
       "path": "src/_lcm/regime_building/age_normalization.py",
@@ -334,7 +334,7 @@
     },
     {
       "path": "src/_lcm/regime_building/collective.py",
-      "sha256": "ace562d9ad24a60c47e09d44e4b4b5f6e8fd91d6b65b381a6dc856798539ee39"
+      "sha256": "3ea404c9c51b6d9082b4791aad874380db4b12a970d76cf37dcc4f8ff15c4408"
     },
     {
       "path": "src/_lcm/regime_building/decoupled.py",
@@ -346,7 +346,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "a444e1de6fe03f71ce8b8ce479c91421a435d53e3313e9df32ac9c48115eea3a"
+      "sha256": "852d1c17e086953faba3c84ba16091275b23c72af9320a0df72305b18a843deb"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -502,7 +502,7 @@
     },
     {
       "path": "src/_lcm/simulation/result_dataframe.py",
-      "sha256": "e6ba556a7aafd13ef07f35babdefa02339aed55af33c47e5ffb711966cef5a3b"
+      "sha256": "34a61d17a46ef2c76a30bb045c913bceb4a08e1abe4d40e4a75dc5d82a6b9dec"
     },
     {
       "path": "src/_lcm/simulation/result_metadata.py",
@@ -714,7 +714,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "ce8cc454983479db4951156da62dbb054fcd32a80fd8e50a1f3a647380c3a284"
+      "sha256": "1391d111532c07356395bfe9f294a4bf616e7cf874dc158df9570b3df000c333"
     },
     {
       "path": "src/lcm/processes.py",

@@ -1015,6 +1015,12 @@ class Model:
     published `own_member` column is labelled from."""
 
     @property
+    def _regime_names_by_id(self) -> tuple[RegimeName, ...]:
+        """The regime names in the order of their ids, not of `regimes`."""
+        ids = self.regime_names_to_ids
+        return tuple(sorted(ids, key=ids.__getitem__))
+
+    @property
     def n_periods(self) -> int:
         """Number of periods, as declared by `n_periods` or the age grid."""
         return self._time.n_steps // self._time.n_stages
@@ -3082,6 +3088,7 @@ class Model:
                 internal_result=internal_result,
                 retention=preparation.retention,
                 regimes=self._regimes,
+                regime_names=self._regime_names_by_id,
                 user_regimes=self._user_regimes,
                 n_steps=self.n_steps,
                 model_instance_id=self._solution_model_instance_id,
@@ -3907,11 +3914,11 @@ class Model:
             )
         if not _same_exactly_typed(
             actual=metadata.regime_names,
-            expected=tuple(self._regimes),
+            expected=self._regime_names_by_id,
         ):
             metadata_defects.append(
                 f"regime_names={metadata.regime_names!r} "
-                f"(expected {tuple(self._regimes)!r})"
+                f"(expected {self._regime_names_by_id!r})"
             )
         if type(metadata.retention) is not ResultRetention:
             metadata_defects.append("retention has the wrong exact type")

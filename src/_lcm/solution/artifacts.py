@@ -140,6 +140,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     internal_result: BackwardInductionResult,
     retention: ResultRetention,
     regimes: frozendict[RegimeName, Regime],
+    regime_names: tuple[RegimeName, ...],
     user_regimes: Mapping[RegimeName, FinalizedUserRegime],
     n_steps: int,
     model_instance_id: str,
@@ -160,7 +161,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     values then come from there, one lazy entry per solved coordinate, and the
     engine outputs carry no value array. A host-storage solve's values carry
     `device_memory_bytes`, its per-device budget, so that placing all of them on
-    the devices at once is admitted against it.
+    the devices at once is admitted against it. `regime_names` lists the regimes
+    in the order of their ids, which the metadata records.
     """
     value_coordinates = (
         tuple(
@@ -320,7 +322,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         metadata=SolutionMetadata(
             retention=retention,
             n_steps=n_steps,
-            regime_names=tuple(regimes),
+            regime_names=regime_names,
             solver_types=frozendict(
                 {
                     regime_name: (

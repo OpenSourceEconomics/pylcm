@@ -297,6 +297,7 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
         initial_conditions["own_member"] = _role_codes_from_labels(
             labels=df["own_member"],
             user_regimes=user_regimes,
+            regime_names_to_ids=regime_names_to_ids,
             array_writer=array_writer,
         )
 
@@ -307,6 +308,7 @@ def _role_codes_from_labels(
     *,
     labels: pd.Series,
     user_regimes: Mapping[RegimeName, UserRegime],
+    regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None = None,
 ) -> Int1D:
     """Convert an `own_member` label column back to role codes.
@@ -319,6 +321,8 @@ def _role_codes_from_labels(
         labels: The frame's `own_member` column, as labels.
         user_regimes: Mapping of regime names to user-provided `Regime`
             instances, the source of the role vocabulary.
+        regime_names_to_ids: Immutable mapping from regime names to integer
+            indices, the order in which the vocabulary numbers the roles.
         array_writer: Optional owner admitting the role-code device upload.
 
     Returns:
@@ -328,7 +332,10 @@ def _role_codes_from_labels(
         ValueError: A label names no member any regime declares.
     """
     role_ids = build_role_vocabulary(
-        frozendict({name: regime.members for name, regime in user_regimes.items()})
+        members_by_regime=frozendict(
+            {name: regime.members for name, regime in user_regimes.items()}
+        ),
+        regime_names_to_ids=regime_names_to_ids,
     )
     text = labels.astype("string")
     named = text.notna()

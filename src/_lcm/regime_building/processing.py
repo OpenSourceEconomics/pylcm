@@ -1722,12 +1722,13 @@ class _CanonicalRegimeBuilder:
         # One role vocabulary for the whole model, carried on every regime so
         # a simulated row's role means the same thing wherever it goes.
         member_names_to_ids = build_role_vocabulary(
-            frozendict(
+            members_by_regime=frozendict(
                 {
                     name: regime.members
                     for name, regime in self.representative_user_regimes.items()
                 }
-            )
+            ),
+            regime_names_to_ids=self.regime_names_to_ids,
         )
         canonical_regimes: dict[RegimeName, Regime] = {}
         solution_builds: dict[RegimeName, _SolutionBuild] = {}
