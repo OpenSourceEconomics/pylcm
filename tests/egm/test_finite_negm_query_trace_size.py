@@ -74,11 +74,13 @@ def test_read_finite_outer_choices_traces_native_row_reader_once(
         raise _QueryTracedError
 
     monkeypatch.setattr(finite_negm_query, "_read_finite_native_row", counted_reader)
-    monkeypatch.setattr(
-        finite_negm_query, "read_finite_outer_choices", stop_after_query
-    )
+    # The consumer imports the name lazily: patch it first, so that its saved
+    # original is the real function and not the stub set on the provider.
     monkeypatch.setattr(
         dcegm_query_consumer, "read_finite_outer_choices", stop_after_query
+    )
+    monkeypatch.setattr(
+        finite_negm_query, "read_finite_outer_choices", stop_after_query
     )
     model = build_model(
         variant="negm", n_grid=4, n_periods=3, n_consumption=10, n_outer_grid=4
