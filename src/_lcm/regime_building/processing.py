@@ -5507,6 +5507,11 @@ def _build_egm_child_carry_producer(
         if name in set(variables.discrete_state_names)
     )
     continuous_state_names = tuple(variables.continuous_state_names)
+    if euler_state_name not in continuous_state_names and (
+        len(continuous_state_names) == 1
+    ):
+        # One continuous state under another name is the Euler state, renamed.
+        (euler_state_name,) = continuous_state_names
     passive_state_names: tuple[StateName, ...] = ()
     if law.terminal:
         has_only_fixed_discrete_states = all(

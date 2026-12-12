@@ -125,11 +125,13 @@ def _get_child_state_name(
     (inner) Euler state. A target without its own Euler state (a terminal or a
     brute regime) carries the source's Euler state by name: that state is the
     carry's Euler axis, and any further continuous states are passive margins.
-    The name, not the target's declaration order, identifies the axis.
+    A target with exactly one grid-backed continuous state may spell it
+    differently; the correspondence is then unambiguous. The name, not the
+    target's declaration order, identifies the axis.
 
     Raises:
         ValueError: If such a target has no grid-backed continuous state of the
-            source's Euler-state name.
+            source's Euler-state name and not exactly one such state.
     """
     own_euler_state_name = _get_source_euler_state_name(user_regime=user_regime)
     if own_euler_state_name is not None:
@@ -138,18 +140,24 @@ def _get_child_state_name(
     # A carried state (imputed in solve, seeded in simulate) has no solve grid, so
     # it never appears in `grids` and is not the Euler axis. The Euler axis is a
     # genuine grid-backed continuous state.
-    grid = grids.get(source_euler_state_name)
-    is_euler_axis = isinstance(grid, ContinuousGrid) and not isinstance(
-        grid, _ContinuousStochasticProcess
+    continuous = frozenset(
+        name
+        for name in user_regime.states
+        if isinstance(grids.get(name), ContinuousGrid)
+        and not isinstance(grids.get(name), _ContinuousStochasticProcess)
     )
-    if not is_euler_axis:
-        msg = (
-            f"A carry target without its own Euler state must carry the source's "
-            f"Euler state '{source_euler_state_name}' as a grid-backed continuous "
-            f"state; its states are {tuple(user_regime.states)}."
-        )
-        raise ValueError(msg)
-    return source_euler_state_name
+    if source_euler_state_name in continuous:
+        return source_euler_state_name
+    if len(continuous) == 1:
+        (only,) = continuous
+        return only
+    msg = (
+        f"A carry target without its own Euler state must carry the source's "
+        f"Euler state '{source_euler_state_name}' as a grid-backed continuous "
+        f"state, or have exactly one such state; its states are "
+        f"{tuple(user_regime.states)}."
+    )
+    raise ValueError(msg)
 
 
 def _get_child_discrete_actions(
