@@ -17,6 +17,7 @@ from numpy.typing import ArrayLike
 
 import lcm.solver_api as solver_api_module
 from _lcm.persistence import solution as solution_persistence
+from _lcm.persistence.period import write_period_archive
 from _lcm.solution.result_snapshot import (
     snapshot_artifact_template_declaration,
 )
@@ -2009,3 +2010,20 @@ def test_persisted_categorical_domains_decode_to_a_read_only_mapping() -> None:
         {"health": {"labels": ["bad", "good"], "codes": [0, 1], "ordered": True}}
     )
     assert type(domains) is frozendict
+
+
+def test_a_period_archive_identity_ignores_the_written_order_of_its_arrays(
+    tmp_path: Path,
+) -> None:
+    """Arrays are stored by name, so their written order leaves the manifest alone."""
+    arrays = {"wealth": np.arange(3.0), "consumption": np.ones(2)}
+    first = write_period_archive(
+        path=tmp_path / "first.h5", metadata={"period": 0}, arrays=arrays
+    )
+    second = write_period_archive(
+        path=tmp_path / "second.h5",
+        metadata={"period": 0},
+        arrays=dict(reversed(arrays.items())),
+    )
+
+    assert first == second

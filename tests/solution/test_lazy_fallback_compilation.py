@@ -61,7 +61,7 @@ ALIVE_0 = ("alive", 0, "main")
 ALIVE_1 = ("alive", 1, "main")
 ALIVE_2 = ("alive", 2, "main")
 DEAD_3 = ("dead", 3, "main")
-CELL_2 = (("cell", 2),)
+CELL_2 = frozendict({"cell": 2})
 
 # Far above every measured pair, so the widest candidate of each triple wins.
 EVERY_CANDIDATE_ADMITTED = 10**8

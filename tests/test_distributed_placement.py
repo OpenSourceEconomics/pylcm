@@ -1915,7 +1915,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         output_roles=VALUE,
     )
     triple = ("acting", 0, "main")
-    candidate = (triple, ())
+    candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
         new_lowerings={"transferred": candidate},

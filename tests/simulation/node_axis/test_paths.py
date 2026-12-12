@@ -567,7 +567,7 @@ def _shock_producer_case(
         _cell_program(
             group_name="income",
             group=_income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
-            kinds=(("eps", PhysicalValues),),
+            kinds=frozendict({"eps": PhysicalValues}),
             flattened=True,
         ),
         {

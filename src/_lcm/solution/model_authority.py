@@ -2290,7 +2290,7 @@ def _authority_from_observed_template(
         )
 
     supplied_axis_names = {} if leaf_axis_names is None else leaf_axis_names
-    generated_axes: dict[str, AxisAuthority] = {}
+    generated_axes: list[AxisAuthority] = []
     leaf_authorities: dict[TreePath, LeafAuthority] = {}
     for normalized, leaf in zip(
         template_snapshot.leaf_paths,
@@ -2303,13 +2303,15 @@ def _authority_from_observed_template(
         if names is None:
             stem = "/".join(normalized) if normalized else "root"
             names = tuple(f"{stem}:axis_{index}" for index in range(len(shape)))
-            for name, length in zip(names, shape, strict=True):
-                generated_axes[name] = AxisAuthority(
+            generated_axes.extend(
+                AxisAuthority(
                     name=name,
                     length=length,
                     role=AxisRole.OTHER,
                     coordinates=tuple(range(length)),
                 )
+                for name, length in zip(names, shape, strict=True)
+            )
         leaf_authorities[normalized] = LeafAuthority(
             path=normalized,
             runtime_type=Array,
@@ -2317,7 +2319,7 @@ def _authority_from_observed_template(
             dtype=dtype,
             axis_names=names,
         )
-    authority_axes = tuple(generated_axes.values()) if axes is None else tuple(axes)  # noqa: MOR002 - artifact authority keeps the generated axis order
+    authority_axes = tuple(generated_axes) if axes is None else tuple(axes)
     descriptor = ArtifactDescriptor(
         key=key,
         channel=channel,

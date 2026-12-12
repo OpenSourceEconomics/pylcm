@@ -728,7 +728,11 @@ def _settings_key(
         device_kind=",".join(
             sorted({devices[i].device_kind for i in model.execution_devices})
         ),
-        device_pool_limit_bytes=tuple(execution.device_pool_limit_bytes.values()),  # noqa: MOR002 - identity field of the tuning baseline
+        device_pool_limit_bytes=tuple(
+            execution.device_pool_limit_bytes[device_id]
+            for device_id in execution.device_ids
+            if device_id in execution.device_pool_limit_bytes
+        ),
         device_memory_bytes=execution.requested_device_memory_bytes,
         device_memory_headroom_fraction=config.device_memory_headroom_fraction,
         value_storage=config.value_storage_kind,

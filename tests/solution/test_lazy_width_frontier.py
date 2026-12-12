@@ -67,7 +67,7 @@ def _bind_whole_frontier(
     *,
     triple: backward_induction._CoreTriple,
     position: int,
-) -> tuple[tuple[str, int, str], tuple[tuple[str, int], ...]]:
+) -> backward_induction._CoreCandidate:
     """Bind every candidate of a core before admission sees the first one.
 
     The replacement candidate method receives its frontier instance positionally.

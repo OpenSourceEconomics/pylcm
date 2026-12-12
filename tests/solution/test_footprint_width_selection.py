@@ -443,7 +443,7 @@ def test_only_a_core_with_room_left_for_a_workspace_is_lowered(
     triple = ("a", 0, "main")
 
     assert backward_induction._triples_within_budget(
-        candidates_by_triple={triple: [(triple, ())]},
+        candidates_by_triple={triple: [(triple, frozendict({}))]},
         resident_bytes_by_triple={triple: resident_bytes},
         budget_bytes=10,
     ) == ((expected,) if expected is not None else ())

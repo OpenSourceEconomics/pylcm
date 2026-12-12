@@ -82,7 +82,9 @@ def _describe_jax(
             tuple(
                 sorted((d.platform, d.process_index, d.id) for d in value.device_set)
             ),
-            None if mesh is None else tuple(mesh.shape.items()),  # noqa: MOR002 - the mesh in its axis order, part of the lowering key
+            None
+            if mesh is None
+            else tuple(zip(mesh.axis_names, mesh.devices.shape, strict=True)),
             None if mesh is None else describe_lowering_value(mesh.axis_types),
             None if mesh is None else tuple(d.id for d in mesh.devices.flat),
             None

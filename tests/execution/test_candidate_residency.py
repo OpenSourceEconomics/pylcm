@@ -172,9 +172,9 @@ def test_internal_reservation_uses_producer_identity_and_candidate_maximum() -> 
         specialization_key=(),
         input_transfer_plan=(),
     )
-    narrow = (("acting", 0, "consumer"), (("width", 1),))
-    wide = (("acting", 0, "consumer"), (("width", 2),))
-    duplicate = (("acting", 0, "other_consumer"), ())
+    narrow = (("acting", 0, "consumer"), frozendict({"width": 1}))
+    wide = (("acting", 0, "consumer"), frozendict({"width": 2}))
+    duplicate = (("acting", 0, "other_consumer"), frozendict({}))
     small = jax.ShapeDtypeStruct((4,), jnp.int32)
     large = jax.ShapeDtypeStruct((8,), jnp.int32)
     # Identical representative object under two labels sizes two future outputs.

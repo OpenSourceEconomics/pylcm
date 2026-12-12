@@ -18,7 +18,7 @@ import math
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from typing import NotRequired, TypedDict, Unpack
+from typing import Any, NotRequired, TypedDict, Unpack
 
 import cloudpickle
 import jax
@@ -557,15 +557,50 @@ def test_a_blueprint_holding_other_program_objects_is_rebuilt(
     _warm(model=model, params=params)
     cache = model._structural_blueprints
     ((key, stored),) = cache._entries.items()
-    copies = tuple(copy.copy(program) for program in stored.programs)
+    copies = frozendict(
+        {triple: copy.copy(program) for triple, program in stored.programs.items()}
+    )
     cache.put(key=key, blueprint=dataclasses.replace(stored, programs=copies))
     with _counted_builders(monkeypatch) as calls:
         _solve(model=model, params=params)
     assert calls["materialize_core_program"] > 0, calls
     assert not any(
-        new is old
-        for new, old in zip(cache._entries[key].programs, copies, strict=True)
+        program is copies[triple]
+        for triple, program in cache._entries[key].programs.items()
     )
+
+
+def test_programs_listed_in_another_order_bind_the_stored_blueprint(
+    *, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Programs are keyed by their address, so their listed order is no identity.
+
+    The warm solve receives the very same program objects with the keys of its
+    program map written back to front; it still binds the stored blueprint.
+    """
+    original = bi._resolve_output_layouts_and_lowering_keys
+    calls: list[int] = []
+
+    def reversed_programs(
+        **kwargs: Any,  # noqa: PAN002 - forwards the resolver's keyword arguments
+    ) -> Any:  # noqa: PAN002 - returns the resolver's result unchanged
+        if calls:
+            kwargs["all_programs"] = dict(reversed(kwargs["all_programs"].items()))
+        calls.append(1)
+        return original(**kwargs)
+
+    monkeypatch.setattr(
+        bi, "_resolve_output_layouts_and_lowering_keys", reversed_programs
+    )
+    model, params = _workload(
+        name="independent_types", execution_config=_config(blocked=True)
+    )
+    with caplog.at_level(logging.DEBUG, logger="lcm"):
+        for _ in range(2):
+            result = model.solve(params=params, log_level="debug")
+            del result
+    assert len(calls) == 2
+    assert _logged_outcomes(caplog) == ["miss", "hit"]
 
 
 def _logged_outcomes(caplog: pytest.LogCaptureFixture) -> list[str]:

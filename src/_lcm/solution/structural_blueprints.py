@@ -158,7 +158,7 @@ def _leaf_schema(leaf: PytreeChild) -> Hashable:
 def frozen_policy(value: _PolicyValue) -> Hashable:
     """Return a hashable, order-independent rendering of a policy value.
 
-    Mappings become key-sorted item tuples, dataclasses their type and field
+    Mappings become frozensets of their items, dataclasses their type and field
     items, sequences tuples and sets frozensets; every other value must already
     be hashable.
 
@@ -169,14 +169,8 @@ def frozen_policy(value: _PolicyValue) -> Hashable:
     if isinstance(value, Mapping):
         return (
             "mapping",
-            tuple(
-                sorted(
-                    (
-                        (frozen_policy(key), frozen_policy(item))
-                        for key, item in value.items()
-                    ),
-                    key=repr,
-                )
+            frozenset(
+                (frozen_policy(key), frozen_policy(item)) for key, item in value.items()
             ),
         )
     if dataclasses.is_dataclass(value) and not isinstance(value, type):

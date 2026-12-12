@@ -62,7 +62,7 @@ def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
     """Lower and compile one wave of three distinct programs."""
     wealth = jnp.linspace(0.0, 1.0, 8)
     candidates: dict[Hashable, backward_induction._CoreCandidate] = {
-        key: ((key, 0, key), ()) for key in _KEYS
+        key: ((key, 0, key), frozendict({})) for key in _KEYS
     }
     resolved = {
         candidate: ResolvedCoreProgram(

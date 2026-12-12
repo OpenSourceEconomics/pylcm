@@ -1592,6 +1592,9 @@ class Model:
                 for name, value in self.fixed_params.items()
                 if name not in self.shocks
             },
+            regime_order=tuple(
+                sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+            ),
         )
         merged_regimes, schedules = prepared_graph.regimes, prepared_graph.schedules
         self._cells_without_edges = prepared_graph.cells_without_edges

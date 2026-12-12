@@ -1038,7 +1038,7 @@ def test_a_refusal_says_when_host_storage_does_not_make_the_cell_fit() -> None:
 def _refused_cell(
     *,
     reservation_bytes: int | None = None,
-    reservations_by_width: Mapping[tuple[tuple[str, int], ...], int] | None = None,
+    reservations_by_width: Mapping[frozendict[str, int], int] | None = None,
     core: str = "core",
     host_fits: bool = False,
 ) -> backward_induction._CellBudgetError:
@@ -1163,8 +1163,8 @@ def test_narrowing_reads_each_compiled_width_on_its_own(
         return [
             _refused_cell(
                 reservations_by_width={
-                    (("lane", 2),): 80,
-                    (("lane", 1),): 40 * chunk,
+                    frozendict({"lane": 2}): 80,
+                    frozendict({"lane": 1}): 40 * chunk,
                 }
             )
         ]

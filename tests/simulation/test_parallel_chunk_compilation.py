@@ -98,7 +98,8 @@ def _readable_key(key: Hashable) -> tuple[Hashable, ...]:
     small model.
     """
     _, arguments, specialization, *_ = key  # ty: ignore[not-iterable]
-    return (tuple(name for name, _ in arguments), *specialization[:2])
+    n_agents, widths = specialization[:2]
+    return (tuple(sorted(arguments)), n_agents, tuple(sorted(widths.items())))
 
 
 def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the real public boundary

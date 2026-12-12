@@ -219,7 +219,7 @@ class NodeAxisInputs:
                 function=_cell_program(
                     group_name=group_name,
                     group=group,
-                    kinds=tuple(kinds.items()),  # noqa: MOR002 - cache key of the compiled cell; the pairs carry their names
+                    kinds=frozendict(kinds),
                     flattened=True,
                 ),
                 arguments={
@@ -891,7 +891,9 @@ def _realise_group_paths(
         for name in group.shocks
     }
 
-    physical, valid = _cell_program(group_name=group_name, group=group, kinds=())(
+    physical, valid = _cell_program(
+        group_name=group_name, group=group, kinds=frozendict({})
+    )(
         cell_keys=keys,
         periods=jnp.broadcast_to(
             jnp.arange(n_steps, dtype=jnp.int32), (n_agents, n_steps)
@@ -916,7 +918,7 @@ _CELL_PROGRAMS: dict[
     tuple[
         ShockGroupName,
         int,
-        tuple[tuple[ShockName, type[BaseInnovations | PhysicalValues]], ...],
+        frozendict[ShockName, type[BaseInnovations | PhysicalValues]],
         bool,
     ],
     tuple[ShockGroup, Callable[..., tuple[Mapping[ShockName, FloatND], BoolND]]],
@@ -927,7 +929,7 @@ def _cell_program(
     *,
     group_name: ShockGroupName,
     group: ShockGroup,
-    kinds: tuple[tuple[ShockName, type[BaseInnovations | PhysicalValues]], ...],
+    kinds: frozendict[ShockName, type[BaseInnovations | PhysicalValues]],
     flattened: bool = False,
 ) -> Callable[..., tuple[Mapping[ShockName, FloatND], BoolND]]:
     """Return the compiled per-(agent, period) realisation of one shock group.
@@ -939,7 +941,7 @@ def _cell_program(
     cached = _CELL_PROGRAMS.get(cache_key)
     if cached is not None and cached[0] is group:
         return cached[1]
-    override_kinds = dict(kinds)
+    override_kinds = kinds
     plan = CurrentIIDDrawPlan(
         bindings={
             group_name: ShockBinding(

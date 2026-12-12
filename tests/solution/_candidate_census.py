@@ -140,7 +140,7 @@ class CandidateRow:
     triple: Triple
     """Regime, period and core the candidate belongs to."""
     widths: WidthKey
-    """Tile widths of the candidate, in axis declaration order."""
+    """Tile widths of the candidate, by axis name."""
     role: str
     """`PRIMARY` or `FALLBACK`, read from the wave call that lowered the key."""
     lowering_key: Hashable
@@ -355,7 +355,5 @@ class CensusRecorder:
         self._donation_fallbacks = dict(result.donation_fallbacks)
         for (regime, period), cores in result.executables.items():
             for core_key, planned in cores.items():
-                self._selected_widths[(regime, period, core_key)] = tuple(
-                    planned.tile_widths.items()
-                )
+                self._selected_widths[(regime, period, core_key)] = planned.tile_widths
                 self._selected_cores[(regime, period, core_key)] = planned

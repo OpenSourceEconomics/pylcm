@@ -411,7 +411,7 @@ def test_the_donation_set_is_part_of_the_lowering_key() -> None:
 def _plan_donations(
     *,
     donations: frozendict[
-        tuple[tuple[str, int, str], tuple[tuple[str, int], ...]],
+        backward_induction._CoreCandidate,
         tuple[ResolvedDonation, ...],
     ],
 ) -> None:
@@ -425,8 +425,10 @@ def test_a_plan_donating_one_artifact_from_two_programs_is_refused() -> None:
         _plan_donations(
             donations=frozendict(
                 {
-                    (("alive", 0, "main"), ()): (_donation(),),
-                    (("alive", 0, "second"), ()): (_donation(argument="also_next"),),
+                    (("alive", 0, "main"), frozendict({})): (_donation(),),
+                    (("alive", 0, "second"), frozendict({})): (
+                        _donation(argument="also_next"),
+                    ),
                 }
             )
         )
@@ -440,8 +442,10 @@ def test_a_plan_donating_one_artifact_at_two_widths_of_one_program_is_accepted()
         _plan_donations(
             donations=frozendict(
                 {
-                    (("alive", 0, "main"), ()): (_donation(),),
-                    (("alive", 0, "main"), (("consumption", 4),)): (_donation(),),
+                    (("alive", 0, "main"), frozendict({})): (_donation(),),
+                    (("alive", 0, "main"), frozendict({"consumption": 4})): (
+                        _donation(),
+                    ),
                 }
             )
         )

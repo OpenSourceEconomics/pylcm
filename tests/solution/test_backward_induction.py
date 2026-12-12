@@ -543,8 +543,8 @@ def test_two_width_candidates_of_one_core_are_one_consumer() -> None:
 
     marked = _mark_reused_transfers(
         resolved_programs={
-            (triple, (("consumption", 1),)): program,
-            (triple, (("consumption", 2),)): program,
+            (triple, frozendict({"consumption": 1})): program,
+            (triple, frozendict({"consumption": 2})): program,
         }
     )
 
@@ -554,7 +554,7 @@ def test_two_width_candidates_of_one_core_are_one_consumer() -> None:
 def test_two_source_cores_of_one_period_share_one_transfer() -> None:
     """Two source cores of one period reading one value share the result."""
     program = _program(transfer=_aligned_transfer())
-    widths = (("consumption", 1),)
+    widths = frozendict({"consumption": 1})
 
     marked = _mark_reused_transfers(
         resolved_programs={
@@ -595,8 +595,8 @@ def _grouped_cores() -> Mapping[tuple[str, int], Mapping[str, PlannedCore]]:
     )
 
 
-_WIDE = (("working", 0, "main"), (("consumption", 2),))
-_NARROW = (("working", 0, "main"), (("consumption", 1),))
+_WIDE = (("working", 0, "main"), frozendict({"consumption": 2}))
+_NARROW = (("working", 0, "main"), frozendict({"consumption": 1}))
 
 
 def _uncompiled_candidates() -> Mapping[Hashable, Hashable]:

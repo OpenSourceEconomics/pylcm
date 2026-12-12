@@ -221,7 +221,7 @@ def _compile_solve_read(
     )[(0, "acting")]
     assert inventory.resident_bytes() == 0
     triple = ("acting", 0, "main")
-    candidate = (triple, ())
+    candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
         new_lowerings={"shape-only": candidate},

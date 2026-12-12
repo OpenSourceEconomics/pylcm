@@ -55,7 +55,7 @@ from tests.solution._callback_types import MeasureVariantKwargs
 from tests.solution.test_invariant_blocking import _independent_types_model
 from tests.test_models import independent_types
 
-type _Candidate = tuple[tuple[RegimeName, int, str], tuple[tuple[str, int], ...]]
+type _Candidate = backward_induction._CoreCandidate
 
 
 def _identity(*, value: PytreeValue) -> PytreeValue:
@@ -107,7 +107,7 @@ def _blocked_cell(
         )
         # Repeated width candidates must not repeat the destination reservation.
         for width in (1, 2, 4):
-            candidate = (("terminal", 1, f"block_{code}"), (("cell", width),))
+            candidate = (("terminal", 1, f"block_{code}"), frozendict({"cell": width}))
             programs[candidate] = _program(name=f"block_{code}", binding=binding)
     return programs, template, names
 

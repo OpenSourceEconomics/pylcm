@@ -2834,7 +2834,7 @@ def _drain_V_arr_shards(
 
 type _InputDispatch = tuple[int, RegimeName] | tuple[int, RegimeName, RegimeName]
 type _CoreTriple = tuple[RegimeName, int, str]
-type _WidthKey = tuple[tuple[str, int], ...]
+type _WidthKey = frozendict[str, int]
 type _CoreCandidate = tuple[_CoreTriple, _WidthKey]
 type _ConsumerKey = tuple[int, Hashable, Hashable]
 
@@ -4331,7 +4331,7 @@ class _CellBudgetError(WorkspaceBudgetError):
             return self.reservations_by_width
         if self.reservation_bytes is None:
             return frozendict({})
-        return frozendict({(): self.reservation_bytes})
+        return frozendict({frozendict({}): self.reservation_bytes})
 
 
 class _CellBudgetRefusalsError(WorkspaceBudgetError):
@@ -6072,7 +6072,7 @@ def _lower_and_compile_candidate(
         if reservation + resident > budget_bytes:
             msg = (
                 f"The narrower width {dict(resolved_programs[candidate].tile_widths)!r}"
-                f" of {_describe_candidate(candidate=candidate)} needs {reservation} "
+                f" of {_describe_triple(triple=candidate[0])} needs {reservation} "
                 f"reservation bytes beside {resident} resident bytes, exceeding the "
                 f"{budget_bytes}-byte budget."
                 f"{budget_note}"
@@ -6167,7 +6167,7 @@ def _bounded_candidate_source(
             covered_axes=execution.covered_axes,
             policy=policy,
             hint=policy.hints.get(triple[0]),
-            label=_describe_candidate(candidate=(triple, ())),
+            label=_describe_triple(triple=triple),
         )
         selectors[triple] = selector
         proposals[triple] = cast("Mapping[str, int]", selector.propose())
@@ -6194,7 +6194,7 @@ def _bounded_plan(
     if triple not in source.selectors:
         msg = (
             "No width was searched for "
-            f"{_describe_candidate(candidate=(triple, ()))}: the bytes the plan "
+            f"{_describe_triple(triple=triple)}: the bytes the plan "
             "already keeps resident at its position reach the budget, so no "
             "workspace fits beside them."
         )
@@ -6205,7 +6205,7 @@ def _bounded_plan(
         if selector is None:
             msg = (
                 "The only width "
-                f"{_describe_candidate(candidate=(triple, ()))} admits was refused, "
+                f"{_describe_triple(triple=triple)} admits was refused, "
                 "so its bounded width search had nothing narrower to propose."
             )
             raise WorkspaceBudgetError(msg)
@@ -6396,7 +6396,7 @@ class _BoundedCandidateSource:
             "bounded width search %s: %d admission evaluations, %d unique variants "
             "compiled, %d compiler requests, %d cache hits; selected %r before the "
             "fusion check",
-            _describe_candidate(candidate=(triple, ())),
+            _describe_triple(triple=triple),
             len(selector.decisions),
             len(variants),
             requests,
@@ -6918,8 +6918,8 @@ def _fail_if_one_key_covers_two_callables(
         if known_callable != callable_key:
             msg = (
                 "Two core programs share one compilation key but are different "
-                f"callables: {_describe_candidate(candidate=known_candidate)} and "
-                f"{_describe_candidate(candidate=candidate)}. Either the program "
+                f"callables: {_describe_triple(triple=known_candidate[0])} and "
+                f"{_describe_triple(triple=candidate[0])}. Either the program "
                 "identity is too coarse for this solver's specialization, or the "
                 "solver builds an equivalent but distinct callable for each period "
                 "it groups under one key; periods grouped under one key must reach "
@@ -6928,9 +6928,9 @@ def _fail_if_one_key_covers_two_callables(
             raise ExecutionPlanningError(msg)
 
 
-def _describe_candidate(*, candidate: _CoreCandidate) -> str:
-    """Name one candidate's address in the words a model author uses."""
-    regime_name, period, core_name = candidate[0]
+def _describe_triple(*, triple: _CoreTriple) -> str:
+    """Name one core's address in the words a model author uses."""
+    regime_name, period, core_name = triple
     return f"regime {regime_name!r}, core {core_name!r}, period {period}"
 
 
@@ -7179,7 +7179,7 @@ class _LazyCandidateFrontier:
         if frontier is None:
             msg = (
                 "A width search asked for widths "
-                f"{dict(widths)!r} at {_describe_candidate(candidate=(triple, ()))}, "
+                f"{dict(widths)!r} at {_describe_triple(triple=triple)}, "
                 "whose single admissible width was bound before the search began."
             )
             raise ExecutionPlanningError(msg)
@@ -7410,8 +7410,8 @@ class _StructuralBlueprint:
     supply afresh.
     """
 
-    programs: tuple[CoreProgram, ...]
-    """The declarations the recipe was resolved from, in key order.
+    programs: frozendict[_CoreTriple, CoreProgram]
+    """The declarations the recipe was resolved from, by their address.
 
     Holding them keeps their ids valid for `_structural_key`, which names
     programs by id; every hit checks that each is the very object at its key.
@@ -7604,7 +7604,7 @@ def _build_structural_blueprint(
     # the resident-bytes walk, so the two read the same declaration facts.
     representative_metadata = _execution_metadata(programs=representatives)
     return _StructuralBlueprint(
-        programs=tuple(all_programs.values()),  # noqa: MOR002 - blueprint identity compares programs in this order
+        programs=frozendict(all_programs),
         layouts=frozendict(layouts),
         resolved_programs=frozendict(resolved_programs),
         internal_templates=frozendict(internal_templates),
@@ -7623,11 +7623,9 @@ def _holds_programs(
     all_programs: Mapping[_CoreTriple, CoreProgram],
 ) -> bool:
     """Return whether `blueprint` was resolved from exactly these program objects."""
-    return len(blueprint.programs) == len(all_programs) and all(
-        stored is program
-        for stored, program in zip(
-            blueprint.programs, all_programs.values(), strict=True
-        )
+    return blueprint.programs.keys() == all_programs.keys() and all(
+        blueprint.programs[triple] is program
+        for triple, program in all_programs.items()
     )
 
 
@@ -7767,7 +7765,9 @@ def _structural_key(
         return (
             ("pylcm-structural-blueprint", 1),
             program_fingerprint,
-            tuple((triple, id(program)) for triple, program in all_programs.items()),
+            frozendict(
+                {triple: id(program) for triple, program in all_programs.items()}
+            ),
             abstract_schema(flat_params),
             abstract_schema(ages.values),
             abstract_schema(next_regime_to_V_arr),
@@ -8028,8 +8028,8 @@ def _programs_in_producer_order(
 
 
 def _width_key(*, widths: Mapping[str, int]) -> _WidthKey:
-    """Freeze a width map while preserving axis declaration order."""
-    return tuple(widths.items())  # noqa: MOR002 - width key of lowering and cache identity
+    """Freeze a width map; widths name their axes, so their order is no identity."""
+    return frozendict(widths)
 
 
 def _continuous_value_replica_required(
@@ -8479,9 +8479,9 @@ def _abstract_arguments_key(
     *,
     arguments: Mapping[str, ArgumentTree],
 ) -> Hashable:
-    """Describe dynamic kwargs by pytree and abstract leaf metadata."""
-    return tuple(
-        (name, _abstract_value_key(value=value)) for name, value in arguments.items()
+    """Describe dynamic kwargs by pytree and abstract leaf metadata, by name."""
+    return frozendict(
+        {name: _abstract_value_key(value=value) for name, value in arguments.items()}
     )
 
 

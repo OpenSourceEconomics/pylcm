@@ -82,7 +82,7 @@ def run_eager_stage[T: PytreeValue](
     compiler_key = _lowering_key(
         program_identity=program_identity,
         arguments=abstract,
-        specialization_key=tuple(static_arguments.items()),  # noqa: MOR002 - compiler cache key
+        specialization_key=static_arguments,
         layout_key=layout_identity,
     )
     external = resident_bytes_by_device(

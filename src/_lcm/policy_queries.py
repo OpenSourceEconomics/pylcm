@@ -221,8 +221,8 @@ class QueryRead:
             self.phase,
             self.period,
             self.role,
-            tuple((name, id(helper)) for name, helper in self.projection.items()),
-            tuple(self.operand_paths.items()),  # noqa: MOR002 - part of the query identity
+            frozendict({name: id(helper) for name, helper in self.projection.items()}),
+            frozendict(self.operand_paths),
             self.state_inputs,
             self.physical_inputs,
             self.policy_information,

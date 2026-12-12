@@ -70,7 +70,7 @@ def test_bind_widths_binds_a_width_the_ranked_frontier_never_held(
     """A width between two ranked candidates resolves into a bound candidate."""
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
     candidate = frontier.bind_widths(triple=DEAD_3, widths={"cell": 3})
-    assert candidate[1] == (("cell", 3),)
+    assert candidate[1] == frozendict({"cell": 3})
 
 
 def test_bind_widths_returns_the_bound_candidate_for_a_width_already_bound(
@@ -81,8 +81,8 @@ def test_bind_widths_returns_the_bound_candidate_for_a_width_already_bound(
     frontier.bind_widths(triple=DEAD_3, widths={"cell": 5})
     frontier.bind_widths(triple=DEAD_3, widths={"cell": 5})
     assert [candidate[1] for candidate in frontier.candidates_by_triple[DEAD_3]] == [
-        (("cell", 8),),
-        (("cell", 5),),
+        frozendict({"cell": 8}),
+        frozendict({"cell": 5}),
     ]
 
 
@@ -154,7 +154,7 @@ def test_bounded_search_admits_its_conservative_seed_without_shrinking(
 ) -> None:
     """A budget the bootstrap anchor fits selects that anchor, four below extent."""
     widths = _selected_widths(monkeypatch=monkeypatch, execution_config=_bounded())
-    assert widths[DEAD_3] == (("cell", 4),)
+    assert widths[DEAD_3] == frozendict({"cell": 4})
 
 
 def test_bounded_search_shrinks_the_width_the_paired_admission_re_rejects(
@@ -167,7 +167,7 @@ def test_bounded_search_shrinks_the_width_the_paired_admission_re_rejects(
             seed="widest", device_memory_bytes=_PAIR_REJECTS_ALIVE_0
         ),
     )
-    assert widths[ALIVE_0] == (("cell", 1),)
+    assert widths[ALIVE_0] == frozendict({"cell": 1})
 
 
 def test_bounded_search_leaves_the_other_cores_at_the_width_their_pair_admits(
@@ -180,7 +180,7 @@ def test_bounded_search_leaves_the_other_cores_at_the_width_their_pair_admits(
             seed="widest", device_memory_bytes=_PAIR_REJECTS_ALIVE_0
         ),
     )
-    assert widths[("alive", 1, "main")] == (("cell", 2),)
+    assert widths[("alive", 1, "main")] == frozendict({"cell": 2})
 
 
 def test_bounded_search_at_the_widest_seed_selects_the_exhaustive_widths(

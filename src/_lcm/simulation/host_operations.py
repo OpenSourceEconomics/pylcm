@@ -365,7 +365,9 @@ class ProfiledSimulationOperations:
         """
         key = (
             builder,
-            tuple((name, _bound_identity(value)) for name, value in inputs.items()),
+            frozendict(
+                {name: _bound_identity(value) for name, value in inputs.items()}
+            ),
         )
         with self.lock:
             if key in self.builds:

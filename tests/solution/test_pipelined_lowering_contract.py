@@ -90,7 +90,7 @@ def _wave_kwargs(
     """Arguments for one wave of programs, one per key, over `n` integer states."""
     wealth = jnp.asarray(np.arange(n) - n // 2, dtype=jnp.asarray(0.0).dtype)
     candidates: dict[Hashable, backward_induction._CoreCandidate] = {
-        key: ((key, 0, key), ()) for key in keys
+        key: ((key, 0, key), frozendict({})) for key in keys
     }
     resolved = {
         candidate: ResolvedCoreProgram(

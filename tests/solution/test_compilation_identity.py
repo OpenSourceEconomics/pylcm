@@ -10,8 +10,12 @@ from identical inputs reach one executable.
 from collections.abc import Callable, Hashable
 from typing import Never, Unpack
 
+import jax
+import jax.numpy as jnp
 import pytest
 
+from _lcm.current_iid_node_adapter import _cell_program
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.solution import backward_induction
 from _lcm.solution.backward_induction import _lowering_key, _program_identity
 from lcm import (
@@ -23,6 +27,14 @@ from lcm import (
     Transition,
 )
 from lcm.exceptions import ExecutionPlanningError
+from lcm.shocks import (
+    BaseInnovations,
+    GaussHermite,
+    Normal,
+    PhysicalValues,
+    Product,
+    ShockGroup,
+)
 from lcm.solvers import GridSearch
 from lcm.typing import RegimeName
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
@@ -529,3 +541,67 @@ def test_execution_metadata_is_derived_once_per_program_group(
     model.solve(params=get_params(n_periods=_N_PERIODS), log_level="off")
 
     assert len(calls) == 2
+
+
+def test_a_width_key_ignores_the_written_order_of_the_widths() -> None:
+    """Widths name their axes, so two spellings of one width map share a key."""
+    first = backward_induction._width_key(widths={"wealth": 2, "consumption": 4})
+    second = backward_induction._width_key(widths={"consumption": 4, "wealth": 2})
+
+    assert first == second
+    assert hash(first) == hash(second)
+
+
+def test_an_arguments_key_ignores_the_written_order_of_the_arguments() -> None:
+    """Arguments are passed by keyword, so their written order is no identity."""
+    wealth = jnp.zeros(3)
+    period = jnp.zeros((), dtype=jnp.int32)
+
+    assert backward_induction._abstract_arguments_key(
+        arguments={"wealth": wealth, "period": period}
+    ) == backward_induction._abstract_arguments_key(
+        arguments={"period": period, "wealth": wealth}
+    )
+
+
+def _joined(*, first: str, second: str) -> Callable[[], jax.Array]:
+    size = len(first + second)
+
+    def _value() -> jax.Array:
+        return jnp.zeros(size)
+
+    return _value
+
+
+def test_a_built_callable_is_shared_across_the_written_order_of_its_inputs() -> None:
+    """Builder inputs are named, so their written order selects no new build."""
+    operations = ProfiledSimulationOperations()
+    first = operations.built(builder=_joined, first="a", second="b")
+
+    assert operations.built(builder=_joined, second="b", first="a") is first
+
+
+def test_a_shock_cell_program_is_shared_across_the_written_order_of_its_kinds() -> None:
+    """Override kinds are read by shock name, so their order selects no program."""
+    group = ShockGroup(
+        shocks={
+            "income": Normal(mu=0.0, sigma=1.0),
+            "bonus": Normal(mu=0.0, sigma=1.0),
+        },
+        order=("income", "bonus"),
+        nodes=Product(income=GaussHermite(n=3), bonus=GaussHermite(n=3)),
+    )
+    first = _cell_program(
+        group_name="risk",
+        group=group,
+        kinds=frozendict({"income": BaseInnovations, "bonus": PhysicalValues}),
+    )
+
+    assert (
+        _cell_program(
+            group_name="risk",
+            group=group,
+            kinds=frozendict({"bonus": PhysicalValues, "income": BaseInnovations}),
+        )
+        is first
+    )

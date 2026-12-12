@@ -121,6 +121,40 @@ def _read(*, kind: QueryKind, target: RegimeName, view: str = "own") -> QueryRea
     )
 
 
+def _income(income: FloatND) -> FloatND:
+    return income
+
+
+def test_a_query_identity_ignores_the_written_order_of_its_mappings() -> None:
+    """Helpers and operand paths are named, so their written order is no identity."""
+    written = (
+        (
+            {"wealth": _identity, "income": _income},
+            {"wealth": ("own", "wealth"), "income": ("own", "income")},
+        ),
+        (
+            {"income": _income, "wealth": _identity},
+            {"income": ("own", "income"), "wealth": ("own", "wealth")},
+        ),
+    )
+    reads = [
+        QueryRead(
+            kind=QueryKind.RAW,
+            target="single",
+            phase="solve",
+            projection=projection,
+            state_inputs=frozenset({"wealth", "income"}),
+            physical_inputs=frozenset(),
+            operand_paths=operand_paths,
+            policy_information=frozenset(),
+            price_information=frozenset(),
+        )
+        for projection, operand_paths in written
+    ]
+
+    assert reads[0].identity == reads[1].identity
+
+
 def test_typed_query_order_allows_reciprocal_regime_reads() -> None:
     """Full roots can price a reciprocal regime without a query cycle."""
     reads = {

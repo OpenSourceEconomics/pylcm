@@ -283,10 +283,16 @@ def prepare_graph(
     ages: TimeAxis,
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     fixed_params: UserParams,
+    regime_order: tuple[RegimeName, ...],
 ) -> GraphPreparation:
-    """Bind laws, prove fixed zeros, and close physical and value demand."""
+    """Bind laws, prove fixed zeros, and close physical and value demand.
+
+    `regime_order` names the regimes in the order of their ids.
+    """
     _fail_if_a_law_sets_a_state_no_target_carries(regimes=regimes, edges=edges)
-    bound, cells_without_edges = bind_graph_support(laws=laws, edges=edges, ages=ages)
+    bound, cells_without_edges = bind_graph_support(
+        laws=laws, edges=edges, ages=ages, regime_order=regime_order
+    )
     declarations = frozendict({name: law.transition for name, law in bound.items()})
     source_ages = {"solution": edges.solve, "simulation": edges.simulate}
     fixed_support = prune_fixed_regime_support(
@@ -1178,7 +1184,11 @@ def _lottery_if_paired(*, law: PhaseLaw, other: PhaseLaw) -> PhaseLaw:
 
 
 def bind_graph_support(
-    *, laws: RegimeLaws, edges: GraphEdges, ages: TimeAxis
+    *,
+    laws: RegimeLaws,
+    edges: GraphEdges,
+    ages: TimeAxis,
+    regime_order: tuple[RegimeName, ...],
 ) -> tuple[RegimeLaws, CellsWithoutEdges]:
     """Bind graph-selected probability cells and selector support per source age.
 
@@ -1189,7 +1199,13 @@ def bind_graph_support(
         The graph-bound laws, and per `(source, period)` the targets whose law
         cells binding dropped because no edge leads to them at that age.
     """
-    regime_names = tuple(laws)
+    # A law's targets are listed in the order of the regime ids, never in the
+    # written order of the regimes. A regime the ids do not name is refused by
+    # the model validation later; until then it keeps its place at the end.
+    regime_names = (
+        *(name for name in regime_order if name in laws),
+        *(name for name in laws if name not in regime_order),
+    )
     result: dict[RegimeName, RegimeLaw] = {}
     dropped: dict[tuple[RegimeName, int], DroppedCells] = {}
     for source, source_law in laws.items():

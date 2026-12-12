@@ -1044,12 +1044,18 @@ def _dated_continuation_identity(*, spec: ContinuationSpec) -> _Reachable:
             )
             for period, template in sorted(spec.templates_by_period.items())
         ),
+        # Serialised into the digest: the alias pairs in a canonical order.
         tuple(
-            (
-                _continuation_origin_identity(alias),
-                _continuation_origin_identity(origin),
+            sorted(
+                (
+                    (
+                        _continuation_origin_identity(alias),
+                        _continuation_origin_identity(origin),
+                    )
+                    for alias, origin in spec.stored_value_aliases().items()
+                ),
+                key=_semantic_sort_key,
             )
-            for alias, origin in spec.stored_value_aliases().items()
         ),
     )
 
@@ -2169,7 +2175,7 @@ class _SemanticHasher:
             len(positional_names) - len(positional_defaults) :
         ]
         defaults = (*zip(positional_default_names, positional_defaults, strict=True),)
-        defaults += tuple((function.__kwdefaults__ or {}).items())  # noqa: MOR002 - defaults enter the fingerprint in this order
+        defaults += tuple((function.__kwdefaults__ or {}).items())  # noqa: MOR002 - each default is validated alone; nothing is hashed here
         for parameter_name, default in defaults:
             if _is_closed_terminal_reference(value=default):
                 continue

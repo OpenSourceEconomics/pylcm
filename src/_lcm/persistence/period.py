@@ -37,7 +37,10 @@ def write_period_archive(
         with h5py.File(temporary, "w") as archive:
             payloads = archive.create_group("payloads")
             entries = {}
-            for index, (name, array) in enumerate(arrays.items()):  # noqa: MOR004 - payload addresses enter the archive manifest
+            # The manifest is serialised, so payload addresses follow the names in
+            # a canonical order rather than the order the arrays were written in.
+            for index, name in enumerate(sorted(arrays)):
+                array = arrays[name]
                 entries[name] = _write_payload_entry(
                     payloads=payloads,
                     address=f"{index:08d}",

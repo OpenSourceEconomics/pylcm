@@ -298,3 +298,51 @@ def _assert_agrees(*, got: np.ndarray, expected: np.ndarray, context: str) -> No
         err_msg=context,
         operand_magnitude=float(finite.max()) if finite.size else None,
     )
+
+
+def _value_layout(model: Model) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Each regime's state and action axes, in the order its arrays lay them out."""
+    return {
+        name: (regime.solution.state_names, regime.solution.action_names)
+        for name, regime in model._regimes.items()
+    }
+
+
+@pytest.mark.parametrize("order", [reversed_order, rotated_order])
+@pytest.mark.parametrize("case_name", list(_CASES))
+def test_model_fingerprint_moves_only_with_the_array_layout(
+    *, case_name: str, order: KeyOrder
+) -> None:
+    """Written order reaches the model fingerprint only through the axis layout.
+
+    A value array lays out its state axes, and a program its action axes, in
+    declaration order within each group, and a stored solution is read by those
+    positions; the fingerprint binds that layout through the regime's named axis
+    tuples. Any other reordering of a declaration mapping leaves it unchanged.
+    """
+    case = _CASES[case_name]
+    declared = case.factory()
+    reordered = build_permuted(factory=case.factory, order=order)
+
+    same_layout = _value_layout(reordered) == _value_layout(declared)
+    same_fingerprint = (
+        reordered._model_structure_fingerprint == declared._model_structure_fingerprint
+    )
+    assert same_fingerprint == same_layout
+
+
+def test_reordering_only_the_regimes_keeps_the_model_fingerprint() -> None:
+    """The written order of `regimes` alone does not change the model fingerprint."""
+    regime_names = frozenset(_stochastic_model().user_regimes)
+
+    def regimes_reversed(names: tuple[str, ...]) -> tuple[str, ...]:
+        return names[::-1] if frozenset(names) == regime_names else names
+
+    declared = _stochastic_model()
+    reordered = build_permuted(factory=_stochastic_model, order=regimes_reversed)
+    assert tuple(reordered.user_regimes) != tuple(declared.user_regimes)
+    assert _value_layout(reordered) == _value_layout(declared)
+
+    assert (
+        reordered._model_structure_fingerprint == declared._model_structure_fingerprint
+    )
