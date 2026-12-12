@@ -193,11 +193,11 @@ class _KernelArguments(TypedDict, closed=True):
     next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
-    period_solution: Mapping[backward_induction.RegimeName, backward_induction.FloatND]
+    period_solution: dict[backward_induction.RegimeName, backward_induction.FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[backward_induction.ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[Mapping[str, Mapping[str, int | None]]]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
 
 
 type _KernelArgumentsResult = backward_induction.KernelOutput

@@ -16,7 +16,7 @@ import jax
 from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.solution.host_values import HostValueEntry, is_host_value
 from _lcm.solution.native_values import NativeValueMaterializer
-from _lcm.typing import ArtifactPayload, JSONScalar
+from _lcm.typing import ArtifactPayload, JSONScalar, PeriodToRegimeToVArr
 from lcm._solver_api.authority import _ArrayCopier
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import (
@@ -52,14 +52,14 @@ from lcm.solver_api import (
     _same_exact_artifact_contract,
     _validate_axes_and_leaves,
 )
-from lcm.typing import FloatND, RegimeName
+from lcm.typing import RegimeName
 
 if TYPE_CHECKING:
     type _ArtifactStoreBoundary = ArtifactStore
     type _ValueStoreBoundary = ValueStore
-    type _OmissionsInput = Mapping[ArtifactRef, OmissionReason]
+    type _OmissionsInput = Mapping[ArtifactRef, OmissionReason]  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
     type _OmissionsSnapshot = frozendict[ArtifactRef, OmissionReason]
-    type _AuthoritiesInput = Mapping[ArtifactRef, ArtifactAuthority]
+    type _AuthoritiesInput = Mapping[ArtifactRef, ArtifactAuthority]  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
     type _AuthoritiesSnapshot = frozendict[ArtifactRef, ArtifactAuthority]
 else:
     # Explicit body checks own these hostile-input boundaries; runtime annotation
@@ -74,7 +74,7 @@ else:
 
 # keyword-only-exempt: primary-argument=mapping
 def capture_exact_mapping[RawKey, RawValue, Key, Value](
-    mapping: Mapping[RawKey, RawValue],
+    mapping: Mapping[RawKey, RawValue],  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
     *,
     label: str,
     snapshot_key: Callable[[RawKey], Key],
@@ -187,7 +187,7 @@ def snapshot_artifact_store(
 
 def own_artifact_store(
     *,
-    entries: Mapping[ArtifactRef, ArtifactPayload],
+    entries: dict[ArtifactRef, ArtifactPayload],
     authorities: _AuthoritiesInput,
     array_copier: _ArrayCopier | None = None,
 ) -> _ArtifactStoreBoundary:
@@ -218,7 +218,7 @@ def own_artifact_store(
 
 # keyword-only-exempt: primary-argument=values
 def own_value_store(
-    values: Mapping[int, Mapping[RegimeName, FloatND | _LazyEntry]],
+    values: PeriodToRegimeToVArr,
     *,
     host_budget_bytes: int | None = None,
 ) -> _ValueStoreBoundary:
@@ -546,11 +546,11 @@ def _snapshot_artifact_authority(
 def _validate_authority_copy(
     *,
     descriptor: ArtifactDescriptor,
-    leaves: Mapping[TreePath, LeafAuthority],
+    leaves: frozendict[TreePath, LeafAuthority],
     axes: tuple[AxisAuthority, ...],
     state_roles: tuple[str, ...],
     action_roles: tuple[str, ...],
-    categories: Mapping[str, CategoryDomain],
+    categories: frozendict[str, CategoryDomain],
     consumer_route: ReplayRouteIdentity | None,
     applicable: bool,
     required: bool,
@@ -947,8 +947,11 @@ def _validate_leaf_fields(
 
 # keyword-only-exempt: primary-argument=value
 def _require_exact_mapping[Key, Value](
-    value: Mapping[Key, Value], *, label: str
+    value: Mapping[Key, Value],  # noqa: EMA001 - hostile public input; the body refuses a non-frozendict with its own TypeError
+    *,
+    label: str,
 ) -> None:
+
     if type(value) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
 

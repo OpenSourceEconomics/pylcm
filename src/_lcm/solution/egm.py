@@ -10,7 +10,7 @@ numerical engine modules.
 import functools
 import inspect
 import logging
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple, cast, overload
 
@@ -934,17 +934,19 @@ def _with_declared_carry_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=kernel.core_programs(),
-            reads_by_core_key={
-                "main": continuation_leaf_reads(
-                    template=template,
-                    artifact_key=EGM_CONTINUATION,
-                    target=kernel.continuation_target,
-                    source_regime=kernel.regime_name,
-                    source_period=period,
-                    core_key="main",
-                    argument_by_leaf=_EGM_ARGUMENT_BY_LEAF,
-                )
-            },
+            reads_by_core_key=frozendict(
+                {
+                    "main": continuation_leaf_reads(
+                        template=template,
+                        artifact_key=EGM_CONTINUATION,
+                        target=kernel.continuation_target,
+                        source_regime=kernel.regime_name,
+                        source_period=period,
+                        core_key="main",
+                        argument_by_leaf=_EGM_ARGUMENT_BY_LEAF,
+                    )
+                }
+            ),
         ),
     )
 
@@ -1227,7 +1229,7 @@ class _EGMArgumentBuilder:
     compute_regime_transition_probs: RegimeTransitionFunction | None
     """The regime's transition probabilities, possibly periodized by age."""
 
-    bound_params: Mapping[QualifiedName, ParamsLeaf] = frozendict({})
+    bound_params: frozendict[QualifiedName, ParamsLeaf] = frozendict({})
     """Fixed params bound into the core, kept so the law can read them too."""
     current_query: ScalarEGMQuery | None = None
     """Installed source floor evaluator, absent on literal and legacy adapters."""

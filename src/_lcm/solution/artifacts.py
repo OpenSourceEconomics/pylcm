@@ -1,7 +1,6 @@
 """Built-in artifact identities and the adapter to public ``SolutionResult``."""
 
 import hashlib
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
@@ -18,6 +17,7 @@ from _lcm.regime_building.finalize import FinalizedUserRegime
 from _lcm.solution.contract import BackwardInductionResult
 from _lcm.solution.generation import CanonicalModelGeneration
 from _lcm.solution.host_values import (
+    _LazyReadMapping,
     device_read_view,
     is_host_value,
     lazy_read_view,
@@ -32,6 +32,7 @@ from _lcm.typing import (
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     RegimeName,
+    SimulationPolicy,
 )
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.entries import _LazyEntry
@@ -89,7 +90,10 @@ class OwnedSolutionView:
     """The solve's value arrays, by reference."""
     simulation_policies: PeriodToRegimeToSimulationPolicy
     """The published replay policies consumed by a declared route."""
-    replay_artifacts: Mapping[ArtifactRef, ArtifactPayload]
+    replay_artifacts: (
+        frozendict[ArtifactRef, ArtifactPayload]
+        | _LazyReadMapping[ArtifactRef, ArtifactPayload]
+    )
     """Every retained replay-channel payload, by reference, for plugin routes."""
     authority: SolutionAuthority
     """The solution authority bound to this solve."""
@@ -141,7 +145,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     retention: ResultRetention,
     regimes: frozendict[RegimeName, Regime],
     regime_names: tuple[RegimeName, ...],
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     n_steps: int,
     model_instance_id: str,
     params_fingerprint: str,
@@ -182,7 +186,9 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     )
     diagnostics: dict[ArtifactRef, ArtifactPayload] = {}
     omissions: dict[ArtifactRef, OmissionReason] = {}
-    declared_replay_policies: PeriodToRegimeToSimulationPolicy = frozendict(
+    declared_replay_policies: frozendict[
+        int, frozendict[RegimeName, SimulationPolicy]
+    ] = frozendict(
         {
             period: frozendict(
                 {
@@ -397,6 +403,12 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         "_artifact_authority",
         frozendict(authority.artifacts),
     )
+    # The solve built its values as frozendicts; the result's field keeps the wide
+    # alias that a user's mapping also takes.
+    solved_values = cast(
+        "frozendict[int, frozendict[RegimeName, jax.Array | _LazyEntry]]",
+        internal_result.value_functions,
+    )
     object.__setattr__(
         result,
         "_engine_view",
@@ -404,7 +416,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             model_instance_id=model_instance_id,
             params_fingerprint=params_fingerprint,
             values=(
-                device_read_view(values=internal_result.value_functions)
+                device_read_view(values=solved_values)
                 if _holds_host_arrays(nested=internal_result.value_functions)
                 else internal_result.value_functions
             ),
@@ -418,7 +430,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                 else frozendict({})
             ),
             replay_artifacts=(
-                lazy_read_view(entries=replay)
+                lazy_read_view(entries=frozendict(replay))
                 if any(isinstance(entry, _LazyEntry) for entry in replay.values())
                 else frozendict(replay)
             ),
@@ -444,9 +456,7 @@ def _stored_off_device(*, nested: PeriodToRegimeToSimulationPolicy) -> bool:
     )
 
 
-def _holds_host_arrays(
-    *, nested: Mapping[int, Mapping[RegimeName, jax.Array | _LazyEntry]]
-) -> bool:
+def _holds_host_arrays(*, nested: PeriodToRegimeToVArr) -> bool:
     """Whether a solve stored these per-period arrays off the device.
 
     A value in pinned host memory or written to disk is read back through a
@@ -579,7 +589,7 @@ def _graph_publishes_replay(*, regime: Regime, period: int) -> bool:
 def _add_nested_artifacts[Payload](
     *,
     target: dict[ArtifactRef, Payload],
-    nested: Mapping[int, Mapping[RegimeName, Payload]],
+    nested: frozendict[int, frozendict[RegimeName, Payload]],
     key: ArtifactKey,
 ) -> None:
     """Flatten one existing period/regime mapping into addressed artifacts."""

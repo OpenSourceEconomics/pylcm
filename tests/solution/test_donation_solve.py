@@ -150,7 +150,7 @@ class _CounterSolver(Solver):
                         source_regime="alive",
                         source_period=period,
                         core_key="main",
-                        argument_by_leaf={("count",): "count"},
+                        argument_by_leaf=frozendict({("count",): "count"}),
                     )
                 ),
                 output_roles=(

@@ -201,7 +201,7 @@ def capture_lowering_identity() -> frozendict[str, JSONValue]:
     )
     if not devices:
         raise ExecutionPlanningError("Lowering identity requires a device.")
-    extra_identity: Mapping[str, JSONValue] = {}
+    extra_identity: frozendict[str, JSONValue] = frozendict({})
     if not all(device[2] == "cpu" for device in devices):
         extra_identity = capture_cuda_lowering_identity(
             root=root,

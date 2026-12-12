@@ -413,7 +413,7 @@ class RetainedComponentValues:
         *,
         state_name: StateName,
         codes: tuple[int, ...],
-        layouts: Mapping[_Coordinate, ValueLayout],
+        layouts: frozendict[_Coordinate, ValueLayout],
         budget_bytes: int | None,
         archive: BlockedSolutionArchive | None = None,
     ) -> None:
@@ -489,15 +489,20 @@ class RetainedComponentValues:
         self._device_to_host_bytes += sum(
             int(array.nbytes) for array in copied.values()
         )
-        host: dict[_Coordinate, _HostBlock] = (
-            dict(copied)
+        host: frozendict[_Coordinate, _HostBlock] = (
+            frozendict(copied)
             if self._archive is None
-            else {
-                coordinate: self._write_block(
-                    archive=self._archive, code=code, coordinate=coordinate, block=block
-                )
-                for coordinate, block in copied.items()
-            }
+            else frozendict(
+                {
+                    coordinate: self._write_block(
+                        archive=self._archive,
+                        code=code,
+                        coordinate=coordinate,
+                        block=block,
+                    )
+                    for coordinate, block in copied.items()
+                }
+            )
         )
         self._keep(code=code, coverage=coverage, host=host)
         if self._archive is not None:
@@ -507,7 +512,7 @@ class RetainedComponentValues:
         delete_blocks(blocks=blocks)
 
     def retain_host(
-        self, *, code: int, blocks: Mapping[_Coordinate, np.ndarray]
+        self, *, code: int, blocks: frozendict[_Coordinate, np.ndarray]
     ) -> None:
         """Retain one component's host blocks, listed in the solve's publication order.
 
@@ -593,7 +598,7 @@ class RetainedComponentValues:
         *,
         code: int,
         coverage: ComponentCoverage,
-        host: Mapping[_Coordinate, _HostBlock],
+        host: frozendict[_Coordinate, _HostBlock],
     ) -> None:
         """Hold one component's host blocks once each has the component shape."""
         for coordinate, array in host.items():
@@ -865,7 +870,7 @@ def delete_blocks(*, blocks: _ComponentBlocks) -> None:
                 block.delete()
 
 
-def _nested(*, flat: Mapping[_Coordinate, jax.Array]) -> StoredValues:
+def _nested(*, flat: dict[_Coordinate, jax.Array]) -> StoredValues:
     """Return `(period, regime) -> array` as `period -> regime -> array`."""
     nested: dict[int, dict[RegimeName, jax.Array]] = {}
     for (period, regime), array in sorted(flat.items()):
@@ -999,14 +1004,15 @@ class ComponentSchedule:
             )
         self._unflushed_codes.append(code)
         values = result.value_functions
-        published = {
-            "simulation policies": result.simulation_policies,
-            "replay artifacts": result.replay_artifacts,
-            "retained continuations": result.retained_continuations,
-            "auxiliary artifacts": result.auxiliary_artifacts,
-            "solver diagnostics": result.diagnostics,
-        }
-        extra = [name for name, store in published.items() if _has_payload(store)]
+        published = (
+            ("simulation policies", result.simulation_policies),
+            ("replay artifacts", result.replay_artifacts),
+            ("retained continuations", result.retained_continuations),
+            ("auxiliary artifacts", result.auxiliary_artifacts),
+            ("solver diagnostics", result.diagnostics),
+        )
+        extra = [name for name, store in published if _has_payload(store)]
+
         if extra:
             delete_blocks(blocks=values)
             msg = (
@@ -1270,7 +1276,7 @@ def value_layouts(
     *,
     regimes: frozendict[RegimeName, Regime],
     state_name: StateName,
-    topology: Mapping[RegimeName, _RegimeVTopology],
+    topology: dict[RegimeName, _RegimeVTopology],
 ) -> frozendict[_Coordinate, ValueLayout]:
     """Return the published layout of every value the solve publishes.
 

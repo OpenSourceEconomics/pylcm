@@ -105,6 +105,11 @@ type _KernelKwargsLeaf = (
 )
 
 
+# Width per execution axis of every core: the plain dicts a capture pickles, or
+# the frozendicts they are validated into, or the capture metadata's JSON dicts.
+type CoreTileWidths = frozendict[str, frozendict[str, int]] | dict[str, dict[str, int]]
+
+
 class PeriodCapturePayload(TypedDict):
     """What a period capture records, as replay reads it back."""
 
@@ -117,13 +122,13 @@ class PeriodCapturePayload(TypedDict):
     kernel_kwargs: PeriodKernelKwargs
     """The arguments the period adapter was called with."""
 
-    core_tile_widths: Mapping[str, Mapping[str, int]]
+    core_tile_widths: CoreTileWidths
     """Width per execution axis of every core, keyed by core name."""
 
     layouts: NotRequired[PeriodLayouts]
     """The device layout the period ran on, when the capture recorded one."""
 
-    next_value_templates: NotRequired[Mapping[RegimeName, jax.ShapeDtypeStruct]]
+    next_value_templates: NotRequired[dict[RegimeName, jax.ShapeDtypeStruct]]
     """Each regime's value shape and dtype, when the inputs hold only computed ones."""
 
 
@@ -272,7 +277,7 @@ def _is_period_capture_payload(
 
 
 def _normalize_core_tile_widths(
-    *, raw: Mapping[str, Mapping[str, int]]
+    *, raw: CoreTileWidths
 ) -> frozendict[str, frozendict[str, int]]:
     """Validate and freeze the portable width map stored in a capture."""
     if not isinstance(raw, Mapping):
@@ -315,12 +320,12 @@ def _normalize_core_tile_widths(
 
 def _require_exact_core_tile_widths(
     *,
-    raw: Mapping[str, Mapping[str, int]],
-    core_names: tuple[str, ...],
+    raw: CoreTileWidths,
+    core_names: frozenset[str],
 ) -> frozendict[str, frozendict[str, int]]:
     """Require one captured width map for every selected replay core."""
     widths = _normalize_core_tile_widths(raw=raw)
-    expected = frozenset(core_names)
+    expected = core_names
     actual = frozenset(widths)
     if actual != expected:
         missing = sorted(expected - actual)
@@ -338,10 +343,10 @@ def _compile_cores_for_one_period(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodCompileInputs,
-    core_tile_widths: Mapping[str, Mapping[str, int]],
-    core_donations: Mapping[str, tuple[str, ...]] = frozendict({}),
-    recorded_core_layouts: Mapping[str, CoreLayoutDescriptor] | None = None,
-    replay_devices_by_id: Mapping[int, jax.Device] = frozendict({}),
+    core_tile_widths: CoreTileWidths,
+    core_donations: frozendict[str, tuple[str, ...]] = frozendict({}),
+    recorded_core_layouts: frozendict[str, CoreLayoutDescriptor] | None = None,
+    replay_devices_by_id: frozendict[int, jax.Device] = frozendict({}),
 ) -> frozendict[str, PlannedCore]:
     """Lower and compile the cores of a single period.
 
@@ -383,8 +388,9 @@ def _compile_cores_for_one_period(
         raise ExecutionPlanningError(msg)
     captured_widths = _require_exact_core_tile_widths(
         raw=core_tile_widths,
-        core_names=tuple(graph),
+        core_names=frozenset(graph),
     )
+
     compiled: dict[str, PlannedCore] = {}
     producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
     consumed = consumed_producer_names(graph=graph)
@@ -690,7 +696,7 @@ def _device_substitution(
 def _substitute_sharding(
     *,
     descriptor: ShardingDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> ShardingDescriptor:
     """Translate physical ids, preserving mesh order, axes and partition semantics."""
     return dataclasses.replace(
@@ -705,7 +711,7 @@ def _substitute_sharding(
 def _substitute_core_layout(
     *,
     core: CoreLayoutDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> CoreLayoutDescriptor:
     """Move every expected executable/transfer placement into the replay namespace."""
 
@@ -738,7 +744,7 @@ def _restore_input_transfer_plan(
     *,
     program: MaterializedCoreProgram,
     recorded: CoreLayoutDescriptor,
-    devices_by_id: Mapping[int, jax.Device],
+    devices_by_id: frozendict[int, jax.Device],
 ) -> tuple[ResolvedValueTransfer, ...]:
     """Reinstate captured transfer intent using the materialized logical addresses.
 
@@ -792,7 +798,7 @@ def _restore_recorded_layout(
     *,
     kernel_kwargs: PeriodKernelKwargs,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> PeriodKernelKwargs:
     """Place every array leaf back on its recorded sharding and check it landed.
 
@@ -928,7 +934,7 @@ def _restore_state_action_space_layout(
 def _assert_cores_match_recorded_layout(
     *,
     compiled_cores: frozendict[str, PlannedCore],
-    recorded: Mapping[str, CoreLayoutDescriptor],
+    recorded: frozendict[str, CoreLayoutDescriptor],
 ) -> None:
     """Check every replayed core against the placement the capture recorded.
 

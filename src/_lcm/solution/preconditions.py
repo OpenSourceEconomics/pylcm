@@ -17,7 +17,6 @@ every criterion evaluation is the dominant cost of the solve. NB-EGM exposes tha
 choice as `NBEGM.probe_schedule`.
 """
 
-from collections.abc import Mapping
 from typing import cast
 
 import jax.numpy as jnp
@@ -178,7 +177,7 @@ def _check_one_regimes_weights(
 def _fail_if_not_a_pareto_weighting(
     *,
     regime_name: RegimeName,
-    declared: Mapping[str, FloatND],
+    declared: dict[str, FloatND],
     period: int,
 ) -> None:
     """Judge one period's declared weights.
@@ -222,7 +221,7 @@ def _fail_if_not_a_pareto_weighting(
 def _fail_if_not_one_decider(
     *,
     regime_name: RegimeName,
-    declared: Mapping[str, FloatND],
+    declared: dict[str, FloatND],
     period: int,
 ) -> None:
     """Require one positive Pareto weight per cell of a collective taste-shock regime.

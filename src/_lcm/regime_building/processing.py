@@ -4256,7 +4256,7 @@ class _PreparedSolutionPhase:
     action_partitions: int
     all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]]
     compute_intermediates: frozendict[
-        int, Callable[..., Mapping[str, FloatND | Mapping[RegimeName, FloatND]]]
+        int, Callable[..., frozendict[str, FloatND | frozendict[RegimeName, FloatND]]]
     ]
     compute_regime_transition_probs: RegimeTransitionFunction | None
     context: SolverBuildContext

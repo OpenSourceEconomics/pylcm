@@ -2,7 +2,6 @@
 
 import logging
 import math
-from collections.abc import Mapping
 from functools import partial
 from typing import Literal, TypedDict, Unpack, cast
 
@@ -263,7 +262,7 @@ class _ConsumeArgs(TypedDict):
     continuation_key: ArtifactKey | None
     regime_name: RegimeName
     period: int
-    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority]
+    artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority]
 
 
 def _branches(

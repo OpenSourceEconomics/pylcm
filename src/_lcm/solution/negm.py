@@ -18,7 +18,7 @@ kernel hands the keeper's outputs over under those names.
 import functools
 import logging
 import operator
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 from typing import ClassVar, cast
 
@@ -848,11 +848,15 @@ def _periodized_function_groups(
 
     """
     groups: dict[Hashable, list[int]] = {}
+    # The groups in the order of their first period.
+    signatures: list[Hashable] = []
     for period in periods:
-        groups.setdefault(
-            periodized_tree_signature(tree=functions, period=period), []
-        ).append(period)
-    return tuple(tuple(group) for group in groups.values())
+        signature = periodized_tree_signature(tree=functions, period=period)
+        if signature not in groups:
+            signatures.append(signature)
+            groups[signature] = []
+        groups[signature].append(period)
+    return tuple(tuple(groups[signature]) for signature in signatures)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -969,7 +973,7 @@ class _NEGMPeriodKernel:
     carry_row_state_names: tuple[StateName, ...]
     """The discrete then passive state names leading every carry row."""
 
-    fixed_sweep_kwargs: Mapping[QualifiedName, ParamsLeaf] = frozendict({})
+    fixed_sweep_kwargs: frozendict[QualifiedName, ParamsLeaf] = frozendict({})
     """The regime's and its targets' fixed params, bound into the sweep."""
 
     floor_preparation: _NestedFloorPreparation | None = None
@@ -1020,73 +1024,77 @@ class _NEGMPeriodKernel:
         # continuation channel those reads address is present in both. Only the
         # locator's core changes.
         inherited = keeper.requirements.value_reads
-        programs = {
-            "keeper": replace(
-                keeper,
-                name="keeper",
-                # The outer composition owns checked event folds and locators.
-                checked_variant=None,
-                requirements=replace(
-                    keeper.requirements,
-                    value_reads=rekeyed_value_reads(reads=inherited, core_key="keeper"),
-                ),
-                internal_outputs=(
-                    InternalOutputSpec(label="value", path=(0,)),
-                    InternalOutputSpec(label="carry", path=(1,)),
-                ),
-            ),
-            "outer_sweep": CoreProgram(
-                name="outer_sweep",
-                function=sweep_function,
-                compiler_options=adjuster.compiler_options,
-                argument_builder=_NEGMSweepArgumentBuilder(
-                    adjuster_builder=adjuster.argument_builder,
-                    regime_name=self.regime_name,
-                    outer_post_decision=self.outer_post_decision,
-                    outer_grid_values=self.outer_grid_values,
-                    durable_grid_values=self.durable_grid_values,
-                    coh_shift_func=self.coh_shift_func,
-                ),
-                requirements=CoreExecutionRequirements(
-                    reduced_axes=(
-                        *adjuster.requirements.reduced_axes,
-                        ReducedAxis(
-                            name=OUTER_CANDIDATE_AXIS,
-                            coordinate_names=(_OUTER_NODES,),
-                            coordinate_extents=(self.outer_grid_values.shape[0],),
-                            canonical_order="c",
-                            reduction=HARD_MAX_WITH_CARRY_REDUCTION,
-                            width_keyword=_OUTER_CANDIDATE_WIDTH_KEYWORD,
+        programs = frozendict(
+            {
+                "keeper": replace(
+                    keeper,
+                    name="keeper",
+                    # The outer composition owns checked event folds and locators.
+                    checked_variant=None,
+                    requirements=replace(
+                        keeper.requirements,
+                        value_reads=rekeyed_value_reads(
+                            reads=inherited, core_key="keeper"
                         ),
                     ),
-                    tiled_axes=adjuster.requirements.tiled_axes,
-                    internal_inputs=frozendict(
-                        {
-                            _KEEPER_VALUE: InternalInputRef(
-                                producer="keeper", label="value"
-                            ),
-                            _KEEPER_CARRY: InternalInputRef(
-                                producer="keeper", label="carry"
-                            ),
-                        }
-                    ),
-                    value_reads=rekeyed_value_reads(
-                        reads=inherited, core_key="outer_sweep"
+                    internal_outputs=(
+                        InternalOutputSpec(label="value", path=(0,)),
+                        InternalOutputSpec(label="carry", path=(1,)),
                     ),
                 ),
-                output_roles=(
-                    VALUE,
-                    egm_carry_role_tree(
-                        row=row,
-                        scalar=StateAxesLeading(state_names=(), shape=()),
-                        breakpoints=None,
-                        policy=None,
+                "outer_sweep": CoreProgram(
+                    name="outer_sweep",
+                    function=sweep_function,
+                    compiler_options=adjuster.compiler_options,
+                    argument_builder=_NEGMSweepArgumentBuilder(
+                        adjuster_builder=adjuster.argument_builder,
+                        regime_name=self.regime_name,
+                        outer_post_decision=self.outer_post_decision,
+                        outer_grid_values=self.outer_grid_values,
+                        durable_grid_values=self.durable_grid_values,
+                        coh_shift_func=self.coh_shift_func,
                     ),
+                    requirements=CoreExecutionRequirements(
+                        reduced_axes=(
+                            *adjuster.requirements.reduced_axes,
+                            ReducedAxis(
+                                name=OUTER_CANDIDATE_AXIS,
+                                coordinate_names=(_OUTER_NODES,),
+                                coordinate_extents=(self.outer_grid_values.shape[0],),
+                                canonical_order="c",
+                                reduction=HARD_MAX_WITH_CARRY_REDUCTION,
+                                width_keyword=_OUTER_CANDIDATE_WIDTH_KEYWORD,
+                            ),
+                        ),
+                        tiled_axes=adjuster.requirements.tiled_axes,
+                        internal_inputs=frozendict(
+                            {
+                                _KEEPER_VALUE: InternalInputRef(
+                                    producer="keeper", label="value"
+                                ),
+                                _KEEPER_CARRY: InternalInputRef(
+                                    producer="keeper", label="carry"
+                                ),
+                            }
+                        ),
+                        value_reads=rekeyed_value_reads(
+                            reads=inherited, core_key="outer_sweep"
+                        ),
+                    ),
+                    output_roles=(
+                        VALUE,
+                        egm_carry_role_tree(
+                            row=row,
+                            scalar=StateAxesLeading(state_names=(), shape=()),
+                            breakpoints=None,
+                            policy=None,
+                        ),
+                    ),
+                    disposition=CoreExecutionDisposition.PLANNED,
+                    donation_candidates=(),
                 ),
-                disposition=CoreExecutionDisposition.PLANNED,
-                donation_candidates=(),
-            ),
-        }
+            }
+        )
         object.__setattr__(
             self,
             "_core_programs",
@@ -1231,7 +1239,7 @@ class _NEGMPeriodKernel:
 
 def _with_member_axis_programs(
     *,
-    programs: Mapping[str, CoreProgram],
+    programs: frozendict[str, CoreProgram],
     members: tuple[str, ...],
     keeper_output: str,
 ) -> frozendict[str, CoreProgram]:
@@ -1611,7 +1619,7 @@ class _NestedNodeSolver:
     outer_post_decision: FunctionName
     """Name under which the outer node enters the actual inner DAG."""
 
-    adjuster_arguments: Mapping[ReferenceName, PytreeValue]
+    adjuster_arguments: frozendict[ReferenceName, PytreeValue]
     """The inner producer's declared live arguments."""
 
     def __call__(self, node: ScalarFloat) -> _NestedInnerOutput:
@@ -1674,25 +1682,29 @@ class _NEGMSweepArgumentBuilder:
             )
         )
         if self.defer_costs:
-            own = {
-                _OUTER_NODES: self.outer_grid_values,
-                _DURABLE_NODES: self.durable_grid_values,
-                _COH_PARAMS: regime_kernel_params(
-                    flat_params, regime_name=self.regime_name
-                ),
-            }
+            own = frozendict(
+                {
+                    _OUTER_NODES: self.outer_grid_values,
+                    _DURABLE_NODES: self.durable_grid_values,
+                    _COH_PARAMS: regime_kernel_params(
+                        flat_params, regime_name=self.regime_name
+                    ),
+                }
+            )
             _fail_if_sweep_inputs_collide_with_the_adjusters(
                 arguments=arguments, own=own, regime_name=self.regime_name
             )
             return frozendict({**arguments, **own})
-        own = {
-            _OUTER_NODES: self.outer_grid_values,
-            _COH_SHIFTS: self.coh_shift_func(
-                durable_values=self.durable_grid_values,
-                outer_values=self.outer_grid_values,
-                **regime_kernel_params(flat_params, regime_name=self.regime_name),
-            ),
-        }
+        own = frozendict(
+            {
+                _OUTER_NODES: self.outer_grid_values,
+                _COH_SHIFTS: self.coh_shift_func(
+                    durable_values=self.durable_grid_values,
+                    outer_values=self.outer_grid_values,
+                    **regime_kernel_params(flat_params, regime_name=self.regime_name),
+                ),
+            }
+        )
         _fail_if_sweep_inputs_collide_with_the_adjusters(
             arguments=arguments, own=own, regime_name=self.regime_name
         )
@@ -1766,7 +1778,7 @@ class _NodeSolver[Output]:
     outer_post_decision: FunctionName
     """Argument name under which the outer node is bound."""
 
-    adjuster_arguments: Mapping[ReferenceName, PytreeValue]
+    adjuster_arguments: frozendict[ReferenceName, PytreeValue]
     """Immutable mapping of the adjuster's own argument tree."""
 
     def __call__(self, node: ScalarFloat) -> Output:
@@ -1778,8 +1790,8 @@ class _NodeSolver[Output]:
 
 def _fail_if_sweep_inputs_collide_with_the_adjusters(
     *,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    own: Mapping[ReferenceName, PytreeValue],
+    arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    own: frozendict[ReferenceName, PytreeValue],
     regime_name: RegimeName,
 ) -> None:
     collisions = sorted(set(arguments) & set(own))
@@ -2040,7 +2052,7 @@ class _OuterCostAtCell:
     outer_post_decision: FunctionName
     """Name the cost DAG reads the outer post-decision under."""
 
-    params: Mapping[QualifiedName, ParamsLeaf]
+    params: frozendict[QualifiedName, ParamsLeaf]
     """Immutable mapping of the regime's flat params bound into the cost."""
 
     def __call__(self, *, durable: FloatND, outer: FloatND) -> FloatND:

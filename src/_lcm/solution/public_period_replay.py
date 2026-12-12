@@ -2,7 +2,7 @@
 
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from types import NoneType
 from typing import TypedDict, TypeGuard, cast, get_args
@@ -36,6 +36,7 @@ from _lcm.solution.period_capture import (
 )
 from _lcm.solution.period_replay import prepare_recorded_period
 from _lcm.solution.public_period_capture import (
+    SourceIdentity,
     load_period_capture,
     optimized_hlo_records,
     period_identity,
@@ -61,7 +62,7 @@ class _HostKernelKwargs(PeriodKernelContext):
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: Mapping[RegimeName, HostArray]
+    period_solution: dict[RegimeName, HostArray]
     """Persisted value arrays of the regimes already solved in this period.
 
     A plain dict, as the solve loop passes it, so the restored leaf paths match
@@ -160,7 +161,7 @@ def replay_public_period(
     ages: TimeAxis,
     execution: ResolvedExecution,
     enable_jit: bool,
-    source_identity: Mapping[str, str],
+    source_identity: SourceIdentity,
     model_fingerprint: str,
     params_fingerprint: str,
     require_reference: bool,
@@ -218,7 +219,9 @@ def replay_public_period(
     kernel_kwargs = _restore_array_leaves(
         kernel_kwargs=kernel_kwargs,
         leaves=layouts.leaves,
-        device_by_recorded_id={int(device.id): device for device in devices},
+        device_by_recorded_id=frozendict(
+            {int(device.id): device for device in devices}
+        ),
     )
     observed_leaves = describe_array_leaves(tree=kernel_kwargs)
     if tuple(
@@ -286,7 +289,7 @@ def replay_public_period(
 
 def _restore_public_inputs(
     *,
-    arrays: Mapping[str, np.ndarray],
+    arrays: dict[str, np.ndarray],
     regimes: frozendict[str, Regime],
     flat_params: FlatParams,
     execution: ResolvedExecution,
@@ -371,7 +374,7 @@ def _restore_array_leaves(
     *,
     kernel_kwargs: _HostKernelKwargs,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> PeriodKernelKwargs:
     """Upload host values directly to recorded devices and restore weak typing."""
     descriptors = {leaf.tree_path: leaf for leaf in leaves}
@@ -429,8 +432,8 @@ def _restore_array_leaves(
 
 def _validate_recorded_admission(
     *,
-    cores: Mapping[str, PlannedCore],
-    records: Mapping[str, _AdmissionRecord],
+    cores: frozendict[str, PlannedCore],
+    records: dict[str, _AdmissionRecord],
     budget: int | None,
 ) -> None:
     """Recheck the selected executable under its recorded production residency."""
@@ -602,7 +605,7 @@ def _is_sharding_record(raw: JSONValue, /) -> TypeGuard[_ShardingRecord]:
 
 
 def _has_entries(
-    *, raw: JSONValue, record: str, checks: Mapping[str, _EntryCheck]
+    *, raw: JSONValue, record: str, checks: dict[str, _EntryCheck]
 ) -> bool:
     """Whether `raw` is a JSON object whose named entries pass their checks.
 

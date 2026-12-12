@@ -121,11 +121,11 @@ class _KernelKwargs(TypedDict):
     ]
     logger: backward_induction.logging.Logger
     next_edge_to_V_arr: frozendict[backward_induction._EdgeKey, FloatND]
-    period_solution: Mapping[backward_induction.RegimeName, FloatND]
+    period_solution: dict[backward_induction.RegimeName, FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[Mapping[str, Mapping[str, int | None]]]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
 
 
 class _SimulationKwargs(TypedDict):

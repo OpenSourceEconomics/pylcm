@@ -384,9 +384,9 @@ type _ArgumentLeaf = (
 type _DispatchOutputs = tuple[
     FloatND,
     ContinuationPayload | None,
-    Mapping[ArtifactKey, ArtifactPayload],
-    Mapping[ArtifactKey, ArtifactPayload],
-    Mapping[ArtifactKey, ArtifactPayload],
+    frozendict[ArtifactKey, ArtifactPayload],
+    frozendict[ArtifactKey, ArtifactPayload],
+    frozendict[ArtifactKey, ArtifactPayload],
     SimulationPolicy | None,
     FeasibilityCounts | None,
     tuple[FloatND | IntND | BoolND | None, ...],
@@ -564,7 +564,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
     narrowings = 0
     # Each refused core's reservations by width and the chunk they were
     # compiled with, so its next refusal shows whether narrowing pays off.
-    narrowed: dict[_CoreTriple, tuple[Mapping[_WidthKey, int], int]] = {}
+    narrowed: dict[_CoreTriple, tuple[frozendict[_WidthKey, int], int]] = {}
     # A narrowing retry reuses every executable an earlier attempt compiled.
     if executable_cache is None:
         executable_cache = ExecutableCache()
@@ -1630,12 +1630,12 @@ def _run_period_kernel(
     next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     logger: logging.Logger,
     next_edge_to_V_arr: frozendict[_EdgeKey, FloatND],
-    period_solution: Mapping[RegimeName, FloatND],
+    period_solution: dict[RegimeName, FloatND],
     retain_replay: bool,
     selected_artifact_keys: frozenset[ArtifactKey],
     period_capture: CaptureContext | None = None,
-    captured_admission: Mapping[str, Mapping[str, int | None]] = frozendict({}),
-    V_templates: Mapping[RegimeName, ValueTemplate] = frozendict({}),
+    captured_admission: frozendict[str, frozendict[str, int | None]] = frozendict({}),
+    V_templates: frozendict[RegimeName, ValueTemplate] = frozendict({}),
 ) -> KernelOutput:
     """Invoke one regime's period adapter for one period.
 
@@ -1726,14 +1726,10 @@ def _run_period_kernel(
     # blundellFemaleLaborSupply2016.
     state_action_space = dataclasses.replace(
         state_action_space,
-        states=frozendict(
-            dict(
-                _states_for_period(
-                    regime=regime,
-                    state_action_space=state_action_space,
-                    period=period,
-                )
-            )
+        states=_states_for_period(
+            regime=regime,
+            state_action_space=state_action_space,
+            period=period,
         ),
     )
 
@@ -2084,7 +2080,7 @@ def _regime_device_ids(
 
 def _period_shared_transfer_plan(
     *,
-    compiled_cores_by_regime: Mapping[RegimeName, frozendict[str, PlannedCore]],
+    compiled_cores_by_regime: frozendict[RegimeName, frozendict[str, PlannedCore]],
     generation: Hashable = None,
 ) -> tuple[
     frozendict[tuple[Hashable, Hashable], int],
@@ -2275,7 +2271,7 @@ def _roll_gated_edges(
 def _reject_edge_fold_state_param_collisions(
     *,
     regimes: frozendict[RegimeName, Regime],
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
+    base_state_action_spaces: dict[RegimeName, StateActionSpace],
     flat_params: FlatParams,
 ) -> None:
     """Reject a gated edge whose source params or target states shadow an engine name.
@@ -2525,7 +2521,7 @@ def _fail_if_continuation_publisher_returned_none(
     result: ConsumedKernelOutput,
     regime_name: RegimeName,
     period: int,
-    continuation_publishers: Mapping[RegimeName, ContinuationPayload],
+    continuation_publishers: frozendict[RegimeName, ContinuationPayload],
     continuation_spec: ContinuationSpec | None = None,
 ) -> None:
     """Fail loud if a continuation-publishing regime published nothing.
@@ -2629,7 +2625,7 @@ def _build_continuation_templates(
 def _continuation_templates_for_period(
     *,
     regimes: frozendict[RegimeName, Regime],
-    templates: Mapping[RegimeName, ContinuationPayload],
+    templates: frozendict[RegimeName, ContinuationPayload],
     period: int,
 ) -> frozendict[RegimeName, ContinuationPayload]:
     """Select actual producer-date schemas before constructing native inputs."""
@@ -2773,7 +2769,7 @@ def _build_base_state_action_spaces(
 def _fail_if_carried_rouwenhorst_nodes_differ(
     *,
     regimes: frozendict[RegimeName, Regime],
-    spaces: Mapping[RegimeName, StateActionSpace],
+    spaces: dict[RegimeName, StateActionSpace],
 ) -> None:
     """Check resolved nodes where both regimes carry one declared solve law."""
     for source_name, source in regimes.items():
@@ -3289,7 +3285,7 @@ def _retire_donated_inputs(
 
 def _classify_dispatch_value_artifacts(
     *,
-    programs: Mapping[str, _ProgramExecutionMetadata],
+    programs: dict[str, _ProgramExecutionMetadata],
 ) -> tuple[tuple[ValueArtifactAddress, ...], bool]:
     """Collect one dispatch's declared reads and whether any program declares none.
 
@@ -3694,7 +3690,7 @@ def _resident_inventory_by_triple(
 def _period_continuation_counter_reservations(
     *,
     active: frozenset[RegimeName],
-    device_ids_by_regime: Mapping[RegimeName, frozenset[int]],
+    device_ids_by_regime: frozendict[RegimeName, frozenset[int]],
 ) -> frozendict[int, int]:
     """Reserve one pair per enabled period cell and one invariant merge pair."""
     if not active:
@@ -3906,8 +3902,8 @@ _HOST_OWNER_KEY_LENGTH = 3
 
 def _scheduled_internal_peak(
     *,
-    programs: Mapping[str, ResolvedCoreProgram],
-    sizes: Mapping[Hashable, int],
+    programs: dict[str, ResolvedCoreProgram],
+    sizes: dict[Hashable, int],
     schedule: tuple[InternalDispatch, ...],
 ) -> int:
     """Validate actual graph bindings, then charge output-before-input-release peaks."""
@@ -3969,10 +3965,10 @@ def _require_complete_internal_output_roles(*, program: ResolvedCoreProgram) -> 
 
 def _internal_schedule_accesses(
     *,
-    programs: Mapping[str, ResolvedCoreProgram],
-    sizes: Mapping[Hashable, int],
+    programs: dict[str, ResolvedCoreProgram],
+    sizes: dict[Hashable, int],
     schedule: tuple[InternalDispatch, ...],
-) -> Mapping[tuple[str, int], tuple[tuple[str, int, str], ...]]:
+) -> frozendict[tuple[str, int], tuple[tuple[str, int, str], ...]]:
     """Require every binding to name an actual, preceding output generation."""
     seen: set[tuple[str, int]] = set()
     generations: dict[str, set[int]] = {}
@@ -4246,7 +4242,7 @@ def _resident_bytes_excluding_reads(
 
 def _compiler_reads_source(
     *,
-    shardings: Mapping[str, CompiledShardingTree],
+    shardings: dict[str, CompiledShardingTree],
     source: ValueConsumerAddress,
 ) -> bool:
     """Read one exact declared locator from the validated public input tree.
@@ -4328,7 +4324,7 @@ class _CellBudgetError(WorkspaceBudgetError):
         self.halvings = halvings
 
     @property
-    def reservation_readings(self) -> Mapping[_WidthKey, int]:
+    def reservation_readings(self) -> frozendict[_WidthKey, int]:
         """Each compiled width's reservation, or the smallest under one key."""
         if self.reservations_by_width:
             return self.reservations_by_width
@@ -4361,7 +4357,7 @@ def _workspace_chunk(*, regime: Regime, period: int) -> int | None:
 def _fail_if_narrowing_cannot_fit(
     *,
     error: _CellBudgetError,
-    previous: tuple[Mapping[_WidthKey, int], int],
+    previous: tuple[frozendict[_WidthKey, int], int],
     chunk: int,
 ) -> None:
     """Refuse a core once narrowing shows no narrower workspace would fit it.
@@ -4499,12 +4495,12 @@ def _stored_values_note(
 def _host_storage_inventory(
     *,
     regimes: frozendict[RegimeName, Regime],
-    program_metadata: Mapping[_CoreTriple, _ProgramExecutionMetadata],
+    program_metadata: frozendict[_CoreTriple, _ProgramExecutionMetadata],
     persistable_artifact_refs: frozenset[ArtifactRef],
     templates: SolveInputMappings[ValueTemplate],
     device_ids: tuple[int, ...],
     fixed_bytes: frozendict[int, int],
-    internal_bytes: Mapping[tuple[RegimeName, int], int],
+    internal_bytes: frozendict[tuple[RegimeName, int], int],
 ) -> frozendict[_CoreTriple, ResidentInventory]:
     """Place every cell in the plan host value storage makes.
 
@@ -4720,7 +4716,7 @@ def _width_selection_failure(
     execution: ResolvedExecution,
     error: ExecutionPlanningError,
     skipped_fallback_evaluations: int = 0,
-    reservations_by_width: Mapping[_WidthKey, int] | None = None,
+    reservations_by_width: dict[_WidthKey, int] | None = None,
     floor_bytes: int = 0,
     host: _HostStorageFit | None = None,
 ) -> ExecutionPlanningError:
@@ -5196,7 +5192,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         # storage would make, to say whether switching storage makes it fit; that
         # plan is walked only once a refusal asks for it.
         host_storage_inventory: (
-            Callable[[], Mapping[_CoreTriple, ResidentInventory]] | None
+            Callable[[], frozendict[_CoreTriple, ResidentInventory]] | None
         ) = None
         if budget_bytes is not None:
             internal_bytes = _internal_reservations_by_cell(
@@ -5784,7 +5780,7 @@ def _halve_while_gather_materialises(
     plan: WorkspacePlan[jax.stages.Compiled],
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
     fixed_widths: frozendict[str, int],
-    width_ceilings: Mapping[str, int],
+    width_ceilings: frozendict[str, int],
     frontier: _LazyCandidateFrontier,
     gather_checks: GatherChecks,
     compile_candidate: Callable[..., tuple[jax.stages.Compiled, bool]],
@@ -6406,8 +6402,8 @@ class _BoundedCandidateSource:
 
 def _uncompiled(
     *,
-    keys: Mapping[_CoreCandidate, Hashable],
-    compiled: Mapping[Hashable, jax.stages.Compiled],
+    keys: dict[_CoreCandidate, Hashable],
+    compiled: dict[Hashable, jax.stages.Compiled],
 ) -> frozendict[Hashable, _CoreCandidate]:
     """Name one representative candidate per key no wave has compiled yet."""
     new: dict[Hashable, _CoreCandidate] = {}
@@ -6419,7 +6415,7 @@ def _uncompiled(
 
 def _refusable_keys(
     *,
-    keys: Mapping[_CoreCandidate, Hashable],
+    keys: dict[_CoreCandidate, Hashable],
     searched: Container[_CoreTriple],
 ) -> frozenset[Hashable]:
     """Name the keys whose compile may run out of device memory without an error.
@@ -6495,7 +6491,7 @@ def _queue_next_candidate(
     *,
     triple: _CoreTriple,
     position: int,
-    frontier_lengths: Mapping[_CoreTriple, int],
+    frontier_lengths: frozendict[_CoreTriple, int],
     next_pending: dict[_CoreTriple, int],
 ) -> None:
     """Queue the triple's next ranked candidate when its frontier offers one.
@@ -6936,7 +6932,7 @@ def _describe_triple(*, triple: _CoreTriple) -> str:
 def _resolve_candidate_donations(
     *,
     resolved_programs: Mapping[_CoreCandidate, ResolvedCoreProgram],
-    representatives: Mapping[_CoreTriple, ResolvedCoreProgram],
+    representatives: dict[_CoreTriple, ResolvedCoreProgram],
     input_liveness: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress],
     n_steps: int,
     enable_jit: bool,
@@ -6999,7 +6995,7 @@ def _checked_producer_records(
     *,
     top: ResolvedProducer,
     candidate: ResolvedCoreProgram,
-    templates: Mapping[ReferenceName, ShapeDtypePytree],
+    templates: frozendict[ReferenceName, ShapeDtypePytree],
 ) -> None:
     """Hold one newly bound producer candidate against its top-ranked record.
 
@@ -7043,7 +7039,7 @@ class _CoreFrontier:
 
     program: MaterializedCoreProgram
     transfer_plan: tuple[ResolvedValueTransfer, ...]
-    templates: Mapping[ReferenceName, ShapeDtypePytree]
+    templates: frozendict[ReferenceName, ShapeDtypePytree]
     widths: tuple[frozendict[str, int], ...]
     top_record: ResolvedProducer | None
     """The top-ranked candidate's producer record, for a consumed producer.
@@ -7095,7 +7091,7 @@ class _LazyCandidateFrontier:
     transfer_consumers: frozendict[_ConsumerKey, frozenset[_CoreTriple]]
     readers_by_dispatch: Mapping[
         tuple[int, RegimeName],
-        Mapping[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
+        frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
     ]
     input_liveness: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress]
     regimes: frozendict[RegimeName, Regime]
@@ -7737,7 +7733,7 @@ def _structural_key(
     ages: TimeAxis,
     next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
     next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
-    next_edge_to_V_arr: Mapping[_EdgeKey, ValueTemplate],
+    next_edge_to_V_arr: frozendict[_EdgeKey, ValueTemplate],
     base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
     execution: ResolvedExecution,
     budgeted: bool,
@@ -7787,17 +7783,19 @@ def _structural_key(
                 }
             ),
             frozen_policy(
-                {
-                    # Where values are kept shapes the plan; which directory
-                    # holds them does not.
-                    field.name: (
-                        execution.value_storage_kind
-                        if field.name == "value_storage"
-                        else getattr(execution, field.name)
-                    )
-                    for field in dataclasses.fields(execution)
-                    if field.name not in _ADMISSION_ONLY_EXECUTION_FIELDS
-                }
+                frozendict(
+                    {
+                        # Where values are kept shapes the plan; which directory
+                        # holds them does not.
+                        field.name: (
+                            execution.value_storage_kind
+                            if field.name == "value_storage"
+                            else getattr(execution, field.name)
+                        )
+                        for field in dataclasses.fields(execution)
+                        if field.name not in _ADMISSION_ONLY_EXECUTION_FIELDS
+                    }
+                )
             ),
             budgeted,
             enable_jit,
@@ -8093,7 +8091,7 @@ def _prepare_abstract_program(
     source_value_template: ValueTemplate,
     source: _CoreTriple,
     require_full_next_value: bool = False,
-    value_axis_names: Mapping[RegimeName, tuple[StateName, ...]] = frozendict({}),
+    value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict({}),
 ) -> tuple[MaterializedCoreProgram, tuple[ResolvedValueTransfer, ...]]:
     """Resolve one core's exact read destinations before enumerating widths."""
     transfers = (
@@ -8140,7 +8138,7 @@ def _resolve_value_input_transfer_plan(
     source_value_template: ValueTemplate,
     source: _CoreTriple,
     require_full_next_value: bool = False,
-    value_axis_names: Mapping[RegimeName, tuple[StateName, ...]] = frozendict({}),
+    value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict({}),
 ) -> tuple[ResolvedValueTransfer, ...]:
     """Resolve every declared value read against its source core's placement.
 
@@ -8216,7 +8214,7 @@ def _bound_block_view(
     read: ValueRead,
     stored_template: StoredValueTemplate,
     source_sharding: jax.sharding.Sharding,
-    value_axis_names: Mapping[RegimeName, tuple[StateName, ...]],
+    value_axis_names: frozendict[RegimeName, tuple[StateName, ...]],
 ) -> tuple[ValueViewDescriptor, jax.sharding.Sharding] | None:
     """Return the selected view a bound program reads one stored value through.
 

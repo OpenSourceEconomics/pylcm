@@ -626,7 +626,9 @@ def test_a_read_through_view_leaves_the_registry_with_the_view() -> None:
     A new mapping that gets the id of a view gone is not taken for that view.
     """
     view = host_values.device_read_view(
-        values={0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        values=frozendict(
+            {0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        )
     )
     period = view[0]
     view_id = id(view)
@@ -1259,7 +1261,7 @@ def test_a_period_copy_is_dispatched_before_the_next_period_computes(
         return run_period_kernel(**kwargs)
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
+        *, period: int, values: dict[RegimeName, jax.Array]
     ) -> frozendict[RegimeName, jax.Array]:
         events.append(("copy", len(events)))
         return copy_values_to_host(period=period, values=values)
@@ -1307,7 +1309,7 @@ def test_the_transfer_of_a_period_starts_before_the_period_before_it_ends(
         return result
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
+        *, period: int, values: dict[RegimeName, jax.Array]
     ) -> frozendict[RegimeName, jax.Array]:
         events.append(("transfer start", period))
         return copy_values_to_host(period=period, values=values)
@@ -1532,7 +1534,7 @@ def _host_value_periods_at_each_kernel(
     copy_values_to_host = backward_induction.copy_values_to_host
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
+        *, period: int, values: dict[RegimeName, jax.Array]
     ) -> frozendict[RegimeName, jax.Array]:
         copies = copy_values_to_host(period=period, values=values)
         if values and all(value.ndim >= 2 for value in values.values()):

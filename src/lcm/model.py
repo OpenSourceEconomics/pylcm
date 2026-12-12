@@ -2742,7 +2742,7 @@ class Model:
             ages=self._time,
             execution=self._execution,
             enable_jit=self.enable_jit,
-            source_identity=source_identity,
+            source_identity=frozendict(source_identity),
             model_fingerprint=self._model_fingerprint(flat_params=flat_params),
             params_fingerprint=self._params_fingerprint(flat_params=flat_params),
             require_reference=require_reference,
@@ -2824,14 +2824,18 @@ class Model:
             retention=retention,
             persistable_artifact_refs=preparation.persistable_artifact_refs,
             program_fingerprint=preparation.program_fingerprint,
-            authority={
-                "model_identity": preparation.model_fingerprint,
-                "program_identity": preparation.program_fingerprint,
-                "parameter_identity": self._params_fingerprint(flat_params=flat_params),
-                "artifact_refs": describe_lowering_value(
-                    preparation.persistable_artifact_refs
-                ),
-            },
+            authority=frozendict(
+                {
+                    "model_identity": preparation.model_fingerprint,
+                    "program_identity": preparation.program_fingerprint,
+                    "parameter_identity": self._params_fingerprint(
+                        flat_params=flat_params
+                    ),
+                    "artifact_refs": describe_lowering_value(
+                        preparation.persistable_artifact_refs
+                    ),
+                }
+            ),
             logger=log,
         )
 

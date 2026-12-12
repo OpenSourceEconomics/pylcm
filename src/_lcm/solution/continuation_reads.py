@@ -7,7 +7,7 @@ name when the builder flattens the rows into named arguments.
 """
 
 import dataclasses
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
 from _lcm.continuation import ContinuationSpec
 from _lcm.execution.core_program import CoreProgram, CorePrograms, ValueRead
@@ -29,7 +29,7 @@ def continuation_leaf_reads(
     source_regime: RegimeName,
     source_period: int,
     core_key: str,
-    argument_by_leaf: Mapping[tuple[str, ...], str] | None = None,
+    argument_by_leaf: frozendict[tuple[str, ...], str] | None = None,
 ) -> tuple[ValueRead, ...]:
     """Declare one read per published leaf of one target's continuation.
 
@@ -144,7 +144,7 @@ def rekeyed_value_reads(
 def with_continuation_leaf_reads(
     *,
     programs: CorePrograms,
-    reads_by_core_key: Mapping[str, tuple[ValueRead, ...]],
+    reads_by_core_key: frozendict[str, tuple[ValueRead, ...]],
 ) -> frozendict[str, CoreProgram]:
     """Attach one period's declared reads to a shared program graph.
 

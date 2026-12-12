@@ -529,7 +529,7 @@ class SolutionPhase:
     """Probability function retaining declared cells for runtime validation."""
 
     compute_intermediates: frozendict[
-        int, Callable[..., Mapping[str, FloatND | Mapping[RegimeName, FloatND]]]
+        int, Callable[..., frozendict[str, FloatND | frozendict[RegimeName, FloatND]]]
     ]
     """Immutable mapping of period to intermediate-computation closures.
 

@@ -228,6 +228,7 @@ from _lcm.typing import (
     EconFunctionKwargs,
     EconFunctionsMapping,
     FlatParams,
+    NextStateSolutionFunction,
     ParamsLeaf,
     PytreeValue,
     QualifiedName,
@@ -1197,9 +1198,11 @@ class NBEGM(OneMarginSolver):
                         context=context, period=period
                     ),
                     periods=tuple(
-                        candidate
-                        for candidate, key in period_group_keys.items()
-                        if key == group_key
+                        sorted(
+                            candidate
+                            for candidate, key in period_group_keys.items()
+                            if key == group_key
+                        )
                     ),
                 )
                 core, law, checks = _build_nbegm_owned_single_axis_group(
@@ -1530,9 +1533,11 @@ class NBEGM(OneMarginSolver):
             resolved = restrict_solver_build_context_to_period_group(
                 context=contexts[period],
                 periods=tuple(
-                    candidate
-                    for candidate, candidate_key in period_group_keys.items()
-                    if candidate_key == key
+                    sorted(
+                        candidate
+                        for candidate, candidate_key in period_group_keys.items()
+                        if candidate_key == key
+                    )
                 ),
             )
             plan = plans[period]
@@ -1977,7 +1982,7 @@ def _resolve_nbegm_feasibility(
     liquid: Float1D,
     schedule_breakpoints: Float1D,
     schedule_kinds: tuple[str, ...],
-    params: Mapping[str, FloatND | IntND | BoolND],
+    params: dict[str, ValueND],
 ) -> _ResolvedNBEGMFeasibility:
     """Resolve one owner-aware partition and evaluate every interval predicate."""
     schedule_sources = tuple(
@@ -2404,7 +2409,7 @@ class _RideAlongArgumentBuilder:
         state_action_space = cast("StateActionSpace", context.state_action_space)
         flat_params = context.flat_params
         ages = cast("TimeAxis", context.ages)
-        states = dict(state_action_space.states)
+        states = state_action_space.states
         interval_arguments = (
             {_INTERVAL_COORDINATE: jnp.arange(self.n_intervals, dtype=jnp.int32)}
             if self.n_intervals > 1
@@ -2432,7 +2437,7 @@ class _RideAlongArgumentBuilder:
     def _co_map_carry(
         self,
         *,
-        states: Mapping[StateName, ContinuousState | DiscreteState],
+        states: frozendict[StateName, ContinuousState | DiscreteState],
         next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     ) -> frozendict[RegimeName, EGMCarry]:
         """Filter the carry to this period's targets and place it on the co-map mesh.
@@ -2470,7 +2475,7 @@ class _RideAlongArgumentBuilder:
         )
 
     def _co_map_sharding(
-        self, *, states: Mapping[StateName, ContinuousState | DiscreteState]
+        self, *, states: frozendict[StateName, ContinuousState | DiscreteState]
     ) -> jax.NamedSharding | None:
         """Sharding of the flattened ride-cell axis over the co-mapped states.
 
@@ -2737,16 +2742,18 @@ class _RideAlongNBEGMPeriodKernel:
             branch_value = None
             branch_inner_action = None
             branch_discrete_actions = None
-        replay = {
-            SIMULATION_POLICY: NBEGMGridPolicy(
-                action=inner_action,
-                state_names=tuple(state_action_space.states),
-                branch_inner_action=branch_inner_action,
-                branch_value=branch_value,
-                branch_discrete_actions=branch_discrete_actions,
-                discrete_action_names=self.statics.discrete_action_names,
-            )
-        }
+        replay = frozendict(
+            {
+                SIMULATION_POLICY: NBEGMGridPolicy(
+                    action=inner_action,
+                    state_names=tuple(state_action_space.states),
+                    branch_inner_action=branch_inner_action,
+                    branch_value=branch_value,
+                    branch_discrete_actions=branch_discrete_actions,
+                    discrete_action_names=self.statics.discrete_action_names,
+                )
+            }
+        )
         if summary is not None:
             return _bounded_nbegm_kernel_output(
                 value=V_arr,
@@ -2936,7 +2943,7 @@ def _validate_nbegm_case_piece_declarations(
 def _validate_nbegm_boundary_scope(
     *,
     registry: NBEGMRegistry,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     liquid_state_name: StateName,
     reserved_names: frozenset[str],
 ) -> None:
@@ -3571,7 +3578,7 @@ def _law_reads_action(
     *,
     law: Callable[..., FloatND | IntND],
     cut_budget: bool,
-    funcs: Mapping[FunctionName, UserFunction],
+    funcs: dict[FunctionName, UserFunction],
     budget_nodes: frozenset[str | None],
     action_name: ActionName,
 ) -> bool:
@@ -3625,9 +3632,9 @@ def _state_laws(
 def _continuation_action_names(
     *,
     regime_transition: _ContinuationLaw,
-    target_laws: Mapping[RegimeName, tuple[_ContinuationLaw, ...]],
-    target_weight_laws: Mapping[RegimeName, _ContinuationLaw | None],
-    target_resources_arg_names: Mapping[RegimeName, frozenset[str]],
+    target_laws: frozendict[RegimeName, tuple[_ContinuationLaw, ...]],
+    target_weight_laws: frozendict[RegimeName, _ContinuationLaw | None],
+    target_resources_arg_names: frozendict[RegimeName, frozenset[str]],
     discount_factor_dag: Callable[..., FloatND] | None,
     interval_schedule_dags: tuple[Callable[..., FloatND] | None, ...],
     action_names: tuple[ActionName, ...],
@@ -4713,7 +4720,7 @@ _FLOW_PROBE_FILL = 1.7
 # keyword-only-exempt: library-callback=jax.grad
 def _flow_of_consumption(
     consumption: ScalarFloat,
-    int_overrides: Mapping[str, int],
+    int_overrides: frozendict[str, int],
     *,
     array_floats: bool,
     array_rank: int,
@@ -4994,10 +5001,10 @@ def _probe_fill(
     fill: float,
     int_arg_names: frozenset[ReferenceName],
     array_float_arg_names: frozenset[ReferenceName] = frozenset(),
-    array_arg_ranks: Mapping[str, int] = frozendict({}),
+    array_arg_ranks: frozendict[str, int] = frozendict({}),
     bool_arg_names: frozenset[ReferenceName] = frozenset(),
     mapping_leaf_arg_names: frozenset[ReferenceName] = frozenset(),
-    param_values: Mapping[QualifiedName, ParamsLeaf] = frozendict({}),
+    param_values: frozendict[QualifiedName, ParamsLeaf] = frozendict({}),
     array_floats: bool = False,
     array_rank: int = 1,
     leaf_rank: int = 1,
@@ -5170,7 +5177,7 @@ def _probe_annotation_sources(
 
 def _indexed_arg_ranks(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozendict[str, int]:
     """Axis count per leaf parameter, read off how its consumers subscript it.
 
@@ -5254,16 +5261,18 @@ class _DeclaresFunctions(Protocol):
     """A regime as the probe classifiers read it: through its declared functions."""
 
     @property
-    def functions(self) -> Mapping[FunctionName, _FunctionEntry]:
+    def functions(self) -> Mapping[FunctionName, _FunctionEntry]:  # noqa: EMA001 - the field of the public Regime
         """The regime's functions, keyed by name."""
         ...
 
 
 def _annotation_source_functions(
     *,
-    functions: Mapping[str, UserFunction],
-    transitions: Mapping[RegimeName, Mapping[TransitionFunctionName, UserFunction]],
-    user_regimes: Mapping[RegimeName, _DeclaresFunctions] = frozendict({}),
+    functions: frozendict[str, UserFunction],
+    transitions: frozendict[
+        RegimeName, frozendict[TransitionFunctionName, UserFunction]
+    ],
+    user_regimes: frozendict[RegimeName, _DeclaresFunctions] = frozendict({}),
     compute_regime_transition_probs: UserFunction | None = None,
 ) -> frozendict[str, UserFunction]:
     """Every function whose signature classifies a probe fill.
@@ -5302,7 +5311,7 @@ def _annotation_source_functions(
 
 def _array_float_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names that must be filled as unit-1D arrays, from annotations.
 
@@ -5330,7 +5339,7 @@ def _array_float_arg_names(
 
 def _annotated_int_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names that must be filled as integers, from annotations.
 
@@ -5344,7 +5353,7 @@ def _annotated_int_arg_names(
 
 def _annotated_bool_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names that must be filled as booleans, from annotations.
 
@@ -5358,7 +5367,7 @@ def _annotated_bool_arg_names(
 
 def _annotated_mapping_leaf_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> frozenset[str]:
     """Leaf parameter names declared as grouped param mappings, from annotations.
 
@@ -5383,7 +5392,7 @@ def _annotated_mapping_leaf_arg_names(
 
 def _annotated_dtype_arg_names(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
     dtype_prefix: str,
 ) -> frozenset[str]:
     """Leaf parameter names every consumer annotates with the given dtype family.
@@ -5411,7 +5420,7 @@ def _annotated_dtype_arg_names(
 def _int_code_sweeps(
     *,
     arg_names: tuple[ReferenceName, ...],
-    int_arg_values: Mapping[str, tuple[int, ...]],
+    int_arg_values: frozendict[str, tuple[int, ...]],
 ) -> tuple[frozendict[str, int], ...]:
     """One-at-a-time overrides sweeping each discrete argument's actual codes.
 
@@ -5435,7 +5444,7 @@ def _int_code_sweeps(
 
 
 def _int_probe_arg_values(
-    grids: Mapping[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> frozendict[str, tuple[int, ...]]:
     """Actual grid codes of the regime's integer-coded states and actions.
 
@@ -5459,7 +5468,7 @@ def _fail_if_liquid_reading_next_state_varies_within_interval(
     regime_name: RegimeName,
     probe_arguments: _ProbeArguments,
     probe_failure: Literal["reject", "assume_declared"] = "reject",
-    derivative_programs: Mapping[_ContinuationLaw, _LawProbeProgram] | None = None,
+    derivative_programs: frozendict[_ContinuationLaw, _LawProbeProgram] | None = None,
     materializer: DatedGenerationMaterializer | None = None,
 ) -> None:
     """Reject a carried-state law that varies smoothly in the liquid state.
@@ -5548,7 +5557,7 @@ def _max_abs_first_liquid_derivative(
     regime_name: RegimeName,
     probe_arguments: _ProbeArguments,
     probe_failure: Literal["reject", "assume_declared"],
-    derivative_programs: Mapping[_ContinuationLaw, _LawProbeProgram] | None = None,
+    derivative_programs: frozendict[_ContinuationLaw, _LawProbeProgram] | None = None,
     materializer: DatedGenerationMaterializer | None = None,
 ) -> float | None:
     """Largest absolute liquid derivative of `func` over the probe's fills.
@@ -6688,7 +6697,7 @@ def _indexed_threshold_value(
     subkey: str | None,
     index_state: StateName | None,
     static_index: int | None,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
 ) -> EconFunctionArg:
     """Read a breakpoint threshold from its param for one ride-along cell.
 
@@ -6958,28 +6967,36 @@ def _nbegm_ride_along_statics(
         )
     continuation_action_names = _continuation_action_names(
         regime_transition=continuation_plan.compute_regime_transition_probs,
-        target_laws={
-            target: (
-                continuation_plan.child_reads[target].next_state_func,
-                continuation_plan.child_reads[target].euler_state_func,
-            )
-            for target in continuation_plan.stateful_targets
-        },
-        target_weight_laws={
-            target: continuation_plan.child_reads[target].weights_func
-            for target in continuation_plan.stateful_targets
-        },
-        target_resources_arg_names={
-            target: frozenset(continuation_plan.child_reads[target].resources_arg_names)
-            | (
-                _required_nbegm_child_query(
-                    plan=continuation_plan, target=target
-                ).input_names
-                if continuation_plan.child_reads[target].query is not None
-                else frozenset()
-            )
-            for target in continuation_plan.stateful_targets
-        },
+        target_laws=frozendict(
+            {
+                target: (
+                    continuation_plan.child_reads[target].next_state_func,
+                    continuation_plan.child_reads[target].euler_state_func,
+                )
+                for target in continuation_plan.stateful_targets
+            }
+        ),
+        target_weight_laws=frozendict(
+            {
+                target: continuation_plan.child_reads[target].weights_func
+                for target in continuation_plan.stateful_targets
+            }
+        ),
+        target_resources_arg_names=frozendict(
+            {
+                target: frozenset(
+                    continuation_plan.child_reads[target].resources_arg_names
+                )
+                | (
+                    _required_nbegm_child_query(
+                        plan=continuation_plan, target=target
+                    ).input_names
+                    if continuation_plan.child_reads[target].query is not None
+                    else frozenset()
+                )
+                for target in continuation_plan.stateful_targets
+            }
+        ),
         discount_factor_dag=schedule_spec.discount_factor_dag,
         interval_schedule_dags=(
             tuple(source.derived_of_liquid_dag for source in sources)
@@ -7044,10 +7061,10 @@ def _nbegm_cell_breakpoints(
     *,
     statics: _NBEGMRideAlongStatics,
     kwargs: EconFunctionKwargs,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
     liquid_grid: Float1D,
     dtype: DTypeLike,
-    action_binding: Mapping[ActionName, EconFunctionArg] = frozendict({}),
+    action_binding: EconFunctionKwargs = frozendict({}),
 ) -> tuple[Float1D, tuple[JumpPosition, ...]]:
     """Build one ride-along cell's sorted liquid breakpoints and jump positions.
 
@@ -7094,9 +7111,9 @@ def _cell_breakpoint(
     source: _NBEGMSource,
     liquid_name: str,
     kwargs: EconFunctionKwargs,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
     dtype: DTypeLike,
-    action_binding: Mapping[ActionName, EconFunctionArg],
+    action_binding: EconFunctionKwargs,
 ) -> FloatND:
     """One source's threshold as the liquid value where the cell crosses it.
 
@@ -7344,7 +7361,7 @@ def _cliff_targets_for_pool(
         )
         raise ValueError(msg)
 
-    def targets_at(node: Mapping[str, FloatND | IntND]) -> FloatND:
+    def targets_at(node: frozendict[str, FloatND | IntND]) -> FloatND:
         draws = {
             name: law_draws[name][node[name]] if name in node_axes else node[name]
             for name in law_draws
@@ -7362,7 +7379,7 @@ def _cliff_targets_for_pool(
 
     axes = {**node_axes, **local_draws}
     if not axes:
-        return targets_at({})
+        return targets_at(frozendict({}))
     names = tuple(axes)
     mesh = jnp.meshgrid(*values_in_order(mapping=axes, names=names), indexing="ij")
     flat = key_by_names(names=names, values=(grid.ravel() for grid in mesh))
@@ -7372,7 +7389,7 @@ def _cliff_targets_for_pool(
 def _cliff_targets_at_node(
     *,
     pool: EconFunctionKwargs,
-    next_state_func: Callable[..., Mapping[TransitionFunctionName, FloatND | IntND]],
+    next_state_func: NextStateSolutionFunction,
     next_state_key: str,
     post_decision_name: str,
     jumps: Float1D,
@@ -7416,7 +7433,7 @@ def _next_euler_state(
     *,
     savings_value: FloatND,
     pool: EconFunctionKwargs,
-    next_state_func: Callable[..., Mapping[TransitionFunctionName, FloatND | IntND]],
+    next_state_func: NextStateSolutionFunction,
     next_state_key: str,
     post_decision_name: str,
     dtype: DTypeLike,
@@ -7702,19 +7719,21 @@ def _with_ride_marginal_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=frozendict(programs),
-            reads_by_core_key={
-                name: marginal_leaf_reads(
-                    continuation_leaf_reads(
-                        template=template,
-                        artifact_key=EGM_CONTINUATION,
-                        target=kernel.regime_name,
-                        source_regime=kernel.regime_name,
-                        source_period=period,
-                        core_key=name,
+            reads_by_core_key=frozendict(
+                {
+                    name: marginal_leaf_reads(
+                        continuation_leaf_reads(
+                            template=template,
+                            artifact_key=EGM_CONTINUATION,
+                            target=kernel.regime_name,
+                            source_regime=kernel.regime_name,
+                            source_period=period,
+                            core_key=name,
+                        )
                     )
-                )
-                for name in kernel.core_programs()
-            },
+                    for name in kernel.core_programs()
+                }
+            ),
         ),
     )
 
@@ -8620,7 +8639,7 @@ class _NBEGMCellContinuation:
         return self._cell_rows_for_pool(combo_pool={**base_pool, **binding})
 
     def _bind_interval_reader_for_branch(
-        self, *, action_binding: Mapping[str, IntND], base_pool: EconFunctionKwargs
+        self, *, action_binding: dict[str, IntND], base_pool: EconFunctionKwargs
     ) -> _NBEGMIntervalBlockReader:
         """Bind one branch's action codes into the cell's interval reader."""
         return self._bind_cell_interval_reader_for_pool(
@@ -9130,7 +9149,7 @@ def _nbegm_cell_publication_grid(
     *,
     binder: _NBEGMCellBinder,
     kwargs: EconFunctionKwargs,
-    cell: Mapping[StateName, EconFunctionArg],
+    cell: EconFunctionKwargs,
     liquid: Float1D,
     dtype: DTypeLike,
 ) -> _NBEGMCellGrid:
@@ -9168,7 +9187,7 @@ def _nbegm_cell_publication_grid(
             liquid=liquid,
             schedule_breakpoints=cell_breakpoints,
             schedule_kinds=binder.schedule_kinds,
-            params=cast("Mapping[str, FloatND | IntND | BoolND]", kwargs),
+            params=cast("dict[str, ValueND]", kwargs),
         )
         query_grid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -9639,7 +9658,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: Mapping[str, IntND],
+        action_binding: dict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9652,7 +9671,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: Mapping[str, IntND],
+        action_binding: dict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9664,7 +9683,7 @@ class _NBEGMBranchSolver:
     def solve(
         self,
         *,
-        action_binding: Mapping[str, IntND],
+        action_binding: dict[str, IntND],
         branch_cont_value: FloatND | None,
         branch_cont_marginal: FloatND | None,
         branch_extra_cont_value: FloatND | None,
@@ -9846,7 +9865,7 @@ class _NBEGMBranchSolver:
 
 # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
 def _solve_one_owned_branch(
-    inputs: Mapping[str, FloatND | IntND],
+    inputs: frozendict[str, FloatND | IntND],
     *,
     branch_solver: _NBEGMBranchSolver,
     branch_action_names: tuple[ActionName, ...],
@@ -9879,7 +9898,7 @@ def _solve_one_owned_branch(
 
 # keyword-only-exempt: library-callback=_lcm.utils.dispatchers.map_over_leading_axis
 def _solve_one_branch(
-    inputs: Mapping[str, FloatND | IntND],
+    inputs: frozendict[str, FloatND | IntND],
     *,
     branch_solver: _NBEGMBranchSolver,
     branch_action_names: tuple[ActionName, ...],
@@ -10966,7 +10985,7 @@ class _NBEGMQueryIntervalEvaluators:
 
 def build_nbegm_interval_recipe(
     *,
-    declarations: Mapping[FunctionName, UserFunction],
+    declarations: frozendict[FunctionName, UserFunction],
     functions: EconFunctionsMapping,
     liquid_name: StateName,
     state_names: tuple[StateName, ...],
@@ -11595,7 +11614,7 @@ class _NBEGMActionEligibility:
 
     params: EconFunctionKwargs
     """The current source's already qualified fixed inputs."""
-    binding: Mapping[ActionName, int]
+    binding: frozendict[ActionName, int]
     """One immutable product of the actual discrete action codes."""
     liquid_name: StateName
     """The source's declared physical liquid role."""
@@ -11637,7 +11656,7 @@ class _NBEGMOwnedSingleAxisCore:
     """Current fixed-state/action predicates admitted by this solver route."""
     action_names: tuple[ActionName, ...]
     """Canonical conditional action axes."""
-    action_bindings: tuple[Mapping[ActionName, int], ...]
+    action_bindings: tuple[frozendict[ActionName, int], ...]
     """The exact product of existing discrete action codes, or one empty binding."""
     owns_query_rows: bool
     """Whether the current regime independently declares conditional query rows."""
@@ -11874,7 +11893,7 @@ def _bounded_nbegm_kernel_output(
     summary: BoundedResult[PytreeValue],
     current_feasibility: BoolND | None,
     prepared_source_floor: PreparedNestedFloor | None,
-    replay: Mapping[ArtifactKey, NBEGMGridPolicy] | None = None,
+    replay: frozendict[ArtifactKey, NBEGMGridPolicy] | None = None,
 ) -> FeasibilityKernelOutput:
     """Publish accepted values and carry beside the unchanged mandatory summaries."""
     if current_feasibility is not None:
@@ -12035,16 +12054,18 @@ def _with_nbegm_scalar_carry_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=kernel.core_programs(),
-            reads_by_core_key={
-                "main": continuation_leaf_reads(
-                    template=template,
-                    artifact_key=EGM_CONTINUATION,
-                    target=kernel.continuation_target,
-                    source_regime=kernel.regime_name,
-                    source_period=period,
-                    core_key="main",
-                )
-            },
+            reads_by_core_key=frozendict(
+                {
+                    "main": continuation_leaf_reads(
+                        template=template,
+                        artifact_key=EGM_CONTINUATION,
+                        target=kernel.continuation_target,
+                        source_regime=kernel.regime_name,
+                        source_period=period,
+                        core_key="main",
+                    )
+                }
+            ),
         ),
     )
 

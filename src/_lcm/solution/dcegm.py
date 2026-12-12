@@ -16,7 +16,7 @@ pulls in no numerical engine modules.
 import functools
 import logging
 import math
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 from typing import Annotated, cast
 
@@ -589,7 +589,7 @@ class DCEGM(OneMarginSolver):
             if context.dcegm_query_models is not None
             else None
         )
-        steps: Mapping[int, EGMStepFunction[_DCEGMStepOutput]] = build.steps
+        steps: frozendict[int, EGMStepFunction[_DCEGMStepOutput]] = build.steps
         argument_builder = _DCEGMArgumentBuilder(
             regime_name=context.regime_name,
             stateful_targets=build.stateful_targets,
@@ -835,13 +835,11 @@ EULER_POINT_AXIS = "euler_point"
 
 _STOCHASTIC_NODE_WIDTH_KEYWORD = "_lcm_stochastic_node_width"
 
-_TILED_AXIS_WIDTH_KEYWORDS = frozendict(
-    {
-        CELL_AXIS: "_lcm_cell_width",
-        SAVINGS_POINT_AXIS: "_lcm_savings_point_width",
-        EULER_POINT_AXIS: "_lcm_euler_point_width",
-        ENVELOPE_CELL_AXIS: "_lcm_envelope_cell_width",
-    }
+_TILED_AXIS_WIDTH_KEYWORDS: tuple[tuple[str, str], ...] = (
+    (CELL_AXIS, "_lcm_cell_width"),
+    (SAVINGS_POINT_AXIS, "_lcm_savings_point_width"),
+    (EULER_POINT_AXIS, "_lcm_euler_point_width"),
+    (ENVELOPE_CELL_AXIS, "_lcm_envelope_cell_width"),
 )
 
 
@@ -921,7 +919,7 @@ def _tiled_axes(*, build: EGMStepBuild) -> tuple[TiledOutputAxis, ...]:
             extent=extents[name],
             width_keyword=keyword,
         )
-        for name, keyword in _TILED_AXIS_WIDTH_KEYWORDS.items()
+        for name, keyword in _TILED_AXIS_WIDTH_KEYWORDS
         if extents[name] > 1
     )
 
@@ -930,7 +928,7 @@ def _tiled_axes(*, build: EGMStepBuild) -> tuple[TiledOutputAxis, ...]:
 # compile-time choice, so the solver's own jit has to hold all of them static.
 _WIDTH_KEYWORDS = (
     _STOCHASTIC_NODE_WIDTH_KEYWORD,
-    *_TILED_AXIS_WIDTH_KEYWORDS.values(),
+    *(keyword for _, keyword in _TILED_AXIS_WIDTH_KEYWORDS),
 )
 
 
@@ -1291,10 +1289,12 @@ def dcegm_kernel_with_declared_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=programs,
-            reads_by_core_key={
-                "main": reads,
-                "replay": rekeyed_value_reads(reads=reads, core_key="replay"),
-            },
+            reads_by_core_key=frozendict(
+                {
+                    "main": reads,
+                    "replay": rekeyed_value_reads(reads=reads, core_key="replay"),
+                }
+            ),
         ),
     )
 
@@ -1331,7 +1331,7 @@ class _DCEGMArgumentBuilder:
         """Return the exact kwargs shared by lowering and the runtime call."""
         ages = cast("TimeAxis", context.ages)
 
-        def clock() -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+        def clock() -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
             return {
                 "period": jnp.int32(context.period),
                 "age": ages.values[context.period],
@@ -1343,7 +1343,7 @@ class _DCEGMArgumentBuilder:
         self,
         *,
         context: CoreBuildContext,
-        clock: Callable[[], Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]],
+        clock: Callable[[], dict[ReferenceName, PytreeValue | ShapeDtypePytree]],
     ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Read original nonclock inputs before the supplied original clock stage."""
         state_action_space = cast("StateActionSpace", context.state_action_space)

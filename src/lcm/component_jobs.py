@@ -488,7 +488,8 @@ def run_component_job(
             # Jobs run with device value storage only, so every block is NumPy.
             values={
                 code: cast(
-                    "Mapping[Coordinate, np.ndarray]", retained.host_blocks(code=code)
+                    "frozendict[Coordinate, np.ndarray]",
+                    retained.host_blocks(code=code),
                 )
                 for code in codes
             },

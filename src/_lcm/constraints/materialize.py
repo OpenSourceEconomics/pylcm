@@ -20,7 +20,7 @@ from _lcm.constraints.processed import ProcessedConstraint
 from _lcm.output_roles import OutputRole, in_role
 from _lcm.typing import ConstraintFunction, FunctionName
 from _lcm.utils.functools import get_union_of_args
-from lcm.typing import BoolND, UserFunction, ValueND
+from lcm.typing import BoolND, ReferenceName, UserFunction, ValueND
 lazy from _lcm.regime_building.age_normalization import PeriodizedUserFunction
 
 # Used when no function in the pool says anything about a name.
@@ -79,10 +79,10 @@ def as_constraint_function(
         "ConstraintFunction",
         _ConstraintEvaluator(
             constraint=constraint,
-            argument_annotations={
-                arg_name: annotation_of(pool=pool, name=arg_name)
+            argument_annotations=tuple(
+                (arg_name, annotation_of(pool=pool, name=arg_name))
                 for arg_name in constraint.condition.arg_names
-            },
+            ),
         ),
     )
 
@@ -98,7 +98,7 @@ class _ConstraintEvaluator:
 
     constraint: ProcessedConstraint
     """The normalized constraint, evaluated on each call."""
-    argument_annotations: dict[str, str]
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
     """Annotation of each dependency, in signature order."""
 
     def __post_init__(self) -> None:
@@ -107,13 +107,15 @@ class _ConstraintEvaluator:
                 inspect.Parameter(
                     arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
                 )
-                for arg, annotation in self.argument_annotations.items()
+                for arg, annotation in self.argument_annotations
             ],
             return_annotation="BoolND",
         )
         object.__setattr__(self, "__signature__", signature)
         object.__setattr__(
-            self, "__annotations__", {**self.argument_annotations, "return": "BoolND"}
+            self,
+            "__annotations__",
+            {**dict(self.argument_annotations), "return": "BoolND"},
         )
         object.__setattr__(self, "__name__", self.constraint.name)
 

@@ -29,7 +29,7 @@ recorded layout from these descriptors and reports `layout`.
 
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
@@ -62,7 +62,7 @@ type CompiledShardingTree = (
     | DataclassInstance
     | tuple[CompiledShardingTree, ...]
     | list[CompiledShardingTree]
-    | Mapping[str, CompiledShardingTree]
+    | dict[str, CompiledShardingTree]
 )
 
 
@@ -115,7 +115,7 @@ class PeriodKernelKwargs(PeriodCompileInputs):
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: Mapping[RegimeName, FloatND]
+    period_solution: dict[RegimeName, FloatND]
     """Value arrays of the regimes already solved in this period."""
 
 
@@ -254,7 +254,10 @@ class PeriodLayouts:
     leaves: tuple[LeafLayoutDescriptor, ...]
     """One descriptor per array leaf of `kernel_kwargs`, in leaf order."""
 
-    cores: Mapping[str, CoreLayoutDescriptor | None]
+    cores: (
+        dict[str, CoreLayoutDescriptor | None]
+        | frozendict[str, CoreLayoutDescriptor | None]
+    )
     """One entry per core, keyed as the kernel publishes them. The value is
     `None` for a core whose executable publishes no input/output shardings —
     the eager route's `_EagerCore` is one — which records the layout block as
@@ -321,7 +324,7 @@ def describe_sharding(*, sharding: jax.sharding.Sharding) -> ShardingDescriptor:
 def describe_array_leaves(
     *,
     tree: PeriodKernelKwargs,
-    next_value_templates: Mapping[RegimeName, ValueTemplate] = frozendict({}),
+    next_value_templates: frozendict[RegimeName, ValueTemplate] = frozendict({}),
 ) -> tuple[LeafLayoutDescriptor, ...]:
     """Describe every `jax.Array` leaf of a pytree, in leaf order.
 
@@ -379,7 +382,7 @@ def computed_next_values(
 def padded_next_values(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
-    templates: Mapping[RegimeName, ValueTemplate],
+    templates: frozendict[RegimeName, ValueTemplate],
 ) -> frozendict[RegimeName, ValueTemplate]:
     """Return every template regime's next-period value, or its template if none.
 
@@ -435,7 +438,7 @@ def capture_kernel_inputs(
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
     compiled_cores: frozendict[str, PlannedCore],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> None:
     """Write this regime-period's kernel inputs if it is the selected target.
 
@@ -490,7 +493,7 @@ def _period_layouts(
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
     compiled_cores: frozendict[str, PlannedCore],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> PeriodLayouts:
     """Collect the layout descriptors of one regime-period."""
     kernel = regime.solution.period_kernels[period]
@@ -513,7 +516,7 @@ def _period_layouts(
 def _layout_device_ids(
     *,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    cores: Mapping[str, CoreLayoutDescriptor | None],
+    cores: dict[str, CoreLayoutDescriptor | None],
 ) -> tuple[int, ...]:
     """Return the ids of the devices the recorded placements use, in host order.
 
@@ -568,7 +571,7 @@ def _describe_transfer(*, transfer: ResolvedValueTransfer) -> ValueTransferDescr
 def rebuild_sharding(
     *,
     descriptor: ShardingDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> jax.sharding.Sharding:
     """Rebuild one recorded placement over the devices standing in for it.
 

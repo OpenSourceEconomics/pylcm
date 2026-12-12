@@ -504,7 +504,9 @@ def test_ride_carry_preserves_ordinary_identity() -> None:
         n_intervals=0,
     )
     source = frozendict({"second": ordinary, "unread": unread, "first": ordinary})
-    retained = builder._co_map_carry(states={}, next_regime_to_continuation=source)
+    retained = builder._co_map_carry(
+        states=frozendict({}), next_regime_to_continuation=source
+    )
     assert tuple(retained) == ("second", "first")
     for name in retained:
         assert retained[name] is source[name]

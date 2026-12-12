@@ -399,8 +399,8 @@ def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
             age=20.0,
             regime_name="alive",
             partial_solution=payload,
-            entered_process_names=("z", "a"),
-            compute_intermediates=dict,
+            entered_process_names=frozenset({"z", "a"}),
+            compute_intermediates=frozendict,
             state_action_space=simulation.StateActionSpace(
                 states=frozendict({}),
                 discrete_actions=frozendict({}),
@@ -414,7 +414,7 @@ def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
         age=20.0,
         regime_name="alive",
         partial_solution=payload,
-        entered_process_names=("z", "a"),
+        entered_process_names=frozenset({"z", "a"}),
     )
     assert type(caught.value) is type(expected) is InvalidValueFunctionError
     assert str(caught.value) == str(expected)

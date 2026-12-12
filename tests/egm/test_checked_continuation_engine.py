@@ -82,7 +82,7 @@ class _ConsumeInputs(TypedDict):
     continuation_key: ArtifactKey | None
     regime_name: RegimeName
     period: int
-    artifact_authorities: NotRequired[Mapping[ArtifactKey, ArtifactAuthority]]
+    artifact_authorities: NotRequired[frozendict[ArtifactKey, ArtifactAuthority]]
 
 
 class _DcReadInputs(TypedDict):
@@ -121,7 +121,7 @@ class _ConsumeCall(Protocol):
         continuation_key: ArtifactKey | None,
         regime_name: RegimeName,
         period: int,
-        artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = ...,
+        artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority] = ...,
     ) -> ConsumedKernelOutput: ...
 
 

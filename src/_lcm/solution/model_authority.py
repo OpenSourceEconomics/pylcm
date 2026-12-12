@@ -13,11 +13,12 @@ import math
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from typing import cast
+from typing import Annotated, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from beartype.vale import IsInstance
 from jax import Array
 
 from _lcm.continuation import (
@@ -113,6 +114,12 @@ lazy from _lcm.params.processing import get_flat_param_names
 lazy from _lcm.post_decision_bound import PostDecisionBoundSpec
 lazy from _lcm.regime_building.processing import _TerminalCarryPeriodKernel
 
+# The artifact descriptors of a loaded result's public `SolutionMetadata`, whose
+# field is a `Mapping` the metadata freezes to a `frozendict` on construction.
+type DeclaredArtifactDescriptors = Annotated[
+    Mapping[ArtifactRef, ArtifactDescriptor],  # noqa: EMA001 - the field of the public SolutionMetadata
+    IsInstance[frozendict],
+]
 _EGM_CONTINUATION_ROUTE = ReplayRouteIdentity(
     route_id="pylcm.egm_continuation",
     route_version=1,
@@ -676,7 +683,7 @@ def _snapshot_declared_outer_inverse(
 
 
 def _require_exact_mapping[Key, Value](
-    *, value: Mapping[Key, Value], label: str
+    *, value: frozendict[Key, Value], label: str
 ) -> None:
     if type(value) is not frozendict:
         raise TypeError(f"{label} must be an immutable exact mapping.")
@@ -733,7 +740,7 @@ def _require_exact_floats(*, value: tuple[float, ...], label: str) -> None:
 
 
 def _require_exact_period_lengths(
-    *, value: Mapping[int, tuple[int, ...]], label: str
+    *, value: frozendict[int, tuple[int, ...]], label: str
 ) -> None:
     _require_exact_mapping(value=value, label=label)
     for period, lengths in value.items():
@@ -903,7 +910,7 @@ def build_solution_authority(  # noqa: C901, PLR0915
                 )
                 if policy_template is None:
                     policy_snapshot = None
-                    policy_containers = {}
+                    policy_containers = frozendict({})
                 else:
                     policy_snapshot, policy_containers = (
                         _snapshot_artifact_template_once(
@@ -1733,11 +1740,11 @@ def _validate_nnbegm_policy_floor_authority(
         raise TypeError(f"{label} policy scoring omits its canonical runtime bound.")
     validate_query_bound_authority(declared=simulation_bounds[0], model_bound=bound)
     pools = regime.simulation.feasibility_pools_by_period
-    periods = tuple(pools)
+    periods = tuple(period for period in expected.target_periods if period in pools)
     if (
         not periods
+        or set(periods) != pools.keys()
         or set(periods) != read.outer_target_function_by_period.keys()
-        or not set(periods) <= set(expected.target_periods)
         or not set(periods) <= regime.simulation.Q_and_F.keys()
     ):
         raise TypeError(f"{label} policy scoring has incompatible canonical periods.")
@@ -2211,7 +2218,7 @@ def _authority_from_template(
     """Observe one engine template once, then build its exact authority."""
     if template is None:
         template_snapshot = None
-        containers: Mapping[TreePath, ArtifactRuntimeType] = {}
+        containers: frozendict[TreePath, ArtifactRuntimeType] = frozendict({})
     else:
         template_snapshot, containers = _snapshot_artifact_template_once(
             template=template,
@@ -2243,7 +2250,7 @@ def _authority_from_observed_template(
     persistence: PersistencePolicy,
     payload_runtime_type: ArtifactRuntimeType,
     template_snapshot: _CanonicalArtifactTemplate | None,
-    container_runtime_types: Mapping[TreePath, ArtifactRuntimeType],
+    container_runtime_types: frozendict[TreePath, ArtifactRuntimeType],
     leaf_axis_names: frozendict[TreePath, tuple[str, ...]] | None = None,
     axes: tuple[AxisAuthority, ...] | None = None,
     state_roles: tuple[str, ...] = (),
@@ -2600,7 +2607,7 @@ def bind_generated_solution_authority(
 def bind_declared_solution_authority(
     *,
     authority: SolutionAuthority,
-    artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor],
+    artifact_descriptors: DeclaredArtifactDescriptors,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     array_copier: _ArrayCopier | None = None,
@@ -2648,7 +2655,7 @@ def bind_declared_solution_authority(
 def bind_declared_adaptive_authority(
     *,
     authority: SolutionAuthority,
-    artifact_descriptors: Mapping[ArtifactRef, ArtifactDescriptor],
+    artifact_descriptors: DeclaredArtifactDescriptors,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
 ) -> SolutionAuthority:

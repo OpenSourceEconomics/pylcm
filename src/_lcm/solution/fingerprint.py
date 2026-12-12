@@ -408,7 +408,7 @@ _NUMPY_PUBLIC_TYPE_OBJECTS = tuple(
 
 if TYPE_CHECKING:
     type _ProjectionRegime = Regime
-    type _ProjectionRegimes = Mapping[RegimeName, Regime]
+    type _ProjectionRegimes = frozendict[RegimeName, Regime]
 
     class _SolverDeclaration(Protocol):
         @property
@@ -418,9 +418,9 @@ if TYPE_CHECKING:
         @property
         def solver(self) -> _SolverDeclaration: ...
 
-    type _FingerprintUserRegimes = Mapping[RegimeName, _UserRegimeDeclaration]
+    type _FingerprintUserRegimes = frozendict[RegimeName, _UserRegimeDeclaration]
     type _UserRegime = _UserRegimeDeclaration
-    type _FingerprintLaws = Mapping[RegimeName, RegimeLaw]
+    type _FingerprintLaws = frozendict[RegimeName, RegimeLaw]
     # The solve or simulate declarations whose callables a parameter-usage walk
     # reads, in one tuple.
     type _CallableDeclarations = tuple[
@@ -558,7 +558,7 @@ def fingerprint_solution_support(
 
 
 def _fingerprint_resolved_solution_support(
-    *, support: Mapping[RegimeName, _Reachable], flat_params: FlatParams
+    *, support: dict[RegimeName, _Reachable], flat_params: FlatParams
 ) -> str:
     """Hash original base coordinates and parameter schemas in one shared format."""
     record = (
@@ -1212,7 +1212,7 @@ def _semantic_fingerprint(value: _Reachable) -> str:
 
 def _function_annotations(
     function: types.FunctionType,
-) -> Mapping[str, _Annotation]:
+) -> dict[str, _Annotation]:
     """Read annotations, resolving forward references beartype cached as errors.
 
     The beartype claw evaluates annotations at definition time and re-raises the
@@ -2051,7 +2051,7 @@ class _SemanticHasher:
 
     def _visit_function_annotations(
         self,
-        annotations: Mapping[str, _Annotation],
+        annotations: dict[str, _Annotation],
     ) -> None:
         """Hash a function's raw annotation mapping via metadata-only traversal."""
         self.frame(label="function-annotations-start")
@@ -2558,7 +2558,7 @@ class _SemanticHasher:
     def _visit_named_state(
         self,
         *,
-        state: Mapping[str, _Reachable],
+        state: dict[str, _Reachable] | frozendict[str, _Reachable],
     ) -> None:
         entries = state
         self.frame(label="state-start", payload=str(len(entries)).encode())
@@ -2946,7 +2946,7 @@ def _jax_wrapper_seal(value: _Reachable) -> str | None:
 
 
 @functools.cache
-def _dependency_versions() -> Mapping[str, str]:
+def _dependency_versions() -> frozendict[str, str]:
     """Map each top-level module of Python or a declared dependency to its version.
 
     The dependencies are pylcm's own declared requirements, so every package whose

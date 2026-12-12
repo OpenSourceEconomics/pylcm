@@ -271,7 +271,7 @@ def test_filtered_read_cannot_drop_query_leaf() -> None:
             source_regime="parent",
             source_period=0,
             core_key="main",
-            argument_by_leaf={("endog_grid",): "next_liquid_grid"},
+            argument_by_leaf=frozendict({("endog_grid",): "next_liquid_grid"}),
         )
 
 
@@ -428,7 +428,7 @@ def test_grouped_query_reads_address_original_nested_operands() -> None:
         source_regime="parent",
         source_period=0,
         core_key="main",
-        argument_by_leaf={("query_data",): "next_query_data"},
+        argument_by_leaf=frozendict({("query_data",): "next_query_data"}),
     )
     expected = {path for path in template.leaves() if path[0] == "query_data"}
     assert {read.target.leaf_path for read in reads} == expected

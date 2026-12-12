@@ -58,21 +58,23 @@ def test_diagnostic_arrays_have_state_action_grid_shape() -> None:
     def mock_compute_intermediates(**kwargs: jnp.ndarray) -> _Reductions:  # noqa: ARG001
         # Return the fused-reduction dict the real closure produces after
         # productmap-wrapping + on-device reduction.
-        return {
-            "U_nan_overall": jnp.array(0.0),
-            "U_nan_by_wealth": jnp.zeros(n_wealth),
-            "U_nan_by_consumption": jnp.zeros(n_consumption),
-            "CE_nan_overall": jnp.array(0.0),
-            "CE_nan_by_wealth": jnp.zeros(n_wealth),
-            "CE_nan_by_consumption": jnp.zeros(n_consumption),
-            "Q_nan_overall": jnp.array(0.0),
-            "Q_nan_by_wealth": jnp.zeros(n_wealth),
-            "Q_nan_by_consumption": jnp.zeros(n_consumption),
-            "F_feasible_overall": jnp.array(1.0),
-            "F_feasible_by_wealth": jnp.ones(n_wealth),
-            "F_feasible_by_consumption": jnp.ones(n_consumption),
-            "regime_probs": frozendict({"alive": jnp.array(1.0)}),
-        }
+        return frozendict(
+            {
+                "U_nan_overall": jnp.array(0.0),
+                "U_nan_by_wealth": jnp.zeros(n_wealth),
+                "U_nan_by_consumption": jnp.zeros(n_consumption),
+                "CE_nan_overall": jnp.array(0.0),
+                "CE_nan_by_wealth": jnp.zeros(n_wealth),
+                "CE_nan_by_consumption": jnp.zeros(n_consumption),
+                "Q_nan_overall": jnp.array(0.0),
+                "Q_nan_by_wealth": jnp.zeros(n_wealth),
+                "Q_nan_by_consumption": jnp.zeros(n_consumption),
+                "F_feasible_overall": jnp.array(1.0),
+                "F_feasible_by_wealth": jnp.ones(n_wealth),
+                "F_feasible_by_consumption": jnp.ones(n_consumption),
+                "regime_probs": frozendict({"alive": jnp.array(1.0)}),
+            }
+        )
 
     with pytest.raises(InvalidValueFunctionError) as exc_info:
         validate_V(

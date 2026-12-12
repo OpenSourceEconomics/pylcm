@@ -14,7 +14,7 @@ façade stays a thin re-export that pulls in no numerical engine modules.
 import functools
 import inspect
 import logging
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, fields, replace
 from typing import ClassVar, cast
 
@@ -768,13 +768,16 @@ class NNBEGM(TwoMarginSolver):
             )
         )
 
-        branch_aggregation_by_period = {
-            period: _resolve_branch_fixed_cost(
-                aggregator=bound.branch_aggregator,
-                context=resolved_by_period[period],
-            )
-            for period in adjuster_by_period
-        }
+        branch_aggregation_by_period = frozendict(
+            {
+                period: _resolve_branch_fixed_cost(
+                    aggregator=bound.branch_aggregator,
+                    context=resolved_by_period[period],
+                )
+                for period in adjuster_by_period
+            }
+        )
+
         period_kernels = frozendict(
             {
                 period: build_kernel(
@@ -1610,26 +1613,30 @@ class _NNBEGMPeriodKernel:
         """
         state_shape = candidate_inner_action.shape[1:]
         n_state_axes = len(state_names)
-        state_inputs = {
-            name: jnp.asarray(state_action_space.states[name]).reshape(
-                (1,) * axis
-                + (jnp.asarray(state_action_space.states[name]).shape[0],)
-                + (1,) * (n_state_axes - axis - 1)
-            )
-            for axis, name in enumerate(state_names)
-        }
+        state_inputs = frozendict(
+            {
+                name: jnp.asarray(state_action_space.states[name]).reshape(
+                    (1,) * axis
+                    + (jnp.asarray(state_action_space.states[name]).shape[0],)
+                    + (1,) * (n_state_axes - axis - 1)
+                )
+                for axis, name in enumerate(state_names)
+            }
+        )
         if discrete_action_names:
             if candidate_discrete_actions is None:
                 raise ValueError("NNBEGM discrete replay is missing candidate codes.")
-            discrete_inputs = {
-                name: candidate_discrete_actions[:, position].reshape(
-                    (candidate_inner_action.shape[0],) + (1,) * n_state_axes
-                )
-                for position, name in enumerate(discrete_action_names)
-            }
+            discrete_inputs = frozendict(
+                {
+                    name: candidate_discrete_actions[:, position].reshape(
+                        (candidate_inner_action.shape[0],) + (1,) * n_state_axes
+                    )
+                    for position, name in enumerate(discrete_action_names)
+                }
+            )
         else:
-            discrete_inputs = {}
-        params = dict(regime_kernel_params(flat_params, regime_name=self.regime_name))
+            discrete_inputs = frozendict({})
+        params = regime_kernel_params(flat_params, regime_name=self.regime_name)
         accepted = inspect.signature(self.outer_target_function).parameters
 
         bind = _OuterTargetArguments(
@@ -1725,13 +1732,13 @@ class _OuterTargetArguments:
     through a map defined per solve.
     """
 
-    params: Mapping[str, EconFunctionArg]
+    params: FlatRegimeParams
     """The regime's flat parameters at this period."""
 
-    state_inputs: Mapping[StateName, EconFunctionArg]
+    state_inputs: frozendict[StateName, EconFunctionArg]
     """The state grids, each broadcast onto its own axis of the candidate bank."""
 
-    discrete_inputs: Mapping[ActionName, EconFunctionArg]
+    discrete_inputs: frozendict[ActionName, EconFunctionArg]
     """The candidate discrete-action codes, or empty for a continuous-only regime."""
 
     inner_action: ActionName
@@ -2359,7 +2366,7 @@ def _nnbegm_query_period_groups(
     context: SolverBuildContext,
     query_model: NBEGMQueryModel | None,
     outer_search: OuterSearch,
-) -> tuple[Mapping[str, NBEGMQueryModel] | None, dict[Hashable, list[int]]]:
+) -> tuple[frozendict[str, NBEGMQueryModel] | None, dict[Hashable, list[int]]]:
     """Validate canonical inner authorities and group periods by their real targets."""
     inner_models = None
     if query_model is not None:
@@ -2444,7 +2451,7 @@ def _merge_nnbegm_reader_contracts(
 
 def _bind_nnbegm_keeper_query_model(
     *,
-    inner_models: Mapping[str, NBEGMQueryModel] | None,
+    inner_models: frozendict[str, NBEGMQueryModel] | None,
     representative_period: int,
 ) -> NBEGMQueryModel | None:
     """Bind the canonical keeper once to its proved group's period pool."""
@@ -3061,7 +3068,7 @@ def _branch_scale_check(
     *,
     regime_name: RegimeName,
     ages: TimeAxis,
-    branch_aggregation_by_period: Mapping[
+    branch_aggregation_by_period: frozendict[
         int, tuple[UniformObservedFixedCost | None, Callable[..., FloatND] | None]
     ],
 ) -> ParamCheck | None:
@@ -3074,11 +3081,15 @@ def _branch_scale_check(
     Returns `None` when no period aggregates a fixed cost, so a deterministic
     regime carries no check at all.
     """
+    # Ascending, so a failing check names the earliest period out of support.
     periods = tuple(
-        period
-        for period, (fixed_cost, _) in branch_aggregation_by_period.items()
-        if fixed_cost is not None
+        sorted(
+            period
+            for period, (fixed_cost, _) in branch_aggregation_by_period.items()
+            if fixed_cost is not None
+        )
     )
+
     if not periods:
         return None
 
@@ -3098,7 +3109,7 @@ def _fail_if_branch_scale_outside_support(
     *,
     regime_name: RegimeName,
     periods: tuple[int, ...],
-    branch_aggregation_by_period: Mapping[
+    branch_aggregation_by_period: frozendict[
         int, tuple[UniformObservedFixedCost | None, Callable[..., FloatND] | None]
     ],
     regime_params: FlatRegimeParams,

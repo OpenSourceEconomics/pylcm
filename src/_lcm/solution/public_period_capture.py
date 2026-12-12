@@ -9,11 +9,12 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import NoReturn
+from typing import Annotated, NoReturn
 
 import jax
 import jaxlib
 import numpy as np
+from beartype.vale import IsInstance
 from jaxlib import (
     _hlo,  # ty: ignore[missing-module-member] - installed native API has no stub
 )
@@ -38,11 +39,19 @@ _GRID_SEARCH_ROUTE = "_lcm.solution.grid_search._GridSearchPeriodKernel"
 
 # What `plain_metadata` converts: an enum, a dataclass instance, a mapping keyed
 # by name or number, a sequence, a set of names or numbers, or a JSON scalar.
+# The source identity of a public `PeriodCapture`, which freezes the
+# `Mapping` it is given to a `frozendict`.
+type SourceIdentity = Annotated[
+    Mapping[str, str],  # noqa: EMA001 - the field of the public PeriodCapture
+    IsInstance[frozendict],
+]
+
 type _Metadata = (
     enum.Enum
     | DataclassInstance
-    | Mapping[str, _Metadata]
-    | Mapping[int, _Metadata]
+    | frozendict[str, _Metadata]
+    | dict[str, _Metadata]
+    | frozendict[int, _Metadata]
     | tuple[_Metadata, ...]
     | list[_Metadata]
     | set[str | int]
@@ -68,7 +77,7 @@ class CaptureContext:
     """Carry validated selection and identities through the ordinary solve chain."""
 
     request: PeriodCapture
-    identity: Mapping[str, JSONValue]
+    identity: dict[str, JSONValue]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -82,7 +91,7 @@ class CapturedEntry:
 def prepare_period_capture(
     *,
     request: PeriodCapture,
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
     model_fingerprint: str,
@@ -113,7 +122,7 @@ def prepare_period_capture(
 def validate_capture_route(
     *,
     periods: tuple[tuple[str, int], ...],
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
 ) -> None:
@@ -140,7 +149,7 @@ def period_identity(
     *,
     model_fingerprint: str,
     params_fingerprint: str,
-    source_identity: Mapping[str, str],
+    source_identity: SourceIdentity,
     execution: ResolvedExecution,
 ) -> dict[str, JSONValue]:
     """Bind mathematical identity separately from strict execution provenance."""
@@ -193,8 +202,8 @@ def capture_public_entry(
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
     compiled_cores: frozendict[str, PlannedCore],
-    admission: Mapping[str, Mapping[str, int | None]],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    admission: frozendict[str, frozendict[str, int | None]],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> CapturedEntry | None:
     """Commit numerical entry inputs before the selected adapter is dispatched.
 
@@ -476,7 +485,7 @@ def plain_metadata(value: _Metadata) -> JSONValue:
             field.name: plain_metadata(getattr(value, field.name))
             for field in dataclasses.fields(value)
         }
-    if isinstance(value, Mapping):
+    if isinstance(value, dict | frozendict):
         return {str(key): plain_metadata(item) for key, item in value.items()}
     if isinstance(value, (tuple, list, set, frozenset)):
         items = sorted(value) if isinstance(value, (set, frozenset)) else value

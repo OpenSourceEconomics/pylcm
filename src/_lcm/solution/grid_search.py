@@ -19,7 +19,7 @@ import functools
 import inspect
 import logging
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, cast
@@ -865,7 +865,7 @@ def _value_read(
 
 
 def _value_argument(
-    values: Mapping[RegimeName, ValueTemplate],
+    values: frozendict[RegimeName, ValueTemplate],
 ) -> PytreeValue | ShapeDtypePytree:
     """Pass a per-regime value mapping as one program argument.
 
@@ -930,7 +930,7 @@ class _GridSearchArgumentBuilder:
         *,
         next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
         edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None,
-    ) -> Mapping[RegimeName, ValueTemplate]:
+    ) -> frozendict[RegimeName, ValueTemplate]:
         """Replace gated targets' raw values with their continuation objects."""
         if not self.edge_target_regimes:
             return next_regime_to_V_arr

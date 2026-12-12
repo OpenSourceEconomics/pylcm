@@ -2,7 +2,7 @@
 
 import hashlib
 import logging
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.regime_building.processing import Regime
@@ -43,7 +43,7 @@ def lower_period_candidate(
     retention: ResultRetention,
     persistable_artifact_refs: frozenset[ArtifactRef],
     program_fingerprint: str,
-    authority: Mapping[str, LoweringDescriptor],
+    authority: frozendict[str, LoweringDescriptor],
     logger: logging.Logger,
 ) -> LoweredPeriodCandidate:
     """Resolve the unchanged graph, then lower only the exact requested primary.
@@ -194,7 +194,7 @@ def _initial_wave_fanout(
     rank: int,
     execution: ResolvedExecution,
     frontier: _LazyCandidateFrontier,
-    keys: Mapping[_CoreCandidate, Hashable],
+    keys: dict[_CoreCandidate, Hashable],
     selected: _CoreCandidate,
 ) -> int | None:
     """Count the provable first unbudgeted wave, otherwise report unavailable.

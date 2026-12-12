@@ -1,6 +1,6 @@
 """Model-authoritative preflight for built-in simulation-policy artifacts."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from fractions import Fraction
 
 import numpy as np
@@ -659,7 +659,7 @@ def _validate_float_array_dtypes(
 
 def _axis_lengths_for_period(
     *,
-    lengths_by_period: Mapping[int, tuple[int, ...]],
+    lengths_by_period: frozendict[int, tuple[int, ...]],
     period: int,
     label: str,
 ) -> tuple[int, ...]:

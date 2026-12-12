@@ -56,10 +56,10 @@ class _ProbeFillKwargs(TypedDict):
     fill: float
     int_arg_names: frozenset[ReferenceName]
     array_float_arg_names: NotRequired[frozenset[ReferenceName]]
-    array_arg_ranks: NotRequired[Mapping[str, int]]
+    array_arg_ranks: NotRequired[frozendict[str, int]]
     bool_arg_names: NotRequired[frozenset[ReferenceName]]
     mapping_leaf_arg_names: NotRequired[frozenset[ReferenceName]]
-    param_values: NotRequired[Mapping[QualifiedName, ParamsLeaf]]
+    param_values: NotRequired[frozendict[QualifiedName, ParamsLeaf]]
     array_floats: NotRequired[bool]
     array_rank: NotRequired[int]
     leaf_rank: NotRequired[int]
@@ -122,20 +122,20 @@ def _reads_repeal_age_as_float(repeal_age: ScalarFloat) -> FloatND:
 
 def test_array_float_arg_names_includes_an_array_typed_param() -> None:
     """A leaf param annotated as a 1-D array is marked for unit-1D fill."""
-    names = _array_float_arg_names(functions={"table_term": _table_term})
+    names = _array_float_arg_names(functions=frozendict({"table_term": _table_term}))
     assert "schedule" in names
 
 
 def test_array_float_arg_names_excludes_a_scalar_typed_param() -> None:
     """A leaf param annotated as a 0-d scalar is never marked for array fill."""
-    names = _array_float_arg_names(functions={"rate_term": _rate_term})
+    names = _array_float_arg_names(functions=frozendict({"rate_term": _rate_term}))
     assert "rate_of_return" not in names
 
 
 def test_array_float_arg_names_lets_a_scalar_annotation_win_on_conflict() -> None:
     """A param any consumer annotates 0-d stays scalar (else its contract breaks)."""
     names = _array_float_arg_names(
-        functions={"a": _reads_rate_as_scalar, "b": _reads_rate_as_array}
+        functions=frozendict({"a": _reads_rate_as_scalar, "b": _reads_rate_as_array})
     )
     assert "rate_of_return" not in names
 
@@ -164,7 +164,9 @@ def test_probe_fill_keeps_an_unclassified_float_arg_scalar() -> None:
 
 def test_annotated_int_arg_names_includes_a_rank_polymorphic_int_param() -> None:
     """A DAG intermediate annotated `IntND` is marked for an integer fill."""
-    names = _annotated_int_arg_names(functions={"reads": _reads_insurance_code})
+    names = _annotated_int_arg_names(
+        functions=frozendict({"reads": _reads_insurance_code})
+    )
     assert "insurance_status" in names
 
 
@@ -175,13 +177,13 @@ def test_annotated_int_arg_names_includes_a_scalar_int_param() -> None:
     an ordinary flat param whose only declaration of integer-ness is its
     annotation.
     """
-    names = _annotated_int_arg_names(functions={"reads": _reads_repeal_age})
+    names = _annotated_int_arg_names(functions=frozendict({"reads": _reads_repeal_age}))
     assert "repeal_age" in names
 
 
 def test_annotated_int_arg_names_excludes_a_float_param() -> None:
     """A float-annotated parameter is never marked for an integer fill."""
-    names = _annotated_int_arg_names(functions={"rate_term": _rate_term})
+    names = _annotated_int_arg_names(functions=frozendict({"rate_term": _rate_term}))
     assert "rate_of_return" not in names
 
 
@@ -192,7 +194,7 @@ def test_annotated_int_arg_names_lets_a_float_annotation_win_on_conflict() -> No
     disagree is left to the float default rather than guessed at.
     """
     names = _annotated_int_arg_names(
-        functions={"a": _reads_repeal_age, "b": _reads_repeal_age_as_float}
+        functions=frozendict({"a": _reads_repeal_age, "b": _reads_repeal_age_as_float})
     )
     assert "repeal_age" not in names
 
@@ -239,7 +241,9 @@ def _reads_a_schedule(*, income: FloatND, tax_schedule: MappingLeaf) -> FloatND:
 
 def test_annotated_mapping_leaf_arg_names_includes_a_schedule_param() -> None:
     """A parameter annotated `MappingLeaf` is marked for a mapping-leaf fill."""
-    names = _annotated_mapping_leaf_arg_names(functions={"tax": _reads_a_schedule})
+    names = _annotated_mapping_leaf_arg_names(
+        functions=frozendict({"tax": _reads_a_schedule})
+    )
     assert "tax_schedule" in names
 
 
@@ -254,7 +258,9 @@ def test_annotated_mapping_leaf_arg_names_reads_a_stringified_annotation() -> No
         return jnp.asarray(0.0)
 
     _composed.__annotations__ = {"tax_schedule": "MappingLeaf"}
-    names = _annotated_mapping_leaf_arg_names(functions={"composed": _composed})
+    names = _annotated_mapping_leaf_arg_names(
+        functions=frozendict({"composed": _composed})
+    )
     assert "tax_schedule" in names
 
 
@@ -270,14 +276,16 @@ def test_annotated_mapping_leaf_arg_names_ignores_an_unresolvable_annotation() -
 
     _composed.__annotations__ = {"tax_schedule": "SomeTypeThePr obeCannotResolve"}
     names = _annotated_mapping_leaf_arg_names(
-        functions={"declared": _reads_a_schedule, "composed": _composed}
+        functions=frozendict({"declared": _reads_a_schedule, "composed": _composed})
     )
     assert "tax_schedule" in names
 
 
 def test_annotated_mapping_leaf_arg_names_excludes_an_array_param() -> None:
     """An array-annotated parameter is never marked for a mapping-leaf fill."""
-    names = _annotated_mapping_leaf_arg_names(functions={"table": _table_term})
+    names = _annotated_mapping_leaf_arg_names(
+        functions=frozendict({"table": _table_term})
+    )
     assert "schedule" not in names
 
 
@@ -361,20 +369,24 @@ def _reads_the_flag_as_float(crossed_threshold: ScalarFloat) -> FloatND:
 
 def test_annotated_bool_arg_names_includes_a_boolean_param() -> None:
     """A DAG intermediate annotated `ScalarBool` is marked for a boolean fill."""
-    names = _annotated_bool_arg_names(functions={"eligible": _reads_a_threshold_flag})
+    names = _annotated_bool_arg_names(
+        functions=frozendict({"eligible": _reads_a_threshold_flag})
+    )
     assert "crossed_threshold" in names
 
 
 def test_annotated_bool_arg_names_excludes_a_float_param() -> None:
     """A float-annotated parameter is never marked for a boolean fill."""
-    names = _annotated_bool_arg_names(functions={"rate_term": _rate_term})
+    names = _annotated_bool_arg_names(functions=frozendict({"rate_term": _rate_term}))
     assert "rate_of_return" not in names
 
 
 def test_annotated_bool_arg_names_lets_a_float_annotation_win_on_conflict() -> None:
     """A param any consumer annotates float keeps its float fill."""
     names = _annotated_bool_arg_names(
-        functions={"a": _reads_a_threshold_flag, "b": _reads_the_flag_as_float}
+        functions=frozendict(
+            {"a": _reads_a_threshold_flag, "b": _reads_the_flag_as_float}
+        )
     )
     assert "crossed_threshold" not in names
 
@@ -385,7 +397,9 @@ def test_annotated_int_arg_names_excludes_a_boolean_param() -> None:
     JAX admits a boolean where an integer is expected, but the runtime type
     contract does not, and an integer fill violates the declared annotation.
     """
-    names = _annotated_int_arg_names(functions={"eligible": _reads_a_threshold_flag})
+    names = _annotated_int_arg_names(
+        functions=frozendict({"eligible": _reads_a_threshold_flag})
+    )
     assert "crossed_threshold" not in names
 
 
@@ -438,13 +452,17 @@ def _reads_the_same_table_with_one_index(
 
 def test_indexed_arg_ranks_reads_a_two_index_table_as_two_axes() -> None:
     """A parameter its consumer subscripts with two indices is filled 2-D."""
-    ranks = _indexed_arg_ranks(functions={"benefit": _reads_a_two_index_table})
+    ranks = _indexed_arg_ranks(
+        functions=frozendict({"benefit": _reads_a_two_index_table})
+    )
     assert ranks["table"] == 2
 
 
 def test_indexed_arg_ranks_reads_a_one_index_row_as_one_axis() -> None:
     """A parameter its consumer subscripts with one index is filled 1-D."""
-    ranks = _indexed_arg_ranks(functions={"benefit": _reads_a_one_index_row})
+    ranks = _indexed_arg_ranks(
+        functions=frozendict({"benefit": _reads_a_one_index_row})
+    )
     assert ranks["row"] == 1
 
 
@@ -455,10 +473,12 @@ def test_indexed_arg_ranks_takes_the_deepest_read_across_consumers() -> None:
     one-axis fill could not carry the deeper read at all.
     """
     ranks = _indexed_arg_ranks(
-        functions={
-            "shallow": _reads_the_same_table_with_one_index,
-            "deep": _reads_a_two_index_table,
-        }
+        functions=frozendict(
+            {
+                "shallow": _reads_the_same_table_with_one_index,
+                "deep": _reads_a_two_index_table,
+            }
+        )
     )
     assert ranks["table"] == 2
 
@@ -472,7 +492,7 @@ def test_indexed_arg_ranks_keys_a_renamed_parameter_by_its_signature_name() -> N
     qualified = rename_arguments(
         _reads_a_two_index_table, mapper={"table": "benefit__table"}
     )
-    ranks = _indexed_arg_ranks(functions={"benefit": qualified})
+    ranks = _indexed_arg_ranks(functions=frozendict({"benefit": qualified}))
     assert ranks["benefit__table"] == 2
 
 
@@ -483,7 +503,7 @@ def test_probe_fill_takes_an_array_arg_rank_from_the_inferred_ranks() -> None:
         fill=1.0,
         int_arg_names=frozenset(),
         array_float_arg_names=frozenset({"schedule"}),
-        array_arg_ranks={"schedule": 2},
+        array_arg_ranks=frozendict({"schedule": 2}),
     )
     assert jnp.shape(table) == (1, 1)
 
@@ -499,7 +519,7 @@ def test_probe_fill_leaves_a_scalar_arg_zero_d_despite_an_inferred_rank() -> Non
         fill=1.0,
         int_arg_names=frozenset(),
         array_float_arg_names=frozenset({"schedule"}),
-        array_arg_ranks={"rate_of_return": 2},
+        array_arg_ranks=frozendict({"rate_of_return": 2}),
     )
     assert jnp.ndim(scalar) == 0
 
@@ -568,7 +588,11 @@ def test_annotation_source_functions_includes_a_reachable_target_regime() -> Non
         functions=frozendict({}),
         transitions=frozendict({"retired": frozendict({})}),
         user_regimes=frozendict(
-            {"retired": _FakeRegime(functions={"eligible": _reads_a_threshold_flag})}
+            {
+                "retired": _FakeRegime(
+                    functions=frozendict({"eligible": _reads_a_threshold_flag})
+                )
+            }
         ),
     )
     assert "crossed_threshold" in _annotated_bool_arg_names(functions=sources)
@@ -585,8 +609,10 @@ def test_annotation_source_functions_skips_an_unreachable_regime() -> None:
         transitions=frozendict({"retired": frozendict({})}),
         user_regimes=frozendict(
             {
-                "retired": _FakeRegime(functions={}),
-                "working": _FakeRegime(functions={"eligible": _reads_a_threshold_flag}),
+                "retired": _FakeRegime(functions=frozendict({})),
+                "working": _FakeRegime(
+                    functions=frozendict({"eligible": _reads_a_threshold_flag})
+                ),
             }
         ),
     )
@@ -600,7 +626,9 @@ def test_annotated_arg_names_also_key_a_parameter_by_its_processed_name() -> Non
     and the probe fills the composed DAG's leaves, so the classification has to
     answer to the qualified spelling as well as the declared one.
     """
-    names = _annotated_bool_arg_names(functions={"eligible": _reads_a_threshold_flag})
+    names = _annotated_bool_arg_names(
+        functions=frozendict({"eligible": _reads_a_threshold_flag})
+    )
     assert "eligible__crossed_threshold" in names
 
 

@@ -10,7 +10,7 @@ immediate error naming the regime and period rather than a silent loss, so a
 producer-side artifact without its engine reader cannot ship.
 """
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import cast
 
@@ -103,7 +103,7 @@ def consume_kernel_output(
     continuation_key: ArtifactKey | None,
     regime_name: RegimeName,
     period: int,
-    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = (frozendict({})),
+    artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority] = frozendict({}),
 ) -> ConsumedKernelOutput:
     """Read one kernel's output by declared key; refuse anything without a reader.
 
@@ -272,7 +272,7 @@ def _consume_declared_artifacts(
     *,
     channel: ArtifactChannel,
     artifacts: dict[ArtifactKey, ArtifactPayload],
-    authorities: Mapping[ArtifactKey, ArtifactAuthority],
+    authorities: frozendict[ArtifactKey, ArtifactAuthority],
     regime_name: RegimeName,
     period: int,
 ) -> frozendict[ArtifactKey, ArtifactPayload]:

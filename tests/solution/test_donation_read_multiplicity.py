@@ -301,7 +301,7 @@ class _LeafReadingSolver(Solver):
                         source_regime="alive",
                         source_period=period,
                         core_key="main",
-                        argument_by_leaf={("count",): argument},
+                        argument_by_leaf=frozendict({("count",): argument}),
                     )
                 )
             ),
@@ -328,7 +328,7 @@ class _LeafReadingSolver(Solver):
                     source_regime="alive",
                     source_period=period,
                     core_key="sibling",
-                    argument_by_leaf={("count",): "other"},
+                    argument_by_leaf=frozendict({("count",): "other"}),
                 )
             ),
             output_roles=OutputRole.VALUE,

@@ -36,12 +36,12 @@ _DEFAULT_MAX_ENTRIES = 4
 type _SchemaTree = (
     PytreeValue
     | ShapeDtypePytree
-    | Mapping[RegimeName, ValueTemplate]
-    | Mapping[tuple[RegimeName, RegimeName], ValueTemplate]
+    | frozendict[RegimeName, ValueTemplate]
+    | frozendict[tuple[RegimeName, RegimeName], ValueTemplate]
 )
 
 # An execution-policy value `frozen_policy` renders: a number, string, Boolean,
-# enum member or `None`, a dataclass, or a mapping, sequence or set of these.
+# enum member or `None`, a dataclass, or a frozendict, sequence or set of these.
 type _PolicyValue = (
     str
     | int
@@ -49,7 +49,7 @@ type _PolicyValue = (
     | bool
     | Enum
     | DataclassInstance
-    | Mapping[str, _PolicyValue]
+    | frozendict[str, _PolicyValue]
     | list[_PolicyValue]
     | tuple[_PolicyValue, ...]
     | set[_PolicyValue]

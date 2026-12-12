@@ -532,7 +532,7 @@ def _reading_kernels(
     function: Callable[..., PytreeValue],
     argument_builder: Callable[[CoreBuildContext], Mapping[ReferenceName, PytreeValue]],
     template: _Carry | _TwoLeafCarry,
-    argument_by_leaf: Mapping[tuple[str, ...], str],
+    argument_by_leaf: frozendict[tuple[str, ...], str],
     donation_candidates: tuple[str, ...],
 ) -> SolutionKernels:
     """One dense reading program per active period, over the declared leaves.
@@ -598,7 +598,7 @@ class _ReadingSolver(Solver):
             function=_value_from_count,
             argument_builder=_reading_arguments,
             template=_Carry(count=jnp.zeros(())),
-            argument_by_leaf={("count",): "count"},
+            argument_by_leaf=frozendict({("count",): "count"}),
             donation_candidates=self.donation_candidates,
         )
 
@@ -619,7 +619,7 @@ class _TwoLeafReadingSolver(_ReadingSolver):
             function=_value_from_two_counts,
             argument_builder=_two_leaf_reading_arguments,
             template=_TwoLeafCarry(count=jnp.zeros(()), echo=jnp.zeros(())),
-            argument_by_leaf={("count",): "count", ("echo",): "echo"},
+            argument_by_leaf=frozendict({("count",): "count", ("echo",): "echo"}),
             donation_candidates=self.donation_candidates,
         )
 

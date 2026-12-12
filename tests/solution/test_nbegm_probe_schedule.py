@@ -178,7 +178,7 @@ def _counting_model(
         regime_name: RegimeName,
         probe_arguments: nbegm_module._ProbeArguments,
         probe_failure: Literal["reject", "assume_declared"] = "reject",
-        derivative_programs: Mapping[
+        derivative_programs: frozendict[
             nbegm_module._ContinuationLaw, nbegm_module._LawProbeProgram
         ]
         | None = None,

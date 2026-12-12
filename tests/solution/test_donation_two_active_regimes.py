@@ -86,7 +86,7 @@ class _DonatedKwargs(TypedDict):
 class _ExtraKernelKwargs(TypedDict):
     regime_name: NotRequired[RegimeName]
     next_edge_to_V_arr: NotRequired[Mapping[backward_induction._EdgeKey, FloatND]]
-    period_solution: NotRequired[Mapping[RegimeName, FloatND]]
+    period_solution: NotRequired[dict[RegimeName, FloatND]]
     retain_replay: NotRequired[bool]
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
 
@@ -261,7 +261,7 @@ class _CounterSolver(Solver):
                         source_regime=regime_name,
                         source_period=period,
                         core_key="main",
-                        argument_by_leaf={("count",): "count"},
+                        argument_by_leaf=frozendict({("count",): "count"}),
                     )
                 ),
                 output_roles=(

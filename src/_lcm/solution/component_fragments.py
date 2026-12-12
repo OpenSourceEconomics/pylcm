@@ -25,7 +25,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
@@ -212,7 +212,7 @@ class _BytesWriter:
         path.write_bytes(self.payload)
 
 
-def array_checksum(*, identity: Mapping[str, JSONValue], array: np.ndarray) -> str:
+def array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
     """Hash one array together with its logical address and representation."""
     return _array_checksum(identity=dict(identity), array=np.ascontiguousarray(array))
 
@@ -221,9 +221,9 @@ def array_checksum(*, identity: Mapping[str, JSONValue], array: np.ndarray) -> s
 class _FragmentWriter:
     """Write one fragment without retaining its arrays in a function closure."""
 
-    header: Mapping[str, JSONValue]
+    header: dict[str, JSONValue]
     coordinates: tuple[Coordinate, ...]
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]]
+    values: dict[int, frozendict[Coordinate, np.ndarray]]
     panel: FragmentPanel | None
 
     def __call__(self, path: Path) -> None:
@@ -240,9 +240,9 @@ class _FragmentWriter:
 def write_fragment(
     *,
     path: Path,
-    header: Mapping[str, JSONValue],
+    header: dict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]],
+    values: dict[int, frozendict[Coordinate, np.ndarray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Publish one job's fragment at `path` through an atomic rename.
@@ -289,9 +289,9 @@ def read_fragment(*, path: Path) -> Fragment:
 def _write_fragment_file(
     *,
     path: Path,
-    header: Mapping[str, JSONValue],
+    header: dict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]],
+    values: dict[int, frozendict[Coordinate, np.ndarray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Write the complete fragment to a path that is not yet public."""
@@ -309,7 +309,7 @@ def _write_fragment_file(
         for code, blocks in values.items():
             for (period, regime), block in blocks.items():
                 address = f"{len(value_entries):06d}"
-                identity = {
+                identity: dict[str, JSONValue] = {
                     "kind": "value",
                     "code": int(code),
                     "step": int(period),
@@ -372,7 +372,7 @@ def _write_leaf(
     *,
     group: h5py.Group,
     address: str,
-    identity: Mapping[str, JSONValue],
+    identity: dict[str, JSONValue],
     array: np.ndarray,
 ) -> dict[str, JSONValue]:
     """Write one array and return its manifest entry."""
@@ -534,7 +534,7 @@ def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:
 
 
 def _read_leaf(
-    *, path: Path, file: h5py.File, entry: Mapping[str, JSONValue], listed: set[str]
+    *, path: Path, file: h5py.File, entry: dict[str, JSONValue], listed: set[str]
 ) -> np.ndarray:
     """Read one listed array and verify its shape, dtype and checksum."""
     name = str(entry["dataset"])
@@ -557,7 +557,7 @@ def _read_leaf(
         or not isinstance(checksum, str)
         or len(checksum) != _SHA256_HEX_LENGTH
         or array_checksum(
-            identity=cast("Mapping[str, JSONValue]", entry["identity"]), array=array
+            identity=cast("dict[str, JSONValue]", entry["identity"]), array=array
         )
         != checksum
     ):
@@ -570,7 +570,7 @@ def _read_leaf(
 
 
 def _read_panel(
-    *, path: Path, file: h5py.File, entry: Mapping[str, JSONValue], listed: set[str]
+    *, path: Path, file: h5py.File, entry: dict[str, JSONValue], listed: set[str]
 ) -> FragmentPanel:
     """Read and verify a fragment's simulated rows."""
     rows = _read_leaf(

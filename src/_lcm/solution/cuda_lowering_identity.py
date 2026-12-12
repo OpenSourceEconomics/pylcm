@@ -9,7 +9,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
 from types import ModuleType
@@ -34,9 +33,9 @@ def capture_cuda_lowering_identity(
     *,
     root: Path,
     native_directory: Path,
-    manifest: Mapping[str, JSONValue],
+    manifest: dict[str, JSONValue],
     hatch_build: ModuleType,
-) -> Mapping[str, JSONValue]:
+) -> frozendict[str, JSONValue]:
     """Bind actual single-device CUDA placement, loaded plugin and native bytes."""
     try:
         devices = tuple(jax.devices())
@@ -60,7 +59,7 @@ def capture_cuda_lowering_identity(
         if "libcertified_affine_ffi_cuda.so" not in libraries:
             raise ExecutionPlanningError("Native payload has no CUDA library.")
         inputs = manifest["inputs"]
-        if not isinstance(inputs, Mapping):
+        if not isinstance(inputs, dict):
             raise ExecutionPlanningError("Native build inputs are not a mapping.")
         return frozendict(
             {
@@ -125,7 +124,7 @@ def _tool_identity(command: JSONValue) -> tuple[str, str, str, str]:
     return command, str(origin), str(real_file), _sha256(real_file)
 
 
-def _capture_cuda_runtime(*, native_directory: Path) -> Mapping[str, JSONValue]:
+def _capture_cuda_runtime(*, native_directory: Path) -> frozendict[str, JSONValue]:
     packages, pjrt_libraries = _capture_cuda_packages()
     loaded_paths = _loaded_libraries()
     native_cuda = (native_directory / "libcertified_affine_ffi_cuda.so").resolve(

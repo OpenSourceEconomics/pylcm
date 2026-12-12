@@ -155,11 +155,11 @@ class _DispatchCallback(Protocol):
         ],
         logger: logging.Logger,
         next_edge_to_V_arr: frozendict[engine._EdgeKey, engine.FloatND],
-        period_solution: Mapping[engine.RegimeName, engine.FloatND],
+        period_solution: dict[engine.RegimeName, engine.FloatND],
         retain_replay: bool,
         selected_artifact_keys: frozenset[engine.ArtifactKey],
         period_capture: engine.CaptureContext | None = ...,
-        captured_admission: Mapping[str, Mapping[str, int | None]] = ...,
+        captured_admission: frozendict[str, frozendict[str, int | None]] = ...,
     ) -> engine.KernelOutput: ...
 
 

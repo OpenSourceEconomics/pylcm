@@ -12,7 +12,7 @@ value back, wherever the solve stores them.
 
 import dataclasses
 import logging
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -23,6 +23,7 @@ import jax.numpy as jnp
 
 from _lcm.engine import Regime, StateActionSpace
 from _lcm.params.edges import regime_kernel_params
+from _lcm.persistence.solution import DiskValueEntry
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.solution.feasibility import ContinuationReadCounts, FeasibilityCounts
 from _lcm.solution.host_values import device_read_view
@@ -31,7 +32,6 @@ from _lcm.time import TimeAxis, coordinate_kind
 from _lcm.transition_plans import InterpolationBasisInfo
 from _lcm.typing import FlatParams, PeriodToRegimeToVArr, RegimeName
 from _lcm.utils.logging import v_array_has_inf, v_array_has_nan
-from lcm._solver_api.entries import _LazyEntry
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.typing import BoolND, FloatND, IntND, StateName
 
@@ -97,9 +97,13 @@ def emit_component_feasibility_warnings(
     if logger.isEnabledFor(logging.WARNING):
         _warn_inf_rows(
             logger=logger,
+            # Printed, so in a canonical order: the solve's direction, then by name.
             diagnostic_rows=[
                 dataclasses.replace(row, feasibility_counts=value)
-                for row, value in counts.items()
+                for row, value in sorted(
+                    counts.items(),
+                    key=lambda item: (-item[0].period, item[0].regime_name),
+                )
             ],
             scope=scope,
         )
@@ -317,7 +321,7 @@ def period_nan_error(
     period: int,
     period_values: frozendict[RegimeName, FloatND],
     next_values: frozendict[RegimeName, FloatND],
-    stored_values: Mapping[int, Mapping[RegimeName, FloatND | _LazyEntry]],
+    stored_values: dict[int, frozendict[RegimeName, FloatND | DiskValueEntry]],
     store_on_host: bool,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
@@ -339,7 +343,7 @@ def period_nan_error(
             rows.insert(0, row)
     if not rows:
         return None
-    partial = {**stored_values, period: period_values}
+    partial = frozendict({**stored_values, period: period_values})
     try:
         _raise_first_nan_row(
             logger=logger,
@@ -348,7 +352,7 @@ def period_nan_error(
             partial_solution=(
                 device_read_view(values=partial)
                 if store_on_host
-                else cast("PeriodToRegimeToVArr", frozendict(partial))
+                else cast("PeriodToRegimeToVArr", partial)
             ),
             regimes=regimes,
             flat_params=flat_params,
@@ -417,14 +421,10 @@ def _raise_at(
     # values the failing solve never saw.
     state_action_space = dataclasses.replace(
         state_action_space,
-        states=frozendict(
-            dict(
-                _states_for_period(
-                    regime=regime,
-                    state_action_space=state_action_space,
-                    period=row.period,
-                )
-            )
+        states=_states_for_period(
+            regime=regime,
+            state_action_space=state_action_space,
+            period=row.period,
         ),
     )
     next_regime_to_V_arr = _reconstruct_next_regime_to_V_arr(
@@ -456,7 +456,7 @@ def _raise_at(
         flat_params=effective_regime_params,
         period=row.period,
         time_kind=row.time_kind,
-        entered_process_names=tuple(
+        entered_process_names=frozenset(
             law.next_state_name.removeprefix("next_")
             for plan in regime.solution.transition_plans.values()
             for law in plan.outputs.values()
@@ -467,7 +467,7 @@ def _raise_at(
 
 def _states_for_period(
     *, regime: Regime, state_action_space: StateActionSpace, period: int
-) -> Mapping[StateName, FloatND | IntND]:
+) -> frozendict[StateName, FloatND | IntND]:
     """Current-period state axes, overriding age-varying states with period-t nodes.
 
     For a regime with `AgeSpecializedGrid` states, replace the representative base
@@ -479,7 +479,7 @@ def _states_for_period(
     # getattr (not direct access) so a duck-typed mock regime without the field works.
     axes = getattr(regime.solution, "period_state_axes", None)
     if axes is not None and period in axes:
-        return {**state_action_space.states, **axes[period]}
+        return frozendict({**state_action_space.states, **axes[period]})
     return state_action_space.states
 
 

@@ -61,7 +61,7 @@ class _ExtraKernelKwargs(TypedDict):
     regime_name: NotRequired[RegimeName]
     logger: backward_induction.logging.Logger
     next_edge_to_V_arr: NotRequired[frozendict[backward_induction._EdgeKey, FloatND]]
-    period_solution: NotRequired[Mapping[RegimeName, FloatND]]
+    period_solution: NotRequired[dict[RegimeName, FloatND]]
     retain_replay: NotRequired[bool]
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
 

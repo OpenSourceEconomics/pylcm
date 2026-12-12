@@ -18,7 +18,7 @@ class ConsumeOutputKwargs(TypedDict):
     continuation_key: ArtifactKey | None
     regime_name: RegimeName
     period: int
-    artifact_authorities: NotRequired[Mapping[ArtifactKey, ArtifactAuthority]]
+    artifact_authorities: NotRequired[frozendict[ArtifactKey, ArtifactAuthority]]
 
 
 class PlanningKwargs(TypedDict):
@@ -272,19 +272,13 @@ class RunPeriodKernelKwargs(TypedDict):
     next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
-    period_solution: backward_induction.Mapping[
-        backward_induction.RegimeName, backward_induction.FloatND
-    ]
+    period_solution: dict[backward_induction.RegimeName, backward_induction.FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[backward_induction.ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[
-        backward_induction.Mapping[str, backward_induction.Mapping[str, int | None]]
-    ]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
     V_templates: NotRequired[
-        backward_induction.Mapping[
-            backward_induction.RegimeName, backward_induction.ValueTemplate
-        ]
+        frozendict[backward_induction.RegimeName, backward_induction.ValueTemplate]
     ]
 
 
@@ -373,6 +367,6 @@ class ValidateVKwargs(TypedDict):
     ]
     flat_params: NotRequired[value_validation.FlatRegimeParams | None]
     period: NotRequired[int | None]
-    entered_process_names: NotRequired[tuple[str, ...]]
+    entered_process_names: NotRequired[frozenset[str]]
     time_kind: NotRequired[Literal["age", "period"]]
     logger: NotRequired[value_validation.logging.Logger | None]
