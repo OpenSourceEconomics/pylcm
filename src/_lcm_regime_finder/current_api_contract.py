@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import functools
 from inspect import Signature
-from types import CodeType, FunctionType, MappingProxyType, ModuleType, UnionType
+from types import CodeType, FunctionType, ModuleType, UnionType
 from typing import TypeAliasType
 from .callable_identity import _code_digest, note_lost_source
 from .records import JSONValue
@@ -28,7 +28,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '9af6d48d9a3097d21b446dbd589b63fec9dc5e47869868ede3f0a868d6b7b5de'
+_TRANSITION_FILE = 'd75f29b3de85b51da0b4a1a001d3ffecba555181710b8fcc136c7b59e6fcdef7'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -490,7 +490,7 @@ def _native_cached_array_class(
     if type(metaclass) is not type or type(base) is not metaclass or type(resolved) is not metaclass:
         return False
     fields, bases, mro = (type.__getattribute__(resolved, name) for name in ('__dict__', '__bases__', '__mro__'))
-    return (type(fields) is MappingProxyType and all(type(key) is str for key in fields)
+    return (type(fields) is type(vars(type)) and all(type(key) is str for key in fields)
             and type(bases) is tuple and len(bases) == 1 and bases[0] is base
             and type(mro) is tuple and len(mro) == 3 and mro[0] is resolved and mro[1] is base and mro[2] is object
             and set(fields) == {'dtype', 'array_type', 'dim_str', 'dtypes', 'dims', 'index_variadic', '__module__', '__doc__'}

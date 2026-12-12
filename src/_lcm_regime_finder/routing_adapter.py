@@ -137,11 +137,10 @@ class DeclarationInterpreter:
 
 
 def _read_api_function(path, name):
-    """Parse the selected complete guard without requiring its Python 3.14 module.
+    """Parse the selected complete guard from a pinned source file or excerpt.
 
-    The supplied pinned module contains newer syntax elsewhere. Extraction is by
-    the requested top-level function name, with full-file and body hashes and
-    original line numbers. No alternate guard or copied rule is substituted.
+    The digest and locations describe the supplied file. The fixture provenance
+    records the original module digest and line range for an excerpt.
     """
     path = Path(path).resolve(); text = path.read_text(); lines = text.splitlines(True)
     matches = [i for i, line in enumerate(lines) if re.match(rf"^def {re.escape(name)}\s*\(", line)]

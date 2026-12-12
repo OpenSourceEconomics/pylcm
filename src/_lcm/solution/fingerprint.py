@@ -147,9 +147,8 @@ _PYTHON_IMPLEMENTATION_SEAL = (
 _BUILTIN_TYPE_OBJECTS = frozenset(
     value for value in vars(builtins).values() if isinstance(value, type)
 )
-# The standard library still hands out mapping proxies, for example the parameters
-# of an `inspect.Signature`; pylcm itself builds `frozendict`.
-_MAPPING_PROXY_TYPE = types.MappingProxyType
+# Accept the exact namespace type that Python exposes on classes and signatures.
+_CLASS_NAMESPACE_TYPE = type(vars(type))
 _TRUSTED_DECLARATIVE_ENUM_TYPES = frozenset(
     {
         ArtifactChannel,
@@ -228,7 +227,7 @@ _TRUSTED_DIRECT_TYPE_OBJECTS = (
             np.dtype,
             GoldenSectionResult,
             frozendict,
-            types.MappingProxyType,
+            _CLASS_NAMESPACE_TYPE,
         }
     )
     | _TRUSTED_GRID_TYPE_OBJECTS
@@ -1628,7 +1627,7 @@ class _SemanticHasher:
                 return
             if isinstance(value, Mapping):
                 if not _has_exact_type(
-                    value=value, candidates=(dict, frozendict, _MAPPING_PROXY_TYPE)
+                    value=value, candidates=(dict, frozendict, _CLASS_NAMESPACE_TYPE)
                 ):
                     msg = (
                         "Cannot durably fingerprint custom Mapping semantic value "
@@ -3088,7 +3087,7 @@ def _is_closed_terminal_reference(  # noqa: C901, PLR0911, PLR0912
                 set,
                 dict,
                 frozendict,
-                _MAPPING_PROXY_TYPE,
+                _CLASS_NAMESPACE_TYPE,
             ),
         )
     ):

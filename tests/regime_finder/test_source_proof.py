@@ -19,7 +19,6 @@ import json
 from types import (
     FunctionType,
     GenericAlias,
-    MappingProxyType,
     ModuleType,
     UnionType,
 )
@@ -2058,7 +2057,7 @@ def test_cached_native_value_nd_class_rejects_mutated_or_extra_predicate_metadat
     cached = alias.__value__
     assert isinstance(cached, type)
     fields = type.__getattribute__(cached, "__dict__")
-    assert isinstance(fields, MappingProxyType)
+    assert type(fields) is type(vars(type))
     existed = field in fields
     before = fields.get(field)
     if mutation == "extra":
@@ -2092,7 +2091,7 @@ def test_cached_native_value_nd_class_rejects_mutated_or_extra_predicate_metadat
             delattr(cached, field)
     assert result is None
     final = type.__getattribute__(cached, "__dict__")
-    assert isinstance(final, MappingProxyType)
+    assert type(final) is type(vars(type))
     assert (field in final) is existed
     if existed:
         assert final[field] is before
