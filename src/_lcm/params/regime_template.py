@@ -109,7 +109,9 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
     law: RegimeLaw,
     other_regime_state_names: frozenset[StateName] = frozenset(),
     regime_name: RegimeName | None = None,
-    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (frozendict({})),
+    variable_owners: frozendict[ReferenceName, tuple[RegimeName, ...]] = (
+        frozendict({})
+    ),
     declared_variables: frozenset[ReferenceName] = frozenset(),
     current_iid_helpers: frozenset[FunctionName] = frozenset(),
     composition_action_function_paths: Mapping[
@@ -521,8 +523,8 @@ class EdgeVocabulary:
 
 def create_edge_vocabulary(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    shocks: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
+    user_regimes: frozendict[RegimeName, UserRegime],
+    shocks: frozendict[ShockGroupName, ShockGroup] = frozendict({}),
 ) -> frozendict[RegimeName, EdgeVocabulary]:
     """Return the edge vocabulary of each regime.
 
@@ -561,12 +563,15 @@ def create_edge_vocabulary(
 
 
 def create_variable_owners(
-    *, user_regimes: Mapping[RegimeName, UserRegime]
+    *,
+    user_regimes: frozendict[RegimeName, UserRegime],
+    regime_names: tuple[RegimeName, ...],
 ) -> frozendict[ReferenceName, tuple[RegimeName, ...]]:
     """Return the regimes declaring each state or action of the model.
 
     Args:
         user_regimes: User-form regimes, keyed by name.
+        regime_names: Regimes in model ID order.
 
     Returns:
         Immutable mapping of each state or action name to the names of the
@@ -574,14 +579,15 @@ def create_variable_owners(
 
     """
     owners: dict[ReferenceName, list[RegimeName]] = {}
-    for regime_name, regime in user_regimes.items():
-        for name in dict.fromkeys((*regime.states, *regime.actions)):
+    for regime_name in regime_names:
+        regime = user_regimes[regime_name]
+        for name in regime.states.keys() | regime.actions.keys():
             owners.setdefault(name, []).append(regime_name)
     return frozendict({name: tuple(names) for name, names in owners.items()})
 
 
 def _physical_edge_names(
-    *, regime: UserRegime, shocks: Mapping[ShockGroupName, ShockGroup]
+    *, regime: UserRegime, shocks: frozendict[ShockGroupName, ShockGroup]
 ) -> frozenset[ReferenceName]:
     """Reserve global physical names and expand only target-bound shock helpers."""
     reserved = frozenset(
@@ -649,8 +655,10 @@ def create_edge_params_template(
     source: RegimeName,
     declared_transitions: tuple[Transition, ...],
     demanded_laws: tuple[_LawNode, ...],
-    vocabulary_by_regime: Mapping[RegimeName, EdgeVocabulary],
-    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (frozendict({})),
+    vocabulary_by_regime: frozendict[RegimeName, EdgeVocabulary],
+    variable_owners: frozendict[ReferenceName, tuple[RegimeName, ...]] = (
+        frozendict({})
+    ),
 ) -> EdgeParamsTemplate:
     """Create a source regime's branch of the `edges` parameter template.
 
@@ -771,7 +779,7 @@ def _edge_callable_params(
 def _edge_template(
     *,
     params_by_path: list[tuple[tuple[str, ...], Mapping[ParameterName, str]]],
-    demanded_roles: Mapping[tuple[str, ...], set[NumericRole]],
+    demanded_roles: dict[tuple[str, ...], set[NumericRole]],
 ) -> EdgeParamsTemplate:
     """File every declared slot under the role its demanded readers give it.
 
@@ -2197,7 +2205,7 @@ def _fail_if_an_argument_names_another_regimes_variable(
     *,
     regime_name: RegimeName | None,
     branches: Mapping[str, _TemplateNode | Mapping[str, str]],
-    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]],
+    variable_owners: frozendict[ReferenceName, tuple[RegimeName, ...]],
     reader: str | None = None,
     path: tuple[str, ...] = (),
 ) -> None:

@@ -91,7 +91,7 @@ def law_parameters(
 
 def source_law_params(
     *, binding: ShockBinding, supplied: Mapping[ReferenceName, LawInput | BoolND]
-) -> Mapping[ReferenceName, LawInput | BoolND]:
+) -> frozendict[ReferenceName, LawInput | BoolND]:
     """Retain the producing phase's law slots from shared group parameters."""
     return frozendict(
         {
@@ -415,7 +415,7 @@ def resolve_group_params(
     registry: ShockRegistry,
     params: UserParams,
     fixed_params: UserParams = frozendict({}),
-) -> Mapping[ShockGroupName, Mapping[ParameterName, UserParamsLeaf]]:
+) -> frozendict[ShockGroupName, frozendict[ParameterName, UserParamsLeaf]]:
     """Resolve only explicitly named group slots, without regime broadcasting."""
     templates = registry.params_template
     unknown = (set(params) | set(fixed_params)) - templates.keys()
@@ -449,7 +449,7 @@ def resolve_group_params(
                 f"Shock group {name!r} expects direct parameter leaves."
             )
         resolved[name] = frozendict(
-            cast("Mapping[ParameterName, UserParamsLeaf]", dict(supplied))
+            cast("dict[ParameterName, UserParamsLeaf]", supplied)
         )
     return frozendict(resolved)
 
@@ -509,7 +509,9 @@ class CurrentIIDPlan:
     @property
     def node_operands(
         self,
-    ) -> Mapping[ShockGroupName, Mapping[str, FloatND | Mapping[ShockName, IntND]]]:
+    ) -> frozendict[
+        ShockGroupName, frozendict[str, FloatND | Mapping[ShockName, IntND]]
+    ]:
         """Expose every fixed bank as a native operand for ownership and admission."""
         return frozendict(
             {
@@ -869,7 +871,7 @@ def law_informativeness(
     binding: ShockBinding,
     params: Mapping[ReferenceName, LawInput],
     inputs: Mapping[ReferenceName, LawInput],
-) -> Mapping[ShockName, BoolND]:
+) -> frozendict[ShockName, BoolND]:
     """Distinguish mathematical physical signals from held random addresses.
 
     This is an exact structural decision in the active represented parameters,

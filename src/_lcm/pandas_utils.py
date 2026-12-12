@@ -125,7 +125,7 @@ def has_series(params: Mapping[str, UserParamsNode]) -> bool:
 def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
     *,
     df: pd.DataFrame,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None = None,
     ages: TimeAxis | None = None,
@@ -307,7 +307,7 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
 def _role_codes_from_labels(
     *,
     labels: pd.Series,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None = None,
 ) -> Int1D:
@@ -395,19 +395,20 @@ def _map_discrete_labels(
 
 def convert_series_in_params(
     *,
-    flat_params: Mapping[RegimeName, Mapping[str, UserParamsNode]],
+    flat_params: frozendict[RegimeName, frozendict[str, UserParamsNode]],
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
-    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]],
-    declared_vocabulary: Mapping[RegimeName, EdgeVocabulary],
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
+    declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
     array_writer: CanonicalArrayWriter | None = None,
-    required_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     reachability: ModelReachability | None = None,
-    phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]] | None = None,
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
+    phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]]
+    | None = None,
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
     ] = frozendict({}),
     use_categorical_codes: bool = False,
 ) -> FlatParams:
@@ -455,7 +456,7 @@ def convert_series_in_params(
 
     """
     # User leaves (scalars, arrays, Series, mapping and sequence leaves).
-    result: dict[RegimeName, Mapping[str, _ConvertedParamsNode]] = {}
+    result: dict[RegimeName, frozendict[str, _ConvertedParamsNode]] = {}
     for regime_name, regime_params in flat_params.items():
         if regime_name == EDGES:
             result[EDGES] = frozendict(
@@ -477,11 +478,13 @@ def convert_series_in_params(
                             declarations_by_phase=(
                                 None
                                 if phase_transitions is None
-                                else {
-                                    phase: declarations[source]
-                                    for phase, declarations in phase_transitions.items()
-                                    if source in declarations
-                                }
+                                else frozendict(
+                                    {
+                                        phase: laws[source]
+                                        for phase, laws in phase_transitions.items()
+                                        if source in laws
+                                    }
+                                )
                             ),
                         )
                     )
@@ -517,6 +520,9 @@ def convert_series_in_params(
                 all_funcs[name] = Phased(
                     solve=solve_funcs[name], simulate=simulate_funcs[name]
                 )
+        phase_functions: frozendict[Phase, frozendict[str, _ParamConsumer]] = (
+            frozendict({"solve": solve_funcs, "simulate": simulate_funcs})
+        )
         converted_regime: dict[str, _ConvertedParamsNode] = {}
         for func_param, value in regime_params.items():
             # Function lookup exists only to infer a Series leaf's indexing axes.
@@ -567,14 +573,14 @@ def convert_series_in_params(
                     required_periods_by_regime=required_periods_by_regime,
                     reachability=reachability,
                     user_regime=user_regime,
-                    phase_functions={"solve": solve_funcs, "simulate": simulate_funcs},
+                    phase_functions=phase_functions,
                     query_periods_by_phase=query_periods_by_phase,
                 ),
             )
-        result[regime_name] = converted_regime
+        result[regime_name] = frozendict(converted_regime)
     return cast(
         "FlatParams",
-        frozendict({k: frozendict(v) for k, v in result.items()}),
+        frozendict(result),
     )
 
 
@@ -585,15 +591,15 @@ def _convert_edge_params(
     leaves: Mapping[str, UserParamsNode],
     declared_transitions: tuple[Transition, ...],
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    declared_vocabulary: Mapping[RegimeName, EdgeVocabulary],
+    user_regimes: frozendict[RegimeName, UserRegime],
+    declared_vocabulary: frozendict[RegimeName, EdgeVocabulary],
     regime_names_to_ids: RegimeNamesToIds,
     array_writer: CanonicalArrayWriter | None,
-    required_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     reachability: ModelReachability | None = None,
-    declarations_by_phase: Mapping[Phase, Transition] | None = None,
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
+    declarations_by_phase: frozendict[Phase, Transition] | None = None,
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
     ] = frozendict({}),
     use_categorical_codes: bool = False,
 ) -> frozendict[str, _ConvertedParamsNode]:
@@ -683,7 +689,7 @@ def _phase_param_periods(
     regime_name: RegimeName,
     periods: tuple[int, ...],
     reachability: ModelReachability | None,
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]],
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]],
 ) -> tuple[int, ...]:
     """Combine this phase's physical/Full dates with its actual policy queries."""
     side = "solution" if phase == "solve" else "simulation"
@@ -710,11 +716,11 @@ def _regime_param_periods(
     func_name: FunctionName,
     regime_name: RegimeName,
     ages: TimeAxis,
-    required_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
+    required_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
     reachability: ModelReachability | None,
     user_regime: UserRegime,
-    phase_functions: Mapping[Phase, Mapping[str, _ParamConsumer]],
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]],
+    phase_functions: frozendict[Phase, frozendict[str, _ParamConsumer]],
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]],
 ) -> tuple[int, ...]:
     """Require only slots where a declaring phase can read this parameter."""
     steps = (
@@ -778,10 +784,10 @@ def _edge_param_periods(
     param_name: ParameterName,
     ages: TimeAxis,
     source_periods: tuple[int, ...],
-    declarations_by_phase: Mapping[Phase, Transition] | None,
+    declarations_by_phase: frozendict[Phase, Transition] | None,
     reachability: ModelReachability | None,
     source: RegimeName,
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]],
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]],
 ) -> tuple[int, ...]:
     """Read scheduled laws at their source, and gate functions at their target."""
     required: set[int] = set()
@@ -990,10 +996,10 @@ def _resolve_param_consumer(
 
 def _resolve_age_specialized(
     *,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
     ages: TimeAxis,
     periods: tuple[int, ...],
-) -> Mapping[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Replace each `AgeSpecializedFunction` by its function at the first period.
 
     A marker publishes a generic signature and no source, so its parameters'
@@ -1022,10 +1028,10 @@ def _convert_param_value(
     param_name: ParameterName,
     func_name: FunctionName,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None,
-    declared_categoricals: Mapping[ReferenceName, DiscreteGrid],
+    declared_categoricals: frozendict[ReferenceName, DiscreteGrid],
     array_writer: CanonicalArrayWriter | None = None,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
@@ -1171,10 +1177,10 @@ def array_from_series(
     param_name: ParameterName,
     func_name: FunctionName,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     regime_name: RegimeName | None = None,
-    declared_categoricals: Mapping[ReferenceName, DiscreteGrid] = frozendict({}),
+    declared_categoricals: frozendict[ReferenceName, DiscreteGrid] = frozendict({}),
     array_writer: CanonicalArrayWriter | None = None,
     required_periods: tuple[int, ...] | None = None,
     use_categorical_codes: bool = False,
@@ -1249,10 +1255,12 @@ def array_from_series(
         )
 
     # A declared grid labels a level whose variable demand pruned from the regime.
-    grids = {
-        **declared_categoricals,
-        **_resolve_categoricals(user_regimes=user_regimes, regime_name=regime_name),
-    }
+    grids = frozendict(
+        {
+            **declared_categoricals,
+            **_resolve_categoricals(user_regimes=user_regimes, regime_name=regime_name),
+        }
+    )
     # An index `<name>_code` is the position of the discrete variable `<name>`,
     # whose level the Series names `<name>`.
     indexing_params = [
@@ -1339,7 +1347,7 @@ def array_from_series(
 
 def _resolve_categoricals(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_name: RegimeName | None,
 ) -> frozendict[str, DiscreteGrid]:
     """Build combined categorical lookup from model grids and regime overrides.
@@ -1483,7 +1491,7 @@ def _grid_level_mapping(
 def _build_level_mappings_for_param(
     *,
     indexing_params: list[str],
-    grids: Mapping[str, DiscreteGrid],
+    grids: frozendict[str, DiscreteGrid],
     ages: TimeAxis,
     use_categorical_codes: bool = False,
 ) -> tuple[_LevelMapping, ...]:
@@ -1525,8 +1533,8 @@ def _build_level_mappings_for_param(
 def _build_outcome_mapping(
     *,
     func_name: FunctionName,
-    grids: Mapping[str, DiscreteGrid],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    grids: frozendict[str, DiscreteGrid],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     use_categorical_codes: bool = False,
 ) -> _LevelMapping:
@@ -1770,7 +1778,7 @@ def _validate_and_reorder_levels(
 def _validate_state_columns(
     *,
     state_columns: set[str],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     initial_regimes: list[RegimeName],
 ) -> None:
     """Validate that DataFrame columns match model states."""
@@ -1812,7 +1820,7 @@ def _format_missing_state_detail(*, name: str, required_by: list[str]) -> str:
 
 def _collect_state_names(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     initial_regimes: list[RegimeName],
 ) -> frozenset[str]:
     """Collect all state names from initial regimes.
@@ -1854,7 +1862,7 @@ def _state_grids_with_carried_domains(
 
 
 def _build_discrete_grid_lookup(
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> frozendict[str, DiscreteGrid]:
     """Collect all DiscreteGrid instances from states and actions across regimes.
 

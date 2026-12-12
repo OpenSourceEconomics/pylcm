@@ -327,9 +327,8 @@ class QueryNode:
     """Target-only observed group to its exact producing mapped query context."""
     observation_aliases: frozendict[ShockGroupName, tuple[str, ...]] = frozendict({})
     """Equivalent producing contexts whose guarded availability is combined."""
-    observation_counts: tuple[int, ...] = ()
-    """Declared original row count of each target-only observation group, in the
-    order of `observation_groups`."""
+    observation_axes: tuple[tuple[ShockGroupName, int], ...] = ()
+    """Target-only groups and their original row counts in product order."""
     own_raw: str | None = None
     """Explicit own-outside producer of a singleton Consent comparison."""
     sample: tuple[MonteCarlo | QuasiMonteCarlo, tuple[int, ...]] | None = None
@@ -379,7 +378,9 @@ class QueryNode:
 
     def __post_init__(self) -> None:
         """Require complete observation bindings and the canonical target owner."""
-        if len(self.observation_sources) != len(self.observation_counts):
+        if len(self.observation_sources) != len(
+            self.observation_axes
+        ) or self.observation_sources.keys() != set(self.observation_groups):
             raise ValueError("Every observation source needs its declared row count.")
         if self.observation_aliases.keys() != self.observation_sources.keys() or any(
             not names or self.observation_sources[group] not in names
@@ -401,7 +402,12 @@ class QueryNode:
     @property
     def observation_groups(self) -> tuple[ShockGroupName, ...]:
         """Return the target-only observed groups in the order of their row axes."""
-        return tuple(self.observation_sources)
+        return tuple(group for group, _ in self.observation_axes)
+
+    @property
+    def observation_counts(self) -> tuple[int, ...]:
+        """Return the original row count along each observation axis."""
+        return tuple(count for _, count in self.observation_axes)
 
     @property
     def value_shape(self) -> tuple[int, ...]:

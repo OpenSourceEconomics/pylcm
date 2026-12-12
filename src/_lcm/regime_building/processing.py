@@ -908,7 +908,12 @@ def prepare_regime_builder(
     # A regime's callables read its own states and actions; one naming a state or
     # action only other regimes declare is refused, except in a gate or a route
     # projection, which run on the target's grid.
-    variable_owners = create_variable_owners(user_regimes=representative_user_regimes)
+    variable_owners = create_variable_owners(
+        user_regimes=representative_user_regimes,
+        regime_names=tuple(
+            sorted(representative_user_regimes, key=regime_names_to_ids.__getitem__)
+        ),
+    )
     regime_to_params_template = frozendict(
         {
             # The representative regime already carries first-active concrete

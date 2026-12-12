@@ -254,7 +254,7 @@ def cast_params_to_canonical_dtypes(
     flat_params: FlatParams,
     *,
     array_writer: CanonicalArrayWriter | None = None,
-    roles: Mapping[QualifiedName, NumericRole] = frozendict({}),
+    roles: frozendict[QualifiedName, NumericRole] = frozendict({}),
 ) -> FlatParams:
     """Cast every numeric leaf of `flat_params` to its canonical pylcm dtype.
 
@@ -321,7 +321,7 @@ def _cast_flat_leaves(
     # Shared with `_cast_shared`, whose memo holds the canonical leaves.
     memo: dict[tuple[int, bool], ParamsLeaf],
     array_writer: CanonicalArrayWriter | None,
-    roles: Mapping[QualifiedName, NumericRole],
+    roles: frozendict[QualifiedName, NumericRole],
 ) -> FlatRegimeParams:
     """Cast one flat mapping's leaves, naming each by `prefix` and its key."""
     cast_leaves: dict[QualifiedName, ParamsLeaf] = {}
@@ -586,8 +586,8 @@ class ParameterTemplateSource(Protocol):
 def create_params_template(  # noqa: C901, PLR0912 - validate ordinary and composition action namespaces
     *,
     regimes: Mapping[RegimeName, ParameterTemplateSource],
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
     ] = frozendict({}),
 ) -> ParamsTemplate:
     """Create params_template from internal regimes and validate name uniqueness.
@@ -805,7 +805,7 @@ def _fail_if_template_names_invalid(
 
 
 def get_flat_param_names(
-    regime_params_template: Mapping[str, RegimeParamsTemplateNode],
+    regime_params_template: frozendict[str, RegimeParamsTemplateNode],
 ) -> frozenset[QualifiedName]:
     """Get all flat parameter names from a regime params template.
 

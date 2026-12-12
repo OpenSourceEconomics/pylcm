@@ -626,7 +626,7 @@ def _canonicalize_fixed_leaf(
             frozendict({regime_name: frozendict({qname: value})}),
         ),
         array_writer=materializer,
-        roles={qname_from_tree_path((regime_name, qname)): role},
+        roles=frozendict({qname_from_tree_path((regime_name, qname)): role}),
     )
     # The cast input holds one regime level only, so no edge level comes back.
     return cast("FlatRegimeParams", canonical[regime_name])[qname]

@@ -115,8 +115,8 @@ jax.tree_util.register_pytree_with_keys(
 class OverrideBases(NamedTuple):
     """Held independent coordinates, exact supplied physical bits and status."""
 
-    bases: Mapping[ShockName, FloatND]
-    physical: Mapping[ShockName, FloatND | IntND]
+    bases: frozendict[ShockName, FloatND]
+    physical: frozendict[ShockName, FloatND | IntND]
     valid: BoolND
     requires_witness: BoolND
 
@@ -256,7 +256,7 @@ def _recover_correlated(
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
     enabled: BoolND,
-) -> tuple[Mapping[ShockName, FloatND], BoolND, BoolND]:
+) -> tuple[frozendict[ShockName, FloatND], BoolND, BoolND]:
     """Invert the admitted triangular factor, retaining addressed null coordinates."""
     return _recover_factor(
         group=group,
@@ -280,7 +280,7 @@ def _recover_factor(
     admitted_correlation_support: BoolND | None,
     identity: BoolND,
     enabled: BoolND,
-) -> tuple[Mapping[ShockName, FloatND], BoolND, BoolND]:
+) -> tuple[frozendict[ShockName, FloatND], BoolND, BoolND]:
     """Share exact-factor inversion, keeping support witnesses distinct from draws."""
     valid = jnp.asarray(a=True)
     factor, factor_valid = group._correlation_factor(  # noqa: SLF001 - same admitted factor as the forward producer
@@ -383,7 +383,7 @@ def _inverse(
     *,
     law: Law,
     physical: FloatND | IntND,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
     residual: FloatND,
     enabled: BoolND,
 ) -> tuple[FloatND, BoolND, BoolND]:
@@ -409,7 +409,7 @@ def _inverse_support(
     *,
     law: Law,
     physical: FloatND | IntND,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
     enabled: BoolND,
 ) -> tuple[FloatND, BoolND, BoolND]:
     """Construct a support witness without claiming a latent random coordinate."""
@@ -506,7 +506,7 @@ def _law_parameters(
     law: Law,
     params: Mapping[ParameterName, LawInput],
     inputs: Mapping[ReferenceName, LawInput],
-) -> dict[ParameterName, FloatND]:
+) -> frozendict[ParameterName, FloatND]:
     """Resolve the same producing-law scalar parameters for either entry route."""
     parameters = {
         item.name: _resolve_parameter(
@@ -521,14 +521,14 @@ def _law_parameters(
     _check_scalar_law_parameters(
         parameters=parameters, group_name="supplied", shock_name=name
     )
-    return parameters
+    return frozendict(parameters)
 
 
 def _forward_supplied_law(
     *,
     law: Law,
     coordinate: FloatND,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
 ) -> tuple[FloatND | IntND, BoolND]:
     """Use the canonical marginal forward arithmetic, without filling other columns."""
     if isinstance(law, Discrete):
@@ -548,7 +548,7 @@ def supplied_group_values(
     params: Mapping[ParameterName, LawInput],
     inputs: Mapping[ReferenceName, LawInput],
     admitted_correlation_support: BoolND | None,
-) -> tuple[Mapping[ShockName, FloatND | IntND], BoolND]:
+) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
     """Validate supplied values or coordinates; return no latent draw evidence.
 
     Partial runtime groups expose only supplied marginals under this invocation's

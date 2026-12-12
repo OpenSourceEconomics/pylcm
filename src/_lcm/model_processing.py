@@ -311,9 +311,9 @@ def _normalize_fixed_parameters(
         declared_vocabulary=prepared_structure.declared_edge_vocabulary,
         reachability=prepared_structure.reachability,
         query_periods_by_phase=prepared_structure.query_periods_by_phase,
-        required_periods_by_regime={
-            name: regime.required_periods for name, regime in metadata.items()
-        },
+        required_periods_by_regime=frozendict(
+            {name: regime.required_periods for name, regime in metadata.items()}
+        ),
     )
     fixed_flat_params = cast_params_to_canonical_dtypes(
         fixed_flat_params, roles=template_roles(raw_params_template)

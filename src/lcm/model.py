@@ -6590,21 +6590,23 @@ class Model:
             reachability=self.reachability,
             use_categorical_codes=use_categorical_codes,
             query_periods_by_phase=self._query_periods_by_phase,
-            required_periods_by_regime={
-                name: tuple(
-                    sorted(
-                        set(regime.active_periods)
-                        | {
-                            period
-                            for period, active in enumerate(
-                                regime.simulation.reachability.active_regimes_by_period
-                            )
-                            if name in active
-                        }
+            required_periods_by_regime=frozendict(
+                {
+                    name: tuple(
+                        sorted(
+                            set(regime.active_periods)
+                            | {
+                                period
+                                for period, active in enumerate(
+                                    regime.simulation.reachability.active_regimes_by_period
+                                )
+                                if name in active
+                            }
+                        )
                     )
-                )
-                for name, regime in self._regimes.items()
-            },
+                    for name, regime in self._regimes.items()
+                }
+            ),
         )
         if array_writer is not None:
             # The completed mapping takes ownership of any admitted Series leaves
@@ -6668,11 +6670,13 @@ class Model:
             group_flat_params = cast_params_to_canonical_dtypes(
                 group_flat_params,
                 array_writer=array_writer,
-                roles={
-                    qname_from_tree_path((name, slot)): role
-                    for name, slots in self._shock_registry.param_roles.items()
-                    for slot, role in slots.items()
-                },
+                roles=frozendict(
+                    {
+                        qname_from_tree_path((name, slot)): role
+                        for name, slots in self._shock_registry.param_roles.items()
+                        for slot, role in slots.items()
+                    }
+                ),
             )
             flat_params = frozendict({**flat_params, **group_flat_params})
         _validate_param_types(flat_params)

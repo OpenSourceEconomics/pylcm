@@ -1773,7 +1773,7 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
         producer,
         observation_sources=frozendict({"innovation": "producer"}),
         observation_aliases=frozendict({"innovation": ("producer",)}),
-        observation_counts=(2,),
+        observation_axes=(("innovation", 2),),
     )
     cell = InformationQueryCell(
         name="observer",

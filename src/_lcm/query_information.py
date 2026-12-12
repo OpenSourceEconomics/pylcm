@@ -421,17 +421,19 @@ def _bindings(
 
 def _parent_sources(
     *, parent: QueryNode, definitions: frozendict[QueryKey, QueryNode]
-) -> Mapping[ShockName, tuple[ShockGroupName, ShockBinding, bool]]:
+) -> frozendict[ShockName, tuple[ShockGroupName, ShockBinding, bool]]:
     """Each shock of a parent row frame, its producing law, and whether observed."""
-    return {
-        shock: (group, binding, group in parent.observation_sources)
-        for group, binding in _bindings(
-            node=parent, definitions=definitions, period=parent.read.period
-        ).items()
-        for shock in binding.group.shocks
-        if group not in parent.observation_sources
-        or shock in parent.read.policy_information
-    }
+    return frozendict(
+        {
+            shock: (group, binding, group in parent.observation_sources)
+            for group, binding in _bindings(
+                node=parent, definitions=definitions, period=parent.read.period
+            ).items()
+            for shock in binding.group.shocks
+            if group not in parent.observation_sources
+            or shock in parent.read.policy_information
+        }
+    )
 
 
 def _refuse_pinning(*, name: str, group: ShockGroupName, reason: str) -> NoReturn:

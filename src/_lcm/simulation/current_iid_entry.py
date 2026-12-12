@@ -783,6 +783,12 @@ def _mapped_entry_frames(
                 **queries.definitions,
                 queries.root: replace(
                     root,
+                    observation_axes=tuple(
+                        axis for axis in root.observation_axes if axis[0] in groups
+                    ),
+                    observation_aliases=frozendict(
+                        {group: root.observation_aliases[group] for group in groups}
+                    ),
                     observation_sources=frozendict(
                         {group: root.observation_sources[group] for group in groups}
                     ),
@@ -818,12 +824,11 @@ def _mapped_entry_work(
             continue
         queries = composition_plan.full
         bindings = query_producing_bindings(queries=queries)
+        root = queries.definitions[queries.root]
         groups = tuple(
             group
-            for group, producer in queries.definitions[
-                queries.root
-            ].observation_sources.items()
-            if producer != queries.root
+            for group in root.observation_groups
+            if root.observation_sources[group] != queries.root
             and bindings[group].group.shocks.keys() & supplied_names
             and not bindings[group].group.shocks.keys() & local_names
         )

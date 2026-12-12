@@ -318,7 +318,8 @@ def query_producing_bindings(
         group_order=(), bindings=frozendict()
     )
     producing = dict(_query_draw(queries=queries, draw=draw).bindings)
-    for group, producer in root.observation_sources.items():
+    for group in root.observation_groups:
+        producer = root.observation_sources[group]
         producing_draw = queries.definitions[producer].context.current_iid_draw_plan
         if producing_draw is None:
             raise ValueError("An observation producer must own its declared shock law.")
@@ -588,7 +589,8 @@ def _observe_query_frame(
 ) -> CurrentIIDDrawFrame:
     """Transform only explicit observations in their exact producing context."""
     root = queries.definitions[queries.root]
-    for group, producer in root.observation_sources.items():
+    for group in root.observation_groups:
+        producer = root.observation_sources[group]
         if producer == queries.root:
             continue
         active = queries.observation_available(

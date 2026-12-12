@@ -49,7 +49,6 @@ from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
 from _lcm.typing import PytreeValue, QualifiedName, QueryKey
-from _lcm.utils.containers import values_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -1774,6 +1773,7 @@ def _bind_observation_sources(
         sources = {}
         aliases = {}
         counts = {}
+        positions: dict[ShockGroupName, tuple[int, int]] = {}
         operands = {}
         for operand, producer in node.inputs.items():
             operands.setdefault(producer, operand)
@@ -1783,6 +1783,15 @@ def _bind_observation_sources(
                 continue
             for group, binding, support in target_plan.bindings:
                 if requested & binding.group.shocks.keys():
+                    # Each group occupies one axis even when several landings
+                    # produce it. Rank by ID and the full shock declaration.
+                    position = (
+                        node.context.regime_names_by_id.index(target.read.target),
+                        target.context.user_regimes_at(period=period)[
+                            target.read.target
+                        ].shocks.index(group),
+                    )
+                    positions[group] = min(position, positions.get(group, position))
                     if group in sources:
                         reason = (
                             "the group has a different number of nodes at the two "
@@ -1837,7 +1846,10 @@ def _bind_observation_sources(
             observation_aliases=frozendict(
                 {group: tuple(producers) for group, producers in aliases.items()}
             ),
-            observation_counts=values_in_order(mapping=counts, names=tuple(sources)),
+            observation_axes=tuple(
+                (group, counts[group])
+                for group in sorted(positions, key=positions.__getitem__)
+            ),
         )
 
 
@@ -2367,7 +2379,7 @@ def _node_structure(*, node: QueryNode) -> _Structure:
         value = getattr(node, item.name)
         if item.name == "read":
             value = tuple(
-                tuple(getattr(value, part.name))
+                frozenset(getattr(value, part.name))
                 if part.name == "projection"
                 else getattr(value, part.name)
                 for part in fields(value)

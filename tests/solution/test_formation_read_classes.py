@@ -29,6 +29,7 @@ from dags import with_signature
 from _lcm import composition_queries, policy_queries, query_information
 from _lcm.policy_queries import QueryKind, QueryNode
 from _lcm.regime_building import Q_and_F
+from _lcm.simulation.current_iid_entry import _mapped_entry_frames
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.typing import PytreeValue, QAndFKwargs, QueryArguments
 from lcm import (
@@ -485,6 +486,35 @@ def _key(
         if node.read.kind is kind and node.read.target == target
     )
     return key
+
+
+def test_observation_axes_survive_lookup_reordering_and_partial_entry() -> None:
+    """A supplied match retains its three rows even without the two wage rows."""
+    definitions = _definitions(model=_model(n_match=3), root="single_f")
+    root = _key(definitions=definitions, kind=QueryKind.FULL, target="single_f")
+    node = definitions[root]
+    assert node.observation_groups == ("wage_m", "match")
+    assert node.observation_counts == (2, 3)
+    reordered = replace(
+        node,
+        observation_sources=frozendict(
+            {group: node.observation_sources[group] for group in ("match", "wage_m")}
+        ),
+    )
+    queries = policy_queries.ScalarPolicyQueries(
+        definitions=frozendict({**definitions, root: reordered}), root=root, period=0
+    )
+    selected = _mapped_entry_frames(
+        queries=queries,
+        groups=("match",),
+        names=("match",),
+        kinds=("physical",),
+        seeded=False,
+    ).queries.definitions[root]
+    assert selected.observation_groups == ("match",)
+    assert selected.observation_counts == (3,)
+    assert selected.observation_aliases.keys() == {"match"}
+    assert reordered.observation_groups == node.observation_groups
 
 
 def test_read_columns_follow_projections_guards_copies_and_descendants() -> None:

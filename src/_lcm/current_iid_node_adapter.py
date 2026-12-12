@@ -678,8 +678,8 @@ def adapt_declaration(
     regimes: Mapping[RegimeName, Regime],
     shocks: Mapping[ShockGroupName, ShockGroup],
 ) -> tuple[
-    Mapping[RegimeName, Regime],
-    Mapping[ShockGroupName, ShockGroup],
+    frozendict[RegimeName, Regime],
+    frozendict[ShockGroupName, ShockGroup],
     NodeAxisAdapter | None,
 ]:
     """Move every group an endogenous-grid regime reads onto its readers' states.
@@ -703,7 +703,7 @@ def adapt_declaration(
         if name in shocks
     }
     if not adapted:
-        return regimes, shocks, None
+        return frozendict(regimes), frozendict(shocks), None
     processes = {
         shock: node_process(group_name=name, group=group, shock=shock)
         for name, group in adapted.items()

@@ -185,10 +185,12 @@ def _resolve_process_law_params(
     # any integer range check could apply to it.
     canonical = cast_params_to_canonical_dtypes(
         cast("FlatParams", collected),
-        roles={
-            qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
-            for regime_name, slot in owners
-        },
+        roles=frozendict(
+            {
+                qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
+                for regime_name, slot in owners
+            }
+        ),
     )
 
     resolved: dict[RegimeName, dict[StateName, dict[str, float]]] = {}

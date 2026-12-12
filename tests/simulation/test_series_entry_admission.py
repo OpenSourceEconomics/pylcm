@@ -44,7 +44,7 @@ def test_series_uploads_use_the_entry_writer(
     assert model.ages is not None
     convert = partial(
         pandas_utils.convert_series_in_params,
-        flat_params={"working_life": {key: value}},
+        flat_params=frozendict({"working_life": frozendict({key: value})}),
         user_regimes=model.user_regimes,
         laws=model.graph.laws,
         ages=model.ages,
