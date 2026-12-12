@@ -2,13 +2,18 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Annotated
 
 from beartype import beartype
+from beartype.vale import IsInstance
 
 from _lcm.beartype_conf import MODEL_CONF
 from _lcm.typing import JSONValue, LoweringDescriptor
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import RegimeName
+
+# Execution-axis widths by axis name, as a `frozendict`.
+type CandidateWidths = Annotated[Mapping[str, int], IsInstance[frozendict]]
 
 
 @beartype(conf=MODEL_CONF)
@@ -22,8 +27,8 @@ class PeriodCandidate:
     """Zero-based step of the solve; see `Model.step_of`."""
     core: str
     """Named core selected by the solve's retention policy."""
-    widths: Mapping[str, int]
-    """Exact execution-axis widths; copied to an immutable mapping."""
+    widths: CandidateWidths
+    """Exact execution-axis widths, by axis name."""
 
     def __post_init__(self) -> None:
         if type(self.step) is not int or self.step < 0:
@@ -34,7 +39,6 @@ class PeriodCandidate:
             raise ExecutionPlanningError("Candidate regime and core must be nonempty.")
         if any(type(width) is not int or width <= 0 for width in self.widths.values()):
             raise ExecutionPlanningError("Candidate widths must be positive integers.")
-        object.__setattr__(self, "widths", frozendict(self.widths))
 
 
 @dataclass(frozen=True, kw_only=True)

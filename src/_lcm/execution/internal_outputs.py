@@ -35,15 +35,15 @@ type _SignatureTree = tuple[jax.tree_util.PyTreeDef, tuple[_LeafSignature, ...]]
 # The ordering lives beside the graph validation that needs it, and `core_program`
 # cannot import this module, so the public name is a delegate rather than a copy.
 def topological_program_order(
-    *, graph: frozendict[str, CoreProgram]
+    *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
 ) -> tuple[str, ...]:
     """Return graph keys so every producer precedes its consumers.
 
-    Declaration order breaks ties, so a graph without internal edges keeps the
-    order its kernel published. A graph whose internal inputs cannot be ordered is
-    refused.
+    `order`, the kernel's declared order of exactly the graph's programs, breaks
+    ties, so a graph without internal edges keeps that order. A graph whose
+    internal inputs cannot be ordered is refused.
     """
-    return _topological_program_order(graph=graph)
+    return _topological_program_order(graph=graph, order=order)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

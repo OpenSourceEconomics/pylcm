@@ -69,6 +69,7 @@ from _lcm.execution.core_program import (
     ValueRead,
     _value_read_argument_leaf,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     resolve_core_program,
     resolve_core_program_candidates,
@@ -5687,10 +5688,10 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     ),
                     logger=logger,
                 )
-                programs_by_width[_width_key(widths=plan.widths)] = resolved_programs[
-                    (triple, _width_key(widths=plan.widths))
+                programs_by_width[plan.widths] = resolved_programs[
+                    (triple, plan.widths)
                 ]
-            selected_candidate = (triple, _width_key(widths=plan.widths))
+            selected_candidate = (triple, plan.widths)
             selected = programs_by_width[selected_candidate[1]]
             selected_programs[triple] = selected
             selected_cores[triple] = _attach_resolved_output_layout(
@@ -5698,11 +5699,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 layout=all_layouts[triple],
                 tile_widths=plan.widths,
                 input_transfer_plan=selected.input_transfer_plan,
-                internal_input_templates=internal_templates[
-                    (triple, _width_key(widths=plan.widths))
-                ],
+                internal_input_templates=internal_templates[(triple, plan.widths)],
                 donated_arguments=_donated_arguments(
-                    donations=donations[(triple, _width_key(widths=plan.widths))]
+                    donations=donations[(triple, plan.widths)]
                 ),
                 name=triple[2],
             )
@@ -5739,7 +5738,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             continue
         if core.donated_arguments:
             raise ValueError("Public period capture does not support donated inputs.")
-        candidate = (triple, _width_key(widths=core.tile_widths))
+        candidate = (triple, core.tile_widths)
         reservation = compiler_memory_reservation(
             compiled=core.compiled, widths=core.tile_widths
         )
@@ -5771,9 +5770,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         input_liveness=input_liveness,
         donations=frozendict(
             {
-                triple: donations[
-                    (triple, _width_key(widths=selected_cores[triple].tile_widths))
-                ]
+                triple: donations[(triple, selected_cores[triple].tile_widths)]
                 for triple in selected_cores
             }
         ),
@@ -6100,10 +6097,10 @@ class _CompiledCandidateLookup:
     out_of_memory_by_width: Mapping[_WidthKey, BaseException]
 
     def __call__(self, widths: frozendict[str, int]) -> jax.stages.Compiled:
-        if _width_key(widths=widths) in self.out_of_memory_by_width:
-            raise self.out_of_memory_by_width[_width_key(widths=widths)]
+        if widths in self.out_of_memory_by_width:
+            raise self.out_of_memory_by_width[widths]
         try:
-            return self.compiled_by_width[_width_key(widths=widths)]
+            return self.compiled_by_width[widths]
         except KeyError:
             msg = (
                 "The workspace planner asked for a width candidate that no "
@@ -6212,7 +6209,7 @@ def _bounded_plan(
             )
             raise WorkspaceBudgetError(msg)
         raise WorkspaceBudgetError(selector.exhaustion_message(budget=budget_bytes))
-    executable = compiled_by_width[_width_key(widths=widths)]
+    executable = compiled_by_width[widths]
     memory = memory_by_compiled_id[id(executable)]
     return WorkspacePlan(
         widths=frozendict(widths),
@@ -7175,7 +7172,7 @@ class _LazyCandidateFrontier:
                 or a candidate publishes a width-dependent internal output.
 
         """
-        width_key = _width_key(widths=widths)
+        width_key = widths
         for bound in self.candidates_by_triple[triple]:
             if bound[1] == width_key:
                 return bound
@@ -7203,7 +7200,7 @@ class _LazyCandidateFrontier:
         frontier = self.frontiers[triple]
         bound = self.candidates_by_triple[triple]
         templates = frontier.templates
-        candidate = (triple, _width_key(widths=resolved.tile_widths))
+        candidate = (triple, resolved.tile_widths)
         resolved = _apply_transfer_marks(
             programs={candidate: resolved}, consumers=self.transfer_consumers
         )[candidate]
@@ -7471,7 +7468,9 @@ def _build_structural_blueprint(
     consumed_names: frozenset[str] = frozenset()
     current_cell: tuple[RegimeName, int] | None = None
     value_axis_names = _value_axis_names(regimes=regimes)
-    ordered_programs = _programs_in_producer_order(all_programs=all_programs)
+    ordered_programs = _programs_in_producer_order(
+        all_programs=all_programs, regimes=regimes
+    )
     # The programs of one invariant family differ only by their code, so a
     # regime-period builds its state space once and a family ranks its widths
     # once, for this solve's parameters.
@@ -7588,7 +7587,7 @@ def _build_structural_blueprint(
             state_order=state_order,
             output_roles=resolved.output_roles,
         )
-        candidate = (triple, _width_key(widths=resolved.tile_widths))
+        candidate = (triple, resolved.tile_widths)
         resolved_programs[candidate] = resolved
         internal_templates[candidate] = templates
         frontier_lengths[triple] = len(width_candidates)
@@ -8019,27 +8018,30 @@ def _consumed_producer_names(
 
 
 def _programs_in_producer_order(
-    *, all_programs: Mapping[_CoreTriple, CoreProgram]
+    *,
+    all_programs: Mapping[_CoreTriple, CoreProgram],
+    regimes: frozendict[RegimeName, Regime],
 ) -> dict[_CoreTriple, CoreProgram]:
     """Reorder the flat program map so producers precede their consumers.
 
     Ordering is per regime-period graph, since internal outputs never cross one.
-    Declaration order breaks ties, so a graph without internal edges keeps the
-    order its kernel published.
+    The kernel's declared program order breaks ties, so a graph without internal
+    edges keeps that order.
     """
     cells: dict[tuple[RegimeName, int], dict[str, CoreProgram]] = {}
     for (regime_name, period, core_key), program in all_programs.items():
         cells.setdefault((regime_name, period), {})[core_key] = program
     ordered: dict[_CoreTriple, CoreProgram] = {}
     for (regime_name, period), graph in cells.items():
-        for core_key in topological_program_order(graph=frozendict(graph)):
+        declared = core_program_order(
+            kernel=regimes[regime_name].solution.period_kernels[period]
+        )
+        for core_key in topological_program_order(
+            graph=frozendict(graph),
+            order=tuple(name for name in declared if name in graph),
+        ):
             ordered[(regime_name, period, core_key)] = graph[core_key]
     return ordered
-
-
-def _width_key(*, widths: Mapping[str, int]) -> _WidthKey:
-    """Freeze a width map; widths name their axes, so their order is no identity."""
-    return frozendict(widths)
 
 
 def _continuous_value_replica_required(

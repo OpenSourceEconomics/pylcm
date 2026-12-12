@@ -705,7 +705,9 @@ class _ConflictingProducerTypeSolver(ReferenceSolver):
             programs["replay"] = dataclasses.replace(
                 replay,
                 retained_artifact_payload_types=(
-                    dict(replay.retained_artifact_payload_types) | {POLICY_KEY: tuple}
+                    frozendict(
+                        {**replay.retained_artifact_payload_types, POLICY_KEY: tuple}
+                    )
                 ),
             )
             period_kernels[period] = dataclasses.replace(
@@ -732,7 +734,9 @@ class _MissingRequiredProducerSolver(ReferenceSolver):
             programs["replay"] = dataclasses.replace(
                 replay,
                 retained_artifact_keys=(OPTIONAL_REPLAY_KEY,),
-                retained_artifact_payload_types={OPTIONAL_REPLAY_KEY: jax.Array},
+                retained_artifact_payload_types=frozendict(
+                    {OPTIONAL_REPLAY_KEY: jax.Array}
+                ),
             )
             period_kernels[period] = dataclasses.replace(
                 kernel,
@@ -758,6 +762,7 @@ class _MissingRequiredAuxiliaryProducerSolver(ReferenceSolver):
             period_kernels[period] = dataclasses.replace(
                 kernel,
                 programs=frozendict(programs),
+                order=("values", "replay"),
             )
         return dataclasses.replace(
             kernels,
@@ -1014,7 +1019,8 @@ def test_reference_solver_scopes_planned_cores_to_requested_retention() -> None:
     assert isinstance(axis, ReducedAxis)
 
     scratch_program = programs["scratch"]
-    assert tuple(programs) == ("values", "replay", "scratch")
+    assert kernel.core_program_order() == ("values", "replay", "scratch")
+    assert programs.keys() == {"values", "replay", "scratch"}
     assert values_program.scope is ProgramScope.VALUES_ONLY
     assert replay_program.scope is ProgramScope.REPLAY
     assert scratch_program.scope is ProgramScope.ARTIFACT

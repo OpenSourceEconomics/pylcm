@@ -31,11 +31,13 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
 _TRANSITION_FILE = '18776d058a2ee6f89a825ff973618ce3d9a6860864f7ab9537d96158a904daec'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
-# third lands each edge at its target's next occurrence in `resolve_demand`.
+# third lands each edge at its target's next occurrence in `resolve_demand`; the
+# fourth takes the regime names as a set.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
     'dae75a4b903e91ad8a464146c5bef71d4b9320a8cf408c4f9a9c63e30b737774',
+    'e9ccb9f3112256835793d6fee7f64652741b9ba703bb06de2a38274ff044e008',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (

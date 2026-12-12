@@ -67,7 +67,7 @@ from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
 class MockSolutionPhase:
     """Mock SolutionPhase with only the attributes solve() reads."""
 
-    period_kernels: dict[int, PeriodKernel]
+    period_kernels: frozendict[int, PeriodKernel]
     _base_state_action_space: StateActionSpace
     grids: frozendict[StateOrActionName, Grid]
     state_names: tuple[StateOrActionName, ...]
@@ -144,35 +144,37 @@ def _single_regime_reachability(*, n_periods: int) -> PhaseReachability:
 
 def _grid_search_period_kernels(
     *, max_Q_over_a: dict[int, MaxQOverAFunction], regime_name: RegimeName
-) -> dict[int, PeriodKernel]:
+) -> frozendict[int, PeriodKernel]:
     """Wrap hand-written dense cores in native GridSearch program graphs.
 
     The regime is its own period target at every period but the last.
     """
     last_period = max(max_Q_over_a)
-    return {
-        period: _GridSearchPeriodKernel(
-            _core_programs=frozendict(
-                {
-                    "main": CoreProgram(
-                        name="main",
-                        function=_value_only(core),
-                        argument_builder=_GridSearchArgumentBuilder(
-                            regime_name=regime_name,
-                            target_regimes=()
-                            if period == last_period
-                            else (regime_name,),
-                        ),
-                        requirements=CoreExecutionRequirements(),
-                        output_roles=VALUE,
-                        disposition=CoreExecutionDisposition.DENSE,
-                        disposition_reason="test_dense_fixture",
-                    )
-                }
+    return frozendict(
+        {
+            period: _GridSearchPeriodKernel(
+                _core_programs=frozendict(
+                    {
+                        "main": CoreProgram(
+                            name="main",
+                            function=_value_only(core),
+                            argument_builder=_GridSearchArgumentBuilder(
+                                regime_name=regime_name,
+                                target_regimes=()
+                                if period == last_period
+                                else (regime_name,),
+                            ),
+                            requirements=CoreExecutionRequirements(),
+                            output_roles=VALUE,
+                            disposition=CoreExecutionDisposition.DENSE,
+                            disposition_reason="test_dense_fixture",
+                        )
+                    }
+                )
             )
-        )
-        for period, core in max_Q_over_a.items()
-    }
+            for period, core in max_Q_over_a.items()
+        }
+    )
 
 
 def _value_only(core: MaxQOverAFunction) -> Callable[..., FloatND]:

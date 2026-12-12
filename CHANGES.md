@@ -5,6 +5,26 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A kernel names the order of its programs; solvers hand over frozendicts
+
+- A period kernel with several core programs implements `core_program_order()`,
+  returning the tuple of its program names, each exactly once. Programs that do not
+  read each other's internal outputs are planned and dispatched in that order; the
+  order in which the `core_programs()` keys are written no longer means anything. A
+  kernel with one program may omit `core_program_order()`.
+- Every mapping a solver hands the engine is a `frozendict`: the fields of
+  `SolutionKernels`, the graph `core_programs()` returns, what a core's argument
+  builder returns and `CoreProgram.retained_artifact_payload_types`. The engine no
+  longer copies other mappings into one; it refuses them. `PeriodCandidate.widths`
+  is a `frozendict` too.
+- `SOLVER_API_VERSION` is 6. Migration for custom solvers: add `core_program_order()`
+  to every kernel with two or more programs, listing them in the order in which the
+  `core_programs()` keys were written before, and build the mappings above as
+  `frozendict`s.
+- A `ConditionalAction`'s `active_when` reaches the model fingerprint by name: two
+  declarations that list the same conditions in another order have the same
+  fingerprint.
+
 ### A shock group names the order of its shocks
 
 - `ShockGroup` takes `order`, the tuple of its shock names. It is required with two or

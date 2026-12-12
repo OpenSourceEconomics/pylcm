@@ -200,12 +200,17 @@ class _CandidateKwargs(TypedDict):
     regime: RegimeName
     step: int
     core: str
-    widths: dict[str, int]
+    widths: frozendict[str, int]
 
 
 def _candidate_kwargs(manifest: _Manifest) -> _CandidateKwargs:
     regime, period, core, widths, _donated = _candidate_address(manifest=manifest)
-    return {"regime": regime, "step": period, "core": core, "widths": dict(widths)}
+    return {
+        "regime": regime,
+        "step": period,
+        "core": core,
+        "widths": frozendict(widths),
+    }
 
 
 def _manifest_text(*, manifest: _Manifest, key: str) -> str:
@@ -768,11 +773,11 @@ def test_public_lower_period_candidate_rejects_absent_members_before_lowering(
     )
     assert candidates, "No genuine donated continuation candidate reached dispatch"
     regime, period, core, width_items, _donated = candidates[0]
-    widths = dict(width_items)
+    widths = frozendict(width_items)
     assert widths, "The reference must expose execution-axis membership"
     absent_core = "__absent_core__"
     assert all(entry[2] != absent_core for entry in dispatched)
-    incomplete_widths = dict(width_items[1:])
+    incomplete_widths = frozendict(width_items[1:])
     assert set(incomplete_widths) < set(widths)
     requests = (
         (

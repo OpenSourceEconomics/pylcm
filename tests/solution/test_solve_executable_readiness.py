@@ -98,21 +98,23 @@ def _consume(*, previous_value: jax.Array, previous_matrix: jax.Array) -> jax.Ar
 
 def _producer_arguments(
     context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     space = context.state_action_space
     assert space is not None
     work = context.flat_params["working"]["utility__work"]
     assert isinstance(work, jax.Array)
-    return {
-        "wealth": space.states["wealth"],
-        "work": work,
-    }
+    return frozendict(
+        {
+            "wealth": space.states["wealth"],
+            "work": work,
+        }
+    )
 
 
 def _consumer_arguments(
     _context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue]:
-    return {}
+) -> frozendict[ReferenceName, PytreeValue]:
+    return frozendict({})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -121,6 +123,9 @@ class _TwoProgramKernel:
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        return ("producer", "consumer")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         del fixed_flat_params
@@ -212,10 +217,10 @@ class _TwoProgramSolver(Solver):
             disposition_reason="fixed_matrix_fixture",
         )
         kernel = _TwoProgramKernel(
-            programs=frozendict({"producer": producer, "consumer": consumer})
+            programs=frozendict({"consumer": consumer, "producer": producer})
         )
         return SolutionKernels(
-            period_kernels=dict.fromkeys(
+            period_kernels=frozendict.fromkeys(
                 context.regimes_to_active_periods[context.regime_name], kernel
             ),
             replay_route=DeclaredReplay.UNSUPPORTED,

@@ -1101,6 +1101,10 @@ class _NEGMPeriodKernel:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
 
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the order of the programs: the keeper, then the outer sweep."""
+        return ("keeper", "outer_sweep")
+
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _NEGMPeriodKernel:
         """Bind the regime's fixed params into the keeper, the sweep, and the shift.
 

@@ -23,6 +23,7 @@ from _lcm.execution.core_program import (
     MaterializedCoreProgram,
     ProgramScope,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     resolve_core_program,
     select_programs,
@@ -61,9 +62,9 @@ def _consumer_function(
     return x + upstream_value + upstream_carry["carry"]
 
 
-def _build_x(context: CoreBuildContext) -> dict[str, FloatND]:
+def _build_x(context: CoreBuildContext) -> frozendict[str, FloatND]:
     del context
-    return {"x": jnp.zeros((3,))}
+    return frozendict({"x": jnp.zeros((3,))})
 
 
 def _graph() -> dict[str, CoreProgram]:
@@ -100,15 +101,24 @@ def _graph() -> dict[str, CoreProgram]:
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:test",
     )
-    return {"producer": producer, "consumer": consumer}
+    return {"consumer": consumer, "producer": producer}
 
 
 class _Kernel:
-    def __init__(self, *, programs: Mapping[str, CoreProgram]) -> None:
+    def __init__(
+        self,
+        *,
+        programs: Mapping[str, CoreProgram],
+        order: tuple[str, ...] = ("producer", "consumer"),
+    ) -> None:
         self._programs = programs
+        self._order = order
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
-        return self._programs
+    def core_programs(self) -> frozendict[str, CoreProgram]:
+        return frozendict(self._programs)
+
+    def core_program_order(self) -> tuple[str, ...]:
+        return self._order
 
 
 def _context() -> CoreBuildContext:
@@ -182,10 +192,13 @@ def _middle_function(*, upstream: FloatND) -> FloatND:
     return upstream * 2.0
 
 
-def _build_nothing(context: CoreBuildContext) -> dict[str, FloatND]:
+def _build_nothing(context: CoreBuildContext) -> frozendict[str, FloatND]:
     """Return no arguments, ignoring the build context."""
     del context
-    return {}
+    return frozendict({})
+
+
+_CHAIN_ORDER = ("root", "middle", "leaf")
 
 
 def _chain_programs() -> dict[str, CoreProgram]:
@@ -239,10 +252,10 @@ def _blocking_function(
     return x + jnp.max(candidate), jnp.zeros((blocks,), dtype=x.dtype)
 
 
-def _build_candidates(context: CoreBuildContext) -> dict[str, FloatND]:
+def _build_candidates(context: CoreBuildContext) -> frozendict[str, FloatND]:
     """Return the state row and the streamed candidate coordinate."""
     del context
-    return {"x": jnp.zeros((3,)), "candidate": jnp.arange(5.0)}
+    return frozendict({"x": jnp.zeros((3,)), "candidate": jnp.arange(5.0)})
 
 
 def _streaming_program(*, label: str, path: tuple[int, ...]) -> CoreProgram:
@@ -290,8 +303,11 @@ def _streaming_candidates(
 
 def test_consumers_are_ordered_after_their_producers() -> None:
     """A graph is ordered so a producer is lowered before the consumer reading it."""
-    graph = core_program_graph(kernel=_Kernel(programs=_graph()))
-    assert topological_program_order(graph=graph) == ("producer", "consumer")
+    kernel = _Kernel(programs=_graph())
+    assert topological_program_order(
+        graph=core_program_graph(kernel=kernel),
+        order=core_program_order(kernel=kernel),
+    ) == ("producer", "consumer")
 
 
 def _consumer_templates() -> _ConsumerTemplates:
@@ -437,10 +453,12 @@ def test_an_internal_input_may_not_collide_with_a_built_argument() -> None:
 
 
 def _materialized_graph(
+    *,
     programs: Mapping[str, CoreProgram],
+    order: tuple[str, ...] = ("producer", "consumer"),
 ) -> dict[str, MaterializedCoreProgram]:
     """Materialize every program of a graph against the shared build context."""
-    graph = core_program_graph(kernel=_Kernel(programs=programs))
+    graph = core_program_graph(kernel=_Kernel(programs=programs, order=order))
     return {
         name: materialize_core_program(program=program, context=_context())
         for name, program in graph.items()
@@ -449,7 +467,7 @@ def _materialized_graph(
 
 def test_a_template_for_an_undeclared_label_names_the_program_and_the_label() -> None:
     """Reading a label the producer does not declare is refused by name."""
-    materialized = _materialized_graph(_graph())
+    materialized = _materialized_graph(programs=_graph())
     materialized["consumer"] = dataclasses.replace(
         materialized["consumer"],
         requirements=CoreExecutionRequirements(
@@ -472,7 +490,7 @@ def test_a_template_for_an_undeclared_label_names_the_program_and_the_label() ->
 
 def test_a_template_for_an_unreachable_path_names_the_path() -> None:
     """A published path the producer's abstract output does not reach is refused."""
-    materialized = _materialized_graph(_graph())
+    materialized = _materialized_graph(programs=_graph())
     materialized["producer"] = dataclasses.replace(
         materialized["producer"],
         internal_outputs=(InternalOutputSpec(label="value", path=(5,)),),
@@ -502,7 +520,7 @@ def _scoped_graph() -> dict[str, CoreProgram]:
         scope=ProgramScope.REPLAY,
         replaces_program="consumer",
         retained_artifact_keys=(key,),
-        retained_artifact_payload_types={key: dict},
+        retained_artifact_payload_types=frozendict({key: dict}),
     )
     programs["consumer"] = dataclasses.replace(
         programs["consumer"], scope=ProgramScope.VALUES_ONLY
@@ -561,7 +579,7 @@ def test_a_planned_core_names_itself_when_an_internal_input_is_misshapen() -> No
 def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
     """A producer that is itself a consumer reaches its consumer's template."""
     programs = _chain_programs()
-    materialized = _materialized_graph(programs)
+    materialized = _materialized_graph(programs=programs, order=_CHAIN_ORDER)
     root_records = _records(materialized=materialized, names=("root",))
     middle_templates = internal_input_templates(
         program=materialized["middle"], producers=root_records
@@ -588,7 +606,7 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
 
 def test_a_producer_traced_without_its_upstream_template_is_refused() -> None:
     """Dropping a producer's own internal input is a missing keyword, not a guess."""
-    materialized = _materialized_graph(_chain_programs())
+    materialized = _materialized_graph(programs=_chain_programs(), order=_CHAIN_ORDER)
 
     with pytest.raises(TypeError, match="upstream"):
         resolve_producer(
@@ -657,7 +675,7 @@ def test_one_producer_feeding_two_consumers_is_traced_once() -> None:
     counter = _CountingProducer(calls=[])
     programs = _graph()
     programs["producer"] = dataclasses.replace(programs["producer"], function=counter)
-    materialized = _materialized_graph(programs)
+    materialized = _materialized_graph(programs=programs)
     records = _records(materialized=materialized, names=("producer",))
     for _ in range(2):
         internal_input_templates(program=materialized["consumer"], producers=records)

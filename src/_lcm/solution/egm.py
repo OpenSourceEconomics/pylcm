@@ -632,7 +632,7 @@ class EGM(OneMarginSolver):
         source_queries: dict[Hashable, ScalarEGMQuery | None] = {}
         child_capabilities: dict[Hashable, ContinuationCapabilities] = {}
         reader_capabilities: dict[
-            int, Mapping[RegimeName, ContinuationCapabilities]
+            int, frozendict[RegimeName, ContinuationCapabilities]
         ] = {}
         laws: dict[Hashable, Callable[..., tuple[Float1D, Float1D]]] = {}
         period_kernels: dict[int, PeriodKernel] = {}
@@ -825,8 +825,12 @@ class EGM(OneMarginSolver):
                 literal_dc_resources=literal_dc_resources,
             )
         kernels = SolutionKernels(
-            query_input_authorities=query_slots_by_period or None,
-            continuation_reader_capabilities=reader_capabilities or None,
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
             period_kernels=frozendict(period_kernels),
             period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
@@ -1563,10 +1567,10 @@ class _EGMPeriodKernel:
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the `main` program."""
         programs = frozendict(self._core_programs)
-        if tuple(programs) != ("main",):
+        if programs.keys() != {"main"}:
             msg = (
                 "An EGM kernel publishes exactly the program 'main'; got "
-                f"{tuple(programs)}."
+                f"{sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)

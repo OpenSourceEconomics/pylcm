@@ -534,7 +534,7 @@ class _LandingReadArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         if context.ages is None:
             raise ValueError("A landing read needs its actual economic age.")
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
@@ -567,7 +567,7 @@ class _OutsideReadArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         if context.ages is None:
             raise ValueError("A stored outside read needs its actual economic age.")
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
@@ -1236,8 +1236,14 @@ def build_policy_query_kernel(
             disposition=CoreExecutionDisposition.PLANNED,
         ),
     }
+    table_order = tuple(
+        dict.fromkeys(
+            OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored
+        )
+    )
     return _PolicyQueryKernel(
         programs=frozendict(programs),
+        program_order=(*table_order, "_initialize", "_chunks", "_finish"),
         builders=frozendict(builders),
         definitions=frozendict({name: definitions[name] for name in order}),
         root=root,
@@ -1256,7 +1262,7 @@ def _outside_programs(
     reader: RegimeName,
     width: int,
     row_batch: int,
-) -> Mapping[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """One program per destination table the stored reads take, by program name.
 
     Reads with the same label take one table.
@@ -1353,7 +1359,7 @@ def _own_raw_evaluation_sources(
 class _EmptyArguments:
     """Native initialization has no materialized input owner."""
 
-    def __call__(self, context: CoreBuildContext) -> Mapping[str, PytreeValue]:
+    def __call__(self, context: CoreBuildContext) -> frozendict[str, PytreeValue]:
         del context
         return frozendict({})
 
@@ -1385,7 +1391,7 @@ class _BankArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         sharding = context.next_regime_to_V_arr[self.regime].sharding
         if isinstance(sharding, jax.NamedSharding):
             sharding = jax.NamedSharding(sharding.mesh, jax.P())
@@ -1494,7 +1500,7 @@ class _ChunkArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         return frozendict({**self.operands(context), **self.bank(context)})
 
     def operands(
@@ -1666,7 +1672,7 @@ class _QueryArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         """Build the exact prototype shared by lowering and every real chunk."""
         context = replace(
             context,
@@ -3011,7 +3017,9 @@ def _check_query_answer(
 class _PolicyQueryKernel:
     """One real occupant's transient query closure and durable Full publication."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
+    program_order: tuple[str, ...]
+    """The programs in dispatch order: the outside tables, then the bank's steps."""
     builders: Mapping[str, _QueryArguments]
     definitions: Mapping[str, QueryNode]
     root: str
@@ -3035,9 +3043,13 @@ class _PolicyQueryKernel:
     narrowed period adds its widths for the periods narrowed after it.
     """
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Publish the sole native declaration authority."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the programs in dispatch order."""
+        return self.program_order
 
     def sharing(
         self, *, functions: dict[tuple[str, int, int], Callable[..., PytreeValue]]

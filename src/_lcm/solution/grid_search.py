@@ -1030,7 +1030,7 @@ class _GridSearchPeriodKernel:
             and program.invariant_binding.family == "main"
             for program in programs.values()
         )
-        if tuple(programs) != ("main",) and not blocked:
+        if programs.keys() != {"main"} and not blocked:
             msg = (
                 "GridSearch requires exactly one core program named 'main', or "
                 "one bound program per code of an invariant state."
@@ -1041,6 +1041,18 @@ class _GridSearchPeriodKernel:
     def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the sole native declaration used by eager, JIT, and AOT paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return `main`, or the bound programs by their position on the state grid."""
+        starts = {
+            name: (
+                -1
+                if program.invariant_binding is None
+                else program.invariant_binding.start
+            )
+            for name, program in self._core_programs.items()
+        }
+        return tuple(sorted(starts, key=starts.__getitem__))
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams

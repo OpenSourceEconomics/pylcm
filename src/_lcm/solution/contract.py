@@ -33,7 +33,9 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast, runtime_checkable
+
+from beartype.vale import IsInstance
 
 from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
 from _lcm.constraints.processed import ProcessedConstraintsMapping
@@ -732,14 +734,44 @@ class _BoundOuterContinuousMargin:
     a declaration its kernels cannot aggregate."""
 
 
+# The mappings of `SolutionKernels`, which a solver builds: each is a `frozendict`.
+type PeriodKernels = Annotated[
+    Mapping[int, PeriodKernel],  # noqa: EMA001 - built by out-of-tree solvers
+    IsInstance[frozendict],
+]
+type PeriodGroupKeys = Annotated[
+    Mapping[int, Hashable],  # noqa: EMA001 - built by out-of-tree solvers
+    IsInstance[frozendict],
+]
+type TargetReaderCapabilities = Annotated[
+    Mapping[RegimeName, ContinuationCapabilities],  # noqa: EMA001 - built by out-of-tree solvers
+    IsInstance[frozendict],
+]
+type ContinuationReaderCapabilities = Annotated[
+    Mapping[int, TargetReaderCapabilities],  # noqa: EMA001 - built by out-of-tree solvers
+    IsInstance[frozendict],
+]
+type QueryInputAuthorities = Annotated[
+    Mapping[int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]],  # noqa: EMA001 - built by out-of-tree solvers
+    IsInstance[frozendict],
+]
+type ArtifactAuthorities = Annotated[
+    Mapping[ArtifactKey, ArtifactAuthority],  # noqa: EMA001 - built by out-of-tree solvers
+    IsInstance[frozendict],
+]
+
+
 @dataclass(frozen=True, kw_only=True)
 class SolutionKernels:
-    """Per-period solve adapters produced by a solver."""
+    """Per-period solve adapters produced by a solver.
 
-    period_kernels: Mapping[int, PeriodKernel]
+    Every mapping a solver hands over here is a `frozendict`.
+    """
+
+    period_kernels: PeriodKernels
     """Immutable mapping of period to the regime's uniform period adapter."""
 
-    period_group_keys: Mapping[int, Hashable] = frozendict({})
+    period_group_keys: PeriodGroupKeys = frozendict({})
     """Immutable mapping of period to the key this solver grouped it under.
 
     A solver that builds one numerical core per group of periods publishes the
@@ -756,21 +788,10 @@ class SolutionKernels:
     continuation_spec: ContinuationSpec | None = None
     """Template and identity of the continuation this solver's kernels publish."""
 
-    continuation_reader_capabilities: (
-        Mapping[int, Mapping[RegimeName, ContinuationCapabilities]] | None
-    ) = None
+    continuation_reader_capabilities: ContinuationReaderCapabilities | None = None
     """Installed readers' capabilities by consuming source period and target."""
 
-    query_input_authorities: (
-        Mapping[
-            int,
-            tuple[
-                tuple[RegimeName, int, PostDecisionBoundSpec],
-                ...,
-            ],
-        ]
-        | None
-    ) = None
+    query_input_authorities: QueryInputAuthorities | None = None
     """Actual installed diagnostic-owner regime, period and bound for each slot."""
 
     param_checks: tuple[ParamCheck, ...] = ()
@@ -801,35 +822,12 @@ class SolutionKernels:
     An external solver that declares nothing is refused when the model is built.
     """
 
-    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority] = frozendict({})
+    artifact_authorities: ArtifactAuthorities = frozendict({})
     """Model-derived contracts for custom retained artifacts."""
 
     def __post_init__(self) -> None:
-        """Snapshot mappings and reject contradictory artifact identities."""
-        if self.query_input_authorities is not None:
-            object.__setattr__(
-                self,
-                "query_input_authorities",
-                frozendict(self.query_input_authorities),
-            )
-        if self.continuation_reader_capabilities is not None:
-            object.__setattr__(
-                self,
-                "continuation_reader_capabilities",
-                frozendict(
-                    {
-                        period: frozendict(targets)
-                        for period, targets in (
-                            self.continuation_reader_capabilities.items()
-                        )
-                    }
-                ),
-            )
-        object.__setattr__(self, "period_kernels", frozendict(self.period_kernels))
-        object.__setattr__(
-            self, "period_group_keys", frozendict(self.period_group_keys)
-        )
-        authorities = dict(self.artifact_authorities)
+        """Reject contradictory artifact identities."""
+        authorities = self.artifact_authorities
         if any(
             key != authority.descriptor.key for key, authority in authorities.items()
         ):
@@ -857,7 +855,6 @@ class SolutionKernels:
                 "SolutionKernels cannot declare custom authorities under "
                 f"engine-owned artifact type ids: {reserved_type_ids!r}."
             )
-        object.__setattr__(self, "artifact_authorities", frozendict(authorities))
 
     @property
     def continuation_template(self) -> ContinuationPayload | None:

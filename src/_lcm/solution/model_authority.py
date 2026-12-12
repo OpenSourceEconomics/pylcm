@@ -2325,7 +2325,9 @@ def _authority_from_observed_template(
         channel=channel,
         persistence=persistence,
         payload_type_id=_payload_type_id(payload_runtime_type),
-        leaf_descriptors=tuple(leaf.descriptor for leaf in leaf_authorities.values()),
+        leaf_descriptors=tuple(
+            leaf_authorities[path].descriptor for path in template_snapshot.leaf_paths
+        ),
         named_axes=tuple(axis.descriptor for axis in authority_axes),
         state_roles=state_roles,
         action_roles=action_roles,

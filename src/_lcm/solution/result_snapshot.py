@@ -559,11 +559,6 @@ def _validate_authority_copy(
     if type(applicable) is not bool or type(required) is not bool:
         raise TypeError("Artifact applicability and requiredness must be exact bools.")
     if not _same_exact_artifact_contract(
-        actual=descriptor.leaf_descriptors,
-        expected=tuple(leaf.descriptor for leaf in leaves.values()),
-    ):
-        raise ValueError("Artifact descriptive leaves differ from model authority.")
-    if not _same_exact_artifact_contract(
         actual=descriptor.named_axes,
         expected=tuple(axis.descriptor for axis in axes),
     ):

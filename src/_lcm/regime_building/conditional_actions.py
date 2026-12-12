@@ -113,17 +113,19 @@ def add_conditional_action_pins(
 class _ConditionalActionPin:
     """The mask `conditions hold | action == inactive node`, read by name.
 
-    Every field is a plain number, string or tuple, so the model's durable
-    fingerprint covers the mask completely. A shipped callable dataclass is how the
-    fingerprint admits engine-built callables; a closure defined in this package is
-    wrapped by beartype, which the fingerprint refuses.
+    Every field is a plain number, string or immutable container, so the model's
+    durable fingerprint covers the mask completely; it reads `active_when` by key,
+    so the order the conditions were written in does not reach it. A shipped
+    callable dataclass is how the fingerprint admits engine-built callables; a
+    closure defined in this package is wrapped by beartype, which the fingerprint
+    refuses.
     """
 
     action_name: ActionName
     """Name of the conditional action."""
 
-    active_when: tuple[tuple[ActionName, tuple[DiscreteGridValue, ...]], ...]
-    """Pairs of a discrete action name and the values that activate the action."""
+    active_when: frozendict[ActionName, frozenset[DiscreteGridValue]]
+    """Mapping of discrete action names to the values that activate the action."""
 
     inactive_node: float
     """The inactive node as the grid generates it at the model's build precision."""
@@ -140,7 +142,7 @@ class _ConditionalActionPin:
 
     def __call__(self, **actions: FloatND | IntND) -> BoolND:
         active = jnp.asarray(True)  # noqa: FBT003
-        for name, values in self.active_when:
+        for name, values in self.active_when.items():
             matches = jnp.asarray(False)  # noqa: FBT003
             for listed in values:
                 matches = matches | (actions[name] == listed)
@@ -162,8 +164,8 @@ class _SignedPin:
     pin: _ConditionalActionPin
     """The mask."""
 
-    annotations: tuple[tuple[ActionName, str], ...]
-    """The pin's arguments with their annotations, in signature order."""
+    annotations: frozendict[ActionName, str]
+    """Mapping of the pin's argument names to their annotations."""
 
     def __post_init__(self) -> None:
         signature = inspect.Signature(
@@ -171,13 +173,13 @@ class _SignedPin:
                 inspect.Parameter(
                     name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation
                 )
-                for name, annotation in self.annotations
+                for name, annotation in self.annotations.items()
             ],
             return_annotation="BoolND",
         )
         object.__setattr__(self, "__signature__", signature)
         object.__setattr__(
-            self, "__annotations__", {**dict(self.annotations), "return": "BoolND"}
+            self, "__annotations__", {**self.annotations, "return": "BoolND"}
         )
         name = f"conditional_action_{self.pin.action_name}"
         object.__setattr__(self, "__name__", name)
@@ -202,9 +204,7 @@ def _create_pin(
     """
     pin = _ConditionalActionPin(
         action_name=action_name,
-        active_when=tuple(
-            (name, tuple(sorted(values))) for name, values in action.active_when.items()
-        ),
+        active_when=action.active_when,
         inactive_node=float(nodes[action.inactive_index]),
         node_dtype=str(nodes.dtype),
     )
@@ -284,10 +284,10 @@ def bind_specialized_annotations(
 
 
 def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _SignedPin:
-    arg_names = (*(name for name, _ in pin.active_when), pin.action_name)
+    arg_names = (*pin.active_when, pin.action_name)
     return _SignedPin(
         pin=pin,
-        annotations=tuple(
+        annotations=frozendict(
             (
                 name,
                 _find_annotation(callables=_callables(readers), arg_name=name)

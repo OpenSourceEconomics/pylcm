@@ -1,7 +1,6 @@
 """Tests for logical-output layout planning."""
 
 import functools
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
@@ -41,8 +40,8 @@ from lcm.typing import BoolND, FloatND
 class _GraphKernel:
     program: CoreProgram
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
-        return {"main": self.program}
+    def core_programs(self) -> frozendict[str, CoreProgram]:
+        return frozendict({"main": self.program})
 
 
 def _mesh() -> jax.sharding.Mesh:
@@ -159,7 +158,7 @@ def test_terminal_carry_decorator_delegates_grid_search_program_roles() -> None:
     program = CoreProgram(
         name="main",
         function=lambda x: x,
-        argument_builder=lambda _context: {},
+        argument_builder=lambda _context: frozendict({}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,

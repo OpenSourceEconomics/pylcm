@@ -102,8 +102,9 @@ from _lcm.engine import (
     placed_devices_for_ids,
 )
 from _lcm.execution.core_program import (
-    CoreProgram,
     CoreProgramGraphAware,
+    CorePrograms,
+    core_program_order,
 )
 from _lcm.execution.execution_plan import (
     ResolvedExecution,
@@ -5353,12 +5354,16 @@ class _TerminalCarryPeriodKernel:
     row_state_names: tuple[StateName, ...]
     """State names of the carry's leading axes, in order; the Euler state trails."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> CorePrograms:
         """Delegate the wrapped GridSearch kernel's exact native program graph."""
         if not isinstance(self.base, CoreProgramGraphAware):
             msg = "A terminal-carry decorator requires a native core-program graph."
             raise TypeError(msg)
         return self.base.core_programs()
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Delegate the wrapped GridSearch kernel's program order."""
+        return core_program_order(kernel=self.base)
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams

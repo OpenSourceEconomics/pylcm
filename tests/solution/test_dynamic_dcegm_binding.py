@@ -498,16 +498,19 @@ def test_row_topology_is_compared_fieldwise_against_independent_model(
         )
 
 
-def test_installed_query_status_slot_mapping_is_snapshotted_and_sealed() -> None:
+def test_installed_query_status_slot_mapping_is_sealed() -> None:
     """Late reader declaration cannot replace actual installed status ownership."""
     bound = _bound()
-    slots = {0: (("saving", 0, bound), ("done", 1, bound))}
-    kernels = SolutionKernels(period_kernels={}, query_input_authorities=slots)
-    slots.clear()
+    slots = frozendict({0: (("saving", 0, bound), ("done", 1, bound))})
+    kernels = SolutionKernels(
+        period_kernels=frozendict(), query_input_authorities=slots
+    )
     assert kernels.query_input_authorities is not None
     assert tuple(kernels.query_input_authorities) == (0,)
     assert kernels.query_input_authorities[0][0][2] is bound
-    declared = replace(kernels, query_input_authorities={0: (("other", 0, bound),)})
+    declared = replace(
+        kernels, query_input_authorities=frozendict({0: (("other", 0, bound),)})
+    )
     with pytest.raises(RegimeInitializationError, match="query_input_authorities"):
         processing._fail_if_a_declaration_moved_more_than_the_kernels(
             regime_name="saving",

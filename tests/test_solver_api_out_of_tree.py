@@ -111,12 +111,12 @@ def _wealth_value(*, wealth: Float1D) -> Float2D:
     return wealth[:, None]
 
 
-def _wealth_arguments(build: CoreBuildContext) -> Mapping[str, jax.Array]:
+def _wealth_arguments(build: CoreBuildContext) -> frozendict[str, jax.Array]:
     """Bind wealth from the public state-space contract the solver consumes."""
     state_action_space = build.state_action_space
     if not isinstance(state_action_space, StateActionSpace):
         raise TypeError("The wealth solver requires a StateActionSpace.")
-    return {"wealth": state_action_space.states["wealth"]}
+    return frozendict({"wealth": state_action_space.states["wealth"]})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -373,12 +373,12 @@ def _counting_value(*, wealth: Float1D, count: FloatND) -> tuple[Float2D, _Count
     return (wealth + count)[:, None], _Counter(count=count + 1.0)
 
 
-def _counting_arguments(build: CoreBuildContext) -> Mapping[str, jax.Array]:
+def _counting_arguments(build: CoreBuildContext) -> frozendict[str, jax.Array]:
     """Bind the solver's own count payload through its declared runtime type."""
     continuation = build.next_regime_to_continuation["alive"]
     if not isinstance(continuation, _Counter):
         raise TypeError("The counting solver requires its declared _Counter payload.")
-    return {**_wealth_arguments(build), "count": continuation.count}
+    return frozendict({**_wealth_arguments(build), "count": continuation.count})
 
 
 class _CountingSolver(Solver):

@@ -13,9 +13,10 @@ import weakref
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast, runtime_checkable
 
 import jax
+from beartype.vale import IsInstance
 
 from _lcm.continuation import ContinuationPayload
 from _lcm.execution.reductions import ReductionDeclaration
@@ -56,7 +57,10 @@ if TYPE_CHECKING:
     from _lcm.solution.contract import PeriodKernel
 
     type _RetainedArtifactKeys = tuple[ArtifactKey, ...]
-    type _RetainedArtifactPayloadTypes = Mapping[ArtifactKey, type[ArtifactPayload]]
+    type _RetainedArtifactPayloadTypes = Annotated[
+        Mapping[ArtifactKey, type[ArtifactPayload]],  # noqa: EMA001 - built by out-of-tree solvers
+        IsInstance[frozendict],
+    ]
 else:
     # Runtime construction deliberately reaches CoreProgram's exact, deterministic
     # validation instead of a decorator-generated annotation error.
@@ -511,11 +515,15 @@ class CoreBuildContext:
             raise TypeError(msg)
 
 
+# A core's dynamic argument tree, as a solver's argument builder returns it.
+type CoreArguments = Annotated[
+    Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],  # noqa: EMA001 - returned by out-of-tree argument builders
+    IsInstance[frozendict],
+]
+
 # Builds a core's dynamic argument tree: concrete operands at dispatch, shape
 # descriptors when the engine lowers against abstract inputs.
-type CoreArgumentBuilder = Callable[
-    [CoreBuildContext], Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
-]
+type CoreArgumentBuilder = Callable[[CoreBuildContext], CoreArguments]
 
 _COMPILER_OPTION_ARITY = 2
 
@@ -591,18 +599,13 @@ class CoreProgram:
     def __post_init__(self) -> None:
         """Snapshot caller-owned sequences."""
         _validate_compiler_options(self.compiler_options)
-        if not isinstance(self.retained_artifact_payload_types, Mapping):
-            msg = "CoreProgram retained_artifact_payload_types must be a mapping."
+        if type(self.retained_artifact_payload_types) is not frozendict:
+            msg = "CoreProgram retained_artifact_payload_types must be a frozendict."
             raise TypeError(msg)
         object.__setattr__(self, "internal_outputs", tuple(self.internal_outputs))
         object.__setattr__(self, "donation_candidates", tuple(self.donation_candidates))
         object.__setattr__(
             self, "retained_artifact_keys", tuple(self.retained_artifact_keys)
-        )
-        object.__setattr__(
-            self,
-            "retained_artifact_payload_types",
-            frozendict(self.retained_artifact_payload_types),
         )
         _validate_checked_variant(program=self)
 
@@ -674,12 +677,34 @@ class MaterializedCoreProgram:
         )
 
 
+# A kernel's programs by name, as `core_programs()` publishes them.
+type CorePrograms = Annotated[
+    Mapping[str, CoreProgram],  # noqa: EMA001 - published by out-of-tree kernels
+    IsInstance[frozendict],
+]
+
+
 @runtime_checkable
 class CoreProgramGraphAware(Protocol):
     """Native kernel interface publishing its complete immutable program graph."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> CorePrograms:
         """Return every named program needed by one period-kernel invocation."""
+        ...
+
+
+@runtime_checkable
+class CoreProgramOrderAware(Protocol):
+    """Kernel naming the order of its programs.
+
+    Required of a kernel with several programs; a kernel with one may omit it.
+    Programs that do not read each other's internal outputs are planned and
+    dispatched in this order. The order in which `core_programs()` writes its keys
+    means nothing.
+    """
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the name of every program of `core_programs()` once, in order."""
         ...
 
 
@@ -699,7 +724,62 @@ def core_program_graph(
         )
         raise TypeError(msg)
     _reject_native_duplicate_authorities(kernel=kernel)
-    return _snapshot_and_validate_graph(graph=kernel.core_programs())
+    return _snapshot_and_validate_graph(
+        graph=kernel.core_programs(), order=_published_order(kernel)
+    )
+
+
+def core_program_order(
+    *, kernel: PeriodKernel | CoreProgramGraphAware
+) -> tuple[str, ...]:
+    """Return the names of one kernel's programs in the order it declares.
+
+    A kernel with one program that names no order gets that program's name.
+    """
+    if not isinstance(kernel, CoreProgramGraphAware):
+        msg = (
+            f"{type(kernel).__name__} publishes no native core-program graph; a "
+            "period kernel must implement core_programs()."
+        )
+        raise TypeError(msg)
+    return _resolved_order(
+        names=frozenset(kernel.core_programs()), order=_published_order(kernel)
+    )
+
+
+def _published_order(kernel: CoreProgramGraphAware) -> tuple[str, ...]:
+    """The order a kernel names, or `()` when it names none."""
+    if isinstance(kernel, CoreProgramOrderAware):
+        return kernel.core_program_order()
+    return ()
+
+
+def _resolved_order(
+    *, names: frozenset[str], order: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Require `order` to name each program once; fill it for a single program."""
+    if not order and len(names) == 1:
+        return tuple(names)
+    if type(order) is not tuple:
+        msg = f"core_program_order() must return a tuple; got {type(order).__name__}."
+        raise TypeError(msg)
+    if not order:
+        msg = (
+            "A kernel with several core programs must name their order: implement "
+            "core_program_order() returning each of "
+            f"{sorted(names)!r} once."
+        )
+        raise ValueError(msg)
+    if missing := sorted(names - set(order)):
+        msg = f"core_program_order() misses the programs {missing!r}."
+        raise ValueError(msg)
+    if unknown := sorted(set(order) - names):
+        msg = f"core_program_order() names unknown programs {unknown!r}."
+        raise ValueError(msg)
+    if repeated := sorted({name for name in order if order.count(name) > 1}):
+        msg = f"core_program_order() names the programs {repeated!r} more than once."
+        raise ValueError(msg)
+    return order
 
 
 def retained_artifact_payload_type(
@@ -883,16 +963,20 @@ def _reject_native_duplicate_authorities(*, kernel: CoreProgramGraphAware) -> No
 
 
 def _snapshot_and_validate_graph(
-    *, graph: Mapping[str, CoreProgram]
+    *, graph: CorePrograms, order: tuple[str, ...]
 ) -> frozendict[str, CoreProgram]:
-    """Snapshot a graph and validate its names and ownership declarations."""
-    if not isinstance(graph, Mapping):
-        msg = "A core-program graph must be a mapping from names to CoreProgram."
+    """Validate a graph's names, order and ownership declarations.
+
+    The result lists the programs in `order`, the order the kernel declares.
+    """
+    if type(graph) is not frozendict:
+        msg = "A core-program graph must be a frozendict from names to CoreProgram."
         raise TypeError(msg)
-    snapshot = frozendict(graph)
-    if not snapshot:
+    if not graph:
         msg = "A period kernel must declare at least one core program."
         raise ValueError(msg)
+    order = _resolved_order(names=frozenset(graph), order=order)
+    snapshot = frozendict((name, graph[name]) for name in order)
     for name, program in snapshot.items():
         if not isinstance(name, str) or not name:
             msg = f"A core-program graph name must be a non-empty string; got {name!r}."
@@ -909,11 +993,13 @@ def _snapshot_and_validate_graph(
         _validate_program_declaration(program=program)
     _validate_replay_replacements(graph=snapshot)
     _validate_retained_artifact_payload_type_consistency(graph=snapshot)
-    _validate_internal_edges(graph=snapshot)
+    _validate_internal_edges(graph=snapshot, order=order)
     return snapshot
 
 
-def _validate_internal_edges(*, graph: frozendict[str, CoreProgram]) -> None:
+def _validate_internal_edges(
+    *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
+) -> None:
     """Require every internal input to name a declared output and no cycle to form."""
     for name, program in graph.items():
         labels = [spec.label for spec in program.internal_outputs]
@@ -942,26 +1028,32 @@ def _validate_internal_edges(*, graph: frozendict[str, CoreProgram]) -> None:
                     f"internal outputs {declared!r}."
                 )
                 raise ValueError(msg)
-    _topological_program_order(graph=graph)
+    _topological_program_order(graph=graph, order=order)
 
 
 def _topological_program_order(
-    *, graph: frozendict[str, CoreProgram]
+    *, graph: frozendict[str, CoreProgram], order: tuple[str, ...]
 ) -> tuple[str, ...]:
     """Return graph keys so every producer precedes its consumers.
 
-    Declaration order breaks ties, so a graph without internal edges keeps the
-    order its kernel published.
+    `order`, the kernel's declared order of exactly the graph's programs, breaks
+    ties, so a graph without internal edges keeps that order.
     """
-    remaining = dict(graph)
-    order: list[str] = []
+    if len(order) != len(graph) or frozenset(order) != graph.keys():
+        msg = (
+            f"The program order {order!r} does not name each program of the graph "
+            f"{sorted(graph)!r} once."
+        )
+        raise ValueError(msg)
+    remaining = list(order)
+    ordered: list[str] = []
     while remaining:
         ready = [
             name
-            for name, program in remaining.items()
+            for name in remaining
             if all(
                 ref.producer not in remaining
-                for ref in program.requirements.internal_inputs.values()
+                for ref in graph[name].requirements.internal_inputs.values()
             )
         ]
         if not ready:
@@ -970,10 +1062,9 @@ def _topological_program_order(
                 f"{tuple(remaining)!r}."
             )
             raise ValueError(msg)
-        for name in ready:
-            order.append(name)
-            del remaining[name]
-    return tuple(order)
+        ordered.extend(ready)
+        remaining = [name for name in remaining if name not in ready]
+    return tuple(ordered)
 
 
 def _validate_replay_replacements(*, graph: frozendict[str, CoreProgram]) -> None:
@@ -1146,14 +1237,16 @@ def materialize_core_program(
 ) -> MaterializedCoreProgram:
     """Build and validate one program's exact dynamic argument mapping."""
     arguments = program.argument_builder(context)
-    if not isinstance(arguments, Mapping):
-        msg = f"CoreProgram {program.name!r} argument_builder must return a mapping."
+    if type(arguments) is not frozendict:
+        msg = f"CoreProgram {program.name!r} argument_builder must return a frozendict."
         raise TypeError(msg)
     materialized = MaterializedCoreProgram(
         name=program.name,
         function=program.function,
-        # A solver's argument builder may return any mapping; freeze a copy here.
-        arguments=frozendict(arguments),
+        # The check above makes the builder's annotated frozendict a concrete one.
+        arguments=cast(
+            "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments
+        ),
         requirements=program.requirements,
         output_roles=program.output_roles,
         disposition=program.disposition,

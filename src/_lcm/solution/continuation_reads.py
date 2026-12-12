@@ -10,7 +10,7 @@ import dataclasses
 from collections.abc import Iterable, Mapping
 
 from _lcm.continuation import ContinuationSpec
-from _lcm.execution.core_program import CoreProgram, ValueRead
+from _lcm.execution.core_program import CoreProgram, CorePrograms, ValueRead
 from _lcm.execution.value_transfer import (
     ValueArtifactAddress,
     ValueArtifactKind,
@@ -143,7 +143,7 @@ def rekeyed_value_reads(
 
 def with_continuation_leaf_reads(
     *,
-    programs: Mapping[str, CoreProgram],
+    programs: CorePrograms,
     reads_by_core_key: Mapping[str, tuple[ValueRead, ...]],
 ) -> frozendict[str, CoreProgram]:
     """Attach one period's declared reads to a shared program graph.

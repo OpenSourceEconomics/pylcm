@@ -33,6 +33,7 @@ from _lcm.execution.core_program import (
     MaterializedCoreProgram,
     _value_read_argument_leaf,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     select_programs,
 )
@@ -56,7 +57,6 @@ from _lcm.solution.backward_induction import (
     _edge_kwargs,
     _resolve_program_for_execution,
     _run_period_kernel,
-    _width_key,
 )
 from _lcm.solution.period_capture import (
     _PAYLOAD_NAME,
@@ -388,7 +388,10 @@ def _compile_cores_for_one_period(
     compiled: dict[str, PlannedCore] = {}
     producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
     consumed = consumed_producer_names(graph=graph)
-    for core_name in topological_program_order(graph=graph):
+    declared = core_program_order(kernel=period_kernel)
+    for core_name in topological_program_order(
+        graph=graph, order=tuple(name for name in declared if name in graph)
+    ):
         declaration = graph[core_name]
         materialized = materialize_core_program(program=declaration, context=context)
         templates = internal_input_templates(program=materialized, producers=producers)
@@ -426,7 +429,7 @@ def _compile_cores_for_one_period(
         )
         if core_name in consumed:
             records: dict[Hashable, ResolvedProducer] = {
-                _width_key(widths=resolved.tile_widths): resolve_producer(
+                resolved.tile_widths: resolve_producer(
                     program=resolved, templates=templates
                 )
             }

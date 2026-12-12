@@ -164,14 +164,14 @@ class _StateArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row, plus the candidate row for a planned root."""
         state_action_space = context.state_action_space
         assert isinstance(state_action_space, StateActionSpace)
         x = state_action_space.states["wealth"][:, None]
         if not self.planned:
-            return {"x": x}
-        return {"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)}
+            return frozendict({"x": x})
+        return frozendict({"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -180,10 +180,10 @@ class _NoArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return no arguments, ignoring the build context."""
         del context
-        return {}
+        return frozendict()
 
 
 def _spec(*, producer: CoreProgram, label: str) -> InternalOutputSpec:
@@ -213,7 +213,10 @@ class _GraphKernel:
     """Dispatch one program graph in producer order, threading its typed edges."""
 
     programs: Mapping[str, CoreProgram]
-    """The graph this kernel publishes, in its declaration order."""
+    """The graph this kernel publishes."""
+
+    declared: tuple[str, ...]
+    """The graph's keys in the order the kernel declares."""
 
     order: tuple[str, ...]
     """The graph's keys with every producer before its consumers."""
@@ -224,6 +227,10 @@ class _GraphKernel:
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Return the graph as the sole execution authority."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the graph's keys in the declared order."""
+        return self.declared
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _GraphKernel:
         """Return this kernel; its programs read no fixed regime params."""
@@ -311,9 +318,11 @@ class _GraphSolver(GridSearch):
             planned=self.planned,
             reverse=self.reverse,
         )
+        declared = _declared_order(graph_kind=self.graph_kind, depth=self.depth)
         kernel = _GraphKernel(
             programs=programs,
-            order=topological_program_order(graph=frozendict(programs)),
+            declared=declared,
+            order=topological_program_order(graph=frozendict(programs), order=declared),
             value_from=self.value_from,
         )
         return SolutionKernels(
@@ -514,6 +523,16 @@ def _graph_programs(
         return _nested_path()
     msg = f"Unknown test graph {graph_kind!r}."
     raise ValueError(msg)
+
+
+def _declared_order(*, graph_kind: str, depth: int) -> tuple[str, ...]:
+    """Return the program order the graph's kernel declares."""
+    return {
+        "chain": tuple(f"p{index}" for index in range(depth)),
+        "fork_join": ("root", "left", "right", "join"),
+        "two_labels": ("pair", "sum"),
+        "nested_path": ("nested", "reader"),
+    }[graph_kind]
 
 
 def _model(

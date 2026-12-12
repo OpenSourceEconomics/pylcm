@@ -1337,7 +1337,7 @@ def fixed_zero_edge_reasons(
     case per source age that has an edge, so each case's edge support is
     compared directly with what survives in `after`.
     """
-    names = tuple(bound)
+    names = frozenset(bound)
     reasons: dict[str, frozendict[Edge, str]] = {}
     for side, phase in (("solve", "solution"), ("simulate", "simulation")):
         removed: dict[Edge, str] = {}

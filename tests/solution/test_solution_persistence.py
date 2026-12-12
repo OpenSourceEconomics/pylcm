@@ -2027,3 +2027,80 @@ def test_a_period_archive_identity_ignores_the_written_order_of_its_arrays(
     )
 
     assert first == second
+
+
+def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
+    tmp_path: Path,
+) -> None:
+    """Leaf positions follow the template's flatten order, not the mapping's order.
+
+    The leaves are written in the reverse of their flatten order; the authority
+    accepts them, and the saved artifact restores every leaf at its own position.
+    """
+    source = _make_solution()
+    ref = _REPLAY_REFS[0]
+    source_descriptor = source.metadata.artifact_descriptors[ref]
+    source_authority = source._artifact_authority[ref]
+    source_leaf = next(iter(source_authority.leaves.values()))
+    paths = (("sequence:0",), ("sequence:1",))
+    descriptor = dataclasses.replace(
+        source_descriptor,
+        payload_type_id="builtins.tuple",
+        leaf_descriptors=tuple(
+            dataclasses.replace(source_descriptor.leaf_descriptors[0], path=path)
+            for path in paths
+        ),
+    )
+    metadata = dataclasses.replace(
+        source.metadata,
+        artifact_descriptors={**source.metadata.artifact_descriptors, ref: descriptor},
+    )
+    first = jnp.asarray([1.0, 2.0], dtype=jnp.float32)
+    second = jnp.asarray([3.0, 4.0], dtype=jnp.float32)
+    result = dataclasses.replace(
+        source,
+        metadata=metadata,
+        replay_artifacts=ArtifactStore(
+            {**source.replay_artifacts, ref: (first, second)}
+        ),
+    )
+    authority = ArtifactAuthority(
+        descriptor=descriptor,
+        payload_runtime_type=tuple,
+        template=(
+            jnp.zeros((2,), dtype=jnp.float32),
+            jnp.zeros((2,), dtype=jnp.float32),
+        ),
+        container_runtime_types={(): tuple},
+        leaves={
+            path: dataclasses.replace(source_leaf, path=path) for path in paths[::-1]
+        },
+        axes=source_authority.axes,
+        state_roles=source_authority.state_roles,
+        action_roles=source_authority.action_roles,
+        categorical_domains=source_authority.categorical_domains,
+        consumer_route=source_authority.consumer_route,
+        applicable=source_authority.applicable,
+        required=source_authority.required,
+    )
+    object.__setattr__(
+        result,
+        "_artifact_authority",
+        frozendict({**source._artifact_authority, ref: authority}),
+    )
+
+    restored = load_solution(
+        path=save_solution(solution=result, path=tmp_path / "leaf-order.lcm")
+    )
+    declaration = snapshot_artifact_template_declaration(authority)
+    assert declaration is not None
+    materialized = restored.replay_artifacts._materialize_from_template_snapshot(
+        ref, template_snapshot=declaration
+    )
+
+    assert restored.metadata.artifact_descriptors[ref].leaf_descriptors == (
+        descriptor.leaf_descriptors
+    )
+    assert type(materialized) is tuple
+    np.testing.assert_array_equal(materialized[0], first)
+    np.testing.assert_array_equal(materialized[1], second)

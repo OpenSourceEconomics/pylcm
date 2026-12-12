@@ -605,7 +605,7 @@ class DCEGM(OneMarginSolver):
         own_bound_specs = () if query_model is None else (query_model.authority.bound,)
         query_slots_by_period: dict[int, _DCEGMQuerySlots] = {}
         reader_capabilities: dict[
-            int, Mapping[RegimeName, ContinuationCapabilities]
+            int, frozendict[RegimeName, ContinuationCapabilities]
         ] = {}
         for period, core in steps.items():
             plan = cast("_EGMStep", core).pieces.continuation_plan
@@ -740,9 +740,9 @@ class DCEGM(OneMarginSolver):
                                 else ()
                             ),
                             retained_artifact_keys=(SIMULATION_POLICY,),
-                            retained_artifact_payload_types={
-                                SIMULATION_POLICY: EGMSimPolicy
-                            },
+                            retained_artifact_payload_types=frozendict(
+                                {SIMULATION_POLICY: EGMSimPolicy}
+                            ),
                             replaces_program="main",
                         ),
                     }
@@ -762,8 +762,12 @@ class DCEGM(OneMarginSolver):
                 retain_child_feasibility=retain_child_mask,
             )
         return SolutionKernels(
-            continuation_reader_capabilities=reader_capabilities or None,
-            query_input_authorities=query_slots_by_period or None,
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
             period_kernels=frozendict(period_kernels),
             period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
@@ -848,7 +852,7 @@ def _dcegm_query_slots_and_capabilities(
     period: int,
     own_bound_specs: tuple[PostDecisionBoundSpec, ...],
 ) -> tuple[
-    _DCEGMQuerySlots | None, Mapping[RegimeName, ContinuationCapabilities] | None
+    _DCEGMQuerySlots | None, frozendict[RegimeName, ContinuationCapabilities] | None
 ]:
     """Describe actual installed child readers and the current query bound."""
     plan = cast("_EGMStep", core).pieces.continuation_plan
@@ -1409,10 +1413,10 @@ class _DCEGMPeriodKernel:
     def __post_init__(self) -> None:
         """Snapshot the graph and require the two retention-scoped variants."""
         programs = frozendict(self._core_programs)
-        if tuple(programs) != ("main", "replay"):
+        if programs.keys() != {"main", "replay"}:
             msg = (
                 "A DC-EGM kernel publishes exactly 'main' and 'replay'; got "
-                f"{tuple(programs)}."
+                f"{sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
@@ -1420,6 +1424,10 @@ class _DCEGMPeriodKernel:
     def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the order of the programs: the values program, then its replay."""
+        return ("main", "replay")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _DCEGMPeriodKernel:
         """Bind the regime's and its carry targets' fixed params into the program.

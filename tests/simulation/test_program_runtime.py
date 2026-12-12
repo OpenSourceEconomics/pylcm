@@ -2,7 +2,6 @@
 
 import dataclasses
 import threading
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Unpack
@@ -422,11 +421,11 @@ class _RecordingArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         if not isinstance(context, SimulationBuildContext):
             raise TypeError("This test builder requires simulation arguments.")
         self.calls.append(context.period)
-        return dict(context.call_arguments)
+        return context.call_arguments
 
 
 def test_dispatch_invokes_the_argument_builder_once() -> None:

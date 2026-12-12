@@ -1424,7 +1424,10 @@ class Model:
         self._identity_process_id = os.getpid()
         self.ages = ages
         self._time = ModelTime.from_inputs(
-            ages=ages, n_periods=n_periods, stages=stages, regime_names=tuple(regimes)
+            ages=ages,
+            n_periods=n_periods,
+            stages=stages,
+            regime_names=frozenset(regimes),
         )
         self.fixed_params = ensure_containers_are_immutable(fixed_params)
         # The graph declares every regime transition: bind each source's law
@@ -1513,7 +1516,9 @@ class Model:
         # through pruning, validation and model-structure preparation; only
         # demanded laws are lowered to the engine's period-independent form.
         resolved_initial_nodes = resolve_initial_nodes(
-            initial_nodes=initial_nodes, regime_names=tuple(regimes), ages=self._time
+            initial_nodes=initial_nodes,
+            regime_names=frozenset(regimes),
+            ages=self._time,
         )
         regime_id_errors = validate_category_class(regime_id_class)
         if regime_id_errors:

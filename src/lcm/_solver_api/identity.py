@@ -57,14 +57,16 @@ type ArtifactRuntimeType = type[ArtifactPayload]
 _SHA256_HEX_LENGTH = 64
 PYLCM_VERSION = __version__
 
-SOLVER_API_VERSION = 5
+SOLVER_API_VERSION = 6
 # Version of the public solver/plugin protocol implemented by this release.
 # It covers typed internal outputs between core programs, the host-driven
 # core-execution disposition, compilation keys formed from program identity, and
 # the regime's members: every value array carries a trailing axis over the
 # regime's members, of length one for a regime of the one member `"self"`, and
 # `supports_several_members` declares whether a solver solves more than one
-# member.
+# member. A kernel with several programs names their order through
+# `core_program_order()`, and the mappings a solver hands the engine are
+# `frozendict`s.
 
 SOLUTION_SCHEMA_VERSION = 4
 # Version of the labelled in-memory solution schema.

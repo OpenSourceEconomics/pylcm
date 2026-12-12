@@ -9,7 +9,7 @@ models solve and simulate identically.
 import functools
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -357,14 +357,18 @@ def _shift_pin(
     return ((labor == Labor.yes) & ((shift == 8) | (shift == 12))) | (hours == 0.0)
 
 
-def _get_shift_model(*, conditional: bool) -> Model:
+def _get_shift_model(
+    *,
+    conditional: bool,
+    active_when: Mapping[ActionName, ScalarInt | tuple[int, ...]] = frozendict(
+        {"labor": Labor.yes, "shift": (8, 12)}
+    ),
+) -> Model:
     """Hours are active only when working a shift of 8 or 12 hours."""
     ages = AgeGrid(start=0, inclusive_stop=3, step="Y")
     if conditional:
         hours = ConditionalAction(
-            grid=HOURS_GRID,
-            active_when={"labor": Labor.yes, "shift": (8, 12)},
-            inactive_value=0.0,
+            grid=HOURS_GRID, active_when=active_when, inactive_value=0.0
         )
         constraints = {"borrowing": _borrowing}
     else:
@@ -389,6 +393,19 @@ def _get_shift_model(*, conditional: bool) -> Model:
         regime_id_class=RegimeId,
         initial_nodes={ages.exact_values[0]: "working"},
         edges={"working": {"working": (0, 1), "dead": 2}},
+    )
+
+
+def test_written_order_of_active_when_leaves_the_model_fingerprint() -> None:
+    """`active_when` is a mapping: its written order does not reach the fingerprint."""
+    declared = _get_shift_model(
+        conditional=True, active_when={"labor": Labor.yes, "shift": (8, 12)}
+    )
+    reordered = _get_shift_model(
+        conditional=True, active_when={"shift": (12, 8), "labor": Labor.yes}
+    )
+    assert (
+        reordered._model_structure_fingerprint == declared._model_structure_fingerprint
     )
 
 

@@ -141,40 +141,52 @@ def _sibling_sum(*, wealth: Float1D, other: FloatND) -> Float2D:
     return (wealth + other)[:, None]
 
 
-def _one_read_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _one_read_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the target's published count to the program."""
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
     assert build.state_action_space is not None
     _DISPATCHED.append(payload.count)
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": payload.count,
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": payload.count,
+        }
+    )
 
 
-def _two_read_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _two_read_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed one published count array to two declared arguments of one core."""
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
     assert build.state_action_space is not None
     _DISPATCHED.append(payload.count)
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": payload.count,
-        "other": payload.count,
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": payload.count,
+            "other": payload.count,
+        }
+    )
 
 
-def _sibling_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _sibling_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the same published count array to the non-donating sibling core."""
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
     assert build.state_action_space is not None
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "other": payload.count,
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "other": payload.count,
+        }
+    )
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -186,6 +198,10 @@ class _MainKernel:
     def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner resolves."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the value-producing core, then its sibling when there is one."""
+        return tuple(name for name in ("main", "sibling") if name in self.programs)
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _MainKernel:  # noqa: ARG002
         """Return this parameter-free kernel unchanged."""

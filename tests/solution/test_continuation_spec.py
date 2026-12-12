@@ -56,7 +56,9 @@ def test_solution_kernels_bundle_template_with_its_layout() -> None:
         n_stacked_candidates=3,
     )
     spec = EGMContinuationSpec(template=_template(), layout=layout)
-    kernels = contract.SolutionKernels(period_kernels={}, continuation_spec=spec)
+    kernels = contract.SolutionKernels(
+        period_kernels=frozendict(), continuation_spec=spec
+    )
 
     assert kernels.continuation_template is spec.template
     assert cast("EGMContinuationSpec", kernels.continuation_spec).layout is layout

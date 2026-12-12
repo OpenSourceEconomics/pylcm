@@ -7,7 +7,6 @@ non-donating twin publishes.
 
 import dataclasses
 import re
-from collections.abc import Mapping
 from typing import Unpack
 
 import jax
@@ -96,15 +95,19 @@ def _counting_value(
     return (wealth + count)[:, None], _ReadableCounter(count=count + 1.0)
 
 
-def _counting_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _counting_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the target's published count to the program."""
     assert build.state_action_space is not None
     counter = build.next_regime_to_continuation["alive"]
     assert isinstance(counter, _ReadableCounter)
-    arguments = {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": counter.count,
-    }
+    arguments = frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": counter.count,
+        }
+    )
     _DISPATCHED.append(arguments["count"])
     return arguments
 

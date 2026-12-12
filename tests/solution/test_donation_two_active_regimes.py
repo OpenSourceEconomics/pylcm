@@ -156,13 +156,15 @@ def _counting_value(
 # keyword-only-exempt: library-callback=lcm.solvers.CoreProgram.argument_builder
 def _counting_arguments(
     build: CoreBuildContext, /, *, regime_name: RegimeName
-) -> Mapping[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the regime's own published count to the program."""
     assert build.state_action_space is not None
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": build.next_regime_to_continuation[regime_name].count,  # ty: ignore[missing-attribute]
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": build.next_regime_to_continuation[regime_name].count,  # ty: ignore[missing-attribute]
+        }
+    )
 
 
 class _CountingCore(Protocol):

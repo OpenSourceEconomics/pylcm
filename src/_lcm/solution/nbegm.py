@@ -1305,8 +1305,12 @@ class NBEGM(OneMarginSolver):
                     else bool(current_model.authority.action_names),
                 ),
             ),
-            query_input_authorities=query_slots_by_period or None,
-            continuation_reader_capabilities=reader_capabilities or None,
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
             param_checks=tuple(grouped_param_checks),
         )
 
@@ -1722,8 +1726,12 @@ class NBEGM(OneMarginSolver):
             len(constraint.program.surfaces) for constraint in feasibility_constraints
         )
         return SolutionKernels(
-            continuation_reader_capabilities=reader_capabilities or None,
-            query_input_authorities=query_slots_by_period or None,
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
             period_kernels=frozendict(period_kernels),
             period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
@@ -2578,10 +2586,10 @@ class _RideAlongNBEGMPeriodKernel:
     def __post_init__(self) -> None:
         """Snapshot the graph and require exactly the two scoped programs."""
         programs = frozendict(self._core_programs)
-        if tuple(programs) != ("main", "replay"):
+        if programs.keys() != {"main", "replay"}:
             msg = (
                 "A ride-along NB-EGM kernel publishes exactly the programs 'main' "
-                f"and 'replay'; got {tuple(programs)}."
+                f"and 'replay'; got {sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
@@ -2589,6 +2597,10 @@ class _RideAlongNBEGMPeriodKernel:
     def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the order of the programs: the values program, then its replay."""
+        return ("main", "replay")
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams
@@ -7616,7 +7628,7 @@ def _ride_along_core_programs(
             checked_variant=checked,
             scope=scope,
             retained_artifact_keys=(SIMULATION_POLICY,) if publish_replay else (),
-            retained_artifact_payload_types=(
+            retained_artifact_payload_types=frozendict(
                 {SIMULATION_POLICY: NBEGMGridPolicy} if publish_replay else {}
             ),
             replaces_program="main" if publish_replay else None,
@@ -7685,7 +7697,7 @@ def _with_ride_marginal_reads(
     return replace(
         kernel,
         _core_programs=with_continuation_leaf_reads(
-            programs=programs,
+            programs=frozendict(programs),
             reads_by_core_key={
                 name: marginal_leaf_reads(
                     continuation_leaf_reads(
@@ -11758,7 +11770,7 @@ def _record_nbegm_scalar_child_slots(
     query_slots_by_period: dict[
         int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]
     ],
-    reader_capabilities: dict[int, Mapping[RegimeName, ContinuationCapabilities]],
+    reader_capabilities: dict[int, frozendict[RegimeName, ContinuationCapabilities]],
 ) -> tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]:
     """Keep canonical child slots and installed read capabilities in plan order."""
     child_slots = (

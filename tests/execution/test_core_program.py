@@ -171,7 +171,7 @@ def test_a_dense_program_cannot_declare_a_host_dispatch_axis() -> None:
     program = CoreProgram(
         name="main",
         function=_unused_value_consumer_core,
-        argument_builder=lambda _context: {},
+        argument_builder=lambda _context: frozendict({}),
         requirements=CoreExecutionRequirements(host_axis_names=("outer_candidate",)),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -404,10 +404,12 @@ def test_core_program_graph_is_the_native_structural_seam() -> None:
     program = CoreProgram(
         name="main",
         function=_hard_max_core,
-        argument_builder=lambda _context: {
-            "first": jnp.asarray([0, 1]),
-            "second": jnp.asarray([10, 20, 30]),
-        },
+        argument_builder=lambda _context: frozendict(
+            {
+                "first": jnp.asarray([0, 1]),
+                "second": jnp.asarray([10, 20, 30]),
+            }
+        ),
         requirements=CoreExecutionRequirements(reduced_axes=(_axis(),)),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
@@ -423,7 +425,7 @@ def test_explicit_core_program_cannot_omit_output_roles_on_unsharded_template() 
     program = CoreProgram(
         name="main",
         function=lambda *, value: value,
-        argument_builder=lambda _context: {"value": template},
+        argument_builder=lambda _context: frozendict({"value": template}),
         requirements=CoreExecutionRequirements(),
         output_roles=None,
         disposition=CoreExecutionDisposition.DENSE,

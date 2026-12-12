@@ -48,7 +48,7 @@ class ModelTime:
         ages: AgeGrid | None,
         n_periods: int | None,
         stages: Mapping[StageName, Sequence[RegimeName]] | None = None,
-        regime_names: Sequence[RegimeName] = (),
+        regime_names: frozenset[RegimeName] = frozenset(),
     ) -> ModelTime:
         """Require exactly one public horizon declaration and valid stages."""
         if (ages is None) == (n_periods is None):
@@ -116,7 +116,7 @@ class ModelTime:
 def _validated_stages(
     *,
     stages: Mapping[StageName, Sequence[RegimeName]],
-    regime_names: Sequence[RegimeName],
+    regime_names: frozenset[RegimeName],
 ) -> Stages:
     """Return the stages in order; every regime is in exactly one of them."""
     if not isinstance(stages, Mapping) or not stages:
@@ -138,9 +138,9 @@ def _validated_stages(
             )
         declared.append((name, tuple(names)))
     listed = [regime for _, names in declared for regime in names]
-    unknown = sorted(set(listed) - set(regime_names))
+    unknown = sorted(set(listed) - regime_names)
     repeated = sorted({regime for regime in listed if listed.count(regime) > 1})
-    missing = sorted(set(regime_names) - set(listed))
+    missing = sorted(regime_names - set(listed))
     if unknown or repeated or missing:
         raise ModelInitializationError(
             "Every regime must be in exactly one stage. "

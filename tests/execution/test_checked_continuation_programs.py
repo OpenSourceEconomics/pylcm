@@ -61,8 +61,8 @@ def _checked_core(
 
 def _arguments(
     context: CoreBuildContext,  # noqa: ARG001
-) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
-    return {"value": jnp.asarray(7.0)}
+) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    return frozendict({"value": jnp.asarray(7.0)})
 
 
 def _program(*, name: str = "main", replay: bool = False) -> CoreProgram:
@@ -75,9 +75,9 @@ def _program(*, name: str = "main", replay: bool = False) -> CoreProgram:
         disposition=CoreExecutionDisposition.PLANNED,
         scope=ProgramScope.REPLAY if replay else ProgramScope.VALUES_ONLY,
         retained_artifact_keys=(SIMULATION_POLICY,) if replay else (),
-        retained_artifact_payload_types={SIMULATION_POLICY: EGMSimPolicy}
-        if replay
-        else {},
+        retained_artifact_payload_types=frozendict(
+            {SIMULATION_POLICY: EGMSimPolicy} if replay else {}
+        ),
         replaces_program="main" if replay else None,
         internal_outputs=(InternalOutputSpec(label="value", path=(0,)),),
     )

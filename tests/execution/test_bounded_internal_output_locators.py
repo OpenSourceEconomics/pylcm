@@ -132,9 +132,9 @@ def _consumer(
 
 def _arguments(
     context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
     assert context.state_action_space is not None
-    return {"x": context.state_action_space.states["wealth"]}
+    return frozendict({"x": context.state_action_space.states["wealth"]})
 
 
 # keyword-only-exempt: library-callback=jax.tree.map_with_path
@@ -212,6 +212,9 @@ class _Handover:
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        return ("producer", "consumer")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _Handover:
         assert not fixed_flat_params
@@ -395,7 +398,7 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         solution=replace(
             original.solution,
             period_kernels=frozendict({0: adapter}),
-            query_input_authorities={0: authority},
+            query_input_authorities=frozendict({0: authority}),
         ),
     )
     output = _run_period_kernel(

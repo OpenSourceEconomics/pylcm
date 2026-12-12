@@ -18,7 +18,6 @@ from _lcm.solution.backward_induction import (
     _RankedCandidateSource,
     _reject_edge_fold_state_param_collisions,
     _trace_settings_key,
-    _width_key,
 )
 from _lcm.solution.continuation_arguments import MARGINAL_ARGUMENT
 from _lcm.solution.fingerprint import _semantic_fingerprint
@@ -176,14 +175,14 @@ def _find_candidate_rank(
         raise ExecutionPlanningError(
             "Candidate is absent from the selected solve graph."
         )
-    widths = _width_key(widths=candidate.widths)
+    widths = candidate.widths
     for rank, entry in enumerate(bound):
         if entry[1] == widths:
             return rank
     remaining = frontier.frontiers.get(triple)
     if remaining is not None:
         for rank, entry_widths in enumerate(remaining.widths):
-            if _width_key(widths=entry_widths) == widths:
+            if entry_widths == widths:
                 return rank
     raise ExecutionPlanningError(
         "Candidate widths are absent from the ranked frontier."

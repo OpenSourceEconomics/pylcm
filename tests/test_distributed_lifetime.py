@@ -217,38 +217,46 @@ def _value_from_two_counts(
     return _state_sum(states=states) + count + echo
 
 
-def _terminal_arguments(build: CoreBuildContext) -> dict[ReferenceName, PytreeValue]:
+def _terminal_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids to the terminal program."""
     assert build.state_action_space is not None
-    return {"states": tuple(build.state_action_space.states.values())}
+    return frozendict({"states": tuple(build.state_action_space.states.values())})
 
 
-def _reading_arguments(build: CoreBuildContext) -> dict[ReferenceName, PytreeValue]:
+def _reading_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids and the target's published count to the program."""
     payload = build.next_regime_to_continuation["dead"]
     assert isinstance(payload, _Carry)
     count = payload.count
     _READ_INPUTS.append(count)
     assert build.state_action_space is not None
-    return {
-        "states": tuple(build.state_action_space.states.values()),
-        "count": count,
-    }
+    return frozendict(
+        {
+            "states": tuple(build.state_action_space.states.values()),
+            "count": count,
+        }
+    )
 
 
 def _two_leaf_reading_arguments(
     build: CoreBuildContext,
-) -> dict[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids and both published leaves to the program."""
     payload = build.next_regime_to_continuation["dead"]
     assert isinstance(payload, _TwoLeafCarry)
     _READ_INPUTS.append(payload.count)
     assert build.state_action_space is not None
-    return {
-        "states": tuple(build.state_action_space.states.values()),
-        "count": payload.count,
-        "echo": payload.echo,
-    }
+    return frozendict(
+        {
+            "states": tuple(build.state_action_space.states.values()),
+            "count": payload.count,
+            "echo": payload.echo,
+        }
+    )
 
 
 def _placed_zeros(

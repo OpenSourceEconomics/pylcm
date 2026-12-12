@@ -156,7 +156,7 @@ def test_model_authority_rejects_a_policy_type_conflicting_with_the_route() -> N
     graph = dict(core_program_graph(kernel=kernel))
     graph["replay"] = replace(
         graph["replay"],
-        retained_artifact_payload_types={SIMULATION_POLICY: tuple},
+        retained_artifact_payload_types=frozendict({SIMULATION_POLICY: tuple}),
     )
     object.__setattr__(kernel, "_core_programs", frozendict(graph))
 

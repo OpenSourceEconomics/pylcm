@@ -298,10 +298,16 @@ class _PeriodKernel:
     """Uniform period adapter dispatching one retention-scoped core."""
 
     programs: Mapping[str, CoreProgram]
+    order: tuple[str, ...] = ()
+    """The programs' names in the order the kernel declares; empty for one program."""
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Return the core graph consumed by the common planner."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the declared order of the programs."""
+        return self.order
 
     def with_fixed_params(
         self,
@@ -810,10 +816,12 @@ class ReferenceSolver(Solver):
             disposition=CoreExecutionDisposition.PLANNED,
             scope=ProgramScope.REPLAY,
             retained_artifact_keys=(POLICY_KEY, OPTIONAL_REPLAY_KEY),
-            retained_artifact_payload_types={
-                POLICY_KEY: Policy,
-                OPTIONAL_REPLAY_KEY: jax.Array,
-            },
+            retained_artifact_payload_types=frozendict(
+                {
+                    POLICY_KEY: Policy,
+                    OPTIONAL_REPLAY_KEY: jax.Array,
+                }
+            ),
             replaces_program="values",
         )
         scratch_program = CoreProgram(
@@ -832,18 +840,19 @@ class ReferenceSolver(Solver):
             disposition=CoreExecutionDisposition.PLANNED,
             scope=ProgramScope.ARTIFACT,
             retained_artifact_keys=(SCRATCH_KEY,),
-            retained_artifact_payload_types={SCRATCH_KEY: jax.Array},
+            retained_artifact_payload_types=frozendict({SCRATCH_KEY: jax.Array}),
         )
         kernels = frozendict(
             {
                 period: _PeriodKernel(
                     programs=frozendict(
                         {
-                            "values": values_program,
-                            "replay": replay_program,
                             "scratch": scratch_program,
+                            "replay": replay_program,
+                            "values": values_program,
                         }
-                    )
+                    ),
+                    order=("values", "replay", "scratch"),
                 )
                 for period in context.regimes_to_active_periods[context.regime_name]
             }

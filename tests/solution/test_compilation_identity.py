@@ -543,15 +543,6 @@ def test_execution_metadata_is_derived_once_per_program_group(
     assert len(calls) == 2
 
 
-def test_a_width_key_ignores_the_written_order_of_the_widths() -> None:
-    """Widths name their axes, so two spellings of one width map share a key."""
-    first = backward_induction._width_key(widths={"wealth": 2, "consumption": 4})
-    second = backward_induction._width_key(widths={"consumption": 4, "wealth": 2})
-
-    assert first == second
-    assert hash(first) == hash(second)
-
-
 def test_an_arguments_key_ignores_the_written_order_of_the_arguments() -> None:
     """Arguments are passed by keyword, so their written order is no identity."""
     wealth = jnp.zeros(3)

@@ -40,6 +40,7 @@ from _lcm.execution.core_program import (
     ProgramScope,
     _value_read_argument_leaf,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     resolve_core_program,
 )
@@ -155,7 +156,9 @@ def _compiled_cores(
     compiled: dict[str, jax.stages.Compiled] = {}
     producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
     consumed = consumed_producer_names(graph=graph)
-    for name in topological_program_order(graph=graph):
+    for name in topological_program_order(
+        graph=graph, order=core_program_order(kernel=kernel)
+    ):
         materialized = materialize_core_program(
             program=graph[name], context=build_context
         )

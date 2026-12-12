@@ -858,7 +858,7 @@ class _TableArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         return frozendict(
             {
                 "states": self.builder.node.context.state_action_space.states,

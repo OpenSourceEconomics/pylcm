@@ -156,7 +156,7 @@ class _StateAndCandidates:
         """Return the wealth row and the candidate coordinate it reduces over."""
         assert context.state_action_space is not None
         x = context.state_action_space.states["wealth"]
-        return {"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)}
+        return frozendict({"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -168,7 +168,7 @@ class _StateOnly:
     ) -> Mapping[ReferenceName, PytreeValue]:
         """Return the wealth row alone."""
         assert context.state_action_space is not None
-        return {"x": context.state_action_space.states["wealth"]}
+        return frozendict({"x": context.state_action_space.states["wealth"]})
 
 
 def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
@@ -206,7 +206,7 @@ def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:one_row_per_wealth_node",
     )
-    return frozendict({"source": producer, "reader": reader})
+    return frozendict({"reader": reader, "source": producer})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -219,6 +219,10 @@ class _ScalarEdgeKernel:
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Return the graph as the sole execution authority."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the producer, then its reader."""
+        return ("source", "reader")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _ScalarEdgeKernel:
         """Return this kernel; its programs read no fixed regime params."""

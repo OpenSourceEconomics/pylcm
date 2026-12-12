@@ -233,13 +233,6 @@ class ArtifactAuthority:
         if any(type(axis) is not AxisAuthority for axis in axes):
             raise TypeError("ArtifactAuthority axes must be exact AxisAuthorities.")
         if not _same_exact_artifact_contract(
-            actual=self.descriptor.leaf_descriptors,
-            expected=tuple(leaf.descriptor for leaf in leaves.values()),
-        ):
-            raise ValueError(
-                "Artifact descriptive leaves differ from model leaf authority."
-            )
-        if not _same_exact_artifact_contract(
             actual=self.descriptor.named_axes,
             expected=tuple(axis.descriptor for axis in axes),
         ):
@@ -316,6 +309,13 @@ class ArtifactAuthority:
                 containers=containers,
                 leaves=leaves,
             )
+        _fail_if_leaf_descriptors_differ(
+            descriptor=self.descriptor,
+            leaves=leaves,
+            leaf_paths=()
+            if template_snapshot is None
+            else template_snapshot.leaf_paths,
+        )
         object.__setattr__(self, "container_runtime_types", frozendict(containers))
         object.__setattr__(self, "leaves", frozendict(leaves))
         object.__setattr__(self, "axes", axes)
@@ -1677,7 +1677,7 @@ def _validate_cached_artifact_template(  # noqa: C901, PLR0912
 
     owned_tree = _snapshot_pytree_def(snapshot.tree)
     paths = tuple(snapshot.leaf_paths)
-    if paths != tuple(leaves):
+    if not _same_paths(paths=paths, leaves=leaves):
         raise TypeError("Artifact cached TreePaths differ from leaf authority.")
     if owned_tree.num_leaves != len(snapshot.leaves):
         raise TypeError("Artifact cached tree and leaf counts differ.")
@@ -1782,7 +1782,7 @@ def _canonicalize_declared_template_snapshot(
     except Exception as error:
         raise TypeError("Artifact template flatten callback failed.") from error
     paths = tuple(_normalize_jax_tree_path(path) for path, _leaf in with_paths)
-    if paths != tuple(leaves):
+    if not _same_paths(paths=paths, leaves=leaves):
         raise ValueError("Artifact template TreePaths differ from leaf authority.")
     actual_containers = _container_types_from_tree(tree=tree, leaf_paths=paths)
     if not _same_container_runtime_types(actual=actual_containers, expected=containers):
@@ -1922,6 +1922,35 @@ def _snapshot_artifact_template_once(
     )
 
 
+def _same_paths(
+    *, paths: tuple[TreePath, ...], leaves: Mapping[TreePath, LeafAuthority]
+) -> bool:
+    """Whether the flattened TreePaths are exactly the paths `leaves` is keyed by."""
+    return len(paths) == len(leaves) and leaves.keys() == set(paths)
+
+
+def _fail_if_leaf_descriptors_differ(
+    *,
+    descriptor: ArtifactDescriptor,
+    leaves: Mapping[TreePath, LeafAuthority],
+    leaf_paths: tuple[TreePath, ...],
+) -> None:
+    """Require the descriptor to list each leaf at its flatten position.
+
+    Positions come from `leaf_paths`, the template's flatten order; `leaves` is
+    read by path only.
+    """
+    if not _same_paths(paths=leaf_paths, leaves=leaves) or not (
+        _same_exact_artifact_contract(
+            actual=descriptor.leaf_descriptors,
+            expected=tuple(leaves[path].descriptor for path in leaf_paths),
+        )
+    ):
+        raise ValueError(
+            "Artifact descriptive leaves differ from model leaf authority."
+        )
+
+
 def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
     *,
     descriptor: ArtifactDescriptor,
@@ -1959,13 +1988,6 @@ def _validate_artifact_authority_declarations(  # noqa: C901, PLR0912
         raise ValueError("ArtifactAuthority leaf keys must equal their TreePaths.")
     if any(type(axis) is not AxisAuthority for axis in axes):
         raise TypeError("ArtifactAuthority axes must be exact AxisAuthorities.")
-    if not _same_exact_artifact_contract(
-        actual=descriptor.leaf_descriptors,
-        expected=tuple(leaf.descriptor for leaf in leaves.values()),
-    ):
-        raise ValueError(
-            "Artifact descriptive leaves differ from model leaf authority."
-        )
     if not _same_exact_artifact_contract(
         actual=descriptor.named_axes,
         expected=tuple(axis.descriptor for axis in axes),
@@ -2070,6 +2092,11 @@ def _artifact_authority_from_template_snapshot(
             leaves=copied_leaves,
             array_copier=array_copier,
         )
+    _fail_if_leaf_descriptors_differ(
+        descriptor=descriptor,
+        leaves=copied_leaves,
+        leaf_paths=() if canonical_snapshot is None else canonical_snapshot.leaf_paths,
+    )
 
     authority = object.__new__(ArtifactAuthority)
     object.__setattr__(authority, "descriptor", descriptor)

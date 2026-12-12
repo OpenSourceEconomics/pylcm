@@ -72,10 +72,12 @@ from _lcm.egm.query_data import EGMQueryData
 from _lcm.engine import ParamCheck, StateActionSpace
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
+    CoreArguments,
     CoreBuildContext,
     CoreProgram,
     ValueRead,
     core_program_graph,
+    core_program_order,
 )
 from _lcm.grids import ContinuousGrid, Grid
 from _lcm.grids.materialization import admitted_grid_extent
@@ -97,6 +99,7 @@ from _lcm.solution.contract import (
     Solver,
     SolverBuildContext,
     SolverModelContext,
+    TargetReaderCapabilities,
     TwoMarginSolver,
     _BoundLiquidMargin,
     _BoundOuterContinuousMargin,
@@ -149,7 +152,6 @@ from _lcm.typing import (
     PytreeValue,
     ReferenceName,
     RegimeName,
-    ShapeDtypePytree,
     SimulationPolicy,
 )
 from _lcm.utils.containers import values_in_order
@@ -536,9 +538,7 @@ class NNBEGM(TwoMarginSolver):
             int, Callable[..., dict[str, FloatND]]
         ] = {}
         grouped_param_checks = []
-        reader_capabilities: dict[
-            int, Mapping[RegimeName, ContinuationCapabilities]
-        ] = {}
+        reader_capabilities: dict[int, TargetReaderCapabilities] = {}
         query_input_authorities: dict[
             int,
             tuple[
@@ -858,8 +858,12 @@ class NNBEGM(TwoMarginSolver):
         return SolutionKernels(
             period_kernels=period_kernels,
             period_group_keys=frozendict(period_group_keys),
-            continuation_reader_capabilities=reader_capabilities or None,
-            query_input_authorities=query_input_authorities or None,
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
+            query_input_authorities=(
+                frozendict(query_input_authorities) if query_input_authorities else None
+            ),
             continuation_spec=(
                 None
                 if keeper_egm_spec is None
@@ -1027,9 +1031,7 @@ class _NestedArgumentBuilder:
     outer_node: _OuterNodeBinding | None
     """The node bound into the flat params, or `None` for the keeper."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the inner program's arguments for the (possibly bound) context."""
         if self.outer_node is None:
             return self.inner(context)
@@ -1238,13 +1240,16 @@ class _NNBEGMPeriodKernel:
             ),
         ):
             for name, program in core_program_graph(kernel=kernel).items():
-                retained_artifact_payload_types = dict(
-                    program.retained_artifact_payload_types
-                )
-                if SIMULATION_POLICY in program.retained_artifact_keys:
-                    retained_artifact_payload_types[SIMULATION_POLICY] = (
-                        self._published_policy_type
+                retained_artifact_payload_types = (
+                    frozendict(
+                        {
+                            **program.retained_artifact_payload_types,
+                            SIMULATION_POLICY: self._published_policy_type,
+                        }
                     )
+                    if SIMULATION_POLICY in program.retained_artifact_keys
+                    else program.retained_artifact_payload_types
+                )
                 graph_key = f"{role}:{name}"
                 role_reads = (
                     self.keeper_value_reads
@@ -1282,7 +1287,7 @@ class _NNBEGMPeriodKernel:
                     argument_builder=_NestedArgumentBuilder(
                         inner=program.argument_builder, outer_node=outer_node
                     ),
-                    retained_artifact_payload_types=(retained_artifact_payload_types),
+                    retained_artifact_payload_types=retained_artifact_payload_types,
                 )
                 programs[graph_key] = with_member_axis(
                     program=programs[graph_key], members=self.members
@@ -1297,6 +1302,17 @@ class _NNBEGMPeriodKernel:
     def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the keeper's programs, then the adjuster's, each in its order."""
+        return tuple(
+            f"{role}:{name}"
+            for role, kernel in (
+                ("keeper", self.keeper_kernel),
+                ("adjuster", self.adjuster_kernel),
+            )
+            for name in core_program_order(kernel=kernel)
+        )
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams
@@ -2395,7 +2411,7 @@ def _merge_nnbegm_reader_contracts(
     adjuster: SolutionKernels,
     periods: tuple[int, ...],
     seen_periods: set[int],
-    capabilities: dict[int, Mapping[RegimeName, ContinuationCapabilities]],
+    capabilities: dict[int, TargetReaderCapabilities],
     authorities: dict[
         int,
         tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...],

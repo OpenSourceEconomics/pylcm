@@ -380,7 +380,7 @@ def resolve_regime_schedules(
                         source=name,
                         period=step,
                         ages=ages,
-                        regime_names=tuple(laws),
+                        regime_names=frozenset(laws),
                         source_ages=None
                         if source_ages_by_phase is None
                         else source_ages_by_phase[phase],
@@ -975,7 +975,7 @@ def _fallbacks(
 def resolve_initial_nodes(
     *,
     initial_nodes: UserInitialNodes,
-    regime_names: Sequence[RegimeName],
+    regime_names: frozenset[RegimeName],
     ages: TimeAxis,
 ) -> frozenset[tuple[UserAge, RegimeName]]:
     """Normalize `Model(initial_nodes=...)` to the exact admissible start pairs.
@@ -1094,9 +1094,9 @@ def _entry_names(value: str | Sequence[str]) -> tuple[str, ...]:
 
 
 def _fail_if_unknown_entry_regimes(
-    *, names: tuple[str, ...], regime_names: Sequence[RegimeName]
+    *, names: tuple[str, ...], regime_names: frozenset[RegimeName]
 ) -> None:
-    unknown = sorted(set(names) - set(regime_names))
+    unknown = sorted(set(names) - regime_names)
     if unknown:
         raise ModelInitializationError(
             f"`initial_nodes` names unknown regime(s) {unknown}; regimes are "
@@ -1368,7 +1368,7 @@ def _edge_support(
     source: RegimeName,
     period: int,
     ages: TimeAxis,
-    regime_names: tuple[RegimeName, ...],
+    regime_names: frozenset[RegimeName],
     source_ages: Mapping[RegimeName, Mapping[RegimeName, frozenset[UserAge]]] | None,
 ) -> tuple[str, ...]:
     """The targets one phase side of a law declares that an edge admits.
@@ -1386,7 +1386,7 @@ def _edge_support(
 
 
 def _declared_support(
-    *, law: PhaseLaw, regime_names: tuple[RegimeName, ...]
+    *, law: PhaseLaw, regime_names: frozenset[RegimeName]
 ) -> tuple[str, ...]:
     """The targets one nonterminal law declares."""
     if isinstance(law, str):
@@ -1404,9 +1404,9 @@ def _declared_support(
 
 
 def _fail_if_unknown_targets(
-    *, targets: tuple[RegimeName, ...], regime_names: tuple[RegimeName, ...]
+    *, targets: tuple[RegimeName, ...], regime_names: frozenset[RegimeName]
 ) -> None:
-    unknown = sorted(set(targets) - set(regime_names))
+    unknown = sorted(set(targets) - regime_names)
     if unknown:
         raise ModelInitializationError(
             f"A regime transition names unknown target regime(s) {unknown}; "

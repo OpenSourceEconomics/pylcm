@@ -1493,7 +1493,7 @@ class _ArgumentsBoundAtDispatch:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Bind complete forward arguments, refusing a model-build context."""
         if isinstance(context, SimulationBuildContext):
             return context.call_arguments
