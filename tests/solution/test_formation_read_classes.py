@@ -715,7 +715,7 @@ def _root_stay_maps(
         node: QueryNode,
         period: int,
         arguments: QueryArguments,
-        dependencies: Mapping[str, policy_queries.PolicyAnswer],
+        dependencies: query_information.Dependencies,
         participate: bool = True,
         **actions: PytreeValue,
     ) -> policy_queries.StayTable:

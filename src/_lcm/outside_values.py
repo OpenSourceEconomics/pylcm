@@ -297,10 +297,11 @@ def read_outside_value(
     read = cast("OutsideValueRead", node.outside_value)
     guard = live & _query_availability(node=node, available=available)
     mapped = _mapped_query_states(node=node, available=available, guard=guard)
+    space = node.context.state_action_space
     cell = (
         *(
-            jnp.argmin(jnp.abs(jnp.asarray(points) - mapped[state]))
-            for state, points in node.context.state_action_space.states.items()
+            jnp.argmin(jnp.abs(jnp.asarray(space.states[state]) - mapped[state]))
+            for state in space.state_names
         ),
         *(
             codes[origin][group]

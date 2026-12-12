@@ -427,8 +427,11 @@ def _native_model(
         period=0,
         definitions=frozendict(
             {
-                "target": QueryNode(read=target, context=_CONTEXTS["target"]),
+                "target": QueryNode(
+                    ordinal=0, read=target, context=_CONTEXTS["target"]
+                ),
                 "root": QueryNode(
+                    ordinal=1,
                     read=root,
                     context=_CONTEXTS["root"],
                     inputs=frozendict({"outside": "target"}),
@@ -489,7 +492,9 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     model = _native_model(enable_jit=True)
     context = _CONTEXTS["target"]
     node = QueryNode(
-        read=_read(kind=QueryKind.PARTICIPATING, target="target"), context=context
+        ordinal=0,
+        read=_read(kind=QueryKind.PARTICIPATING, target="target"),
+        context=context,
     )
     scalar = queries.ScalarPolicyQueries(
         definitions=frozendict({"target": node}), root="target", period=0
@@ -534,10 +539,13 @@ def test_one_raw_answer_feeds_both_readers_in_one_loop() -> None:
     assert isinstance(initial, queries._PolicyQueryKernel)
     target = initial.definitions["target"]
     raw = replace(target, read=replace(target.read, kind=QueryKind.RAW))
-    left = replace(target, inputs=frozendict({"outside": "raw"}), participation=_keep)
-    right = replace(left, read=replace(left.read, role="counterparty"))
+    left = replace(
+        target, ordinal=1, inputs=frozendict({"outside": "raw"}), participation=_keep
+    )
+    right = replace(left, ordinal=2, read=replace(left.read, role="counterparty"))
     root = replace(
         initial.definitions["root"],
+        ordinal=3,
         inputs=frozendict({"left": "left", "right": "right"}),
         participation=_keep_both,
     )
@@ -1032,8 +1040,9 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
         chunk_size=3,
         definitions=frozendict(
             {
-                "raw": QueryNode(read=read, context=context),
+                "raw": QueryNode(ordinal=0, read=read, context=context),
                 "root": QueryNode(
+                    ordinal=1,
                     read=replace(read, kind=QueryKind.FULL),
                     context=context,
                     inputs=frozendict({"outside": "raw"}),
@@ -1081,7 +1090,9 @@ def test_tied_household_query_follows_the_members_not_the_grid(
         operand_paths=frozendict({}),
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions=frozendict({"couple": QueryNode(read=read, context=context)}),
+        definitions=frozendict(
+            {"couple": QueryNode(ordinal=0, read=read, context=context)}
+        ),
         root="couple",
         period=0,
     )
@@ -1121,6 +1132,7 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
     target = initial.definitions["target"]
     raw = replace(target, read=replace(target.read, kind=QueryKind.RAW))
     cheap = QueryNode(
+        ordinal=2,
         read=_read(kind=QueryKind.PARTICIPATING, target="root"),
         context=_CONTEXTS["root"],
         inputs=frozendict({"outside": "raw_a"}),
@@ -1128,6 +1140,7 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
     )
     root = replace(
         initial.definitions["root"],
+        ordinal=4,
         inputs=frozendict({"left": "left", "right": "right"}),
         participation=_keep_both,
     )
@@ -1139,9 +1152,11 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
         definitions=frozendict(
             {
                 "raw_a": raw,
-                "raw_b": replace(raw, read=replace(raw.read, role="other")),
+                "raw_b": replace(raw, ordinal=1, read=replace(raw.read, role="other")),
                 "left": cheap,
-                "right": replace(cheap, inputs=frozendict({"outside": "raw_b"})),
+                "right": replace(
+                    cheap, ordinal=3, inputs=frozendict({"outside": "raw_b"})
+                ),
                 "root": root,
             }
         ),
@@ -1496,6 +1511,7 @@ def _information_mesh_inputs(
         ),
     )
     node = QueryNode(
+        ordinal=0,
         read=replace(
             _read(kind=QueryKind.PARTICIPATING, target="target"),
             projection=frozendict({"wealth": transfer}),
@@ -1554,6 +1570,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     )
     child = replace(
         original,
+        ordinal=1,
         read=replace(read, kind=kind, price_information=frozenset({"eps"})),
         ancestors=("parent",),
     )
@@ -1656,7 +1673,11 @@ def test_information_mesh_neutral_branch_keeps_axes_and_runtime_guard(
         guarded=gate == "availability", events=events
     )
     definitions = {"target": node}
-    own = replace(node, ancestors=("parent",), available=None) if ancestor else node
+    own = (
+        replace(node, ordinal=1, ancestors=("parent",), available=None)
+        if ancestor
+        else node
+    )
     if ancestor:
         definitions = {"parent": node, "target": own}
     cell = InformationQueryCell(
@@ -1963,6 +1984,7 @@ def test_query_core_repr_is_bounded_by_its_name() -> None:
     """A jitted query core renders in a few hundred characters, whatever its graph."""
     _native_model(enable_jit=False)
     node = QueryNode(
+        ordinal=0,
         read=_read(kind=QueryKind.PARTICIPATING, target="target"),
         context=_CONTEXTS["target"],
     )
@@ -1979,11 +2001,14 @@ def test_value_reads_walk_each_query_node_once(
     """Every core key reuses one walk of the graph's continuation operands."""
     _native_model(enable_jit=False)
     node = QueryNode(
+        ordinal=0,
         read=_read(kind=QueryKind.PARTICIPATING, target="target"),
         context=_CONTEXTS["target"],
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions=frozendict({"first": node, "second": node}), root="first", period=0
+        definitions=frozendict({"second": replace(node, ordinal=1), "first": node}),
+        root="first",
+        period=0,
     )
     walked = []
     node_inputs = queries._node_inputs
@@ -1997,6 +2022,7 @@ def test_value_reads_walk_each_query_node_once(
     monkeypatch.setattr(queries, "_node_inputs", counted)
     reads = {key: scalar.value_reads(core_key=key) for key in ("a", "b", "a")}
     assert len(walked) == 2
+    assert walked[0] is node
     assert {read.source.core_key for read in reads["a"]} <= {"a"}
     assert [
         replace(read, source=replace(read.source, core_key="a")) for read in reads["b"]

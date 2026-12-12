@@ -86,12 +86,12 @@ lazy from _lcm.policy_queries import (
 lazy from _lcm.utils.functools import ComposedProjection
 
 type SourceStates = Mapping[str, FloatND | IntND]
-type Frames = Mapping[str, CurrentIIDDrawFrame]
-type Dependencies = Mapping[QueryKey, PolicyAnswer]
+type Frames = dict[str, CurrentIIDDrawFrame]
+type Dependencies = dict[QueryKey, PolicyAnswer]
 # The node of each shock group a frame enumerates, per row of the frame.
-type Codes = Mapping[ShockGroupName, IntND]
+type Codes = dict[ShockGroupName, IntND]
 # Each ancestor's codes at the row its descendants are evaluated for, by query key.
-type FrameCodes = Mapping[QueryKey, Codes]
+type FrameCodes = dict[QueryKey, Codes]
 
 
 def support_size(*, node: QueryNode, period: int) -> int:

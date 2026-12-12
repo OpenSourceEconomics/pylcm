@@ -1,6 +1,6 @@
 """Select an adjustment before separation from independently optimized values."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -41,7 +41,7 @@ class RenegotiationQueries:
     def select(
         self,
         *,
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: dict[ReferenceName, PytreeValue],
         outside: Float1D,
         undefined: Bool1D,
         active: BoolND,
@@ -90,9 +90,9 @@ class TransferQueries:
     """Position, in member order, of the member whom increasing transfers favour."""
     default: Callable[..., PytreeValue]
     """Source-context default transfer, clipped to the candidates' range."""
-    targets: tuple[Mapping[MemberName, tuple[str, int]], ...]
+    targets: tuple[frozendict[MemberName, tuple[str, int]], ...]
     """Per candidate, each member's outside read and destination member index."""
-    adjustments: tuple[Mapping[MemberName, Callable[..., PytreeValue]], ...]
+    adjustments: tuple[frozendict[MemberName, Callable[..., PytreeValue]], ...]
     """Per candidate, each member's source-context adjustment at that transfer."""
     tie: Literal["stay", "leave"]
     """What a member prefers when its stay value equals the value of its outside

@@ -9,7 +9,7 @@ are the small lookups several build stages share.
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from typing import TypeVar, cast, overload
 
 from _lcm.params.mapping_leaf import LeafEntry
@@ -47,6 +47,17 @@ def ensure_containers_are_immutable[K, V](
     return cast("frozendict[K, V]", _make_immutable(value))
 
 
+def unique_in_order[Item: Hashable](items: Iterable[Item]) -> tuple[Item, ...]:
+    """Keep the first occurrence of each item in a declared sequence."""
+    seen: set[Item] = set()
+    result: list[Item] = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return tuple(result)
+
+
 def values_in_order[K, V](
     *, mapping: Mapping[K, V], names: tuple[K, ...]
 ) -> tuple[V, ...]:
@@ -68,7 +79,7 @@ def values_in_order[K, V](
     values = tuple(mapping[name] for name in names)
     if len(mapping) != len(names) or len(set(names)) != len(names):
         raise ValueError(
-            f"names {names} must be exactly the mapping's keys {tuple(mapping)}, "
+            f"names {names} must be exactly the mapping's keys {frozenset(mapping)}, "
             "each once"
         )
     return values
@@ -93,7 +104,7 @@ def find_duplicates(*containers: Iterable[T]) -> set[T]:
 
 
 def invert_regime_ids[K](
-    mapping: Mapping[K, ScalarInt],
+    mapping: frozendict[K, ScalarInt],
 ) -> frozendict[int, K]:
     """Return the inverse of a regime-name → id mapping, with Python-`int` keys.
 

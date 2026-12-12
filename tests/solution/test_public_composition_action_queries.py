@@ -1526,8 +1526,8 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     def observed_eligible(
         self: composition_queries._CompositionReducer,
         *,
-        operands: Mapping[str, PytreeValue],
-        payoffs: Mapping[str, FloatND],
+        operands: dict[str, PytreeValue],
+        payoffs: dict[str, FloatND],
         active: BoolND,
     ) -> tuple[BoolND, BoolND]:
         result = eligible(self, operands=operands, payoffs=payoffs, active=active)
