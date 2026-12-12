@@ -49,10 +49,12 @@ import pathlib
 import shutil
 import tempfile
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from lcm import Model
+    from collections.abc import Mapping
+
+    from lcm import DiscreteGrid, Model
     from lcm.typing import UserInitialConditions, UserParams
 
 from . import _gpu_mem
@@ -94,8 +96,12 @@ def _make_log_dir() -> str:
     return path
 
 
-def _build() -> tuple[Model, UserParams, UserInitialConditions]:
+def _build(
+    *, factored: bool = False
+) -> tuple[Model, UserParams, UserInitialConditions]:
     """Build the aca-baseline model, params, and initial conditions.
+
+    `factored` solves every grid-search regime with `FactoredGridSearch`.
 
     aca_model and lcm imports are deferred to the function body — ASV's
     forkserver runs `preimport` to discover benchmarks across every
@@ -115,9 +121,14 @@ def _build() -> tuple[Model, UserParams, UserInitialConditions]:
 
     from lcm import DiscreteGrid
 
-    model = create_benchmark_model(
-        pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType),
-        **_gpu_mem.lottery_contraction_kwargs(create_benchmark_model),
+    pref_type_grid = DiscreteGrid(category_class=BenchmarkPrefType)
+    model = (
+        _create_factored_model(pref_type_grid=pref_type_grid)
+        if factored
+        else create_benchmark_model(
+            pref_type_grid=pref_type_grid,
+            **_gpu_mem.lottery_contraction_kwargs(create_benchmark_model),
+        )
     )
     edge_periods = model.reachability.solution.steps_for_edge(
         source="retiree_oamc_forced_forcedout",
@@ -134,6 +145,36 @@ def _build() -> tuple[Model, UserParams, UserInitialConditions]:
         model=model, n_agents=_N_AGENTS, seed=0
     )
     return model, model_params, initial_conditions
+
+
+def _create_factored_model(*, pref_type_grid: DiscreteGrid) -> Model:
+    """Build the benchmark model, every grid-search regime solved by FGS.
+
+    `aca_model.benchmark.create_benchmark_model` builds the spec and passes it to
+    `create_model`; this calls it with that one call wrapped to swap the solver of
+    the spec's regimes, so the benchmark follows the factory as it changes.
+    """
+    from aca_model import benchmark
+
+    create_model = benchmark.create_model
+
+    # aca-model types its spec and options as `Any`; the wrapper keeps its signature
+    def create_factored(
+        *,
+        spec: Mapping[str, Any],  # noqa: PAN002 - aca-model's create_model signature
+        **options: Any,  # noqa: PAN002 - aca-model's create_model signature
+    ) -> Model:
+        regimes = _gpu_mem.with_factored_grid_search(spec["regimes"])
+        return create_model(spec={**spec, "regimes": regimes}, **options)
+
+    benchmark.create_model = create_factored
+    try:
+        return benchmark.create_benchmark_model(
+            pref_type_grid=pref_type_grid,
+            **_gpu_mem.lottery_contraction_kwargs(benchmark.create_benchmark_model),
+        )
+    finally:
+        benchmark.create_model = create_model
 
 
 class AcaBaseline:
@@ -212,3 +253,28 @@ class AcaBaselineDebugLog(AcaBaseline):
         # cleanup rides on `atexit` inside `_make_log_dir` instead.
         self.log_path = _make_log_dir()
         super().setup_for_gpu_measurement()
+
+
+class AcaBaselineSolveFactored(_gpu_mem.FactoredSolve, AcaBaseline):
+    """The aca-baseline model solved with `FactoredGridSearch`: the solve only.
+
+    `AcaBaseline` measures `GridSearch` through solve and simulate.
+    """
+
+    version = "1"
+
+    def setup_cache(self) -> dict[str, float] | None:
+        if not _gpu_mem.has_factored_grid_search():
+            return None
+        return _gpu_mem.measure_combined(
+            bench_module="benchmarks.asv.bench_aca_baseline",
+            bench_class="AcaBaselineSolveFactored",
+        )
+
+    def setup_for_gpu_measurement(self) -> None:
+        self.model, self.model_params, _ = _build(factored=True)
+
+    def execute_for_measurement(self) -> None:
+        self.model.solve(
+            params=self.model_params, log_level="off", runtime_checks=False
+        )
