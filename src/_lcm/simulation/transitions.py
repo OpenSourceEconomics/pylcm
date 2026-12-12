@@ -7,7 +7,6 @@ transition functions from user-defined regimes; this module executes them.
 """
 
 import logging
-from collections.abc import Mapping
 from functools import partial
 from typing import cast
 
@@ -294,7 +293,8 @@ def _count_realized_grid_state(
 def _clip_next_states(
     *,
     states: StatesPerRegime,
-    points: Mapping[RegimeName, Mapping[StateName, Float1D]],
+    points: dict[RegimeName, dict[StateName, Float1D]]
+    | frozendict[RegimeName, frozendict[StateName, Float1D]],
     agents: Bool1D,
     new_regime_ids: Int1D,
     regime_ids: RegimeNamesToIds,
@@ -586,6 +586,11 @@ def calculate_next_regime_membership(
     # when numerical validation is enabled, independently of output verbosity.
     if runtime_checks:
         validate_realized_regime_transition_probs(
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
             regime_transition_probs=regime_transition_probs,
             rows=agents_in_regime,
             active_regimes_next_period=active_regimes_next_period,

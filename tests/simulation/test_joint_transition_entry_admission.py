@@ -51,12 +51,10 @@ from lcm.typing import (
 class JointWeightsInputs(TypedDict):
     func: transition_checks.Callable[
         ...,
-        transition_checks.Mapping[
-            str, transition_checks.FloatND | transition_checks.IntND
-        ],
+        dict[str, transition_checks.FloatND | transition_checks.IntND],
     ]
     state_action_space: transition_checks.StateActionSpace
-    extra_grids: transition_checks.Mapping[
+    extra_grids: frozendict[
         transition_checks.StateOrActionName,
         transition_checks.FloatND | transition_checks.IntND,
     ]
@@ -378,9 +376,7 @@ def test_joint_weight_workspace_refuses_before_completed_user_output(
         **kwargs: Unpack[JointWeightsInputs],
     ) -> (
         tuple[
-            transition_checks.Mapping[
-                str, transition_checks.FloatND | transition_checks.IntND
-            ],
+            frozendict[str, transition_checks.FloatND | transition_checks.IntND],
             int | None,
         ]
         | None
@@ -617,9 +613,7 @@ def test_previous_joint_weights_are_released_before_next_weight_producer(
         **kwargs: Unpack[JointWeightsInputs],
     ) -> (
         tuple[
-            transition_checks.Mapping[
-                str, transition_checks.FloatND | transition_checks.IntND
-            ],
+            frozendict[str, transition_checks.FloatND | transition_checks.IntND],
             int | None,
         ]
         | None

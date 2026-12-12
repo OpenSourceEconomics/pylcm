@@ -211,6 +211,7 @@ def _numerical_inputs(
 
 
 class RegimeLawInputs(TypedDict):
+    regime_order: tuple[transition_checks.RegimeName, ...]
     regime_transition_probs: frozendict[
         transition_checks.RegimeName, transition_checks.FloatND
     ]

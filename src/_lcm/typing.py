@@ -87,6 +87,11 @@ type QualifiedName = str
 type RegimeNamesToIds = frozendict[RegimeName, ScalarInt]
 type RegimeIdsToNames = frozendict[int, RegimeName]
 
+# Direct JAX calls preserve dict operands. Memory admission rebuilds them
+# as frozen nodes. Changing either type changes the compiled tree definition.
+type JaxDict[K, V] = dict[K, V] | frozendict[K, V]
+
+
 type EconFunctionsMapping = frozendict[FunctionName, EconFunction]
 type ConstraintFunctionsMapping = frozendict[FunctionName, ConstraintFunction]
 

@@ -29,7 +29,6 @@ from _lcm.solution.landing_counts import (
     _feasible_landing_counts,
     fail_on_reached_landings,
 )
-from _lcm.typing import EconFunctionKwargs
 from _lcm.utils.counts import COUNT_CAPACITY, sum_counts
 from lcm import AgeGrid, ExecutionConfig, LinSpacedGrid, Model, Regime, categorical
 from lcm.exceptions import ExecutionPlanningError, OffGridStateError
@@ -39,7 +38,6 @@ from lcm.typing import (
     FloatND,
     IntND,
     ScalarInt,
-    StateOrActionName,
 )
 
 _INT32_MAX = (1 << 31) - 1
@@ -76,8 +74,8 @@ def _count_point(*, row: jax.Array, partial_counts: jax.Array) -> jax.Array:
 def _preflight_total(*, parts: tuple[int, ...], compiled: bool) -> int:
     def run(
         *,
-        grid_args: dict[StateOrActionName, jax.Array],
-        scalar_kwargs: EconFunctionKwargs,
+        grid_args: transition_checks._OffGridGrid,
+        scalar_kwargs: transition_checks._OffGridArguments,
     ) -> jax.Array:
         return cast(
             "jax.Array",

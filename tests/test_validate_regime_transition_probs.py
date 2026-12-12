@@ -46,6 +46,7 @@ def test_valid_probs_accept_boundary_inputs() -> None:
     )
     _validate_regime_transition_probs(
         regime_transition_probs=probs,
+        regime_order=("working_life", "retirement", "dead"),
         active_regimes_next_period=("working_life", "retirement"),
         regime_name="working_life",
         age=25.0,
@@ -71,6 +72,7 @@ def test_raises_for_mass_large_enough_to_reverse_an_argmax() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -89,6 +91,7 @@ def test_valid_probs_with_undeclared_target_at_zero() -> None:
     )
     _validate_regime_transition_probs(
         regime_transition_probs=probs,
+        regime_order=("working_life", "retirement", "dead"),
         active_regimes_next_period=("working_life", "retirement"),
         regime_name="working_life",
         age=25.0,
@@ -110,6 +113,7 @@ def test_raises_for_probs_not_summing_to_one() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -132,6 +136,7 @@ def test_raises_for_positive_probability_outside_the_declared_targets() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -153,6 +158,7 @@ def test_raises_for_out_of_bounds_values() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -174,6 +180,7 @@ def test_raises_for_nan_values() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -195,6 +202,7 @@ def test_raises_for_inf_values() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -415,6 +423,7 @@ def test_dual_invalid_regime_probs_report_sum_error_first() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life",),
             regime_name="working_life",
             age=25.0,
@@ -510,6 +519,7 @@ def test_error_names_ages_as_integers_when_whole_else_two_decimals(
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError) as error:
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life",),
             regime_name="working_life",
             age=age,
