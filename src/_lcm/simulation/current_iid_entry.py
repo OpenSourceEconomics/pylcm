@@ -80,10 +80,10 @@ class _SuppliedGroup:
     def __call__(
         self,
         *,
-        arguments: Mapping[ReferenceName, FloatND | IntND],
-        values: Mapping[ShockName, FloatND | IntND],
-        params: Mapping[ParameterName, LawInput],
-    ) -> tuple[Mapping[ShockName, FloatND | IntND], BoolND]:
+        arguments: frozendict[ReferenceName, FloatND | IntND],
+        values: frozendict[ShockName, FloatND | IntND],
+        params: frozendict[ParameterName, LawInput],
+    ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
         support = cast("BoolND | None", params.get(CORRELATION_SUPPORT_ARGUMENT))
         law_params = {
             name: value
@@ -93,9 +93,9 @@ class _SuppliedGroup:
 
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
-            state: Mapping[ReferenceName, FloatND | IntND],
-            supplied: Mapping[ShockName, FloatND | IntND],
-        ) -> tuple[Mapping[ShockName, FloatND | IntND], BoolND]:
+            state: frozendict[ReferenceName, FloatND | IntND],
+            supplied: frozendict[ShockName, FloatND | IntND],
+        ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
             inputs = _law_inputs(
                 binding=self.binding,
                 arguments=cast("Mapping[ReferenceName, QAndFArg]", state),
@@ -144,7 +144,7 @@ class SuppliedEntryFrames:
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
+    ) -> frozendict[ReferenceName, FloatND | IntND]:
         """Validate mapped observations without revealing hidden tags."""
         plan = regime.simulation.current_iid_draw_plan
         local_names = frozenset() if plan is None else frozenset(plan.physical_names)
@@ -275,11 +275,11 @@ class SuppliedEntryFrames:
                     function=operation,
                     arguments=frozendict(
                         {
-                            "arguments": arguments,
-                            "source_physical": {
-                                name: source_physical[name] for name in local
-                            },
-                            "values": values,
+                            "arguments": frozendict(arguments),
+                            "source_physical": frozendict(
+                                {name: source_physical[name] for name in local}
+                            ),
+                            "values": frozendict(values),
                             "group_params": cast(
                                 "PytreeValue",
                                 {
@@ -327,7 +327,7 @@ class SuppliedEntryFrames:
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
+    ) -> frozendict[ReferenceName, FloatND | IntND]:
         """Validate every supplied local tag before any feasibility callback."""
         plan = regime.simulation.current_iid_draw_plan
         entries = self.entries
@@ -395,10 +395,11 @@ class SuppliedEntryFrames:
                 function=operation,
                 arguments=frozendict(
                     {
-                        "arguments": gathered[0],
-                        "values": gathered[1],
+                        "arguments": frozendict(gathered[0]),
+                        "values": frozendict(gathered[1]),
                         "params": cast(
-                            "PytreeValue", self.flat_params.get(group_name, {})
+                            "PytreeValue",
+                            self.flat_params.get(group_name, frozendict()),
                         ),
                     }
                 ),
@@ -443,7 +444,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
         ages: TimeAxis,
         needed: frozenset[ReferenceName],
         memory: SimulationMemory | None,
-    ) -> Mapping[ReferenceName, FloatND | IntND]:
+    ) -> frozendict[ReferenceName, FloatND | IntND]:
         """Validate support before constraints, using exact original-row draws."""
         plan = regime.simulation.current_iid_draw_plan
         names = frozenset() if plan is None else frozenset(plan.physical_names)
@@ -523,9 +524,9 @@ class SeededEntryFrames(SuppliedEntryFrames):
             arguments=frozendict(
                 {
                     "key": create_simulation_key(seed=self.seed, memory=memory),
-                    "arguments": gathered,
+                    "arguments": frozendict(gathered),
                     "rows": words,
-                    "values": values,
+                    "values": frozendict(values),
                     "group_params": cast(
                         "PytreeValue",
                         {
@@ -595,16 +596,16 @@ class _SeededEntryDraw:
         self,
         *,
         key: PRNGKeyND,
-        arguments: Mapping[ReferenceName, FloatND | IntND],
+        arguments: frozendict[ReferenceName, FloatND | IntND],
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
-        values: Mapping[ShockName, FloatND | IntND | HostArray],
+        values: frozendict[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
     ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
-            state: Mapping[ReferenceName, FloatND | IntND],
+            state: frozendict[ReferenceName, FloatND | IntND],
             row: UInt32[jax.Array | np.ndarray, "2"],  # noqa: UP037 - jaxtyping shape string
-            supplied: Mapping[ShockName, FloatND | IntND | HostArray],
+            supplied: frozendict[ShockName, FloatND | IntND | HostArray],
         ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
             keys = {
                 name: draw_row_keys(
@@ -686,15 +687,15 @@ class _MappedEntryFrames:
     def __call__(
         self,
         *,
-        arguments: Mapping[ReferenceName, FloatND | IntND],
-        source_physical: Mapping[ShockName, FloatND | IntND],
-        values: Mapping[ShockName, FloatND | IntND | HostArray],
+        arguments: frozendict[ReferenceName, FloatND | IntND],
+        source_physical: frozendict[ShockName, FloatND | IntND],
+        values: frozendict[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
         query_arguments: frozendict[QueryKey, QueryArguments],
         key: PRNGKeyND | None,
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:
-        def cell(payload: Mapping[str, PytreeValue]) -> BoolND:
+        def cell(payload: dict[str, PytreeValue]) -> BoolND:
             state = cast("Mapping[ReferenceName, FloatND | IntND]", payload["state"])
             physical = cast("Mapping[ShockName, FloatND | IntND]", payload["physical"])
             supplied = cast("Mapping[ShockName, FloatND | IntND]", payload["values"])
@@ -806,7 +807,9 @@ def _mapped_entry_work(
     local_names: frozenset[ShockName],
     supplied_names: frozenset[ShockName],
     seeded: bool,
-) -> Mapping[int, tuple[ScalarPolicyQueries, tuple[ShockGroupName, ...], FlatParams]]:
+) -> frozendict[
+    int, tuple[ScalarPolicyQueries, tuple[ShockGroupName, ...], FlatParams]
+]:
     """Resolve observed producers while refusing seedless hidden policy selection."""
     work = {}
     for period in sorted({int(periods[index]) for index in indices}):

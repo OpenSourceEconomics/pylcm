@@ -220,8 +220,8 @@ def test_stateless_gated_target_routes_without_vmap_axis_size_error() -> None:
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -275,8 +275,8 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -294,7 +294,7 @@ def test_vmap_without_axis_size_fails_for_a_stateless_target() -> None:
     result = _call_vmapped_with_accepted_kwargs(
         func=evaluator,
         batched_kwargs={},
-        static_kwargs=static,
+        static_kwargs=frozendict(static),
         axis_size=4,
     )
     assert np.asarray(result).shape == (4,)

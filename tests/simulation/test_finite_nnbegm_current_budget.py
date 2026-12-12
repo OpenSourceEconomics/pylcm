@@ -77,7 +77,7 @@ def test_public_finite_replay_masks_the_higher_value_illegal_keeper() -> None:
     assert isinstance(policy, NNBEGMSimPolicy)
     assert policy.state_names == ("liquid", "illiquid")
     assert policy.n_keeper_candidates == 1
-    states = {"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])}
+    states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
         model._process_params(_PARAMS, runtime_checks=True), regime_name="alive"
@@ -147,7 +147,7 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
     solution = model.solve(params=_PARAMS, log_level="off")
     policy = solution.replay_artifacts.project(SIMULATION_POLICY)[0]["alive"]
     assert isinstance(policy, NNBEGMSimPolicy)
-    states = {"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])}
+    states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
         model._process_params(_PARAMS, runtime_checks=True), regime_name="alive"
@@ -273,7 +273,7 @@ def _solve_healthy_status_fixture(
 ) -> tuple[
     Model,
     SolutionResult,
-    dict[StateName, Float1D],
+    frozendict[StateName, Float1D],
     tuple[FloatND, FloatND, BoolND, BoolND],
 ]:
     """Qualify the genuine solved bank before an off-grid replay."""
@@ -284,7 +284,7 @@ def _solve_healthy_status_fixture(
     assert policy.state_names == ("liquid", "illiquid")
     assert policy.n_keeper_candidates == 1
     np.testing.assert_array_equal(original._STOCK.to_jax(), [0.0, 1.0, 2.0])
-    states = {"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])}
+    states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
         model._process_params(params, runtime_checks=False), regime_name="alive"
@@ -314,7 +314,7 @@ def _require_transformed_bound_refusal(
     *,
     model: Model,
     solution: SolutionResult,
-    states: dict[StateName, Float1D],
+    states: frozendict[StateName, Float1D],
     params: UserParams,
     runtime_checks: bool,
     monkeypatch: pytest.MonkeyPatch,

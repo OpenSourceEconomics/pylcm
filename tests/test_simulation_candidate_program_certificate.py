@@ -482,18 +482,12 @@ _PROFILED_HELPER_MUTATIONS = {
         (
             "                fixed_input_arrays=(\n"
             "                    retained_input_arrays,\n"
-            "                    tuple(\n"
-            "                        (space.states, space.discrete_actions, "
-            "space.continuous_actions)\n"
-            "                        for space in base_state_action_spaces.values()"
+            "                    _base_space_arrays(spaces=base_state_action_spaces),"
         ),
         (
             "                fixed_input_arrays=(\n"
             "                    retained_input_arrays,\n"
-            "                    tuple(\n"
-            "                        (space.states, space.discrete_actions, "
-            "space.continuous_actions)\n"
-            "                        for space in ()"
+            "                    _base_space_arrays(spaces=frozendict()),"
         ),
     ),
     "solution_runtime:internal_output_reservation_omitted": (

@@ -2915,7 +2915,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 values=period_to_regime_to_V_arr,
             )
             route_delta, new_agent_regime_ids, new_own_member = cast(
-                "tuple[Mapping[RegimeName, GatedRouteDelta], Int1D, Int1D]",
+                "tuple[frozendict[RegimeName, GatedRouteDelta], Int1D, Int1D]",
                 execute_simulation_program(
                     programs=regime.simulation.programs,
                     family="gate_route",
@@ -3649,11 +3649,11 @@ def _policy_first_body(
     regime: Regime,
     Q_and_F: QAndFFunction,
     sim_policy: EGMSimPolicy | NBEGMGridPolicy,
-    states: Mapping[StateOrActionName, FloatND | IntND],
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
     action_dtypes: tuple[tuple[ActionName, str], ...],
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     flat_params: FlatRegimeParams,
     period: IntND,
     age: ScalarFloat | ScalarInt,
@@ -3680,7 +3680,7 @@ def _policy_first_body(
     else:
 
         def score(
-            branch_actions: Mapping[ActionName, FloatND | IntND],
+            branch_actions: frozendict[ActionName, FloatND | IntND],
         ) -> tuple[FloatND, BoolND]:
             scored = _evaluate_canonical_Q_at_actions(
                 candidate_actions=frozendict(
@@ -3714,7 +3714,9 @@ def _policy_first_body(
             age=age,
             score=score,
         )
-    actions = {name: actions[name].astype(dtypes[name]) for name in action_names}
+    actions = frozendict(
+        {name: actions[name].astype(dtypes[name]) for name in action_names}
+    )
     evaluated = _evaluate_canonical_Q_at_actions(
         candidate_actions=actions,
         regime=regime,
@@ -3741,11 +3743,11 @@ def _read_egm_policy_rows(
     *,
     regime: Regime,
     sim_policy: EGMSimPolicy,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: IntND,
     age: ScalarFloat | ScalarInt,
-    score: Callable[[Mapping[ActionName, FloatND | IntND]], tuple[FloatND, BoolND]]
+    score: Callable[[frozendict[ActionName, FloatND | IntND]], tuple[FloatND, BoolND]]
     | None = None,
 ) -> tuple[dict[ActionName, FloatND | IntND], FloatND, BoolND]:
     """Read the flat EGM rows: the winning branch's actions, value and acceptance.
@@ -3936,7 +3938,7 @@ def _constrained_head(
 def _rescore_branches(
     ranked: FloatND,
     *,
-    score: Callable[[Mapping[ActionName, FloatND | IntND]], tuple[FloatND, BoolND]],
+    score: Callable[[frozendict[ActionName, FloatND | IntND]], tuple[FloatND, BoolND]],
     branches: tuple[tuple[int, ...], ...],
     branch_names: tuple[ActionName, ...],
     branch_grids: tuple[FloatND | IntND, ...],
@@ -3960,7 +3962,7 @@ def _rescore_branches(
         actions[action_name] = jnp.minimum(
             policies[k], resources[k] - savings_lower_bound
         )
-        value, feasible = score(actions)
+        value, feasible = score(frozendict(actions))
         scores.append(
             jnp.where(live[k] & feasible & jnp.isfinite(value), value, -jnp.inf)
         )
@@ -3971,7 +3973,7 @@ def _read_nbegm_grid_policy(
     *,
     regime: Regime,
     sim_policy: NBEGMGridPolicy,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: IntND,
     age: ScalarFloat | ScalarInt,
@@ -4114,7 +4116,7 @@ def _read_nested_policy(
     payload: NestedEGMSimPolicy,
     optimal_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
@@ -4302,7 +4304,7 @@ def _nested_resources(
     *,
     payload: NestedEGMSimPolicy,
     regime: Regime,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     outer_action: FloatND,
     outer_post_decision: FloatND,
     flat_params: FlatRegimeParams,
@@ -4338,8 +4340,8 @@ def _nested_resources(
 def _resolve_function_kwargs(
     *,
     func: Callable[..., FloatND],
-    states: Mapping[StateOrActionName, FloatND | IntND],
-    bindings: Mapping[str, FloatND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
+    bindings: frozendict[str, FloatND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
@@ -4367,7 +4369,7 @@ def _outer_transition_offset_and_forward(
     *,
     payload: NestedEGMSimPolicy,
     regime: Regime,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
@@ -4419,7 +4421,7 @@ class _OuterTransitionAt:
     """Name under which the evaluated action is bound into the map."""
     outer_post_decision_name: FunctionName
     """Name of the map, for the capability check's message."""
-    states: Mapping[StateOrActionName, FloatND | IntND]
+    states: frozendict[StateOrActionName, FloatND | IntND]
     """Per-agent state values the map reads."""
     flat_params: FlatRegimeParams
     """The regime's flat parameters."""
@@ -4536,7 +4538,7 @@ def _keeper_post_decision(
     *,
     payload: NestedEGMSimPolicy,
     regime: Regime,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
@@ -4586,7 +4588,7 @@ def _row_selections(
     *,
     regime: Regime,
     names: tuple[StateName, ...],
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
 ) -> tuple[_RowSelection, ...]:
     """Select each agent's discrete-state rows and their blend coefficients.
 
@@ -4844,13 +4846,13 @@ def _nnbegm_bank_feasibility(
     *,
     candidate_inner: FloatND,
     candidate_outer: FloatND,
-    optimal_actions: Mapping[ActionName, FloatND | IntND],
+    optimal_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
     sim_policy: NNBEGMSimPolicy,
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
 ) -> BoolND:
     """Evaluate the period's constraints at every candidate tuple of the bank."""
@@ -4884,13 +4886,13 @@ def _nnbegm_bank_feasibility(
 
     # Constraints are written for one state-action point, so the bank is mapped
     # over candidates and agents alike.
-    def at_point(point: Mapping[str, FloatND | IntND]) -> BoolND:
+    def at_point(point: frozendict[str, FloatND | IntND]) -> BoolND:
         pool = {**shared, **point}
         evaluated = feasibility(**{name: pool[name] for name in names})
         output = evaluated.output if type(evaluated) is BoundedResult else evaluated
         return jnp.asarray(output, dtype=bool)
 
-    def at_candidate(candidate: Mapping[ActionName, FloatND | IntND]) -> BoolND:
+    def at_candidate(candidate: dict[ActionName, FloatND | IntND]) -> BoolND:
         return jax.vmap(at_point)(frozendict({**per_agent, **candidate}))
 
     return jax.vmap(at_candidate)(bank).reshape(n_candidates, -1)
@@ -4898,12 +4900,12 @@ def _nnbegm_bank_feasibility(
 
 def _score_nnbegm_winner(
     *,
-    winner_actions: Mapping[ActionName, FloatND | IntND],
+    winner_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     referenced_value_kwargs: QAndFKwargs = frozendict({}),
@@ -4943,7 +4945,7 @@ def _invert_nnbegm_outer_targets(
     sim_policy: NNBEGMSimPolicy,
     candidate_inner: FloatND,
     candidate_target: FloatND,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
@@ -5063,9 +5065,9 @@ class _NNBEGMOuterForward:
     """Parameter names `target_function` accepts; every other input is dropped."""
     flat_params: FlatRegimeParams
     """The regime's flat parameters."""
-    state_inputs: Mapping[str, FloatND | IntND]
+    state_inputs: dict[str, FloatND | IntND]
     """Per-agent states broadcast to the candidate bank's shape."""
-    discrete_inputs: Mapping[str, IntND]
+    discrete_inputs: dict[str, IntND]
     """Candidate discrete action codes broadcast to the bank's shape, if any."""
     inner_action_name: ActionName
     """Name under which the candidate inner actions are bound."""
@@ -5116,11 +5118,11 @@ def _replay_nnbegm_candidates(
     optimal_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
     sim_policy: NNBEGMSimPolicy,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     referenced_value_kwargs: QAndFKwargs = frozendict({}),
@@ -5161,7 +5163,7 @@ def _prepare_nnbegm_candidate_bank(
     *,
     regime: Regime,
     sim_policy: NNBEGMSimPolicy,
-    states: Mapping[StateOrActionName, FloatND | IntND],
+    states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
@@ -5235,7 +5237,7 @@ def _rank_nnbegm_candidate_bank(
     flat_params: FlatRegimeParams,
     period: int,
     age: ScalarFloat | ScalarInt,
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     referenced_value_kwargs: QAndFKwargs,
@@ -5452,9 +5454,9 @@ def _read_candidate_bank(
 
 def _canonical_Q_at_actions(
     *,
-    candidate_actions: Mapping[ActionName, FloatND | IntND],
+    candidate_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     flat_params: FlatRegimeParams,
@@ -5516,9 +5518,9 @@ def _validated_canonical_Q(
 
 def _evaluate_canonical_Q_at_actions(
     *,
-    candidate_actions: Mapping[ActionName, FloatND | IntND],
+    candidate_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
-    canonical_states: Mapping[StateName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     flat_params: FlatRegimeParams,

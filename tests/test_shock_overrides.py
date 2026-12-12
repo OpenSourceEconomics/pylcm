@@ -36,16 +36,16 @@ class Offer:
 
 def _plan(*, group: sh.ShockGroup) -> CurrentIIDDrawPlan:
     params_template, param_roles, callable_parameters = _create_group_template(
-        group=group, states=frozenset(), functions={}
+        group=group, states=frozenset(), functions=frozendict()
     )
     return CurrentIIDDrawPlan(
         bindings={
             "risk": ShockBinding(
                 group=group,
                 state_inputs=frozenset(),
-                state_domains={},
-                categorical_domains={},
-                functions={},
+                state_domains=frozendict(),
+                categorical_domains=frozendict(),
+                functions=frozendict(),
                 params_template=params_template,
                 param_roles=param_roles,
                 callable_parameters=callable_parameters,

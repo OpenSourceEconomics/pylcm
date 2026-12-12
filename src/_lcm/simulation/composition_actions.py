@@ -55,25 +55,25 @@ lazy from _lcm.time import coordinate_kind
 lazy from lcm.exceptions import UnsupportedOperationError
 
 type CompositionFramePayload = tuple[
-    Mapping[str, FloatND | IntND],
-    Mapping[str, FloatND],
-    Mapping[str, FloatND],
-    Mapping[str, Mapping[str, LawInput | BoolND]],
-    Mapping[str, Mapping[str, LawInput]],
-    Mapping[str, FloatND],
+    dict[str, FloatND | IntND],
+    dict[str, FloatND],
+    dict[str, FloatND],
+    dict[str, dict[str, LawInput | BoolND]],
+    dict[str, dict[str, LawInput]],
+    dict[str, FloatND],
     BoolND,
-    Mapping[str, BoolND],
+    dict[str, BoolND],
 ]
 type OriginalCompositionOutput = tuple[
     tuple[FloatND, IntND, BoolND, BoolND, IntND],
     CompositionFramePayload,
-    Mapping[str, Mapping[str, FloatND | IntND]],
-    Mapping[str, FloatND],
+    dict[str, dict[str, FloatND | IntND]],
+    dict[str, FloatND],
 ]
 type ParticipatingCompositionOutput = tuple[
     tuple[FloatND, IntND, BoolND, BoolND, IntND],
     CompositionFramePayload,
-    Mapping[str, FloatND | IntND],
+    dict[str, FloatND | IntND],
 ]
 
 
@@ -83,7 +83,7 @@ class CompositionSimulationPlan:
 
     full: ScalarPolicyQueries | None
     """Original-source choice, priced with its prescribed caller information."""
-    participating: Mapping[RegimeName, ScalarPolicyQueries]
+    participating: frozendict[RegimeName, ScalarPolicyQueries]
     """Final-regime policies after revelation; no second Full decision.
 
     Each acts in the problem its movers were priced at: Raw after an ordinary
@@ -107,10 +107,6 @@ class CompositionSimulationPlan:
             )
         )
 
-    def __post_init__(self) -> None:
-        """Retain a stable destination roster independent of caller mutation."""
-        object.__setattr__(self, "participating", frozendict(self.participating))
-
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         """Bind target operands without assuming they are ordinary edge targets."""
         return replace(
@@ -126,33 +122,35 @@ class CompositionSimulationPlan:
 
 def install_composition_simulation_queries(
     *,
-    canonical_regimes: Mapping[RegimeName, Regime],
-    contexts: Mapping[RegimeName, SolverBuildContext],
-    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    contexts: frozendict[RegimeName, SolverBuildContext],
+    original_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> frozendict[RegimeName, Regime]:
     """Bind phase-correct agent queries after every canonical context exists.
 
     This builds genuine forward programs beside the ordinary actor programs. A
     query-only counterparty remains a transient reader, not a simulated occupant.
     """
-    contexts = {
-        owner: replace(
-            context,
-            current_iid_plans=frozendict(
-                {
-                    period: CurrentIIDPlan.create(
-                        bindings=context.current_iid_draw_plan.bindings,
-                        age=context.ages.exact_values[period],
-                        coordinate_kind=coordinate_kind(context.ages),
-                    )
-                    for period in context.Q_and_F_functions
-                }
+    contexts = frozendict(
+        {
+            owner: replace(
+                context,
+                current_iid_plans=frozendict(
+                    {
+                        period: CurrentIIDPlan.create(
+                            bindings=context.current_iid_draw_plan.bindings,
+                            age=context.ages.exact_values[period],
+                            coordinate_kind=coordinate_kind(context.ages),
+                        )
+                        for period in context.Q_and_F_functions
+                    }
+                )
+                if context.current_iid_draw_plan is not None
+                else frozendict({}),
             )
-            if context.current_iid_draw_plan is not None
-            else frozendict({}),
-        )
-        for owner, context in contexts.items()
-    }
+            for owner, context in contexts.items()
+        }
+    )
     original_actors = {
         (owner, period)
         for owner, context in contexts.items()
@@ -222,27 +220,31 @@ def install_composition_simulation_queries(
         queries = full_queries.get((owner, period))
         actor_queries = participating[owner, period]
         draw = contexts[owner].current_iid_draw_plan or CurrentIIDDrawPlan(bindings={})
-        uniform_bases = {
-            name: isinstance(law, Uniform | Discrete)
-            for reader in (queries or actor_queries,)
-            for node in reader.definitions.values()
-            for binding in (
-                ()
-                if node.context.current_iid_draw_plan is None
-                else node.context.current_iid_draw_plan.bindings.values()
-            )
-            if node.read.policy_information & binding.group.shocks.keys()
-            for name, law in binding.group.shocks.items()
-        }
+        uniform_bases = frozendict(
+            {
+                name: isinstance(law, Uniform | Discrete)
+                for reader in (queries or actor_queries,)
+                for node in reader.definitions.values()
+                for binding in (
+                    ()
+                    if node.context.current_iid_draw_plan is None
+                    else node.context.current_iid_draw_plan.bindings.values()
+                )
+                if node.read.policy_information & binding.group.shocks.keys()
+                for name, law in binding.group.shocks.items()
+            }
+        )
         regime = updated[owner]
         programs = regime.simulation.programs
         plan = CompositionSimulationPlan(
             full=queries,
-            participating={
-                actor: query
-                for (actor, p), query in participating.items()
-                if p == period
-            },
+            participating=frozendict(
+                {
+                    actor: query
+                    for (actor, p), query in participating.items()
+                    if p == period
+                }
+            ),
             physical_names=_query_draw(queries=actor_queries, draw=draw).physical_names,
         )
         updated[owner] = replace(
@@ -304,7 +306,7 @@ def _query_draw(
 
 def query_producing_bindings(
     *, queries: ScalarPolicyQueries
-) -> Mapping[ShockGroupName, ShockBinding]:
+) -> frozendict[ShockGroupName, ShockBinding]:
     """Name actual frame producers, excluding hidden pricing quadrature."""
     root = queries.definitions[queries.root]
     draw = root.context.current_iid_draw_plan or CurrentIIDDrawPlan(bindings={})
@@ -314,7 +316,7 @@ def query_producing_bindings(
         if producing_draw is None:
             raise ValueError("An observation producer must own its declared shock law.")
         producing[group] = producing_draw.bindings[group]
-    return producing
+    return frozendict(producing)
 
 
 def _realise_frame(
@@ -368,7 +370,7 @@ class OriginalCompositionDecision:
 
     queries: ScalarPolicyQueries
     draw: CurrentIIDDrawPlan
-    uniform_bases: Mapping[str, bool]
+    uniform_bases: frozendict[str, bool]
 
     def __call__(
         self,
@@ -493,7 +495,7 @@ class RevealedCompositionDecision:
 
     queries: ScalarPolicyQueries
     draw: CurrentIIDDrawPlan
-    uniform_bases: Mapping[str, bool]
+    uniform_bases: frozendict[str, bool]
 
     def __call__(
         self,
@@ -849,7 +851,7 @@ def composition_policy_program(
     *,
     queries: ScalarPolicyQueries,
     draw: CurrentIIDDrawPlan,
-    uniform_bases: Mapping[str, bool],
+    uniform_bases: frozendict[str, bool],
     original: bool,
 ) -> CoreProgram:
     """Declare the native agent program and every retained draw-frame leaf."""

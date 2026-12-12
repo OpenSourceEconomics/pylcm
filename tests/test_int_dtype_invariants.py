@@ -54,10 +54,12 @@ def test_discrete_grid_to_jax_is_int32() -> None:
 def test_build_initial_states_discrete_dtype_is_int32() -> None:
     """`build_initial_states` casts every discrete state array to `int32`."""
     model = get_model(n_periods=3)
-    initial_states = {
-        "wealth": jnp.array([20.0, 50.0]),
-        "age": jnp.array([18.0, 18.0]),
-    }
+    initial_states = frozendict(
+        {
+            "wealth": jnp.array([20.0, 50.0]),
+            "age": jnp.array([18.0, 18.0]),
+        }
+    )
     states_per_regime = build_initial_states(
         initial_states=initial_states,
         regimes=model._regimes,

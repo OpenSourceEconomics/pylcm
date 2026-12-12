@@ -1560,15 +1560,15 @@ class Model:
         )
         # A user function reads the period of the step the engine runs.
         clock_grids = (
-            {"period": StageClock(n_stages=self._time.n_stages)}
+            frozendict({"period": StageClock(n_stages=self._time.n_stages)})
             if self._time.n_stages > 1
-            else {}
+            else frozendict()
         )
         self._shock_registry = create_shock_registry(
-            shocks=shocks,
+            shocks=frozendict(shocks),
             regimes=merged_regimes,
             legacy_regimes=declared_shock_regimes,
-            model_states=states,
+            model_states=frozendict(states),
             laws=laws,
             clock_grids=clock_grids,
         )
@@ -2353,10 +2353,10 @@ class Model:
         """
         self.__dict__.update(state)
         self._shock_registry = state.get("_shock_registry") or create_shock_registry(
-            shocks={},
+            shocks=frozendict(),
             regimes=self._user_regimes,
             legacy_regimes=self._user_regimes,
-            model_states={},
+            model_states=frozendict(),
         )
         self._param_name_candidates = state.get(
             "_param_name_candidates", _get_param_name_candidates(self._user_regimes)
@@ -5263,10 +5263,12 @@ class Model:
             "T",
             self._node_axis_adapter.node_axis_solution(
                 solution=solution,
-                state_names={
-                    name: self._axis_state_names(regime_name=name)
-                    for name in self.regime_names_to_ids
-                },
+                state_names=frozendict(
+                    {
+                        name: self._axis_state_names(regime_name=name)
+                        for name in self.regime_names_to_ids
+                    }
+                ),
             ),
         )
 

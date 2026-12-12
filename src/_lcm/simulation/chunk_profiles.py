@@ -874,7 +874,9 @@ def _profile_next_agents(
                 edge_values=abstract_tree(
                     tree=cast("ShapeDtypePytree", edge_values), sharding=shared
                 ),
-                next_states=gated_route_candidates(regime=regime, next_states=carrier),
+                next_states=gated_route_candidates(
+                    regime=regime, next_states=frozendict(carrier)
+                ),
                 new_agent_regime_ids=new_ids,
                 agents_in_regime=mask,
                 flat_params=abstract_tree(tree=flat_params, sharding=shared),

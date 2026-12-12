@@ -238,8 +238,8 @@ def _same_period_mappings(
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
@@ -512,7 +512,7 @@ def _same_period_channels(
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
+        next_regime_to_V_arr=frozendict(solution[1]),
         base_state_action_spaces=frozendict(
             {
                 name: regime.solution.state_action_space(

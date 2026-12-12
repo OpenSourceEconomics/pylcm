@@ -80,15 +80,17 @@ def _binding(
         shocks=("innovation",),
     )
     return create_shock_registry(
-        shocks={
-            "innovation": ShockGroup(
-                shocks={"eps": Discrete(categories=_Outcome, probs=probabilities)},
-                nodes=Product(),
-            )
-        },
-        regimes={"alive": regime},
-        legacy_regimes={"alive": regime},
-        model_states={},
+        shocks=frozendict(
+            {
+                "innovation": ShockGroup(
+                    shocks={"eps": Discrete(categories=_Outcome, probs=probabilities)},
+                    nodes=Product(),
+                )
+            }
+        ),
+        regimes=frozendict({"alive": regime}),
+        legacy_regimes=frozendict({"alive": regime}),
+        model_states=frozendict(),
     ).bindings["alive", "solve", "innovation"]
 
 
@@ -284,8 +286,10 @@ def test_phase_specific_law_helper_bindings_must_match() -> None:
         shocks={"eps": Discrete(categories=_Outcome, probs=_helper_probabilities)},
         nodes=Product(),
     )
-    source = replace(base, group=group, functions={"share": _share})
-    target = replace(base, group=group, functions={"share": _different_share})
+    source = replace(base, group=group, functions=frozendict({"share": _share}))
+    target = replace(
+        base, group=group, functions=frozendict({"share": _different_share})
+    )
     with pytest.raises(
         ShockDeclarationError, match=r"'eps'.*'alive'.*functions or parameters"
     ):

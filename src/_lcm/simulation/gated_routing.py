@@ -110,8 +110,8 @@ from _lcm.typing import (
     ArrayTree,
     FlatParams,
     ParamsLeaf,
+    PeriodToRegimeToVArr,
     PytreeValue,
-    QAndFArg,
     QAndFKwargs,
     RegimeName,
     RegimeNamesToIds,
@@ -130,14 +130,14 @@ from lcm.typing import (
 
 # One gated edge's route delta: the rows its gate turned away under `"closed"`,
 # and every leg's projected fallback states under `"projected"`.
-type GatedRouteDelta = Mapping[
-    str, Bool1D | Mapping[RegimeName, Mapping[StateName, Float1D | Int1D]]
+type GatedRouteDelta = frozendict[
+    str, Bool1D | frozendict[RegimeName, frozendict[StateName, Float1D | Int1D]]
 ]
 
 # What a call-local residency observer receives: the substituted continuation
 # values under `"next_values"` and the same-period fold mappings under
 # `"same_period_mappings"`, whichever are live.
-type DerivedResidency = Mapping[
+type DerivedResidency = frozendict[
     str,
     frozendict[RegimeName, FloatND]
     | frozendict[RegimeName, frozendict[RegimeName, FloatND]],
@@ -149,7 +149,7 @@ type _EdgeCallable = Callable[..., ArrayTree]
 
 # A population call: the per-agent and the shared keyword pools, positionally.
 type _PopulationCall = Callable[
-    [Mapping[ReferenceName, PytreeValue], Mapping[ReferenceName, PytreeValue]],
+    [dict[ReferenceName, PytreeValue], dict[ReferenceName, PytreeValue]],
     ArrayTree,
 ]
 
@@ -158,15 +158,15 @@ def simulation_gate_fold(
     *,
     regime: Regime,
     regime_name: RegimeName,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     period: int,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace],
     target_states_by_target: frozendict[
         RegimeName, frozendict[str, ContinuousState | DiscreteState]
     ]
     | None = None,
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]],
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
     flat_params: FlatParams,
     fold_age: FoldAge = None,
     agent_devices: tuple[jax.Device, ...] = (),
@@ -192,7 +192,7 @@ def simulation_gate_fold(
         next_regime_to_V_arr=next_regime_to_V_arr,
         base_state_action_spaces=base_state_action_spaces,
         target_states_by_target=target_states_by_target,
-        period_to_regime_to_V_arr={period + 1: landing_values},
+        period_to_regime_to_V_arr=frozendict({period + 1: frozendict(landing_values)}),
         flat_params=flat_params,
         fold_age=fold_age,
         agent_devices=agent_devices,
@@ -201,7 +201,7 @@ def simulation_gate_fold(
     if on_derived is not None:
         jax.block_until_ready(substituted)
         del mappings
-        on_derived({"next_values": substituted})
+        on_derived(frozendict({"next_values": substituted}))
     return substituted
 
 
@@ -209,7 +209,7 @@ def simulation_gate_route(
     *,
     regime: Regime,
     fold_period: int,
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]],
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
     next_states: StatesPerRegime,
     regime_names_to_ids: RegimeNamesToIds,
     new_agent_regime_ids: Int1D,
@@ -236,11 +236,11 @@ def simulation_gate_route(
             period_solution=edge_values[target],
         )
         if on_derived is not None:
-            on_derived({"same_period_mappings": frozendict(mappings)})
+            on_derived(frozendict({"same_period_mappings": frozendict(mappings)}))
     outputs = route_gated_edges(
         regime=regime,
         fold_period=fold_period,
-        same_period_mappings=mappings,
+        same_period_mappings=frozendict(mappings),
         next_states=next_states,
         regime_names_to_ids=regime_names_to_ids,
         new_agent_regime_ids=new_agent_regime_ids,
@@ -255,12 +255,12 @@ def simulation_gate_route(
     if on_derived is not None:
         jax.block_until_ready(outputs)
         mappings.clear()
-        on_derived({})
+        on_derived(frozendict())
     return outputs
 
 
 def gated_route_candidates[T](
-    *, regime: Regime, next_states: Mapping[RegimeName, T]
+    *, regime: Regime, next_states: frozendict[RegimeName, T]
 ) -> frozendict[RegimeName, T]:
     """Retain only target candidates and fallback carriers read by gated routing."""
     names = {
@@ -275,7 +275,7 @@ def simulation_gate_route_delta(
     *,
     regime: Regime,
     fold_period: int,
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]],
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
     candidate_states: StatesPerRegime,
     regime_names_to_ids: RegimeNamesToIds,
     new_agent_regime_ids: Int1D,
@@ -323,7 +323,7 @@ def simulation_gate_route_delta(
 
 def commit_gated_route_delta(
     *,
-    delta: Mapping[RegimeName, GatedRouteDelta],
+    delta: frozendict[RegimeName, GatedRouteDelta],
     next_states: StatesPerRegime,
 ) -> StatesPerRegime:
     """Merge every profiled fallback projection into the existing carrier."""
@@ -346,15 +346,15 @@ def substitute_gated_edge_continuations(
     *,
     regime: Regime,
     regime_name: RegimeName,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     period: int,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace],
     target_states_by_target: frozendict[
         RegimeName, frozendict[str, ContinuousState | DiscreteState]
     ]
     | None = None,
-    period_to_regime_to_V_arr: Mapping[int, Mapping[RegimeName, FloatND]],
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
     flat_params: FlatParams,
     fold_age: FoldAge = None,
     agent_devices: tuple[jax.Device, ...] = (),
@@ -455,10 +455,12 @@ def substitute_gated_edge_continuations(
         same_period_mappings[target_name] = same_period_mapping
         if on_derived is not None:
             on_derived(
-                {
-                    "same_period_mappings": frozendict(same_period_mappings),
-                    "next_values": frozendict(substituted),
-                }
+                frozendict(
+                    {
+                        "same_period_mappings": frozendict(same_period_mappings),
+                        "next_values": frozendict(substituted),
+                    }
+                )
             )
         wbar = _evaluate_edge_fold(
             # The fold compiled for `period + 1` — the period whose arrays it
@@ -500,10 +502,12 @@ def substitute_gated_edge_continuations(
         # same-period mapping, at the realized candidate state.
         if on_derived is not None:
             on_derived(
-                {
-                    "same_period_mappings": frozendict(same_period_mappings),
-                    "next_values": frozendict(substituted),
-                }
+                frozendict(
+                    {
+                        "same_period_mappings": frozendict(same_period_mappings),
+                        "next_values": frozendict(substituted),
+                    }
+                )
             )
     return frozendict(substituted), frozendict(same_period_mappings)
 
@@ -512,7 +516,7 @@ def route_gated_edges(
     *,
     regime: Regime,
     fold_period: int,
-    same_period_mappings: Mapping[RegimeName, Mapping[RegimeName, FloatND]],
+    same_period_mappings: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
     next_states: StatesPerRegime,
     regime_names_to_ids: RegimeNamesToIds,
     new_agent_regime_ids: Int1D,
@@ -632,19 +636,21 @@ def route_gated_edges(
             _call_vmapped_with_accepted_kwargs(
                 func=simulate_gate_evaluator,
                 batched_kwargs=candidate_target_states,
-                static_kwargs={
-                    **bind_provenance_params(
-                        provenance=simulate_gate_evaluator.arg_provenance,  # ty: ignore[missing-attribute]
-                        flat_params=flat_params,
-                        source_name=regime.name,
-                        target_name=target_name,
-                    ),
-                    **bind_edge_period_context(
-                        func=simulate_gate_evaluator,
-                        fold_period=fold_period,
-                        fold_age=fold_age,
-                    ),
-                },
+                static_kwargs=frozendict(
+                    {
+                        **bind_provenance_params(
+                            provenance=simulate_gate_evaluator.arg_provenance,  # ty: ignore[missing-attribute]
+                            flat_params=flat_params,
+                            source_name=regime.name,
+                            target_name=target_name,
+                        ),
+                        **bind_edge_period_context(
+                            func=simulate_gate_evaluator,
+                            fold_period=fold_period,
+                            fold_age=fold_age,
+                        ),
+                    }
+                ),
                 # A stateless target leaves `batched_kwargs` empty; `vmap`
                 # cannot infer a batch size from nothing.
                 axis_size=int(agents_in_regime.shape[0]),
@@ -713,19 +719,21 @@ def route_gated_edges(
                 _call_vmapped_with_accepted_kwargs(
                     func=projector,
                     batched_kwargs=candidate_target_states,
-                    static_kwargs={
-                        **bind_provenance_params(
-                            provenance=projector_provenance,
-                            flat_params=flat_params,
-                            source_name=regime.name,
-                            target_name=target_name,
-                        ),
-                        **bind_edge_period_context(
-                            func=projector,
-                            fold_period=fold_period,
-                            fold_age=fold_age,
-                        ),
-                    },
+                    static_kwargs=frozendict(
+                        {
+                            **bind_provenance_params(
+                                provenance=projector_provenance,
+                                flat_params=flat_params,
+                                source_name=regime.name,
+                                target_name=target_name,
+                            ),
+                            **bind_edge_period_context(
+                                func=projector,
+                                fold_period=fold_period,
+                                fold_age=fold_age,
+                            ),
+                        }
+                    ),
                     axis_size=int(agents_in_regime.shape[0]),
                     agent_devices=agent_devices,
                 ),
@@ -847,7 +855,7 @@ def _call_vmapped_with_accepted_kwargs(
     *,
     func: _EdgeCallable,
     batched_kwargs: QAndFKwargs,
-    static_kwargs: Mapping[ReferenceName, PytreeValue],
+    static_kwargs: frozendict[ReferenceName, PytreeValue],
     axis_size: int,
     agent_devices: tuple[jax.Device, ...] = (),
     agent_width: int | None = None,
@@ -920,8 +928,8 @@ def split_population_call_args(
     *,
     func: _EdgeCallable,
     batched_kwargs: QAndFKwargs,
-    static_kwargs: Mapping[ReferenceName, PytreeValue],
-) -> tuple[dict[ReferenceName, QAndFArg], dict[ReferenceName, PytreeValue]]:
+    static_kwargs: frozendict[ReferenceName, PytreeValue],
+) -> tuple[dict[ReferenceName, PytreeValue], dict[ReferenceName, PytreeValue]]:
     """Filter both kwarg pools down to what `func` accepts, `static` winning.
 
     The two dicts are the positional pair a population call is invoked with,
@@ -931,8 +939,10 @@ def split_population_call_args(
     apart.
     """
     accepted = _accepted_arg_names(func)
-    static = {name: value for name, value in static_kwargs.items() if name in accepted}
-    batched = {
+    static: dict[ReferenceName, PytreeValue] = {
+        name: value for name, value in static_kwargs.items() if name in accepted
+    }
+    batched: dict[ReferenceName, PytreeValue] = {
         name: value
         for name, value in batched_kwargs.items()
         if name in accepted and name not in static
@@ -1021,7 +1031,7 @@ def population_call(
 # keyword-only-exempt: library-callback=jax.jit
 def _map_agent_tiles(
     batched_kwargs: QAndFKwargs,
-    shared_kwargs: Mapping[ReferenceName, PytreeValue],
+    shared_kwargs: dict[ReferenceName, PytreeValue],
     *,
     func: _EdgeCallable,
     agent_width: int,
@@ -1048,7 +1058,7 @@ def _call_one_agent_with_shared(
     one_agent_kwargs: QAndFKwargs,
     *,
     func: _EdgeCallable,
-    shared: Mapping[ReferenceName, PytreeValue],
+    shared: dict[ReferenceName, PytreeValue],
 ) -> ArrayTree:
     """Invoke one gate evaluator or projector with shared dynamic operands."""
     return func(**one_agent_kwargs, **shared)
@@ -1057,7 +1067,7 @@ def _call_one_agent_with_shared(
 # keyword-only-exempt: library-callback=jax.vmap
 def _call_one_agent(
     one_agent_kwargs: QAndFKwargs,
-    shared_kwargs: Mapping[ReferenceName, PytreeValue],
+    shared_kwargs: dict[ReferenceName, PytreeValue],
     *,
     func: _EdgeCallable,
 ) -> ArrayTree:

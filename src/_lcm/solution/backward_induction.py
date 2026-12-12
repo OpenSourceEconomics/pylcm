@@ -588,10 +588,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 logger=logger,
                 fixed_input_arrays=(
                     retained_input_arrays,
-                    tuple(
-                        (space.states, space.discrete_actions, space.continuous_actions)
-                        for space in base_state_action_spaces.values()
-                    ),
+                    _base_space_arrays(spaces=base_state_action_spaces),
                 ),
                 process_grid_resolver=process_grid_resolver,
                 call_id=call_id,
@@ -671,21 +668,15 @@ def solve(  # noqa: C901, PLR0912, PLR0915
     buffer_registry.declare_not_produced(
         tree=(
             flat_params,
-            tuple(
-                (space.states, space.discrete_actions, space.continuous_actions)
-                for space in base_state_action_spaces.values()
+            _base_space_arrays(spaces=base_state_action_spaces),
+            frozendict(
+                {
+                    regime_name: regime.solution.period_state_axes
+                    for regime_name, regime in regimes.items()
+                    if regime.solution.period_state_axes is not None
+                }
             ),
-            tuple(
-                regime.solution.period_state_axes
-                for regime in regimes.values()
-                if regime.solution.period_state_axes is not None
-            ),
-            tuple(
-                (plan.node_operands, plan.indices)
-                for regime in regimes.values()
-                for plan in regime.solution.current_iid_plans.values()
-                if plan is not None
-            ),
+            _current_iid_node_arrays(regimes=regimes),
             input_templates.next_regime_to_V_arr,
             input_templates.next_regime_to_continuation,
             input_templates.continuation_templates_by_period,
@@ -2770,8 +2761,11 @@ def _fail_if_carried_rouwenhorst_nodes_differ(
     for source_name, source in regimes.items():
         runtime_states = tuple(
             state_name
-            for state_name, grid in source.solution.grids.items()
-            if isinstance(grid, RouwenhorstAR1Process) and not grid.is_fully_specified
+            for state_name in source.solution.state_names
+            if isinstance(
+                grid := source.solution.grids.get(state_name), RouwenhorstAR1Process
+            )
+            and not grid.is_fully_specified
         )
         if not runtime_states:
             continue
@@ -3864,16 +3858,18 @@ def _internal_reservations_by_cell(
                 _internal_leaf_bytes(leaf=leaf) for leaf in jax.tree.leaves(tree)
             )
     for cell, members in native_by_cell.items():
-        schedules = tuple(
+        # The cores of a cell must agree on one schedule, so the distinct
+        # schedules form a set and none is singled out by its position.
+        schedules = frozenset(
             program.requirements.internal_schedule for program in members.values()
         )
         if not any(schedules):
             continue
-        schedule = schedules[0]
-        if not schedule or any(other != schedule for other in schedules):
+        if len(schedules) != 1:
             raise ExecutionPlanningError(
                 "Every cell core must declare the same closed internal schedule."
             )
+        (schedule,) = schedules
         sizes = by_cell[cell]
         peak = _scheduled_internal_peak(
             programs=members, sizes=sizes, schedule=schedule
@@ -4804,6 +4800,40 @@ def _retained_base_space_arrays(*, regime: Regime) -> _SpaceArrays:
     return space.states, space.discrete_actions, space.continuous_actions
 
 
+def _base_space_arrays(
+    *, spaces: frozendict[RegimeName, StateActionSpace]
+) -> frozendict[RegimeName, _SpaceArrays]:
+    """Name each regime's base space arrays for an accounting leaf walk."""
+    return frozendict(
+        {
+            regime_name: (
+                space.states,
+                space.discrete_actions,
+                space.continuous_actions,
+            )
+            for regime_name, space in spaces.items()
+        }
+    )
+
+
+def _current_iid_node_arrays(
+    *, regimes: frozendict[RegimeName, Regime]
+) -> frozendict[RegimeName, frozendict[int, tuple[PytreeValue, PytreeValue]]]:
+    """Name every regime's per-period current-IID node operands and indices."""
+    return frozendict(
+        {
+            regime_name: frozendict(
+                {
+                    period: (plan.node_operands, plan.indices)
+                    for period, plan in regime.solution.current_iid_plans.items()
+                    if plan is not None
+                }
+            )
+            for regime_name, regime in regimes.items()
+        }
+    )
+
+
 def _prepare_solve_programs(
     *,
     regimes: frozendict[RegimeName, Regime],
@@ -5135,20 +5165,18 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     next_regime_to_continuation,
                     _dated_continuation_templates(regimes=regimes),
                     next_edge_to_V_arr,
-                    tuple(
-                        (
-                            regime.solution.period_state_axes,
-                            regime.solution.resolved_fixed_params,
-                            _retained_base_space_arrays(regime=regime),
-                            regime.derived_categorical_code_arrays,
-                            tuple(
-                                (plan.node_operands, plan.indices)
-                                for plan in regime.solution.current_iid_plans.values()
-                                if plan is not None
-                            ),
-                        )
-                        for regime in regimes.values()
+                    frozendict(
+                        {
+                            regime_name: (
+                                regime.solution.period_state_axes,
+                                regime.solution.resolved_fixed_params,
+                                _retained_base_space_arrays(regime=regime),
+                                regime.derived_categorical_code_arrays,
+                            )
+                            for regime_name, regime in regimes.items()
+                        }
                     ),
+                    _current_iid_node_arrays(regimes=regimes),
                 ),
             )
         )

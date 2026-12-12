@@ -87,15 +87,15 @@ class ShockBinding:
     """Law with categorical conditioning bound to this phase's domain."""
     state_inputs: frozenset[StateName]
     """Transitive current-state inputs of the law."""
-    state_domains: Mapping[StateName, StateEntry]
+    state_domains: frozendict[StateName, StateEntry]
     """Unpruned state domains, including carried-state phase declarations."""
-    categorical_domains: Mapping[StateName, DiscreteGrid]
+    categorical_domains: frozendict[StateName, DiscreteGrid]
     """Demanded categorical law inputs, including derived solve imputations."""
-    functions: Mapping[FunctionName, LawCallable]
+    functions: frozendict[FunctionName, LawCallable]
     """Current-state DAG available to the law in this phase."""
-    params_template: Mapping[ParameterName, str]
+    params_template: frozendict[ParameterName, str]
     """Group-local runtime slots; these are not ordinary regime parameters."""
-    param_roles: Mapping[ParameterName, NumericRole]
+    param_roles: frozendict[ParameterName, NumericRole]
     """Mapping of each group-local slot to the numeric role its value is cast to."""
     callable_parameters: frozenset[ParameterName]
     """Parameter leaves read by the law's transitive callable closure."""
@@ -128,15 +128,15 @@ class ShockRegistry:
 
     groups: frozendict[ShockGroupName, ShockGroup]
     """Model declarations; shared references resolve to these exact objects."""
-    innovations: Mapping[ShockName, BaseInnovation]
+    innovations: frozendict[ShockName, BaseInnovation]
     """Named base identities; category codes and quadrature positions are absent."""
-    bindings: Mapping[tuple[RegimeName, Phase, ShockGroupName], ShockBinding]
+    bindings: frozendict[tuple[RegimeName, Phase, ShockGroupName], ShockBinding]
     """Law input and parameter namespaces for every explicit consumer."""
-    legacy: Mapping[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]
+    legacy: frozendict[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]
     """Unmodified legacy declarations, with their original ownership."""
 
     @property
-    def discrete_grids(self) -> Mapping[ShockName, DiscreteGrid]:
+    def discrete_grids(self) -> frozendict[ShockName, DiscreteGrid]:
         """Mark physical categorical codes for the ordinary user-function adapter."""
         return frozendict(
             {
@@ -148,7 +148,9 @@ class ShockRegistry:
         )
 
     @property
-    def params_template(self) -> Mapping[ShockGroupName, Mapping[ParameterName, str]]:
+    def params_template(
+        self,
+    ) -> frozendict[ShockGroupName, frozendict[ParameterName, str]]:
         """Return the shared group-local runtime slots of active declarations."""
         groups: dict[ShockGroupName, dict[ParameterName, str]] = {}
         for (_, _, name), binding in self.bindings.items():
@@ -159,7 +161,7 @@ class ShockRegistry:
     @property
     def param_roles(
         self,
-    ) -> Mapping[ShockGroupName, Mapping[ParameterName, NumericRole]]:
+    ) -> frozendict[ShockGroupName, frozendict[ParameterName, NumericRole]]:
         """Return each group-local slot's numeric role across active declarations."""
         groups: dict[ShockGroupName, dict[ParameterName, NumericRole]] = {}
         for (_, _, name), binding in self.bindings.items():
@@ -194,7 +196,7 @@ class ShockRegistry:
 
 
 def law_input_validity(
-    *, binding: ShockBinding, inputs: Mapping[ReferenceName, LawInput]
+    *, binding: ShockBinding, inputs: frozendict[ReferenceName, LawInput]
 ) -> ScalarBool:
     """Validate canonical category codes before a callable can hide an invalid one."""
     valid = jnp.asarray(a=True)
@@ -241,12 +243,12 @@ def bind_fixed_shock_params(
 
 def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific law domains
     *,
-    shocks: Mapping[ShockGroupName, ShockGroup],
-    regimes: Mapping[RegimeName, Regime],
-    legacy_regimes: Mapping[RegimeName, Regime],
-    model_states: Mapping[StateName, StateEntry],
+    shocks: frozendict[ShockGroupName, ShockGroup],
+    regimes: frozendict[RegimeName, Regime],
+    legacy_regimes: frozendict[RegimeName, Regime],
+    model_states: frozendict[StateName, StateEntry],
     laws: RegimeLaws = frozendict({}),
-    clock_grids: Mapping[str, StageClock] = frozendict({}),
+    clock_grids: frozendict[str, StageClock] = frozendict({}),
 ) -> ShockRegistry:
     """Validate explicit identity and bind merged, unpruned consumer dependencies.
 
@@ -438,9 +440,9 @@ def _adapt_law_values(
 def _law_helpers(  # noqa: C901 - select helper closure while normalizing state-code aliases
     *,
     group: ShockGroup,
-    functions: Mapping[FunctionName, LawCallable],
+    functions: frozendict[FunctionName, LawCallable],
     states: frozenset[StateName],
-) -> Mapping[FunctionName, LawCallable]:
+) -> frozendict[FunctionName, LawCallable]:
     """Select the transitive callable closure without executing unrelated nodes."""
     selected: dict[FunctionName, LawCallable] = {}
 
@@ -468,10 +470,10 @@ def _create_group_template(  # noqa: C901 - enumerate law slots and callable lea
     *,
     group: ShockGroup,
     states: frozenset[StateName],
-    functions: Mapping[FunctionName, LawCallable],
+    functions: frozendict[FunctionName, LawCallable],
 ) -> tuple[
-    Mapping[ParameterName, str],
-    Mapping[ParameterName, NumericRole],
+    frozendict[ParameterName, str],
+    frozendict[ParameterName, NumericRole],
     frozenset[ParameterName],
 ]:
     """Return a group's slots, their numeric roles and its callable leaves.
@@ -531,7 +533,7 @@ def _create_group_template(  # noqa: C901 - enumerate law slots and callable lea
 
 def _phase_functions(
     *, regime: Regime, phase: Phase
-) -> Mapping[FunctionName, LawCallable]:
+) -> frozendict[FunctionName, LawCallable]:
     return frozendict(
         {
             name: cast("LawCallable", selected)
@@ -562,9 +564,9 @@ def _phase_value[T](*, value: T | Phased, phase: Phase) -> T:
 
 def _create_legacy_adapters(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    model_states: Mapping[StateName, StateEntry],
-) -> Mapping[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]:
+    regimes: frozendict[RegimeName, Regime],
+    model_states: frozendict[StateName, StateEntry],
+) -> frozendict[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]:
     records: dict[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter] = {}
     for regime_name, regime in regimes.items():
         for name, raw in {**model_states, **regime.states}.items():
@@ -587,7 +589,7 @@ def _fail_if_a_group_is_observed_in_part(
     *,
     regime_name: RegimeName,
     regime: Regime,
-    groups: Mapping[ShockGroupName, ShockGroup],
+    groups: frozendict[ShockGroupName, ShockGroup],
 ) -> None:
     """Refuse a decision on the composition that observes part of a shock group."""
     observed = frozenset(

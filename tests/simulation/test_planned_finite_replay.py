@@ -1,7 +1,6 @@
 """Finite replay executes declared programs without a Cartesian decision."""
 
 import importlib
-from collections.abc import Mapping
 from functools import partial
 from typing import TypedDict, Unpack
 
@@ -46,8 +45,8 @@ class _FiniteReplayArguments(TypedDict):
 
     regime: Regime
     sim_policy: NNBEGMSimPolicy
-    states: Mapping[StateOrActionName, FloatND | IntND]
-    canonical_states: Mapping[StateName, FloatND | IntND]
+    states: frozendict[StateOrActionName, FloatND | IntND]
+    canonical_states: frozendict[StateName, FloatND | IntND]
     flat_params: FlatRegimeParams
     period: int
     age: ScalarFloat | ScalarInt

@@ -278,9 +278,7 @@ def _record_resolution(
     *,
     original: Callable[
         ...,
-        action_grids.Mapping[
-            action_grids.ActionName, action_grids.FloatND | action_grids.IntND
-        ],
+        dict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
     ],
     products: list[Mapping[str, FloatND]],
     **kwargs: Unpack[ActionResolutionInputs],
@@ -449,9 +447,7 @@ def _observe_product_owners(
     *,
     original: Callable[
         ...,
-        action_grids.Mapping[
-            action_grids.ActionName, action_grids.FloatND | action_grids.IntND
-        ],
+        dict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
     ],
     references: list[weakref.ReferenceType[jax.Array]],
     **kwargs: Unpack[ActionResolutionInputs],

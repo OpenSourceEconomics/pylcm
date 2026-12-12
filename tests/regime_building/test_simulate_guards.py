@@ -115,8 +115,8 @@ def test_target_absent_at_next_period_is_still_a_legitimate_no_op() -> None:
         regime_name="married",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=frozendict({}),  # period+1 wholly absent
         flat_params=flat_params,
     )

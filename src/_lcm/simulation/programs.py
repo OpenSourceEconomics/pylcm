@@ -32,7 +32,7 @@ regime for the transition, and one role per drawable regime for the route.
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
 from typing import ClassVar, TypedDict, cast
 
@@ -560,7 +560,7 @@ PROFILED_POLICY_ROUTES = frozenset({"nnbegm_finite", "egm_off_grid", "nbegm_grid
 
 
 def budgeted_simulation_programs_ready(
-    *, regimes: Mapping[RegimeName, Regime], n_steps: int, enable_jit: bool
+    *, regimes: frozendict[RegimeName, Regime], n_steps: int, enable_jit: bool
 ) -> bool:
     """Return whether budgeted simulation can profile every forward unit it runs.
 
@@ -606,7 +606,7 @@ def gated_simulation_programs_ready(
 
 
 def forward_regimes_by_period(
-    *, regimes: Mapping[RegimeName, Regime], n_steps: int
+    *, regimes: frozendict[RegimeName, Regime], n_steps: int
 ) -> tuple[frozendict[RegimeName, Regime], ...]:
     """Return, per period, the regimes whose forward programs simulation runs.
 
@@ -623,11 +623,13 @@ def forward_regimes_by_period(
     """
     return tuple(
         order_targets_before_fallbacks(
-            active={
-                name: regime
-                for name, regime in regimes.items()
-                if step in regime.simulation.programs.decision
-            },
+            active=frozendict(
+                {
+                    name: regime
+                    for name, regime in regimes.items()
+                    if step in regime.simulation.programs.decision
+                }
+            ),
             regimes=regimes,
         )
         for step in range(n_steps)
@@ -635,7 +637,7 @@ def forward_regimes_by_period(
 
 
 def order_targets_before_fallbacks(
-    *, active: Mapping[RegimeName, Regime], regimes: Mapping[RegimeName, Regime]
+    *, active: frozendict[RegimeName, Regime], regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, Regime]:
     """Order a period's regimes so each gated target runs before its fallbacks.
 
@@ -673,12 +675,12 @@ def order_targets_before_fallbacks(
 class _GateFoldArguments(TypedDict):
     """The arguments a gate-fold program hands its body."""
 
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     target_states_by_target: (
         frozendict[RegimeName, frozendict[StateName, ContinuousState | DiscreteState]]
         | None
     )
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]]
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]]
     flat_params: FlatParams
     fold_age: FoldAge
 
@@ -686,7 +688,7 @@ class _GateFoldArguments(TypedDict):
 class _GateRouteArguments(TypedDict):
     """The arguments a gate-route program hands its body, besides the width."""
 
-    edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]]
+    edge_values: frozendict[RegimeName, frozendict[RegimeName, FloatND]]
     next_states: StatesPerRegime
     new_agent_regime_ids: Int1D
     agents_in_regime: Bool1D
@@ -720,7 +722,7 @@ class _GateFoldBody:
 
     regime: Regime
     name: RegimeName
-    regimes: Mapping[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     period: int
 
     @property
@@ -1068,7 +1070,7 @@ def _select_cell_outputs(
     `function` is an agent-tiled body, possibly under the keyword bindings the
     model layer wraps around it; the bindings are kept around the new body.
     """
-    bindings: list[Mapping[str, PytreeValue]] = []
+    bindings: list[dict[str, PytreeValue]] = []
     inner = function
     while isinstance(inner, partial):
         if inner.args:
@@ -1288,7 +1290,7 @@ class _StreamedArgmaxQOverA:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: PytreeValue,
     ) -> tuple[IntND, FloatND] | BoundedResult[tuple[IntND, FloatND]]:
         """Return the chosen action's flat identity and every member's value."""
@@ -1321,7 +1323,7 @@ class _StreamedArgmaxQOverA:
         )
 
     def _household_fold(
-        self, *, block_width: int, states_actions_params: Mapping[str, PytreeValue]
+        self, *, block_width: int, states_actions_params: dict[str, PytreeValue]
     ) -> Callable[
         ..., CollectiveHardMaxResult | BoundedResult[CollectiveHardMaxResult]
     ]:
@@ -1466,10 +1468,10 @@ class _AgentTiled:
 
 # keyword-only-exempt: library-callback=jax.lax.map
 def _evaluate_agent_tile(
-    agent: Mapping[ReferenceName, PytreeValue],
+    agent: dict[ReferenceName, PytreeValue],
     *,
     func: Callable[..., PytreeValue],
-    shared: Mapping[ReferenceName, PytreeValue],
+    shared: dict[ReferenceName, PytreeValue],
 ) -> PytreeValue:
     """Evaluate one agent's cell of a tiled simulation body."""
     return func(**agent, **shared)

@@ -154,7 +154,7 @@ type _DiscreteInitialSpec = tuple[str, tuple[int, ...], tuple[int, ...]]
 class _InitialCohorts:
     """Lossless call-local host metadata needed before composing feasibility."""
 
-    indices: Mapping[RegimeName, tuple[int, ...]]
+    indices: frozendict[RegimeName, tuple[int, ...]]
     periods: tuple[int, ...]
 
 
@@ -689,7 +689,7 @@ def canonicalize_initial_conditions(
 
 def build_initial_states(
     *,
-    initial_states: Mapping[StateName, Float1D | Int1D],
+    initial_states: frozendict[StateName, Float1D | Int1D],
     regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...] = (),
     memory: SimulationMemory | None = None,
@@ -781,7 +781,7 @@ class _CarrierWriter:
 
 def _build_admitted_initial_states(
     *,
-    initial_states: Mapping[StateName, Float1D | Int1D],
+    initial_states: frozendict[StateName, Float1D | Int1D],
     regimes: frozendict[RegimeName, Regime],
     memory: SimulationMemory,
 ) -> StatesPerRegime:
@@ -1167,7 +1167,7 @@ def _admitted_initial_states(
     regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
     ages: TimeAxis,
-) -> tuple[Mapping[StateName, FloatND | IntND], Int1D]:
+) -> tuple[dict[StateName, FloatND | IntND], Int1D]:
     """Return the initial states and regime IDs once their structure is admitted.
 
     Checks, in order, that `"regime_id"` is present and holds valid IDs, that
@@ -1485,7 +1485,7 @@ def _format_missing_states_message(*, missing: set[str], required: set[str]) -> 
 
 def _collect_state_name_errors(
     *,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
     regimes: frozendict[RegimeName, Regime],
@@ -1545,7 +1545,7 @@ def _collect_state_name_errors(
 
 def _collect_structural_errors(
     *,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
     regime_names_to_ids: RegimeNamesToIds,
@@ -1639,7 +1639,7 @@ def _collect_structural_errors(
 
 def _collect_feasibility_errors(
     *,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
     regimes: frozendict[RegimeName, Regime],
@@ -1723,7 +1723,7 @@ def _collect_feasibility_errors(
 
 def _validate_discrete_state_values(
     *,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     regimes: frozendict[RegimeName, Regime],
     regime_id_arr: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
@@ -1787,10 +1787,10 @@ _BYTES_PER_ACTION_ELEMENT = 4
 def _batched_feasibility_check(
     *,
     feasibility_func: ConstraintFunction | _BoundFeasibility,
-    agent_states: Mapping[str, FloatND | IntND],
-    action_kwargs: Mapping[str, FloatND | IntND],
-    filtered_params: Mapping[ReferenceName, ParamsLeaf],
-    flat_actions: Mapping[ActionName, FloatND | IntND],
+    agent_states: frozendict[str, FloatND | IntND],
+    action_kwargs: frozendict[str, FloatND | IntND],
+    filtered_params: frozendict[ReferenceName, ParamsLeaf],
+    flat_actions: frozendict[ActionName, FloatND | IntND],
     memory: SimulationMemory | None = None,
 ) -> BoolND | BoundedResult[BoolND]:
     """Check feasibility for all agents, batching to avoid OOM.
@@ -1903,7 +1903,7 @@ def _regime_feasibility_function(
 def _regime_views_by_start_pool(
     *,
     regime: Regime,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     agent_indices: list[int],
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
@@ -1985,9 +1985,9 @@ class _RegimeFeasibility:
 
     feasible: Bool1D
     """`True` for each agent of the regime admitting an action, in `idx_arr` order."""
-    agent_states: Mapping[str, FloatND | IntND]
+    agent_states: dict[str, FloatND | IntND]
     """Per-agent state arrays read by the regime's feasibility function."""
-    flat_actions: Mapping[ActionName, FloatND | IntND]
+    flat_actions: dict[ActionName, FloatND | IntND]
     """Flat action grid the verdict was evaluated on; empty without actions."""
     idx_arr: Int1D | _HostIntArray
     """Agent indices of the regime, in verdict order."""
@@ -1999,9 +1999,9 @@ def _check_regime_feasibility(
     *,
     regime: Regime,
     regime_name: RegimeName,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     agent_indices: list[int],
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    regime_params: dict[QualifiedName, ParamsLeaf],
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
     summary: _ValidationSummary | None = None,
@@ -2085,9 +2085,9 @@ def _check_regime_feasibility(
 def physical_state_at_row(
     *,
     regime: Regime,
-    states: Mapping[StateName, FloatND | IntND | HostArray],
+    states: frozendict[StateName, FloatND | IntND | HostArray],
     row: int,
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
 ) -> dict[StateName, float | str]:
     """Name one agent's state in the coordinates the user declared.
@@ -2112,7 +2112,7 @@ def physical_state_at_row(
             {name: np.asarray(values)[[row]] for name, values in states.items()}
         ),
         regime=regime,
-        regime_params=regime_params,
+        regime_params=dict(regime_params),
         memory=memory,
     )
     state: dict[StateName, float | str] = {}
@@ -2130,9 +2130,9 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     *,
     regime: Regime,
     regime_name: RegimeName,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     agent_indices: list[int],
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    regime_params: dict[QualifiedName, ParamsLeaf],
     ages: TimeAxis,
     cohorts: _InitialCohorts | None = None,
     summary: _ValidationSummary | None = None,
@@ -2188,7 +2188,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
     # An action-free regime has exactly one (empty) action combination, so its
     # constraints are evaluated on states and parameters alone.
     if not action_names:
-        flat_actions: Mapping[ActionName, FloatND | IntND] = {}
+        flat_actions: dict[ActionName, FloatND | IntND] = {}
     elif action_grid_resolver is None:
         flat_actions = _build_flat_action_grid(
             action_names=action_names, grids=frozendict(action_grids)
@@ -2218,7 +2218,9 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             function=_gather_feasibility_inputs,
             arguments=frozendict(
                 {
-                    "states": {name: initial_states[name] for name in selected_names},
+                    "states": frozendict(
+                        {name: initial_states[name] for name in selected_names}
+                    ),
                     "indices": np.array(agent_indices, dtype=np.int32),
                     "periods": np.array(
                         (
@@ -2284,10 +2286,10 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         try:
             any_feasible = _batched_feasibility_check(
                 feasibility_func=feasibility_func,
-                agent_states=agent_states,
-                action_kwargs=action_kwargs,
-                filtered_params=filtered_params,
-                flat_actions=flat_actions,
+                agent_states=frozendict(agent_states),
+                action_kwargs=frozendict(action_kwargs),
+                filtered_params=frozendict(filtered_params),
+                flat_actions=frozendict(flat_actions),
                 memory=memory,
             )
         except TypeError as exc:
@@ -2311,8 +2313,8 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         # No per-agent varying states: feasibility is identical for all agents.
         result = _evaluate_constant_feasibility(
             feasibility_func=cast("ConstraintFunction", feasibility_func),
-            action_kwargs=action_kwargs,
-            params=filtered_params,
+            action_kwargs=frozendict(action_kwargs),
+            params=frozendict(filtered_params),
             memory=memory,
         )
         if summary is not None:
@@ -2345,7 +2347,7 @@ def _admit_composition_decided_starts(
     *,
     feasible: Bool1D,
     regime: Regime,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     agent_indices: list[int],
     ages: TimeAxis,
 ) -> Bool1D:
@@ -2408,7 +2410,7 @@ def _validate_initial_bound_status(
 @functools.partial(jax.jit, static_argnames=("needs_period",))
 def _gather_feasibility_inputs(
     *,
-    states: Mapping[str, jax.Array],
+    states: frozendict[str, jax.Array],
     indices: Int1D | _HostIntArray,
     periods: Int1D | _HostIntArray,
     needs_period: bool,
@@ -2435,8 +2437,8 @@ def _constant_feasibility_flag(*, feasible: BoolND | bool) -> jax.Array:
 def _admits_any_action(
     *,
     feasibility_func: ConstraintFunction,
-    action_kwargs: Mapping[str, FloatND | IntND],
-    params: Mapping[ReferenceName, ParamsLeaf],
+    action_kwargs: frozendict[str, FloatND | IntND],
+    params: frozendict[ReferenceName, ParamsLeaf],
     memory: SimulationMemory | None = None,
 ) -> bool:
     """Return True iff the feasibility function admits ≥ 1 action under params."""
@@ -2452,8 +2454,8 @@ def _admits_any_action(
 def _evaluate_constant_feasibility(
     *,
     feasibility_func: ConstraintFunction,
-    action_kwargs: Mapping[str, FloatND | IntND],
-    params: Mapping[ReferenceName, ParamsLeaf],
+    action_kwargs: frozendict[str, FloatND | IntND],
+    params: frozendict[ReferenceName, ParamsLeaf],
     memory: SimulationMemory | None = None,
 ) -> BoolND | bool:
     """Evaluate a cohort-constant predicate with its full per-action output profile."""
@@ -2481,11 +2483,11 @@ def _evaluate_constant_feasibility(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _is_combo_feasible(
-    action_kw: Mapping[str, FloatND | IntND],
-    agent_kw: Mapping[str, FloatND | IntND],
+    action_kw: frozendict[str, FloatND | IntND],
+    agent_kw: frozendict[str, FloatND | IntND],
     *,
     feasibility_func: ConstraintFunction | _BoundFeasibility,
-    filtered_params: Mapping[ReferenceName, ParamsLeaf],
+    filtered_params: frozendict[ReferenceName, ParamsLeaf],
 ) -> BoolND | BoundedResult[BoolND]:
     """Evaluate feasibility of one action combo at one agent's states."""
     return feasibility_func(**action_kw, **agent_kw, **filtered_params)
@@ -2493,11 +2495,11 @@ def _is_combo_feasible(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _is_any_action_feasible(
-    per_agent_kwargs: Mapping[str, FloatND | IntND],
+    per_agent_kwargs: frozendict[str, FloatND | IntND],
     *,
     feasibility_func: ConstraintFunction | _BoundFeasibility,
-    action_kwargs: Mapping[str, FloatND | IntND],
-    filtered_params: Mapping[ReferenceName, ParamsLeaf],
+    action_kwargs: frozendict[str, FloatND | IntND],
+    filtered_params: frozendict[ReferenceName, ParamsLeaf],
 ) -> BoolND | BoundedResult[BoolND]:
     """Return whether any action combo is feasible at one agent's states."""
     per_combo = jax.vmap(
@@ -2522,10 +2524,10 @@ def _is_any_action_feasible(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _is_feasible_without_actions(
-    per_agent_kwargs: Mapping[str, FloatND | IntND],
+    per_agent_kwargs: frozendict[str, FloatND | IntND],
     *,
     feasibility_func: ConstraintFunction | _BoundFeasibility,
-    filtered_params: Mapping[ReferenceName, ParamsLeaf],
+    filtered_params: frozendict[ReferenceName, ParamsLeaf],
 ) -> BoolND | BoundedResult[BoolND]:
     """Return whether an action-free regime is feasible at one agent's states."""
     evaluated = feasibility_func(**per_agent_kwargs, **filtered_params)
@@ -2541,10 +2543,10 @@ def _is_feasible_without_actions(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _is_combo_feasible_for_all_agents(
-    action_kw: Mapping[str, FloatND | IntND],
+    action_kw: frozendict[str, FloatND | IntND],
     *,
     feasibility_func: ConstraintFunction | _BoundFeasibility,
-    params: Mapping[ReferenceName, ParamsLeaf],
+    params: frozendict[ReferenceName, ParamsLeaf],
 ) -> BoolND | BoundedResult[BoolND]:
     """Evaluate feasibility of one action combo when no state varies by agent."""
     return feasibility_func(**action_kw, **params)
@@ -2553,9 +2555,9 @@ def _is_combo_feasible_for_all_agents(
 def _per_constraint_feasibility(
     *,
     regime: Regime,
-    agent_states: Mapping[str, FloatND | IntND],
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
-    flat_actions: Mapping[ActionName, FloatND | IntND],
+    agent_states: dict[str, FloatND | IntND],
+    regime_params: dict[QualifiedName, ParamsLeaf],
+    flat_actions: dict[ActionName, FloatND | IntND],
     idx_arr: Int1D | _HostIntArray,
     infeasible_indices: Sequence[int],
     memory: SimulationMemory | None = None,
@@ -2586,7 +2588,7 @@ def _per_constraint_feasibility(
         function=_gather_feasibility_inputs,
         arguments=frozendict(
             {
-                "states": agent_states,
+                "states": frozendict(agent_states),
                 "indices": infeasible_positions.astype(np.int32),
                 "periods": np.empty(0, dtype=np.int32),
             }
@@ -2612,18 +2614,18 @@ def _per_constraint_feasibility(
             # Action-only / parameter-only constraint — identical for all agents.
             admits_any = _admits_any_action(
                 feasibility_func=single_feasibility,
-                action_kwargs=single_actions,
-                params=single_params,
+                action_kwargs=frozendict(single_actions),
+                params=frozendict(single_params),
                 memory=memory,
             )
             out[name] = np.full(n, admits_any, dtype=bool)
             continue
         any_feasible = _batched_feasibility_check(
             feasibility_func=single_feasibility,
-            agent_states=single_states,
-            action_kwargs=single_actions,
-            filtered_params=single_params,
-            flat_actions=flat_actions,
+            agent_states=frozendict(single_states),
+            action_kwargs=frozendict(single_actions),
+            filtered_params=frozendict(single_params),
+            flat_actions=frozendict(flat_actions),
             memory=memory,
         )
         out[name] = np.asarray(any_feasible)
@@ -2689,7 +2691,7 @@ def _replace_joint_coordinates(
     *,
     state_df: pd.DataFrame,
     regime: Regime,
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    regime_params: dict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
 ) -> pd.DataFrame:
     """Replace each joint-normal group's standard coordinates by physical states.
@@ -2738,11 +2740,11 @@ def _format_infeasibility_message(
     infeasible_indices: Sequence[int],
     regime: Regime,
     regime_name: RegimeName,
-    initial_states: Mapping[StateName, FloatND | IntND],
+    initial_states: dict[StateName, FloatND | IntND],
     state_names: Sequence[StateName],
-    per_constraint_admits_any: Mapping[str, np.ndarray],
+    per_constraint_admits_any: dict[str, np.ndarray],
     period: int,
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    regime_params: dict[QualifiedName, ParamsLeaf],
     memory: SimulationMemory | None,
 ) -> str:
     """Format an error message for infeasible agents.

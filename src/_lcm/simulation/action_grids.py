@@ -1,6 +1,6 @@
 """Own admitted Cartesian action products through preflight and serial diagnostics."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import jax
@@ -16,13 +16,13 @@ class PreflightActionGrids:
 
     memory: SimulationMemory | None
     """Current preflight accounting and pure-operation compiler owner."""
-    build: Callable[..., Mapping[ActionName, FloatND | IntND]]
+    build: Callable[..., dict[ActionName, FloatND | IntND]]
     """Module-level numerical producer using the declared Cartesian order."""
     bindings: dict[
         tuple[tuple[ActionName, ...], tuple[tuple[int, jax.sharding.Sharding], ...]],
         tuple[
             frozendict[ActionName, FloatND | IntND],
-            Mapping[ActionName, FloatND | IntND],
+            dict[ActionName, FloatND | IntND],
         ],
     ] = field(default_factory=dict)
     """Exact identity/layout keys with input owners and admitted output owners."""
@@ -33,7 +33,7 @@ class PreflightActionGrids:
         action_names: tuple[ActionName, ...],
         grids: frozendict[ActionName, FloatND | IntND],
         retained_arrays: ArrayTree,
-    ) -> Mapping[ActionName, FloatND | IntND]:
+    ) -> dict[ActionName, FloatND | IntND]:
         """Admit each distinct Cartesian product once within the validation call."""
         if self.memory is None:
             return self.build(action_names=action_names, grids=grids)

@@ -680,7 +680,7 @@ class ScalarPolicyQueries:
         states: Mapping[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
-    ) -> Mapping[str, FloatND | IntND]:
+    ) -> dict[str, FloatND | IntND]:
         """Use the same canonical transfer at the immutable original source."""
         fixed = arguments[query]
         physical = {} if frame is None else frame.physical
@@ -756,7 +756,7 @@ class ScalarPolicyQueries:
         states: Mapping[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
-    ) -> Mapping[str, FloatND | IntND]:
+    ) -> dict[str, FloatND | IntND]:
         """Map only the proved producing law inputs after its guard is admitted."""
         physical = {} if frame is None else frame.physical
         return _observation_inputs(
@@ -918,7 +918,7 @@ class ScalarPolicyQueries:
         states: Mapping[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
-    ) -> tuple[PolicyAnswer, Mapping[StateName, FloatND | IntND]]:
+    ) -> tuple[PolicyAnswer, dict[StateName, FloatND | IntND]]:
         """Resolve only demanded typed reads and invoke their shared scalar rule."""
         order = demanded_query_order(
             reads={name: node.read for name, node in self.definitions.items()},
@@ -2236,7 +2236,7 @@ def _observation_inputs(
     period: int,
     available: AvailableOperands,
     guard: BoolND | None = None,
-) -> Mapping[str, FloatND | IntND]:
+) -> dict[str, FloatND | IntND]:
     """Use proved equal law-input maps, excluding unrelated target transfers."""
     producer = node.observation_sources[group]
     target = definitions[producer]
@@ -2821,7 +2821,7 @@ def _mapped_query_states(
     available: AvailableOperands,
     names: frozenset[str] | None = None,
     guard: BoolND | None = None,
-) -> Mapping[str, FloatND | IntND]:
+) -> dict[str, FloatND | IntND]:
     """Canonical scalar transfer boundary shared by solve and actual routing.
 
     Under a false `guard` a cell runs only as a discarded lane of a batch, and the

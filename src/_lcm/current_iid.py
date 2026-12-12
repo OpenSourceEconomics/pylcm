@@ -812,7 +812,7 @@ def _law_inputs(
     binding: ShockBinding,
     arguments: Mapping[ReferenceName, QAndFArg],
     params: Mapping[ReferenceName, LawInput],
-) -> Mapping[ReferenceName, LawInput]:
+) -> frozendict[ReferenceName, LawInput]:
     """Evaluate the admitted current-state helper DAG in its group namespace."""
     inputs = {name: cast("LawInput", arguments[name]) for name in binding.state_inputs}
     inputs.update(

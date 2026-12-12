@@ -232,7 +232,7 @@ def _synthetic_replay(
             ),
         ),
     )
-    states = {"state": jnp.asarray(state)}
+    states = frozendict({"state": jnp.asarray(state)})
     return _replay_nnbegm_candidates(
         optimal_actions=frozendict({}),
         regime=regime,

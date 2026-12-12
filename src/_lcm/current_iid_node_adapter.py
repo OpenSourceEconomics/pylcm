@@ -98,13 +98,13 @@ _NODE_AXIS_SOLUTION = "_lcm_node_axis_solution"
 class NodeAxisInputs:
     """Original tagged banks for fixed-law node states, gathered at consumption."""
 
-    groups: Mapping[ShockGroupName, ShockGroup]
+    groups: frozendict[ShockGroupName, ShockGroup]
     """Fixed producing laws of adapted groups."""
-    regime_shocks: Mapping[RegimeName, tuple[ShockGroupName, ...]]
+    regime_shocks: frozendict[RegimeName, tuple[ShockGroupName, ...]]
     """Groups consumed by each reader."""
-    entries: Mapping[ShockName, ShockOverride]
+    entries: frozendict[ShockName, ShockOverride]
     """Original entry-only vectors."""
-    paths: Mapping[ShockName, ShockOverride]
+    paths: frozendict[ShockName, ShockOverride]
     """Original common or agent-by-period banks, superseding entries."""
     starts: np.ndarray
     """Entry periods in original caller order."""
@@ -148,8 +148,8 @@ class NodeAxisInputs:
         regime_ids: np.ndarray,
         regime_names_to_ids: RegimeNamesToIds,
         memory: SimulationMemory | None,
-        read_targets: Mapping[ShockName, tuple[int, ...]] | None = None,
-    ) -> Mapping[ShockName, FloatND]:
+        read_targets: frozendict[ShockName, tuple[int, ...]] | None = None,
+    ) -> frozendict[ShockName, FloatND]:
         """Realise one actual period per original row, masking before the producer."""
         rows = np.minimum(rows, len(self.starts) - 1)
         physical = {}
@@ -226,11 +226,11 @@ class NodeAxisInputs:
                 ),
                 arguments=frozendict(
                     {
-                        "cell_keys": keys,
+                        "cell_keys": frozendict(keys),
                         "periods": periods[:, None].astype(np.int32),
                         "ages": np.asarray(self.ages.values)[periods, None],
-                        "supplied": supplied,
-                        "enabled": active,
+                        "supplied": frozendict(supplied),
+                        "enabled": frozendict(active),
                     }
                 ),
             )
@@ -255,7 +255,7 @@ class NodeAxisInputs:
         argument_names: tuple[str, ...],
         transition_plans: TargetTransitionPlans,
         memory: SimulationMemory | None,
-    ) -> Mapping[str, FloatND]:
+    ) -> frozendict[str, FloatND]:
         """Supply destination innovations before dependent state transitions run."""
         names = tuple(
             name
@@ -278,15 +278,17 @@ class NodeAxisInputs:
             regime_ids=np.where(np.asarray(in_source), np.asarray(regime_ids), -1),
             regime_names_to_ids=regime_names_to_ids,
             memory=memory,
-            read_targets={
-                shock: tuple(
-                    int(regime_names_to_ids[target])
-                    for target, plan in transition_plans.items()
-                    if f"next_{shock}" in plan.lotteries
-                )
-                for name in names
-                for shock in (name.removeprefix("supplied_shock__"),)
-            },
+            read_targets=frozendict(
+                {
+                    shock: tuple(
+                        int(regime_names_to_ids[target])
+                        for target, plan in transition_plans.items()
+                        if f"next_{shock}" in plan.lotteries
+                    )
+                    for name in names
+                    for shock in (name.removeprefix("supplied_shock__"),)
+                }
+            ),
         )
         return frozendict(
             {name: physical[name.removeprefix("supplied_shock__")] for name in names}
@@ -301,9 +303,9 @@ class NodeAxisAdapter:
     """Every group declared on the model, in declaration order."""
     groups: frozendict[ShockGroupName, ShockGroup]
     """The groups solved on the node-state axis."""
-    processes: Mapping[ShockName, _IIDProcess]
+    processes: frozendict[ShockName, _IIDProcess]
     """Internal node state of each adapted shock, named as the shock."""
-    regime_shocks: Mapping[RegimeName, tuple[ShockGroupName, ...]]
+    regime_shocks: frozendict[RegimeName, tuple[ShockGroupName, ...]]
     """Declared `shocks` of every regime that reads an adapted group."""
     _zero_weight_axes: frozenset[ShockName] = field(init=False, repr=False)
     """Axes with exact-zero rule weights, resolved once for the fixed laws."""
@@ -320,7 +322,7 @@ class NodeAxisAdapter:
         )
 
     def present_regimes(
-        self, *, regimes: Mapping[RegimeName, Regime]
+        self, *, regimes: frozendict[RegimeName, Regime]
     ) -> frozendict[RegimeName, Regime]:
         """Return the regimes with their declared shock groups and no node states."""
         return frozendict(
@@ -345,21 +347,26 @@ class NodeAxisAdapter:
         The node-axis result stays attached, so simulation replays it by reference.
         """
         schemas = result.metadata.value_schemas
-        values = {
-            period: {
-                regime_name: self._integrate(
-                    value=value, axis_names=schemas[period, regime_name].axis_names
+        values = frozendict(
+            {
+                period: frozendict(
+                    {
+                        regime_name: self._integrate(
+                            value=value,
+                            axis_names=schemas[period, regime_name].axis_names,
+                        )
+                        for regime_name, value in regimes.items()
+                    }
                 )
-                for regime_name, value in regimes.items()
+                for period, regimes in result.values.items()  # noqa: PD011 - result store
             }
-            for period, regimes in result.values.items()  # noqa: PD011 - result store
-        }
+        )
         published = _copy_result(
             result=result,
             values=values,
-            schemas={
-                key: self._published_schema(schema) for key, schema in schemas.items()
-            },
+            schemas=frozendict(
+                {key: self._published_schema(schema) for key, schema in schemas.items()}
+            ),
         )
         object.__setattr__(published, _NODE_AXIS_SOLUTION, result)
         return published
@@ -368,7 +375,7 @@ class NodeAxisAdapter:
         self,
         *,
         solution: SolutionResult,
-        state_names: Mapping[RegimeName, tuple[StateName, ...]],
+        state_names: frozendict[RegimeName, tuple[StateName, ...]],
     ) -> SolutionResult:
         """Return the node-axis result a published result replays.
 
@@ -387,21 +394,29 @@ class NodeAxisAdapter:
             for name in schema.axis_names
         ):
             return solution
-        expanded = {
-            key: self._node_axis_schema(schema=schema, state_names=state_names[key[1]])
-            for key, schema in schemas.items()
-        }
-        values = {
-            period: {
-                regime_name: _broadcast(
-                    value=jnp.asarray(value),
-                    published=schemas[period, regime_name],
-                    expanded=expanded[period, regime_name],
+        expanded = frozendict(
+            {
+                key: self._node_axis_schema(
+                    schema=schema, state_names=state_names[key[1]]
                 )
-                for regime_name, value in regimes.items()
+                for key, schema in schemas.items()
             }
-            for period, regimes in solution.values.items()  # noqa: PD011 - result store
-        }
+        )
+        values = frozendict(
+            {
+                period: frozendict(
+                    {
+                        regime_name: _broadcast(
+                            value=jnp.asarray(value),
+                            published=schemas[period, regime_name],
+                            expanded=expanded[period, regime_name],
+                        )
+                        for regime_name, value in regimes.items()
+                    }
+                )
+                for period, regimes in solution.values.items()  # noqa: PD011 - result store
+            }
+        )
         return _copy_result(result=solution, values=values, schemas=expanded)
 
     def present_simulation(
@@ -514,8 +529,8 @@ class NodeAxisAdapter:
             bank = NodeAxisInputs(
                 groups=self.groups,
                 regime_shocks=self.regime_shocks,
-                entries=entries,
-                paths=paths,
+                entries=frozendict(entries),
+                paths=frozendict(paths),
                 starts=np.asarray(starts),
                 ages=ages,
             )
@@ -887,7 +902,7 @@ def _realise_group_paths(
     key: PRNGKeyND,
     starts: np.ndarray,
     ages: TimeAxis,
-) -> Mapping[ShockName, FloatND]:
+) -> frozendict[ShockName, FloatND]:
     """Realise fresh addressed paths; supplied records use the consumption bank."""
     n_agents, n_steps = len(starts), step_count(ages)
     keys = {
@@ -898,13 +913,13 @@ def _realise_group_paths(
     physical, valid = _cell_program(
         group_name=group_name, group=group, kinds=frozendict({})
     )(
-        cell_keys=keys,
+        cell_keys=frozendict(keys),
         periods=jnp.broadcast_to(
             jnp.arange(n_steps, dtype=jnp.int32), (n_agents, n_steps)
         ),
         ages=jnp.broadcast_to(jnp.asarray(ages.values), (n_agents, n_steps)),
-        supplied={},
-        enabled={},
+        supplied=frozendict(),
+        enabled=frozendict(),
     )
     if not bool(jnp.all(valid)):
         raise InvalidSimulationInputError(
@@ -963,11 +978,11 @@ def _cell_program(
 
     # keyword-only-exempt: library-callback=jax.vmap
     def cell(
-        cell_keys: Mapping[ShockName, PRNGKeyND],
+        cell_keys: frozendict[ShockName, PRNGKeyND],
         period: ScalarInt,
         age: ScalarFloat | ScalarInt,
-        values: Mapping[ShockName, ScalarFloat],
-        enabled: Mapping[ShockName, BoolND],
+        values: dict[ShockName, ScalarFloat],
+        enabled: dict[ShockName, BoolND],
     ) -> tuple[Mapping[ShockName, FloatND], BoolND]:
         frame = plan.realise(
             keys=cell_keys,
@@ -986,12 +1001,12 @@ def _cell_program(
     @jax.jit
     def program(
         *,
-        cell_keys: Mapping[ShockName, PRNGKeyND],
+        cell_keys: frozendict[ShockName, PRNGKeyND],
         periods: Int32[jax.Array | np.ndarray, "rows periods"],
         ages: Float[jax.Array | np.ndarray, "rows periods"]
         | Int32[jax.Array | np.ndarray, "rows periods"],
-        supplied: Mapping[ShockName, Float[jax.Array | np.ndarray, "rows periods"]],
-        enabled: Mapping[ShockName, Bool[jax.Array | np.ndarray, "rows periods"]],
+        supplied: frozendict[ShockName, Float[jax.Array | np.ndarray, "rows periods"]],
+        enabled: frozendict[ShockName, Bool[jax.Array | np.ndarray, "rows periods"]],
     ) -> tuple[Mapping[ShockName, FloatND], BoolND]:
         physical, valid = mapped(
             cell_keys,
@@ -1043,8 +1058,8 @@ def _broadcast(
 def _copy_result(
     *,
     result: SolutionResult,
-    values: Mapping[int, Mapping[RegimeName, FloatND]],
-    schemas: Mapping[tuple[int, RegimeName], ValueArraySchema],
+    values: frozendict[int, frozendict[RegimeName, FloatND]],
+    schemas: frozendict[tuple[int, RegimeName], ValueArraySchema],
 ) -> SolutionResult:
     """Copy a result with other values and schemas, keeping its persisted extras."""
     copied = SolutionResult(
