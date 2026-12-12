@@ -29,6 +29,7 @@ from _lcm.regime_building.Q_and_F import (
     get_Q_and_F_terminal_collective,
 )
 from _lcm.regime_building.V import VInterpolationInfo
+from _lcm.transition_plans import TargetTransitionPlan
 from _lcm.typing import (
     EconFunction,
     FlatRegimeParams,
@@ -553,6 +554,26 @@ _STATELESS_V_INFO = VInterpolationInfo(
 )
 
 
+def _plans_without_state_laws(
+    targets: tuple[RegimeName, ...],
+) -> frozendict[RegimeName, TargetTransitionPlan]:
+    """Return one transition plan per target regime, each without a state law."""
+    return frozendict(
+        {
+            target: TargetTransitionPlan(
+                source="source",
+                target=target,
+                phase="solution",
+                lotteries=frozendict({}),
+                outputs=frozendict({}),
+                output_order=(),
+                lottery_order=(),
+            )
+            for target in targets
+        }
+    )
+
+
 def _build_two_target_closure(
     *,
     certainty_equivalent: CertaintyEquivalent | None,
@@ -581,7 +602,7 @@ def _build_two_target_closure(
         period_targets=period_targets,
         scalar_targets=scalar_targets,
         transitions=frozendict({}),
-        transition_plans=frozendict({}),
+        transition_plans=_plans_without_state_laws(period_targets),
         compute_regime_transition_probs=concatenate_functions(
             functions={"regime_transition_probs": probs_function},
             targets="regime_transition_probs",
@@ -642,7 +663,7 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
             constraints=frozendict({}),
             period_targets=("low", "high"),
             transitions=frozendict({}),
-            transition_plans=frozendict({}),
+            transition_plans=_plans_without_state_laws(("low", "high")),
             compute_regime_transition_probs=concatenate_functions(
                 functions={"regime_transition_probs": _low_and_high_probs},
                 targets="regime_transition_probs",
