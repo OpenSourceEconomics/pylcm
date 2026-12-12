@@ -78,7 +78,13 @@ from lcm.execution import InvariantBlockSchedule, WidthSearch
 from lcm.grids import ConditionalAction, DiscreteGrid
 from lcm.phased import Phased
 from lcm.shocks import Discrete as DiscreteShock
-from lcm.shocks import ShockGroup, ShockGroupName, _correlation_record, _Independence
+from lcm.shocks import (
+    ShockGroup,
+    ShockGroupName,
+    _correlation_record,
+    _Independence,
+    _ordered_laws,
+)
 from lcm.solver_api import (
     ArtifactChannel,
     AxisRole,
@@ -963,7 +969,7 @@ def fingerprint_model_structure(
                                     (
                                         group_name,
                                         nodes,
-                                        binding.group.ordered_laws,
+                                        _ordered_laws(group=binding.group),
                                         binding.state_inputs,
                                         binding.state_domains,
                                         binding.functions,
@@ -1015,7 +1021,7 @@ def fingerprint_model_structure(
                 1,
                 {
                     name: (
-                        group.ordered_laws,
+                        _ordered_laws(group=group),
                         group.nodes,
                         _correlation_record(group.correlation),
                         group._correlation_support,  # noqa: SLF001 - identity retains the prepared rank support

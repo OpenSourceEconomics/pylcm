@@ -36,6 +36,7 @@ from lcm.shocks import (
     ShockName,
     Uniform,
     _Independence,
+    _ordered_laws,
 )
 from lcm.typing import (
     Float1D,
@@ -320,7 +321,7 @@ def _lower_group(
 ) -> dict[ShockName, PostDecisionShock]:
     """Realise each shock of an independent group on its own one-dimensional rule."""
     lowered: dict[ShockName, PostDecisionShock] = {}
-    for shock, law in group.ordered_laws:
+    for shock, law in _ordered_laws(group=group):
         single = (
             group
             if len(group.shocks) == 1

@@ -7430,7 +7430,8 @@ def _process_joint_transitions(
             )
             transition_keys.update(dict.fromkeys((axis_name, support_name)))
 
-            for state_name, output in kernel.outputs.items():
+            for state_name in kernel.output_order:
+                output = kernel.outputs[state_name]
                 output_name = qname_from_tree_path((target, f"next_{state_name}"))
                 processed_functions[output_name] = _as_next_state_role(
                     func=_rename_params_to_qnames(
@@ -7908,33 +7909,41 @@ def _build_transition_plans(
                 emits_support_index=emits_support_index,
             )
 
-        declared_joint_output_order = tuple(
-            state_name
-            for kernel in joint_kernels.values()
-            for state_name in kernel.outputs
+        state_order = state_order_by_regime.get(target, ())
+        frozen_lotteries = frozendict(lotteries)
+        lottery_order = _lottery_order(
+            target=target,
+            bundle_lotteries=tuple(name for name in bundle if name in lotteries),
+            lotteries=frozen_lotteries,
+            joint_kernels=joint_kernels,
+            state_order=state_order,
+            grids=all_grids.get(target, frozendict({})),
         )
-        output_order = declared_joint_output_order + tuple(
-            state_name
-            for state_name in outputs
-            if state_name not in declared_joint_output_order
+        joint_outputs = tuple(
+            state
+            for name in lottery_order
+            if name in joint_kernels
+            for state in joint_kernels[name].output_order
+        )
+        ordinary = tuple(
+            state
+            for state in state_order
+            if state in outputs and state not in joint_outputs
+        )
+        # Carried-only states have no value axis. The DAG returns them by name.
+        carried = tuple(
+            state
+            for state in outputs
+            if state not in state_order and state not in joint_outputs
         )
         plans[target] = TargetTransitionPlan(
             source=source_regime_name,
             target=target,
             phase="solve" if phase_name == "solution" else "simulate",
-            lotteries=frozendict(lotteries),
-            outputs=frozendict(
-                {state_name: outputs[state_name] for state_name in output_order}
-            ),
-            output_order=output_order,
-            lottery_order=_lottery_order(
-                target=target,
-                bundle_lotteries=tuple(name for name in bundle if name in lotteries),
-                lotteries=frozendict(lotteries),
-                joint_kernels=joint_kernels,
-                state_order=state_order_by_regime.get(target, ()),
-                grids=all_grids.get(target, frozendict({})),
-            ),
+            lotteries=frozen_lotteries,
+            outputs=frozendict(outputs),
+            output_order=(*joint_outputs, *ordinary, *carried),
+            lottery_order=lottery_order,
         )
     return frozendict(plans)
 
@@ -10508,8 +10517,8 @@ def _build_next_state_vmapped(
                 target_next_state_names=frozendict(
                     {
                         target: [
-                            output.next_state_name
-                            for output in transition_plans[target].outputs.values()
+                            transition_plans[target].outputs[name].next_state_name
+                            for name in transition_plans[target].output_order
                         ]
                         for target in period_transitions
                     }

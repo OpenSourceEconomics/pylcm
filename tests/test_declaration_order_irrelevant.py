@@ -593,6 +593,11 @@ def test_written_order_of_joint_kernels_changes_no_bit() -> None:
     reordered = build_permuted(
         factory=_three_joint_kernels_model, order=kernels_reversed
     )
+    for model in (declared, reordered):
+        source = model._regimes["source"]
+        for phase in (source.solution, source.simulation):
+            plan = phase.transition_plans["target"]
+            assert plan.output_order == ("g", "a", "b")
     assert tuple(reordered.user_regimes["source"].joint_transitions["target"]) == (
         "gamma",
         "beta",

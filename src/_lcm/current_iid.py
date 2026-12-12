@@ -42,6 +42,7 @@ from lcm.shocks import (
     ShockName,
     ShockOverride,
     Uniform,
+    _ordered_laws,
     _resolve_parameter,
 )
 from lcm.typing import (
@@ -197,7 +198,7 @@ class CurrentIIDDrawPlan:
                 shock: _draw_base_value(
                     key=keys[shock], uniform=isinstance(law, Uniform | Discrete)
                 )
-                for shock, law in binding.group.ordered_laws
+                for shock, law in _ordered_laws(group=binding.group)
             }
             baseline = {
                 shock: held_bases.get(shock, value)
@@ -663,7 +664,7 @@ class CurrentIIDPlan:
                 identity = binding.group._has_identity_correlation(params=params)  # noqa: SLF001 - shared exact current-binding proof
                 valid &= identity | jnp.all(mask) | ~jnp.any(mask)
                 valid &= observation.valid
-                for axis, (shock, law) in enumerate(binding.group.ordered_laws):
+                for axis, (shock, law) in enumerate(_ordered_laws(group=binding.group)):
                     if shock not in selected:
                         continue
                     active = observation.information_available.get(
@@ -706,7 +707,7 @@ class CurrentIIDPlan:
             physical.update({key: value[row] for key, value in realised.values.items()})
             categorical_axis = 1
             group_factors = list(group_factors)
-            for shock, law in binding.group.ordered_laws:
+            for shock, law in _ordered_laws(group=binding.group):
                 if isinstance(law, Discrete):
                     if shock in representatives:
                         active, representative = representatives[shock]

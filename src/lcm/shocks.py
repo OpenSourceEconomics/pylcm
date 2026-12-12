@@ -541,7 +541,7 @@ class ShockGroup:
             (
                 "shock-group",
                 1,
-                self.ordered_laws,
+                _ordered_laws(group=self),
                 self.nodes,
                 _correlation_record(self.correlation),
                 self._correlation_support,
@@ -556,13 +556,10 @@ class ShockGroup:
         matrix. The order in which the `shocks` keys are written plays no part.
         """
         return self is other or _fingerprint(
-            (self.ordered_laws, _correlation_record(self.correlation))
-        ) == _fingerprint((other.ordered_laws, _correlation_record(other.correlation)))
-
-    @property
-    def ordered_laws(self) -> tuple[tuple[ShockName, Law], ...]:
-        """The `(name, law)` pairs in `order`, the column order of the joint law."""
-        return tuple((name, self.shocks[name]) for name in self.order)
+            (_ordered_laws(group=self), _correlation_record(self.correlation))
+        ) == _fingerprint(
+            (_ordered_laws(group=other), _correlation_record(other.correlation))
+        )
 
     def resolve_nodes(
         self,
@@ -738,7 +735,7 @@ class ShockGroup:
         weight_factors = [weights]
         values: dict[ShockName, FloatND | IntND] = {}
         cell_shape: tuple[int, ...] = ()
-        for column, (name, law) in enumerate(self.ordered_laws):
+        for column, (name, law) in enumerate(_ordered_laws(group=self)):
             parameters = {
                 item.name: _resolve_parameter(
                     value=getattr(law, item.name),
@@ -896,6 +893,11 @@ class ShockGroup:
         prepared = replace(self, shocks=bound)
         object.__setattr__(prepared, "_correlation_support", self._correlation_support)
         return prepared
+
+
+def _ordered_laws(*, group: ShockGroup) -> tuple[tuple[ShockName, Law], ...]:
+    """Pair each column name with its law in the group's declared order."""
+    return tuple((name, group.shocks[name]) for name in group.order)
 
 
 def _positive_count(n: int) -> None:

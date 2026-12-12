@@ -539,7 +539,10 @@ class JointTransition:
     """Function returning probabilities along the joint-support axis."""
 
     outputs: Mapping[StateName, UserFunction]
-    """Target-state laws sharing the sampled support node."""
+    """Target-state laws sharing the sampled support node, in declaration order."""
+
+    output_order: tuple[StateName, ...] = field(init=False)
+    """Names of the joint outputs in the order declared by the caller."""
 
     def __post_init__(self) -> None:
         if self.support_size < 1:
@@ -599,6 +602,7 @@ class JointTransition:
             object.__setattr__(self, "support", _freeze_joint_support(self.support))
 
         object.__setattr__(self, "outputs", frozendict(self.outputs))
+        object.__setattr__(self, "output_order", tuple(self.outputs))
 
 
 @dataclass(frozen=True)

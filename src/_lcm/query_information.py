@@ -64,6 +64,7 @@ from lcm.shocks import (
     QuasiMonteCarlo,
     ShockGroupName,
     ShockName,
+    _ordered_laws,
 )
 from lcm.typing import BoolND, FloatND, IntND
 lazy from _lcm.composition_queries import _Available
@@ -998,7 +999,7 @@ def _shock_codes(
         return np.asarray(nodes.discrete_codes[shock])
     continuous = [
         axis
-        for axis, (_, law) in enumerate(binding.group.ordered_laws)
+        for axis, (_, law) in enumerate(_ordered_laws(group=binding.group))
         if not isinstance(law, Discrete)
     ]
     base = np.asarray(nodes.base_nodes)[:, continuous]

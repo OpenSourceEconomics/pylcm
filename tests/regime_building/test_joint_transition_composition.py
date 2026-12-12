@@ -98,8 +98,8 @@ def _helper_model() -> Model:
                     },
                     probabilities=_joint_probabilities,
                     outputs={
-                        "wealth": _next_wealth,
                         "income": _next_income,
+                        "wealth": _next_wealth,
                     },
                 )
             }
@@ -142,6 +142,9 @@ def _helper_params() -> UserParams:
 def test_joint_output_helpers_inherit_node_and_sibling_output_namespace() -> None:
     """Transition helpers inherit the target's node and next-output namespace."""
     model = _helper_model()
+    source = model._regimes["source"]
+    for phase in (source.solution, source.simulation):
+        assert phase.transition_plans["target"].output_order == ("income", "wealth")
 
     assert model._params_template["source"]["matched_wealth"] == {}
     assert model._params_template["source"]["matched_income"] == {}

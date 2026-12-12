@@ -34,6 +34,7 @@ from lcm.shocks import (
     Uniform,
     UserNodes,
     _fingerprint,
+    _ordered_laws,
     _validate_weights,
 )
 
@@ -216,7 +217,7 @@ def _enumerate_categories(
 ) -> tuple[HostArray, HostArray, dict[ShockName, HostArray]]:
     discrete = {
         name: DiscreteGrid(law.categories).codes
-        for name, law in group.ordered_laws
+        for name, law in _ordered_laws(group=group)
         if isinstance(law, Discrete)
     }
     discrete_names = tuple(discrete)
