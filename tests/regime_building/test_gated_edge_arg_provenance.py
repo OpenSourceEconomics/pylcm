@@ -1105,9 +1105,9 @@ def _make_gate_param_aliases_target_state_regimes(
 ) -> _Spec:
     """Source `y`-regime; target state is `x`; the gate reads `x`.
 
-    With `source_supplies_x_param=True` the source utility also reads a parameter
-    `x`, filed under the source regime's own namespace. Either way `gate(x)` reads
-    the target state.
+    With `source_supplies_x_param=True` the source utility also reads `x`, a state
+    the source does not have, which model building refuses. `gate(x)` reads the
+    target state.
     """
     src = (
         Regime(
@@ -1159,32 +1159,39 @@ def _make_gate_param_aliases_target_state_regimes(
     return _split({"src": src, "target": target, "fallback": fallback})
 
 
-@pytest.mark.parametrize("source_supplies_x_param", [False, True])
-def test_gate_reading_a_target_state_solves_beside_a_source_param_of_its_name(
-    *, source_supplies_x_param: bool
-) -> None:
-    """A gate reading target state `x` solves, whatever the source's own params.
-
-    With `source_supplies_x_param=True` the source utility reads a parameter
-    `x`, supplied at `flat_params['src']['utility__x']`; it does not reach the
-    gate, which reads the target's state.
-    """
-    own_params = {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
-    if source_supplies_x_param:
-        own_params["utility__x"] = jnp.asarray(0.9)
+def test_gate_reading_a_target_state_solves() -> None:
+    """A gate reading target state `x` solves from a source that does not have `x`."""
     flat_params = MappingProxyType(
         {
-            "src": MappingProxyType(own_params),
+            "src": MappingProxyType(
+                {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
+            ),
             "target": MappingProxyType({}),
             "fallback": MappingProxyType({}),
         }
     )
     _solve_fixture(
         spec=_make_gate_param_aliases_target_state_regimes(
-            source_supplies_x_param=source_supplies_x_param
+            source_supplies_x_param=False
         ),
         flat_params=flat_params,
     )
+
+
+def test_a_source_function_reading_the_target_state_name_is_refused() -> None:
+    """The source's utility may not read `x`, a state only target and fallback have.
+
+    The gate reading `x` on the target's grid is legal; the same name read by a
+    function of the source would have no value there and is refused at build.
+    """
+    regimes_dict, laws = _make_gate_param_aliases_target_state_regimes(
+        source_supplies_x_param=True
+    )
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"'utility' of regime 'src' reads 'x', a state or action of regime",
+    ):
+        _process(regimes_dict=regimes_dict, laws=laws, ages=_AGES)
 
 
 # The ENGINE argument namespace is reserved against target states.

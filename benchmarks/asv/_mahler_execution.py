@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from ._gpu_mem import lottery_contraction_kwargs
+from ._gpu_mem import factored_solver_kwargs, lottery_contraction_kwargs
 
 if TYPE_CHECKING:
     import jax
@@ -26,8 +26,11 @@ _WORKLOAD_MODULE = "lcm_examples.mahler_yum_2024"
 _RECEIPT_DIRECTORY = Path(__file__).resolve().parents[2] / ".asv" / "mahler-receipts"
 
 
-def create_mahler_gpu_model() -> tuple[Model, Path]:
-    """Build one fp64 model after recording its selected GPU capacity."""
+def create_mahler_gpu_model(*, factored: bool = False) -> tuple[Model, Path]:
+    """Build one fp64 model after recording its selected GPU capacity.
+
+    `factored` solves its regimes with `FactoredGridSearch` instead of `GridSearch`.
+    """
     _establish_fp64_before_workload_import()
     import jax
 
@@ -40,7 +43,9 @@ def create_mahler_gpu_model() -> tuple[Model, Path]:
     _assert_fp64()
     return (
         create_model(
-            execution_config=config, **lottery_contraction_kwargs(create_model)
+            execution_config=config,
+            **lottery_contraction_kwargs(create_model),
+            **(factored_solver_kwargs(create_model) if factored else {}),
         ),
         report_path,
     )
