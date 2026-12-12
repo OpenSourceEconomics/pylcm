@@ -69,9 +69,9 @@ def _continuation(*, bounded: bool) -> _BoundContinuation:
     )
     return _BoundContinuation(
         plan=plan,
-        regime_transition_probs={"child": jnp.asarray(1.0)},
+        regime_transition_probs=frozendict({"child": jnp.asarray(1.0)}),
         risk_aversion=None,
-        child_readers={"child": child},
+        child_readers=frozendict({"child": child}),
         next_regime_to_continuation=frozendict({}),
         dtype=jnp.asarray(1.0).dtype,
     )

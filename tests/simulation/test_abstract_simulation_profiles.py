@@ -161,7 +161,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
             devices=devices,
         )
     assert profile.peak_bytes == compiler_peak_bytes(
-        compiled=profile.executable, widths={}
+        compiled=profile.executable, widths=frozendict({})
     )
     assert profile.peak_bytes > 0
     actual = operations.dispatch(

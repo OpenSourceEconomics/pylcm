@@ -162,7 +162,7 @@ def test_fixed_width_failure_reports_its_actual_candidate_residency() -> None:
     with pytest.raises(ExecutionPlanningError, match="explicitly requested") as error:
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"cell": 4},
+            fixed_widths=frozendict({"cell": 4}),
             compile_candidate=compiler,
             budget_bytes=100,
             resident_bytes=10,

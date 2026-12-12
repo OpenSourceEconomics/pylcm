@@ -15,7 +15,7 @@ nodes dispatch back to back instead of one at a time.
 import dataclasses
 import logging
 import weakref
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Hashable, Iterable, Sequence
 
 import jax
 from jaxtyping import PyTree
@@ -277,7 +277,7 @@ def release_closed_artifacts(
     ledger: PlannedInputLiveness,
     registry: BufferRegistry,
     artifacts: Iterable[Hashable],
-    arrays_by_artifact: Mapping[Hashable, jax.Array],
+    arrays_by_artifact: frozendict[Hashable, jax.Array],
     pending_outputs: Sequence[jax.Array],
     closing_dispatch: Hashable,
     logger: logging.Logger,
@@ -441,7 +441,7 @@ class DispatchUnit:
 def plan_period_waves(
     *,
     nodes: Sequence[ScheduledNode],
-    device_sets: Mapping[RegimeName, frozenset[int]],
+    device_sets: frozendict[RegimeName, frozenset[int]],
 ) -> tuple[tuple[DispatchUnit, ...], ...]:
     """Group one period's nodes into waves of concurrently dispatchable units.
 
@@ -561,7 +561,7 @@ class PeriodTransferCache:
         self,
         *,
         registry: BufferRegistry,
-        consumer_counts: Mapping[tuple[Hashable, Hashable], int],
+        consumer_counts: frozendict[tuple[Hashable, Hashable], int],
         pending_outputs: Sequence[jax.Array] = (),
         release_enabled: bool = True,
         logger: logging.Logger = _logger,
@@ -596,11 +596,13 @@ class PeriodTransferCache:
         self._ledger: PlannedInputLiveness[
             tuple[tuple[Hashable, Hashable], int], tuple[Hashable, Hashable]
         ] = PlannedInputLiveness(
-            dispatch_accesses={
-                (key, index): (key,)
-                for key, count in consumer_counts.items()
-                for index in range(count)
-            }
+            dispatch_accesses=frozendict(
+                {
+                    (key, index): (key,)
+                    for key, count in consumer_counts.items()
+                    for index in range(count)
+                }
+            )
         )
 
     def get(self, *, transfer: ResolvedValueTransfer) -> jax.Array | None:

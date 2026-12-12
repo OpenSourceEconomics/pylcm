@@ -62,7 +62,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         dispatch_accesses: Mapping[DispatchKey, Iterable[ArtifactKey]],
         pinned_artifacts: Iterable[ArtifactKey] = (),
         retained_artifacts: Iterable[ArtifactKey] = (),
-        aliases: Mapping[ArtifactKey, ArtifactKey] = frozendict({}),
+        aliases: frozendict[ArtifactKey, ArtifactKey] = frozendict({}),
     ) -> None:
         """Build remaining-consumer counts from the declared dispatch accesses."""
         if not isinstance(dispatch_accesses, Mapping):
@@ -129,7 +129,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         return frozenset(self._pending_dispatches)
 
     @property
-    def remaining_counts(self) -> Mapping[ArtifactKey, int]:
+    def remaining_counts(self) -> frozendict[ArtifactKey, int]:
         """Return an immutable snapshot of the planned counts for inspection."""
         return frozendict(self._remaining_by_artifact)
 
@@ -139,7 +139,7 @@ class PlannedInputLiveness[DispatchKey: Hashable, ArtifactKey: Hashable]:
         return self._retained_artifacts
 
     @property
-    def aliases(self) -> Mapping[ArtifactKey, ArtifactKey]:
+    def aliases(self) -> frozendict[ArtifactKey, ArtifactKey]:
         """Return the declared alias map, artifact to the key one period later."""
         return self._alias_of
 

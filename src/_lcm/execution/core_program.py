@@ -320,7 +320,7 @@ class InternalDispatch:
 
     name: str
     generation: int
-    inputs: Mapping[str, tuple[str, int]] = frozendict({})
+    inputs: frozendict[str, tuple[str, int]] = frozendict({})
 
     def __post_init__(self) -> None:
         if not self.name or type(self.generation) is not int or self.generation < 0:
@@ -354,7 +354,7 @@ class CoreExecutionRequirements:
     value_reads: tuple[ValueRead, ...] = ()
     """Stored values this core reads across a regime-period boundary."""
 
-    internal_inputs: Mapping[str, InternalInputRef] = frozendict({})
+    internal_inputs: frozendict[str, InternalInputRef] = frozendict({})
     """Consumer argument name to the producer output that fills it at dispatch."""
 
     host_axis_names: tuple[str, ...] = ()
@@ -373,7 +373,7 @@ class CoreExecutionRequirements:
     must declare the identical schedule. Runtime must consume this same order.
     """
 
-    host_buffers: Mapping[str, ShapeDtypePytree] = frozendict({})
+    host_buffers: frozendict[str, ShapeDtypePytree] = frozendict({})
     """Abstract owners kept by a host loop beside its current executable.
 
     Names are local to one regime-period cell. Repeated names describe the same
@@ -423,7 +423,7 @@ class CoreExecutionRequirements:
 
 
 def _snapshot_host_buffers(
-    buffers: Mapping[str, ShapeDtypePytree],
+    buffers: frozendict[str, ShapeDtypePytree],
 ) -> frozendict[str, ShapeDtypePytree]:
     """Copy abstract owners without borrowing mutable caller containers."""
     result = {}
@@ -1722,7 +1722,7 @@ def _fail_if_width_policy_invalid(
 def _validate_reduced_axis(
     *,
     axis: ReducedAxis,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> None:
     """Fail closed for product declarations outside the supported contract."""
     _validate_coordinate_declaration(axis=axis)
@@ -1790,7 +1790,7 @@ def _validate_reduction_declaration(*, axis: ReducedAxis) -> None:
 def _validate_axis_width_keyword(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> None:
     """Keep the planner-owned width distinct from dynamic arguments."""
     if not axis.width_keyword:
@@ -1826,7 +1826,7 @@ def _validate_coordinate_argument(
     axis_name: str,
     coordinate_name: ActionName,
     coordinate_extent: int,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
 ) -> None:
     """Tie one declared coordinate to the exact dynamic lowering grid."""
     if coordinate_name not in arguments:

@@ -194,7 +194,7 @@ def _compile_solve_read(
     assert consumed == (address,)
     device_ids = (jax.devices()[0].id,)
     ledger = PlannedInputLiveness(
-        dispatch_accesses={(1, "done"): (), (0, "acting"): consumed},
+        dispatch_accesses=frozendict({(1, "done"): (), (0, "acting"): consumed}),
         retained_artifacts=(address,),
     )
     producer = ScheduledUnit(
@@ -214,10 +214,10 @@ def _compile_solve_read(
         output_bytes_per_device=_PAYLOAD_BYTES,
     )
     inventory = plan_resident_inventory(
-        waves_by_period={1: ((producer,),), 0: ((consumer,),)},
-        fold_dispatches={},
+        waves_by_period=frozendict({1: ((producer,),), 0: ((consumer,),)}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints={address: per_device_footprint(array=source)},
+        footprints=frozendict({address: per_device_footprint(array=source)}),
     )[(0, "acting")]
     assert inventory.resident_bytes() == 0
     triple = ("acting", 0, "main")

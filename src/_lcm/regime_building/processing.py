@@ -1766,9 +1766,9 @@ class _CanonicalRegimeBuilder:
         declared = _with_declared_continuation_reads(
             canonical_regimes=canonical_regimes, solution_builds=solution_builds
         )
-        solution_contexts = {
-            name: build.context for name, build in solution_builds.items()
-        }
+        solution_contexts = frozendict(
+            {name: build.context for name, build in solution_builds.items()}
+        )
         if not any(
             regime.composition_action is not None
             for regime in self.representative_user_regimes.values()

@@ -226,7 +226,7 @@ class CoreCandidatesKwargs(TypedDict):
 
 class ResolveProducerKwargs(TypedDict):
     program: internal_outputs.ResolvedCoreProgram
-    templates: internal_outputs.Mapping[
+    templates: frozendict[
         internal_outputs.ReferenceName, internal_outputs.ShapeDtypePytree
     ]
 

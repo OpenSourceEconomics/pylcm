@@ -588,11 +588,13 @@ def _synthetic_ledger(*, labels: frozenset[str]) -> PlannedInputLiveness:
     once per artifact however many of its locators name it.
     """
     return PlannedInputLiveness(
-        dispatch_accesses={
-            (_PERIOD, _REGIME): tuple(
-                _artifact(label=label) for label in sorted(labels)
-            )
-        }
+        dispatch_accesses=frozendict(
+            {
+                (_PERIOD, _REGIME): tuple(
+                    _artifact(label=label) for label in sorted(labels)
+                )
+            }
+        )
     )
 
 

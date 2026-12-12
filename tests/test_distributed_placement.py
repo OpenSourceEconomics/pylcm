@@ -230,12 +230,12 @@ class _ProcessArguments(TypedDict, closed=True):
 
 class _WaveArguments(TypedDict, closed=True):
     nodes: Sequence[scheduler.ScheduledNode]
-    device_sets: Mapping[scheduler.RegimeName, frozenset[int]]
+    device_sets: frozendict[scheduler.RegimeName, frozenset[int]]
 
 
 class _CacheArguments(TypedDict, closed=True):
     registry: scheduler.BufferRegistry
-    consumer_counts: Mapping[tuple[Hashable, Hashable], int]
+    consumer_counts: frozendict[tuple[Hashable, Hashable], int]
     pending_outputs: NotRequired[Sequence[jax.Array]]
     release_enabled: NotRequired[bool]
     logger: NotRequired[logging.Logger]
@@ -326,7 +326,9 @@ def test_eager_internal_input_preserves_its_ordered_producer_layout(
 
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((8,), np.int32)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((8,), np.int32)}
+        ),
         execution_sharding=target,
     )
     with monkeypatch.context() as probe:
@@ -1903,8 +1905,8 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     )
     inventory = ResidentInventory(
         device_ids=(2,),
-        live={},
-        peer_bytes={2: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({2: 0}),
         declared_inputs=(),
         shared_copies=copies,
     )
@@ -1935,7 +1937,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     assert all(
         value is None for value in executable.input_shardings[1]["values"].values()
     )
-    peak = compiler_peak_bytes(compiled=executable, widths={})
+    peak = compiler_peak_bytes(compiled=executable, widths=frozendict({}))
     copy_count = 1 if shared else 2
 
     def resident(comp: jax.stages.Compiled) -> int:
@@ -1987,7 +1989,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
             core,
             transfer_cache=PeriodTransferCache(
                 registry=BufferRegistry(),
-                consumer_counts={(address, required): 1},
+                consumer_counts=frozendict({(address, required): 1}),
             ),
         )
     output = core(values={"first": source, "second": source})

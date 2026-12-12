@@ -381,7 +381,9 @@ def test_agent_output_contract_selects_its_own_profile_and_executable(
             item for item in operations.cache.values() if item.executable is executable
         )
         profiles.append(profile)
-        assert profile.peak_bytes == compiler_peak_bytes(compiled=executable, widths={})
+        assert profile.peak_bytes == compiler_peak_bytes(
+            compiled=executable, widths=frozendict({})
+        )
         assert isinstance(result, jax.Array)
         assert isinstance(result.sharding, jax.NamedSharding)
         assert tuple(result.sharding.mesh.devices.flat) == ordered

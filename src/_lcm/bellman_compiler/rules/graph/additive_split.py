@@ -89,7 +89,7 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                     out_ref=_traced_ref(term=p.term, label=label),
                     coefs=p.term.coefs,
                 )
-                fn = hooks.compose(target=label, extra={label: piece})
+                fn = hooks.compose(target=label, extra=frozendict({label: piece}))
             functions.append((fn, p.sign))
             names.append(("- " if p.sign < 0 else "+ ") + label)
         labels += names
@@ -231,7 +231,8 @@ def _select_candidate(
     value_scope = _inputs_scope(ir=ir, deps=value_deps)
     label = f"{piece.function}.value"
     value = hooks.compose(
-        target=label, extra={label: piece_function(facts=facts, out_ref=value_ref)}
+        target=label,
+        extra=frozendict({label: piece_function(facts=facts, out_ref=value_ref)}),
     )
     return StaySwitch(
         a=lhs,

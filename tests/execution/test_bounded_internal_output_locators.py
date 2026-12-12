@@ -82,11 +82,13 @@ def test_bounded_internal_paths_supply_abstract_consumer_templates() -> None:
         name: materialize_core_program(program=program, context=_context())
         for name, program in graph.items()
     }
-    producer = resolve_core_program(program=materialized["producer"], tile_widths={})
+    producer = resolve_core_program(
+        program=materialized["producer"], tile_widths=frozendict({})
+    )
     record = resolve_producer(program=producer, templates=frozendict({}))
     templates = internal_input_templates(
         program=materialized["consumer"],
-        producers={"producer": frozendict({(): record})},
+        producers=frozendict({"producer": frozendict({(): record})}),
     )
     value_template = templates["upstream_value"]
     assert isinstance(value_template, jax.ShapeDtypeStruct)
@@ -182,14 +184,16 @@ def _programs(*, fault: bool) -> Mapping[str, CoreProgram]:
                 function=_consumer,
                 argument_builder=_arguments,
                 requirements=CoreExecutionRequirements(
-                    internal_inputs={
-                        "upstream_value": InternalInputRef(
-                            producer="producer", label="value"
-                        ),
-                        "upstream_carry": InternalInputRef(
-                            producer="producer", label="carry"
-                        ),
-                    }
+                    internal_inputs=frozendict(
+                        {
+                            "upstream_value": InternalInputRef(
+                                producer="producer", label="value"
+                            ),
+                            "upstream_carry": InternalInputRef(
+                                producer="producer", label="carry"
+                            ),
+                        }
+                    )
                 ),
                 output_roles=VALUE,
                 disposition=CoreExecutionDisposition.DENSE,

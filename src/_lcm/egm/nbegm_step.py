@@ -39,7 +39,7 @@ strict/non-strict comparison split.
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, NamedTuple, cast, overload
 
@@ -4649,7 +4649,7 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[False] = False,
@@ -4670,7 +4670,7 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[True],
@@ -4691,7 +4691,7 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
@@ -4711,7 +4711,7 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,

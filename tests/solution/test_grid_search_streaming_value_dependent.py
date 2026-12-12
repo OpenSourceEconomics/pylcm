@@ -188,7 +188,9 @@ def test_value_dependent_model_declares_its_required_program_disposition(
     )
     resolved = resolve_core_program(
         program=program,
-        tile_widths={axis.name: axis.extent for axis in program.requirements.axes},
+        tile_widths=frozendict(
+            {axis.name: axis.extent for axis in program.requirements.axes}
+        ),
         input_transfer_plan=transfer_plan,
     )
     actual = resolved.function(**resolved.arguments, **resolved.static_kwargs)
@@ -298,7 +300,7 @@ def test_value_dependent_reference_matches_dense_eager_jit_and_aot(width: int) -
     dense = dense_function(**program.arguments)
     resolved = resolve_core_program(
         program=program,
-        tile_widths={"action_product": width},
+        tile_widths=frozendict({"action_product": width}),
         input_transfer_plan=_aligned_transfer_plan(program=program),
     )
     eager = resolved.function(**resolved.arguments, **resolved.static_kwargs)

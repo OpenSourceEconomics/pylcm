@@ -7022,10 +7022,12 @@ def _checked_producer_records(
 
     """
     assert_width_invariant_internal_outputs(
-        candidates={
-            "top-ranked": top,
-            "bound": resolve_producer(program=candidate, templates=templates),
-        }
+        candidates=frozendict(
+            {
+                "top-ranked": top,
+                "bound": resolve_producer(program=candidate, templates=templates),
+            }
+        )
     )
 
 

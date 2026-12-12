@@ -6,7 +6,7 @@ inverted, can its arguments be supplied at a realized state, can the published
 rows be addressed there — are answered once here, before either search runs.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from fractions import Fraction
 
 import pytest
@@ -56,7 +56,7 @@ def _keep_illiquid(illiquid: ContinuousState) -> FloatND:
 
 def _resolve(
     *,
-    functions: Mapping[FunctionName, Callable[..., FloatND | IntND]] | None = None,
+    functions: frozendict[FunctionName, Callable[..., FloatND | IntND]] | None = None,
     outer_no_adjustment_name: FunctionName | None = None,
     row_passive_state_names: tuple[StateName, ...] = ("illiquid",),
     row_discrete_action_names: tuple[ActionName, ...] = (),
@@ -65,7 +65,9 @@ def _resolve(
     """Resolve the capability of a replayable declaration, with one override."""
     return resolve_outer_replay_capability(
         inverse=inverse,
-        functions={"new_illiquid": _new_illiquid, "keep_illiquid": _keep_illiquid}
+        functions=frozendict(
+            {"new_illiquid": _new_illiquid, "keep_illiquid": _keep_illiquid}
+        )
         if functions is None
         else functions,
         bindable_names=_BINDABLE,
@@ -88,14 +90,16 @@ def test_an_outer_map_reading_the_inner_action_names_the_argument_it_cannot_bind
     None
 ):
     """An outer map argument no realized state or parameter supplies is reported."""
-    capability = _resolve(functions={"new_illiquid": _new_illiquid_reading_consumption})
+    capability = _resolve(
+        functions=frozendict({"new_illiquid": _new_illiquid_reading_consumption})
+    )
 
     assert capability.unbindable_functions == (("new_illiquid", ("consumption",)),)
 
 
 def test_an_undeclared_outer_map_is_reported_as_undeclared() -> None:
     """An outer post-decision the regime does not declare is reported by name."""
-    capability = _resolve(functions={"keep_illiquid": _keep_illiquid})
+    capability = _resolve(functions=frozendict({"keep_illiquid": _keep_illiquid}))
 
     assert capability.undeclared_functions == ("new_illiquid",)
 
@@ -103,7 +107,7 @@ def test_an_undeclared_outer_map_is_reported_as_undeclared() -> None:
 def test_an_undeclared_no_adjustment_candidate_is_reported_as_undeclared() -> None:
     """A named keeper candidate absent from the pool is reported by name."""
     capability = _resolve(
-        functions={"new_illiquid": _new_illiquid},
+        functions=frozendict({"new_illiquid": _new_illiquid}),
         outer_no_adjustment_name="keep_illiquid",
     )
 
@@ -114,7 +118,7 @@ def test_a_keeper_holding_an_unreadable_outer_state_is_reported() -> None:
     """Holding a durable replay cannot read leaves the keeper with no stock."""
     capability = resolve_outer_replay_capability(
         inverse=_UNIT_INVERSE,
-        functions={"new_illiquid": _new_illiquid},
+        functions=frozendict({"new_illiquid": _new_illiquid}),
         bindable_names=_BINDABLE,
         outer_post_decision_name="new_illiquid",
         outer_action_name="illiquid_investment",
@@ -151,7 +155,9 @@ def test_a_non_unit_coefficient_is_unsupported_for_continuous_replay() -> None:
 
 def test_the_refusal_names_the_argument_replay_cannot_bind() -> None:
     """The refusal reports the offending argument, not merely that one exists."""
-    capability = _resolve(functions={"new_illiquid": _new_illiquid_reading_consumption})
+    capability = _resolve(
+        functions=frozendict({"new_illiquid": _new_illiquid_reading_consumption})
+    )
 
     with pytest.raises(RegimeInitializationError, match="consumption"):
         fail_if_continuous_outer_replay_is_unsupported(

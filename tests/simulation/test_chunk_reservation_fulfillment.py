@@ -30,7 +30,7 @@ def test_unrelated_retained_input_does_not_fulfill_future_setup() -> None:
         name="copy",
         executable=compiled,
         devices=(device,),
-        memory=compiler_memory_reservation(compiled=compiled, widths={}),
+        memory=compiler_memory_reservation(compiled=compiled, widths=frozendict({})),
     )
     profile = SimulationChunkProfile(
         n_agents=32,

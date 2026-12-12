@@ -230,7 +230,9 @@ def test_real_compiler_peak_excludes_only_actual_argument_buffers(
         program=_program(), arguments={"state": state}, period=0, n_agents=4
     )
     compiled = next(iter(runtime.cache.values()))
-    actual_peak = compiler_peak_bytes(compiled=compiled.executable, widths={"agent": 4})
+    actual_peak = compiler_peak_bytes(
+        compiled=compiled.executable, widths=frozendict({"agent": 4})
+    )
     assert actual_peak > 0
     assert observations == [(retained.nbytes, actual_peak)]
     np.testing.assert_array_equal(result, np.arange(4.0) + 1)

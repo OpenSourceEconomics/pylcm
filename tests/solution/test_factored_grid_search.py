@@ -682,7 +682,7 @@ def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
         *,
         period: Period,
         age: ValueND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
         **grids: ValueND,
     ) -> FloatND:
@@ -968,11 +968,13 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
         name=body,
         fn=fn,
         inputs={"c", "w", "x"},
-        dtypes={
-            "c": jnp.result_type(float),
-            "w": jnp.int32,
-            "x": jnp.result_type(float),
-        },
+        dtypes=frozendict(
+            {
+                "c": jnp.result_type(float),
+                "w": jnp.int32,
+                "x": jnp.result_type(float),
+            }
+        ),
     )
     assert f.terms is not None
     pieces = [
@@ -1017,10 +1019,12 @@ def test_split_terms_sum_to_the_utility_of_each_model(
         variables = {**ir_whole.vars, **ir_split.vars}
         with ir_params.runtime(_random_params(flat=flat, seed=len(key[1]))):
             for _ in range(5):
-                values = {
-                    name: jnp.asarray(var.values)[rng.integers(var.size)]
-                    for name, var in variables.items()
-                }
+                values = frozendict(
+                    {
+                        name: jnp.asarray(var.values)[rng.integers(var.size)]
+                        for name, var in variables.items()
+                    }
+                )
                 period = jnp.asarray(key[1][0], jnp.int32)
                 np.testing.assert_allclose(
                     np.asarray(_terms_sum(ir=ir_split, values=values, period=period)),
@@ -1064,7 +1068,7 @@ def _term_irs(
 
 
 def _terms_sum(
-    *, ir: BellmanIR, values: Mapping[VarName, ValueND], period: Period
+    *, ir: BellmanIR, values: frozendict[VarName, ValueND], period: Period
 ) -> ValueND:
     """Return the sum of the IR's term factors at `values`."""
     terms = [
@@ -1086,7 +1090,7 @@ def _random_params(*, flat: FlatParamsView, seed: int) -> FlatParamsView:
             return jnp.asarray(rng.uniform(0.5, 1.5, leaf.shape), leaf.dtype)
         return jnp.ones(leaf.shape, leaf.dtype)
 
-    return cast("FlatParamsView", jax.tree.map(concrete, dict(flat)))
+    return cast("FlatParamsView", jax.tree.map(concrete, flat))
 
 
 def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
@@ -1404,7 +1408,7 @@ def _stream_unread_max(
         if not unread:
             return group
         forced = dataclasses.replace(
-            opts, schedule={regime: Schedule(stream=(unread[0], width))}
+            opts, schedule=frozendict({regime: Schedule(stream=(unread[0], width))})
         )
         group = _COMPILE_GROUP(
             ctx=ctx,

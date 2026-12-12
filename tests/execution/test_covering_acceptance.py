@@ -156,8 +156,10 @@ def _bootstrap_case(case: _WidthCase) -> Mapping[str, int]:
             ),
         ),
         covered_axes=("branch",) if case["covered"] else (),
-        fixed_widths={} if case["pin"] is None else {"branch": case["pin"]},
-        width_ceilings={} if case["ceiling"] is None else {"branch": case["ceiling"]},
+        fixed_widths=frozendict({}) if case["pin"] is None else {"branch": case["pin"]},
+        width_ceilings=frozendict({})
+        if case["ceiling"] is None
+        else {"branch": case["ceiling"]},
     )
 
 
@@ -213,7 +215,7 @@ def _refused_walk(*, extent: int) -> tuple[list[int], WidthDecision | None]:
     """Refuse every proposal of a bounded search over one covered axis."""
     selector = BoundedWidthSelector(
         axes=(_axis(extent=extent),),
-        fixed_widths={},
+        fixed_widths=frozendict({}),
         covered_axes=("branch",),
         policy=WidthSearchPolicy(
             kind=WidthSearch.BOUNDED, max_evaluations=16, refinement_share=0
@@ -258,15 +260,15 @@ def test_bounded_width_selector_selects_nothing_when_every_width_is_refused(
 @pytest.mark.parametrize(
     ("fixed_widths", "hint", "covered_axes", "seed", "expected"),
     [
-        ({"branch": 3}, None, ("branch",), "conservative", 3),
-        ({}, {"branch": 7}, ("branch",), "conservative", 7),
-        ({}, None, (), "widest", 20),
+        (frozendict({"branch": 3}), None, ("branch",), "conservative", 3),
+        (frozendict(), {"branch": 7}, ("branch",), "conservative", 7),
+        (frozendict(), None, (), "widest", 20),
     ],
     ids=["pin", "hint", "widest"],
 )
 def test_bounded_width_selector_lets_pins_hints_and_widest_seed_take_precedence(
     *,
-    fixed_widths: dict[str, int],
+    fixed_widths: frozendict[str, int],
     hint: dict[str, int] | None,
     covered_axes: tuple[str, ...],
     seed: Literal["conservative", "widest"],

@@ -16,22 +16,29 @@ from _lcm.typing import ParamsLeaf, QualifiedName
 from lcm.typing import RegimeName
 
 # One regime's flat params, or the edges' (one level deeper, by regime).
-type FlatParamsLevel = Mapping[
-    QualifiedName, ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
+type FlatParamsLevel = frozendict[
+    QualifiedName, ParamsLeaf | frozendict[QualifiedName, ParamsLeaf]
 ]
 
 # Every regime's flat params under its name, and the edges' under `"edges"`.
-type FlatParamsView = Mapping[RegimeName, FlatParamsLevel]
+type FlatParamsView = frozendict[RegimeName, FlatParamsLevel]
+
+# What `runtime` makes current: the flat parameters, or `shared_draws`' read-only
+# view of them that records every leaf it hands out, a `Mapping` at every level.
+type ParamsReader = Mapping[
+    RegimeName, Mapping[QualifiedName, ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]]
+]
 
 # A regime (or `"edges/<regime>"` for its edges) and a flat parameter key.
 type ParamAddress = tuple[RegimeName, QualifiedName]
 
+# A parameter's value; a level of `shared_draws`' recording view when it reads one.
 type ParamValue = ParamsLeaf | Mapping[QualifiedName, ParamsLeaf]
 
-_CURRENT: contextvars.ContextVar[FlatParamsView] = contextvars.ContextVar(
+_CURRENT: contextvars.ContextVar[ParamsReader] = contextvars.ContextVar(
     "bellman_compiler_params"
 )
-_OVERRIDE: contextvars.ContextVar[Mapping[ParamAddress, ParamValue] | None] = (
+_OVERRIDE: contextvars.ContextVar[frozendict[ParamAddress, ParamValue] | None] = (
     contextvars.ContextVar("bellman_compiler_override", default=None)
 )
 _RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.ContextVar(
@@ -40,7 +47,7 @@ _RECORD: contextvars.ContextVar[list[ParamAddress] | None] = contextvars.Context
 
 
 @contextlib.contextmanager
-def runtime(flat_params: FlatParamsView) -> Generator[None]:
+def runtime(flat_params: ParamsReader) -> Generator[None]:
     """Make `flat_params` the parameters the user's functions read in the block."""
     token = _CURRENT.set(flat_params)
     try:
@@ -49,7 +56,7 @@ def runtime(flat_params: FlatParamsView) -> Generator[None]:
         _CURRENT.reset(token)
 
 
-def current() -> FlatParamsView | None:
+def current() -> ParamsReader | None:
     """Return the current flat parameters, or None outside `runtime`."""
     return _CURRENT.get(None)
 
@@ -66,7 +73,7 @@ def recording() -> Generator[list[ParamAddress]]:
 
 
 @contextlib.contextmanager
-def overriding(values: Mapping[ParamAddress, ParamValue]) -> Generator[None]:
+def overriding(values: frozendict[ParamAddress, ParamValue]) -> Generator[None]:
     """Inside the block, `get` returns the value `values` holds for an address."""
     token = _OVERRIDE.set(values)
     try:
@@ -85,6 +92,6 @@ def get(*, regime: RegimeName, key: QualifiedName) -> ParamValue:
         return override[(regime, key)]
     flat = _CURRENT.get()
     if regime.startswith("edges/"):
-        edges = cast("Mapping[RegimeName, FlatParamsLevel]", flat["edges"])
+        edges = cast("ParamsReader", flat["edges"])
         return edges[regime.split("/", 1)[1]][key]
     return flat[regime][key]

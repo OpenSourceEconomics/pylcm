@@ -168,7 +168,7 @@ def test_a_fixed_savings_point_width_is_the_width_the_plan_selects(
     """A width `axis_widths` fixes is the tile width the plan hands the core."""
     axis = _savings_point_axis()
     (candidate,) = workspace_width_candidates(
-        axes=(axis,), fixed_widths={SAVINGS_POINT_AXIS: width}
+        axes=(axis,), fixed_widths=frozendict({SAVINGS_POINT_AXIS: width})
     )
 
     assert candidate[SAVINGS_POINT_AXIS] == width

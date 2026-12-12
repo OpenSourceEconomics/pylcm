@@ -474,7 +474,7 @@ class NNBEGM(TwoMarginSolver):
             case AdaptiveOuterMesh():
                 kernel_grids["outer grid"] = bound.outer_search.initial_grid
         fail_if_kernel_grids_withhold_their_points(
-            grids=kernel_grids,
+            grids=frozendict(kernel_grids),
             regime_name=context.regime_name,
             solver_name="NNBEGM",
         )
@@ -533,7 +533,7 @@ class NNBEGM(TwoMarginSolver):
         period_group_keys: dict[int, Hashable] = {}
         resolved_by_period: dict[int, SolverBuildContext] = {}
         outer_target_function_by_period: dict[
-            int, Callable[..., Mapping[str, FloatND]]
+            int, Callable[..., dict[str, FloatND]]
         ] = {}
         grouped_param_checks = []
         reader_capabilities: dict[
@@ -891,7 +891,7 @@ def _nnbegm_outer_replay_function(
     functions: EconFunctionsMapping,
     outer_post_decision: FunctionName,
     outer_no_adjustment_candidate: FunctionName | None,
-) -> Callable[..., Mapping[str, FloatND]]:
+) -> Callable[..., dict[str, FloatND]]:
     """Compile the declared outer transition and optional keeper replay targets."""
     replay_targets = [outer_post_decision]
     if outer_no_adjustment_candidate is not None:
@@ -1091,7 +1091,7 @@ class _NNBEGMPeriodKernel:
     outer_post_decision: FunctionName
     """Name of the outer post-decision function bound per outer-grid node."""
 
-    outer_target_function: Callable[..., Mapping[str, FloatND]]
+    outer_target_function: Callable[..., dict[str, FloatND]]
     """Resolved solve-phase DAG used to recover the outer action bank."""
 
     outer_dispatch_width: int | None
@@ -1759,7 +1759,7 @@ class _OuterPostDecisionForward:
     declaration the solve used.
     """
 
-    outer_target_function: Callable[..., Mapping[str, FloatND]]
+    outer_target_function: Callable[..., dict[str, FloatND]]
     """The regime's outer target map, returning its post-decision outputs."""
 
     arguments: _OuterTargetArguments
@@ -2456,10 +2456,12 @@ def _prepare_nnbegm_query_inner_pair(
         keeper=keeper,
         adjuster=adjuster,
         model=role_model,
-        state_grids={
-            name: group_context.grids[name].to_jax()
-            for name in role_model.authority.state_names
-        },
+        state_grids=frozendict(
+            {
+                name: group_context.grids[name].to_jax()
+                for name in role_model.authority.state_names
+            }
+        ),
     )
 
 

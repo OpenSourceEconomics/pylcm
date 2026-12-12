@@ -61,7 +61,7 @@ class NBEGMQueryModel:
     """Name of the utility function of the regime's one member."""
     intervals: NBEGMIntervalRecipe
     """Independently reconstructed economic interval identity."""
-    intervals_by_period: Mapping[int, NBEGMIntervalRecipe]
+    intervals_by_period: frozendict[int, NBEGMIntervalRecipe]
     """Canonical recipes resolved at each actual target period."""
     passive_state_names: tuple[StateName, ...]
     """Declared passive axes remaining after discrete-state selection."""
@@ -75,7 +75,7 @@ class NBEGMQueryModel:
     """Canonical qualified state-node declarations deferred by the compiler."""
     inverse_eis_name: QualifiedName | None = None
     """Existing EZ elasticity leaf; absent for additive expected utility."""
-    finite_inner_models: Mapping[str, NBEGMQueryModel] | None = field(
+    finite_inner_models: frozendict[str, NBEGMQueryModel] | None = field(
         default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Finite keeper/adjuster authorities with their actual substituted DAGs."""
@@ -94,7 +94,7 @@ def derive_finite_inner_models(
     model: NBEGMQueryModel,
     functions_by_period: Mapping[int, EconFunctionsMapping],
     declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
-) -> Mapping[str, NBEGMQueryModel]:
+) -> frozendict[str, NBEGMQueryModel]:
     """Build finite roles from the actual period-specific substituted DAGs."""
     if model.authority.finite_outer is None:
         raise TypeError("Derived finite roles require their canonical descriptor.")
@@ -110,7 +110,7 @@ def _derive_inner_models(
     model: NBEGMQueryModel,
     functions_by_period: Mapping[int, EconFunctionsMapping],
     declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
-) -> Mapping[str, NBEGMQueryModel]:
+) -> frozendict[str, NBEGMQueryModel]:
     """Preserve each nested role's real function pool and interval ownership."""
     outer = model.authority.finite_outer
     if outer is None:

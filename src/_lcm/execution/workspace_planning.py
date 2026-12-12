@@ -143,7 +143,7 @@ def workspace_width_candidates(
     budget_bytes: int | None = None,
     width_ceilings: Mapping[str, int] = frozendict({}),
     covered_axes: Collection[str] = (),
-) -> tuple[Mapping[str, int], ...]:
+) -> tuple[frozendict[str, int], ...]:
     """Return the candidate sequence in planner rank order without compiling it.
 
     Without a budget the sequence holds one candidate: each axis at its fixed width
@@ -184,7 +184,7 @@ def plan_workspace[Compiled](
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
     fixed_widths: Mapping[str, int] = frozendict({}),
     width_ceilings: Mapping[str, int] = frozendict({}),
-    compile_candidate: Callable[[Mapping[str, int]], Compiled],
+    compile_candidate: Callable[[frozendict[str, int]], Compiled],
     budget_bytes: int | None = None,
     memory_for: Callable[[Compiled], CompilerMemoryReservation] | None = None,
     resident_bytes: int = 0,
@@ -350,9 +350,9 @@ class BoundedWidthSelector:
 
     axes: tuple[ReducedAxis | TiledOutputAxis, ...]
     """The core's declared axes, in declaration order."""
-    fixed_widths: Mapping[str, int]
+    fixed_widths: frozendict[str, int]
     """Widths the caller pinned; a pinned axis is never proposed at another width."""
-    width_ceilings: Mapping[str, int] = frozendict({})
+    width_ceilings: frozendict[str, int] = frozendict({})
     """Upper bound per axis name; no proposal exceeds the ceiling an axis carries."""
     policy: WidthSearchPolicy
     """Which search to run and the evaluation budget it runs under."""
@@ -579,7 +579,7 @@ class BoundedWidthSelector:
         return None
 
     def _shrink(
-        self, *, widths: Mapping[str, int]
+        self, *, widths: frozendict[str, int]
     ) -> tuple[str, frozendict[str, int]] | None:
         """Halve the widest-extent unfixed axis that is not already at its floor.
 
@@ -656,7 +656,7 @@ def _most_recent_first(*, names: list[str]) -> tuple[str, ...]:
     return tuple(ordered)
 
 
-def _widths_key(*, widths: Mapping[str, int]) -> tuple[tuple[str, int], ...]:
+def _widths_key(*, widths: frozendict[str, int]) -> tuple[tuple[str, int], ...]:
     """Return the hashable identity of one width mapping."""
     return tuple(sorted(widths.items()))
 
@@ -741,8 +741,8 @@ def _resident_exhausts_budget_message(*, resident: int, budget: int) -> str:
 
 def _compile_unless_out_of_memory[Compiled](
     *,
-    compile_candidate: Callable[[Mapping[str, int]], Compiled],
-    widths: Mapping[str, int],
+    compile_candidate: Callable[[frozendict[str, int]], Compiled],
+    widths: frozendict[str, int],
     refusable: bool,
     out_of_memory: list[Exception],
 ) -> Compiled | None:
@@ -880,7 +880,7 @@ def _validate_coordinates(*, axis: ReducedAxis) -> None:
         raise ValueError(msg)
 
 
-def _validate_fixed_widths(*, fixed_widths: Mapping[str, int]) -> Mapping[str, int]:
+def _validate_fixed_widths(*, fixed_widths: Mapping[str, int]) -> frozendict[str, int]:
     """Require exact positive widths keyed by non-empty axis names."""
     widths = dict(fixed_widths)
     for name, width in widths.items():
@@ -896,7 +896,9 @@ def _validate_fixed_widths(*, fixed_widths: Mapping[str, int]) -> Mapping[str, i
     return frozendict(widths)
 
 
-def _validate_width_ceilings(*, width_ceilings: Mapping[str, int]) -> Mapping[str, int]:
+def _validate_width_ceilings(
+    *, width_ceilings: Mapping[str, int]
+) -> frozendict[str, int]:
     """Require exact positive ceilings keyed by non-empty axis names."""
     ceilings = dict(width_ceilings)
     for name, ceiling in ceilings.items():
@@ -1035,9 +1037,9 @@ def bootstrap_widths(
 def _workspace_width_candidates(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
     budget_bytes: int | None,
-    width_ceilings: Mapping[str, int] = frozendict({}),
+    width_ceilings: frozendict[str, int] = frozendict({}),
     covered_axes: Collection[str] = (),
 ) -> tuple[frozendict[str, int], ...]:
     """Enumerate one bootstrap width map or the budgeted frontier, widest first."""
@@ -1072,8 +1074,8 @@ def _budgeted_frontier(
     frontiers = tuple(
         _axis_frontier(
             axis=axis,
-            fixed_widths=dict(fixed_widths),
-            width_ceilings=dict(width_ceilings),
+            fixed_widths=frozendict(fixed_widths),
+            width_ceilings=frozendict(width_ceilings),
         )
         for axis in axes
     )
@@ -1092,7 +1094,7 @@ def _budgeted_frontier(
 
 
 def _candidate_rank(
-    *, widths: Mapping[str, int], names: tuple[str, ...]
+    *, widths: frozendict[str, int], names: tuple[str, ...]
 ) -> tuple[int, tuple[int, ...]]:
     """Rank a candidate by width product, then by its width tuple in axis order."""
     values = values_in_order(mapping=widths, names=names)
@@ -1102,8 +1104,8 @@ def _candidate_rank(
 def _axis_frontier(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    fixed_widths: Mapping[str, int],
-    width_ceilings: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
+    width_ceilings: frozendict[str, int],
 ) -> tuple[int, ...]:
     """Return one fixed width, or the admissible 1/powers-of-two/full ladder."""
     ceiling = _ceiling_for(axis=axis, width_ceilings=width_ceilings)
@@ -1240,7 +1242,7 @@ def _width_mapping(
 def _memory_for_candidate[Compiled](
     *,
     compiled: Compiled,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     memory_for: Callable[[Compiled], CompilerMemoryReservation] | None,
 ) -> CompilerMemoryReservation:
     """Read complete candidate accounting directly or from its compiler cache."""
@@ -1265,7 +1267,7 @@ def _memory_for_candidate[Compiled](
 def _resident_bytes_for_candidate[Compiled](
     *,
     compiled: Compiled,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     lower_bound: int,
     resident_bytes_for: Callable[[Compiled], int] | None,
 ) -> int:
@@ -1312,7 +1314,7 @@ def compiler_memory_reservation[Compiled](
 
 
 def compiler_peak_bytes[Compiled](
-    *, compiled: Compiled, widths: Mapping[str, int]
+    *, compiled: Compiled, widths: frozendict[str, int]
 ) -> int:
     """Read and strictly normalize one candidate's compiler-reported peak."""
     analysis = _compiler_memory_analysis(compiled=compiled, widths=widths)
@@ -1368,9 +1370,9 @@ def _allocation_record(*, record: CompilerMemoryReport) -> CompilerMemoryRecord:
     )
     fields = {name: getattr(record, name) for name in names}
     try:
-        values = {
-            name: _non_negative_bytes(value=value) for name, value in fields.items()
-        }
+        values = frozendict(
+            {name: _non_negative_bytes(value=value) for name, value in fields.items()}
+        )
         _fail_if_host_allocations(values=values)
         return CompilerMemoryRecord(
             peak_bytes=values["peak_memory_in_bytes"],
@@ -1383,7 +1385,7 @@ def _allocation_record(*, record: CompilerMemoryReport) -> CompilerMemoryRecord:
         raise ValueError(f"{exc} Reported allocation fields: {fields!r}") from exc
 
 
-def _fail_if_host_allocations(*, values: Mapping[str, int]) -> None:
+def _fail_if_host_allocations(*, values: frozendict[str, int]) -> None:
     """Refuse a mixed-space peak whose default-memory share is unavailable."""
     if any(value for name, value in values.items() if name.startswith("host_")):
         raise ValueError("Mixed host/default allocation spaces are unsupported.")

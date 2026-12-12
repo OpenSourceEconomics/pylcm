@@ -1,7 +1,7 @@
 """Bind the genuine nested NB floor and preserve all executed native summaries."""
 
 import functools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -65,7 +65,7 @@ class PreparedFloorArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[str, PytreeValue | ShapeDtypePytree]:
         """Use one signature for lowering and the invocation-local runtime bank."""
         return frozendict({**self.inner(context), NESTED_FLOOR_INPUT: self.template})
 
@@ -108,7 +108,7 @@ def prepare_nested_inner_kernels(
     keeper: _RideAlongNBEGMPeriodKernel,
     adjuster: _RideAlongNBEGMPeriodKernel,
     model: NBEGMQueryModel,
-    state_grids: Mapping[StateName, Float1D | Int1D],
+    state_grids: frozendict[StateName, Float1D | Int1D],
 ) -> tuple[_RideAlongNBEGMPeriodKernel, _RideAlongNBEGMPeriodKernel]:
     """Wrap native role programs without an extra floor-only program or solve."""
     if not isinstance(keeper, _RideAlongNBEGMPeriodKernel) or not isinstance(

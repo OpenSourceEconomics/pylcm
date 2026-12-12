@@ -31,9 +31,9 @@ def internal_eager_program(
     return dataclasses.replace(
         eager_program(function=function, arguments={}),
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "produced": InternalInputRef(producer="keeper", label="carry")
-            }
+            internal_inputs=frozendict(
+                {"produced": InternalInputRef(producer="keeper", label="carry")}
+            )
         ),
     )
 
@@ -239,7 +239,9 @@ def test_internal_eager_inputs_keep_identity_and_release_runtime_owners() -> Non
     source_ref = weakref.ref(source)
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((4,), jnp.int32)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((4,), jnp.int32)}
+        ),
         execution_sharding=target,
     )
     output = adapter(produced=source)
@@ -261,13 +263,15 @@ def test_internal_eager_metadata_corruption_stops_before_body(*, change: str) ->
 
     adapter = make_eager_core(
         program=internal_eager_program(function=forbidden),
-        internal_input_templates={
-            "produced": jax.ShapeDtypeStruct(
-                (1,) if change == "shape" else (),
-                jnp.int32 if change == "dtype" else jnp.float32,
-                weak_type=change == "weak_type",
-            )
-        },
+        internal_input_templates=frozendict(
+            {
+                "produced": jax.ShapeDtypeStruct(
+                    (1,) if change == "shape" else (),
+                    jnp.int32 if change == "dtype" else jnp.float32,
+                    weak_type=change == "weak_type",
+                )
+            }
+        ),
         execution_sharding=target,
     )
     with pytest.raises(ExecutionPlanningError, match="shape, dtype or weak typing"):

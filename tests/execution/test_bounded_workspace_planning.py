@@ -54,7 +54,7 @@ def _walk(
     axes: tuple[ReducedAxis, ...],
     admitted: Callable[[Mapping[str, int]], bool],
     policy: WidthSearchPolicy,
-    fixed_widths: Mapping[str, int] = frozendict({}),
+    fixed_widths: frozendict[str, int] = frozendict({}),
     hint: Mapping[str, int] | None = None,
 ) -> tuple[list[dict[str, int]], BoundedWidthSelector]:
     """Run one selector to completion; return its proposals and the selector."""
@@ -166,7 +166,7 @@ def test_bounded_width_selector_never_moves_a_fixed_axis() -> None:
         axes=(_axis(name="a", extent=64), _axis(name="b", extent=64)),
         admitted=_refuse_everything,
         policy=_bounded(),
-        fixed_widths={"b": 4},
+        fixed_widths=frozendict({"b": 4}),
     )
 
     assert {widths["b"] for widths in proposals} == {4}

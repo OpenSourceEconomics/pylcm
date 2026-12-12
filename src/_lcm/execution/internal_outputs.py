@@ -145,8 +145,8 @@ def internal_input_templates(
 
 def assert_internal_inputs(
     *,
-    arguments: Mapping[ReferenceName, PytreeValue],
-    templates: Mapping[ReferenceName, ShapeDtypePytree],
+    arguments: dict[ReferenceName, PytreeValue],
+    templates: frozendict[ReferenceName, ShapeDtypePytree],
     label: str,
 ) -> None:
     """Fail when a handed-over internal input departs from its declared template."""
@@ -169,7 +169,7 @@ def assert_internal_inputs(
 
 
 def assert_width_invariant_internal_outputs(
-    *, candidates: Mapping[Hashable, ResolvedProducer]
+    *, candidates: frozendict[Hashable, ResolvedProducer]
 ) -> None:
     """Fail when one producer publishes different subtrees at different widths.
 

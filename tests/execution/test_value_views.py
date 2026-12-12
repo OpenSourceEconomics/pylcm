@@ -966,7 +966,9 @@ def _direct_transfer(
 
 
 def _sole_reader_ledger() -> PlannedInputLiveness:
-    return PlannedInputLiveness(dispatch_accesses={(3, "working"): (_ARTIFACT,)})
+    return PlannedInputLiveness(
+        dispatch_accesses=frozendict({(3, "working"): (_ARTIFACT,)})
+    )
 
 
 def test_a_selected_view_never_donates_its_owner() -> None:
@@ -1033,9 +1035,9 @@ def test_an_owner_read_through_two_views_outlives_the_first_reader() -> None:
         for code in (0, 1)
     )
     ledger = PlannedInputLiveness(
-        dispatch_accesses={
-            (3, read.source.core_key): (read.target,) for read in view_reads
-        }
+        dispatch_accesses=frozendict(
+            {(3, read.source.core_key): (read.target,) for read in view_reads}
+        )
     )
 
     ledger.commit_successful_dispatch(dispatch=(3, "type_0"))

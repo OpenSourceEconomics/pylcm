@@ -68,7 +68,7 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                     break
     if not rename:
         return [Decision("shared_draws", "not used", "no draws over equal grids")]
-    _rename_draws(ir=ir, rename=rename)
+    _rename_draws(ir=ir, rename=frozendict(rename))
     keyed = _key_factors(ir=ir, flat=target.flat)
     shared = sorted({f"{d2} = {d1}" for d2, d1 in rename.items()})
     return [
@@ -95,11 +95,11 @@ class _Injecting:
     """A factor function reading its own draw names, fed from the shared ones."""
 
     fn: FactorFunction
-    local: Mapping[VarName, VarName]
+    local: frozendict[VarName, VarName]
 
     def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
         fed = {d2: values[d1] for d2, d1 in self.local.items() if d1 in values}
-        return self.fn(values={**values, **fed}, period=period)
+        return self.fn(values=frozendict({**values, **fed}), period=period)
 
 
 # A parameter leaf, or a recording view of the level below.
@@ -139,14 +139,16 @@ class _Recording(Mapping[str, _Recorded]):
         return len(self.flat)
 
 
-def _rename_draws(*, ir: BellmanIR, rename: Mapping[VarName, VarName]) -> None:
+def _rename_draws(*, ir: BellmanIR, rename: frozendict[VarName, VarName]) -> None:
     def renamed(names: tuple[VarName, ...]) -> tuple[VarName, ...]:
         return tuple(dict.fromkeys(rename.get(n, n) for n in names))
 
     for f in ir.factors:
         if f.block is None:
             continue
-        local = {d2: d1 for d2, d1 in rename.items() if ir.vars[d2].target == f.block}
+        local = frozendict(
+            {d2: d1 for d2, d1 in rename.items() if ir.vars[d2].target == f.block}
+        )
         f.scope = renamed(f.scope)
         f.out_var = rename.get(f.out_var, f.out_var) if f.out_var else None
         f.read_axes = tuple(rename.get(a, a) for a in f.read_axes)
@@ -166,7 +168,7 @@ def _rename_draws(*, ir: BellmanIR, rename: Mapping[VarName, VarName]) -> None:
 
 
 def _injecting(
-    *, fn: FactorFunction, local: Mapping[VarName, VarName]
+    *, fn: FactorFunction, local: frozendict[VarName, VarName]
 ) -> FactorFunction:
     return _Injecting(fn=fn, local=local) if local else fn
 
@@ -206,7 +208,7 @@ def _factor_key(
     fn: FactorFunction = f.fn
 
     def traced(period: ScalarInt, *values: ValueND) -> ArgumentTree:
-        return fn(values=dict(zip(scope, values, strict=True)), period=period)
+        return fn(values=frozendict(zip(scope, values, strict=True)), period=period)
 
     try:
         with params.runtime(_Recording(flat=flat, seen=seen)):  # ty: ignore[invalid-argument-type] - each level reads through to `flat`'s own

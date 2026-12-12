@@ -165,8 +165,8 @@ def _case(*, shared: bool) -> _Case:
     assert dict(scratch) == dict.fromkeys(ids, copy_count * full_bytes)
     inventory = ResidentInventory(
         device_ids=ids,
-        live={},
-        peer_bytes=dict.fromkeys(ids, 0),
+        live=frozendict({}),
+        peer_bytes=frozendict.fromkeys(ids, 0),
         declared_inputs=(),
         fixed_bytes=owners,
         shared_copies=copies,
@@ -181,7 +181,7 @@ def _case(*, shared: bool) -> _Case:
         inventory=inventory,
         transfers=transfers,
         compiler_bytes=compiler_memory_reservation(
-            compiled=executable, widths={}
+            compiled=executable, widths=frozendict({})
         ).reservation_bytes,
         owner_bytes=owner_bytes,
         replica_bytes=copy_count * full_bytes,
@@ -214,7 +214,9 @@ def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
     cache = (
         PeriodTransferCache(
             registry=BufferRegistry(),
-            consumer_counts={(transfer.target, transfer.source_sharding): 1},
+            consumer_counts=frozendict(
+                {(transfer.target, transfer.source_sharding): 1}
+            ),
             before_delete=owner.before_delete,
         )
         if shared

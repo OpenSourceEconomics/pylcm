@@ -130,10 +130,10 @@ class ResidentInventory:
       owner stays live wherever it was placed
     """
 
-    live: Mapping[frozenset[Hashable], Mapping[Hashable, ArtifactFootprint]]
+    live: frozendict[frozenset[Hashable], frozendict[Hashable, ArtifactFootprint]]
     """Ledger alias groups and each live name's per-device size claim."""
 
-    peer_bytes: Mapping[int, int]
+    peer_bytes: frozendict[int, int]
     """Concurrent outputs charged on each device, excluding this cell's own."""
 
     declared_inputs: tuple[Hashable, ...]
@@ -296,10 +296,10 @@ def concrete_device_bytes(*, tree: FootprintTree) -> frozendict[int, int]:
 
 def plan_resident_inventory(
     *,
-    waves_by_period: Mapping[int, tuple[tuple[ScheduledUnit, ...], ...]],
-    fold_dispatches: Mapping[tuple[int, RegimeName, RegimeName], Hashable],
+    waves_by_period: frozendict[int, tuple[tuple[ScheduledUnit, ...], ...]],
+    fold_dispatches: frozendict[tuple[int, RegimeName, RegimeName], Hashable],
     ledger: PlannedInputLiveness,
-    footprints: Mapping[Hashable, ArtifactFootprint],
+    footprints: frozendict[Hashable, ArtifactFootprint],
 ) -> frozendict[tuple[int, RegimeName], ResidentInventory]:
     """Walk the lifetime schedule once and retain immutable per-cell inventories.
 
@@ -415,7 +415,7 @@ def _walk_wave(
     period: int,
     wave: tuple[ScheduledUnit, ...],
     ledger: PlannedInputLiveness,
-    footprints: Mapping[Hashable, ArtifactFootprint],
+    footprints: frozendict[Hashable, ArtifactFootprint],
     counts: dict[Hashable, int],
     live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
     resident: dict[tuple[int, RegimeName], ResidentInventory],
@@ -447,9 +447,9 @@ def _walk_wave(
 def _walk_period_folds(
     *,
     period: int,
-    fold_dispatches: Mapping[tuple[int, RegimeName, RegimeName], Hashable],
+    fold_dispatches: frozendict[tuple[int, RegimeName, RegimeName], Hashable],
     ledger: PlannedInputLiveness,
-    footprints: Mapping[Hashable, ArtifactFootprint],
+    footprints: frozendict[Hashable, ArtifactFootprint],
     counts: dict[Hashable, int],
     live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
 ) -> None:
@@ -468,7 +468,7 @@ def _walk_period_folds(
 def _register_outputs(
     *,
     produces: tuple[Hashable, ...],
-    footprints: Mapping[Hashable, ArtifactFootprint],
+    footprints: frozendict[Hashable, ArtifactFootprint],
     ledger: PlannedInputLiveness,
     live: dict[frozenset[Hashable], dict[Hashable, ArtifactFootprint]],
 ) -> None:
@@ -487,7 +487,7 @@ def _resident_inventory(
     *,
     unit: ScheduledUnit,
     wave: tuple[ScheduledUnit, ...],
-    live: Mapping[frozenset[Hashable], Mapping[Hashable, ArtifactFootprint]],
+    live: frozendict[frozenset[Hashable], frozendict[Hashable, ArtifactFootprint]],
 ) -> ResidentInventory:
     """Freeze the live alias groups before the wave changes their membership."""
     return ResidentInventory(
@@ -509,7 +509,7 @@ def _resident_inventory(
 
 def _device_bytes(
     *,
-    live: Mapping[frozenset[Hashable], Mapping[Hashable, ArtifactFootprint]],
+    live: frozendict[frozenset[Hashable], frozendict[Hashable, ArtifactFootprint]],
     device: int,
     consumed: frozenset[Hashable],
 ) -> int:
@@ -529,7 +529,9 @@ def _device_bytes(
     )
 
 
-def _group_bytes(*, members: Mapping[Hashable, ArtifactFootprint], device: int) -> int:
+def _group_bytes(
+    *, members: frozendict[Hashable, ArtifactFootprint], device: int
+) -> int:
     """Return one buffer's largest claim on `device` among the keys naming it."""
     return max(
         footprint.bytes_per_device
@@ -539,7 +541,7 @@ def _group_bytes(*, members: Mapping[Hashable, ArtifactFootprint], device: int) 
 
 
 def _group_is_present(
-    *, members: Mapping[Hashable, ArtifactFootprint], device: int
+    *, members: frozendict[Hashable, ArtifactFootprint], device: int
 ) -> bool:
     """Whether any key of one buffer holds a shard on `device`."""
     return any(device in footprint.device_ids for footprint in members.values())
@@ -547,7 +549,7 @@ def _group_is_present(
 
 def _group_is_consumed(
     *,
-    members: Mapping[Hashable, ArtifactFootprint],
+    members: frozendict[Hashable, ArtifactFootprint],
     device: int,
     consumed: frozenset[Hashable],
 ) -> bool:
@@ -581,7 +583,7 @@ def _release_after_dispatch(
 def _fail_if_footprint_is_unplanned(
     *,
     ledger: PlannedInputLiveness,
-    footprints: Mapping[Hashable, ArtifactFootprint],
+    footprints: frozendict[Hashable, ArtifactFootprint],
 ) -> None:
     """Reject a sized artifact the ledger cannot report a lifetime for."""
     for artifact in footprints:

@@ -234,7 +234,7 @@ def _plan(
 
     return plan_workspace(
         axes=(_axis(cells=cells),),
-        width_ceilings={"cell": ceiling},
+        width_ceilings=frozendict({"cell": ceiling}),
         compile_candidate=compile_candidate,
         budget_bytes=_budget(
             request=_HYPOTHETICAL_POOL_BYTES if budget is None else budget
@@ -317,10 +317,10 @@ def _inventories(
         unit(regime=f"full_{root}", produces=(), consumes=owners + keys)
     ledger = PlannedInputLiveness(dispatch_accesses=accesses, pinned_artifacts=owners)
     inventory = plan_resident_inventory(
-        waves_by_period={0: tuple(waves)},
-        fold_dispatches={},
+        waves_by_period=frozendict({0: tuple(waves)}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=footprints,
+        footprints=frozendict(footprints),
     )
     return tuple(inventory[(0, f"full_{root}")] for root in range(3)), ledger
 
@@ -342,7 +342,9 @@ def _budget(*, request: int = _HYPOTHETICAL_POOL_BYTES) -> int:
         ),
         visible_device_ids=(jax.devices()[0].id,),
         state_names=frozenset(),
-        device_pool_limit_bytes={jax.devices()[0].id: _HYPOTHETICAL_POOL_BYTES},
+        device_pool_limit_bytes=frozendict(
+            {jax.devices()[0].id: _HYPOTHETICAL_POOL_BYTES}
+        ),
     )
     assert resolved.device_memory_bytes is not None
     return resolved.device_memory_bytes

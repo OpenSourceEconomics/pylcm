@@ -196,14 +196,16 @@ class _TwoProgramSolver(Solver):
             function=_consume,
             argument_builder=_consumer_arguments,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "previous_value": InternalInputRef(
-                        producer="producer", label="value"
-                    ),
-                    "previous_matrix": InternalInputRef(
-                        producer="producer", label="matrix"
-                    ),
-                }
+                internal_inputs=frozendict(
+                    {
+                        "previous_value": InternalInputRef(
+                            producer="producer", label="value"
+                        ),
+                        "previous_matrix": InternalInputRef(
+                            producer="producer", label="matrix"
+                        ),
+                    }
+                )
             ),
             output_roles=OutputRole.VALUE,
             disposition=CoreExecutionDisposition.DENSE,

@@ -156,7 +156,7 @@ class PeriodSimulationReads:
             self._units_by_key[key] = units
             cache = PeriodTransferCache(
                 registry=self._registry,
-                consumer_counts={key: len(units)},
+                consumer_counts=frozendict({key: len(units)}),
                 pending_outputs=self._pending_outputs,
                 release_enabled=self._release_enabled,
             )
@@ -204,7 +204,7 @@ class PeriodSimulationReads:
                         ledger=ledger,
                         registry=self._registry,
                         artifacts=closed,
-                        arrays_by_artifact={key: self._copied_values[key]},
+                        arrays_by_artifact=frozendict({key: self._copied_values[key]}),
                         pending_outputs=self._pending_outputs,
                         closing_dispatch=unit,
                         logger=_logger,

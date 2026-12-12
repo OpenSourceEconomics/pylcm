@@ -162,7 +162,7 @@ class _ReleaseArguments(TypedDict, closed=True):
     ledger: PlannedInputLiveness[Hashable, Hashable]
     registry: scheduler.BufferRegistry
     artifacts: Iterable[Hashable]
-    arrays_by_artifact: Mapping[Hashable, jax.Array]
+    arrays_by_artifact: frozendict[Hashable, jax.Array]
     pending_outputs: Sequence[jax.Array]
     closing_dispatch: Hashable
     logger: logging.Logger

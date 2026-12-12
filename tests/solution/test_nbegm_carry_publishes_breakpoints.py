@@ -10,7 +10,7 @@ marker), and the lowering template shares both fixed shapes so compiled
 parents never see a pytree change.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Never, NotRequired, Unpack
 
 import jax
@@ -36,7 +36,7 @@ class _CarryReaderArguments(TypedDict, closed=True):
     combo_pool: EconFunctionKwargs
     post_decision_name: FunctionName
     stochastic_node_width: int | None
-    resolved_process_grids: NotRequired[Mapping[StateName, FloatND]]
+    resolved_process_grids: NotRequired[frozendict[StateName, FloatND]]
     risk_aversion: NotRequired[FloatND | None]
     collect_continuation_read_counts: NotRequired[bool]
 

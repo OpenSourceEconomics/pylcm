@@ -52,7 +52,7 @@ class _Executable[Analysis]:
 def synthetic_memory(peak: int) -> CompilerMemoryReservation:
     """Provide complete controlled accounting whose raw peak dominates storage."""
     return compiler_memory_reservation(
-        compiled=_Executable(memory_stats(peak=peak)), widths={}
+        compiled=_Executable(memory_stats(peak=peak)), widths=frozendict({})
     )
 
 
@@ -78,9 +78,9 @@ def test_reservation_preserves_raw_peak_and_accounts_for_allocations(
             temp_size_in_bytes=temporary,
         )
     )
-    memory = compiler_memory_reservation(compiled=executable, widths={})
+    memory = compiler_memory_reservation(compiled=executable, widths=frozendict({}))
     assert (memory.peak_bytes, memory.reservation_bytes) == (peak, expected)
-    assert compiler_peak_bytes(compiled=executable, widths={}) == peak
+    assert compiler_peak_bytes(compiled=executable, widths=frozendict({})) == peak
 
 
 @pytest.mark.parametrize("resident", [0, 17])
@@ -170,7 +170,7 @@ def test_aliases_cannot_exceed_either_represented_category(
         )
     )
     with pytest.raises(ExecutionPlanningError, match="aliases exceed"):
-        compiler_memory_reservation(compiled=executable, widths={})
+        compiler_memory_reservation(compiled=executable, widths=frozendict({}))
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ def test_aliases_cannot_exceed_either_represented_category(
 def test_host_allocation_space_is_explicitly_refused(field: str) -> None:
     executable = _Executable(memory_stats(peak=1, **{field: 1000}))
     with pytest.raises(ExecutionPlanningError, match="host/default allocation spaces"):
-        compiler_memory_reservation(compiled=executable, widths={})
+        compiler_memory_reservation(compiled=executable, widths=frozendict({}))
 
 
 def test_generated_code_metadata_does_not_reclassify_allocation_space() -> None:
@@ -195,7 +195,7 @@ def test_generated_code_metadata_does_not_reclassify_allocation_space() -> None:
             host_generated_code_size_in_bytes=1_000_000,
         )
     )
-    memory = compiler_memory_reservation(compiled=executable, widths={})
+    memory = compiler_memory_reservation(compiled=executable, widths=frozendict({}))
     assert memory.reservation_bytes == 5
 
 
@@ -221,19 +221,21 @@ def test_reservation_refuses_what_is_not_an_allocation_record(
 ) -> None:
     """Only the attribute record JAX returns on every backend is read."""
     with pytest.raises(ExecutionPlanningError, match="not an allocation record"):
-        compiler_memory_reservation(compiled=_Executable(analysis), widths={})
+        compiler_memory_reservation(
+            compiled=_Executable(analysis), widths=frozendict({})
+        )
 
 
 def test_columnar_peak_refuses_the_reservation() -> None:
     executable = _Executable(memory_stats(peak=[5, 10], temp_size_in_bytes=100))
     with pytest.raises(ExecutionPlanningError, match="per-device reservation"):
-        compiler_memory_reservation(compiled=executable, widths={})
+        compiler_memory_reservation(compiled=executable, widths=frozendict({}))
 
 
 def test_columnar_peak_refuses_the_peak_reader() -> None:
     executable = _Executable(memory_stats(peak=[5, 10], temp_size_in_bytes=100))
     with pytest.raises(ExecutionPlanningError, match="per-device peak"):
-        compiler_peak_bytes(compiled=executable, widths={})
+        compiler_peak_bytes(compiled=executable, widths=frozendict({}))
 
 
 def test_unbudgeted_execution_does_not_read_a_report() -> None:

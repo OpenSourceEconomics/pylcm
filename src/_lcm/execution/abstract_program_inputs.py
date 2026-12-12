@@ -1,6 +1,5 @@
 """Describe a solve core's required operands without materializing its transfers."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import jax
@@ -66,7 +65,7 @@ def abstract_program_inputs(
             ),
             sharding=transfer.source_sharding,
         )
-    required: Mapping[ReferenceName, ShapeDtypePytree] = jax.tree.map(
+    required: frozendict[ReferenceName, ShapeDtypePytree] = jax.tree.map(
         lambda leaf: replacements.get(id(leaf), leaf), arguments
     )
     return replace(program, arguments=required)

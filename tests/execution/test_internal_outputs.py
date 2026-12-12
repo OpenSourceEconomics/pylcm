@@ -85,10 +85,16 @@ def _graph() -> dict[str, CoreProgram]:
         function=_consumer_function,
         argument_builder=_build_x,
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "upstream_value": InternalInputRef(producer="producer", label="value"),
-                "upstream_carry": InternalInputRef(producer="producer", label="carry"),
-            }
+            internal_inputs=frozendict(
+                {
+                    "upstream_value": InternalInputRef(
+                        producer="producer", label="value"
+                    ),
+                    "upstream_carry": InternalInputRef(
+                        producer="producer", label="carry"
+                    ),
+                }
+            )
         ),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -165,7 +171,7 @@ def _one_record(
     """Trace one producer that reads nothing and streams nothing."""
     return {
         (): resolve_producer(
-            program=resolve_core_program(program=program, tile_widths={}),
+            program=resolve_core_program(program=program, tile_widths=frozendict({})),
             templates=frozendict({}),
         )
     }
@@ -200,9 +206,9 @@ def _chain_programs() -> dict[str, CoreProgram]:
             function=_middle_function,
             argument_builder=_build_nothing,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "upstream": InternalInputRef(producer="root", label="value")
-                }
+                internal_inputs=frozendict(
+                    {"upstream": InternalInputRef(producer="root", label="value")}
+                )
             ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.DENSE,
@@ -214,9 +220,9 @@ def _chain_programs() -> dict[str, CoreProgram]:
             function=_middle_function,
             argument_builder=_build_nothing,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "upstream": InternalInputRef(producer="middle", label="value")
-                }
+                internal_inputs=frozendict(
+                    {"upstream": InternalInputRef(producer="middle", label="value")}
+                )
             ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.DENSE,
@@ -273,7 +279,7 @@ def _streaming_candidates(
     records: dict[Hashable, ResolvedProducer] = {
         (("candidate", width),): resolve_producer(
             program=resolve_core_program(
-                program=materialized, tile_widths={"candidate": width}
+                program=materialized, tile_widths=frozendict({"candidate": width})
             ),
             templates=frozendict({}),
         )
@@ -356,7 +362,7 @@ def test_a_consumer_lowers_against_the_templates_and_runs_on_real_arrays() -> No
 
 def test_dispatching_a_wrongly_shaped_internal_input_is_refused() -> None:
     """An array whose shape departs from its template is refused at dispatch."""
-    templates = {"upstream_value": jax.ShapeDtypeStruct((3,), jnp.float32)}
+    templates = frozendict({"upstream_value": jax.ShapeDtypeStruct((3,), jnp.float32)})
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
             arguments={"upstream_value": jnp.zeros((4,), dtype=jnp.float32)},
@@ -379,7 +385,7 @@ def test_an_internal_input_must_name_a_declared_output(
     """Building a graph refuses a reference to an unknown producer or label."""
     programs = _graph()
     requirements = CoreExecutionRequirements(
-        internal_inputs={"upstream_value": bad_ref}
+        internal_inputs=frozendict({"upstream_value": bad_ref})
     )
     programs["consumer"] = dataclasses.replace(
         programs["consumer"], requirements=requirements
@@ -394,7 +400,9 @@ def test_a_cycle_of_internal_inputs_is_refused() -> None:
     programs["producer"] = dataclasses.replace(
         programs["producer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={"back": InternalInputRef(producer="consumer", label="out")}
+            internal_inputs=frozendict(
+                {"back": InternalInputRef(producer="consumer", label="out")}
+            )
         ),
     )
     programs["consumer"] = dataclasses.replace(
@@ -411,7 +419,9 @@ def test_an_internal_input_may_not_collide_with_a_built_argument() -> None:
     programs["consumer"] = dataclasses.replace(
         programs["consumer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={"x": InternalInputRef(producer="producer", label="value")}
+            internal_inputs=frozendict(
+                {"x": InternalInputRef(producer="producer", label="value")}
+            )
         ),
     )
     graph = core_program_graph(kernel=_Kernel(programs=programs))
@@ -443,11 +453,13 @@ def test_a_template_for_an_undeclared_label_names_the_program_and_the_label() ->
     materialized["consumer"] = dataclasses.replace(
         materialized["consumer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "upstream_value": InternalInputRef(
-                    producer="producer", label="not_declared"
-                )
-            }
+            internal_inputs=frozendict(
+                {
+                    "upstream_value": InternalInputRef(
+                        producer="producer", label="not_declared"
+                    )
+                }
+            )
         ),
     )
 
@@ -468,9 +480,9 @@ def test_a_template_for_an_unreachable_path_names_the_path() -> None:
     materialized["consumer"] = dataclasses.replace(
         materialized["consumer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "upstream_value": InternalInputRef(producer="producer", label="value")
-            }
+            internal_inputs=frozendict(
+                {"upstream_value": InternalInputRef(producer="producer", label="value")}
+            )
         ),
     )
 
@@ -557,7 +569,7 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
     middle_record: dict[Hashable, ResolvedProducer] = {
         (): resolve_producer(
             program=resolve_core_program(
-                program=materialized["middle"], tile_widths={}
+                program=materialized["middle"], tile_widths=frozendict({})
             ),
             templates=middle_templates,
         )
@@ -567,7 +579,7 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
         "Mapping[str, jax.ShapeDtypeStruct]",
         internal_input_templates(
             program=materialized["leaf"],
-            producers={"middle": frozendict(middle_record)},
+            producers=frozendict({"middle": frozendict(middle_record)}),
         ),
     )
 
@@ -581,7 +593,7 @@ def test_a_producer_traced_without_its_upstream_template_is_refused() -> None:
     with pytest.raises(TypeError, match="upstream"):
         resolve_producer(
             program=resolve_core_program(
-                program=materialized["middle"], tile_widths={}
+                program=materialized["middle"], tile_widths=frozendict({})
             ),
             templates=frozendict({}),
         )
@@ -600,7 +612,7 @@ def test_a_producer_traced_without_its_static_width_is_refused() -> None:
                         program=_streaming_program(label="value", path=(0,)),
                         context=_context(),
                     ),
-                    tile_widths={"candidate": 2},
+                    tile_widths=frozendict({"candidate": 2}),
                 ),
                 static_kwargs=frozendict({}),
             ),
@@ -658,7 +670,9 @@ def test_dispatching_a_wrongly_typed_internal_input_is_refused() -> None:
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
             arguments={"upstream_value": jnp.zeros((3,), dtype=jnp.float32)},
-            templates={"upstream_value": jax.ShapeDtypeStruct((3,), jnp.int32)},
+            templates=frozendict(
+                {"upstream_value": jax.ShapeDtypeStruct((3,), jnp.int32)}
+            ),
             label="consumer",
         )
 
@@ -700,7 +714,7 @@ def _scalar_candidates(
     records: dict[Hashable, ResolvedProducer] = {
         (("candidate", width),): resolve_producer(
             program=resolve_core_program(
-                program=materialized, tile_widths={"candidate": width}
+                program=materialized, tile_widths=frozendict({"candidate": width})
             ),
             templates=frozendict({}),
         )
@@ -772,11 +786,13 @@ def test_dispatching_a_differently_weakly_typed_internal_input_is_refused(
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
             arguments={"upstream_value": strong if template_weak_type else weak},
-            templates={
-                "upstream_value": jax.ShapeDtypeStruct(
-                    (), weak.dtype, weak_type=template_weak_type
-                )
-            },
+            templates=frozendict(
+                {
+                    "upstream_value": jax.ShapeDtypeStruct(
+                        (), weak.dtype, weak_type=template_weak_type
+                    )
+                }
+            ),
             label="consumer",
         )
 
@@ -792,11 +808,13 @@ def test_dispatching_an_internal_input_of_the_declared_weak_typing_is_admitted(
     assert (
         assert_internal_inputs(
             arguments={"upstream_value": value},
-            templates={
-                "upstream_value": jax.ShapeDtypeStruct(
-                    (), weak.dtype, weak_type=weak_type
-                )
-            },
+            templates=frozendict(
+                {
+                    "upstream_value": jax.ShapeDtypeStruct(
+                        (), weak.dtype, weak_type=weak_type
+                    )
+                }
+            ),
             label="consumer",
         )
         is None

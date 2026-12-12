@@ -19,7 +19,7 @@ support envelopes, not two answers.
 """
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
 
@@ -101,7 +101,7 @@ _register_artifact_static_metadata_dataclass(
 def resolve_outer_replay_capability(
     *,
     inverse: DeclaredOuterInverse,
-    functions: Mapping[FunctionName, Callable[..., FloatND | IntND]],
+    functions: frozendict[FunctionName, Callable[..., FloatND | IntND]],
     bindable_names: frozenset[str],
     outer_post_decision_name: FunctionName,
     outer_action_name: ActionName,

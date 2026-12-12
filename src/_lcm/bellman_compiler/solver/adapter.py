@@ -89,7 +89,7 @@ class _Arguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         # pylcm hands every core a solve context: its state space and ages are set
         sas = cast("StateActionSpace", context.state_action_space)
         ages = cast("TimeAxis", context.ages)
@@ -105,7 +105,9 @@ class _Arguments:
                 "age": jnp.asarray(ages.values[context.period]),
             }
         )
-        return cast("Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments)
+        return cast(
+            "frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments
+        )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -133,7 +135,7 @@ class _Kernel:
         return self
 
     def with_composition_contexts(
-        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+        self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int
     ) -> Self:
         """Solve the regime's composition action here, from every regime's context.
 

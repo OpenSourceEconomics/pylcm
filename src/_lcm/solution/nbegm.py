@@ -802,12 +802,14 @@ class NBEGM(OneMarginSolver):
         )
         liquid = bound.continuous_state
         fail_if_kernel_grids_withhold_their_points(
-            grids={
-                "savings grid": bound.savings_grid,
-                f"grid of the liquid state '{liquid}'": cast(
-                    "Grid", user_regime.states[liquid]
-                ),
-            },
+            grids=frozendict(
+                {
+                    "savings grid": bound.savings_grid,
+                    f"grid of the liquid state '{liquid}'": cast(
+                        "Grid", user_regime.states[liquid]
+                    ),
+                }
+            ),
             regime_name=context.regime_name,
             solver_name="NBEGM",
         )
@@ -4201,7 +4203,7 @@ class _ProbeArguments:
         )
         return evaluate_probe_stage(
             function=function,
-            arguments={"param_values": self.param_values},
+            arguments=frozendict({"param_values": self.param_values}),
             materializer=materializer,
         )
 
@@ -4240,7 +4242,7 @@ class _ProbeFillRung:
                 function=functools.partial(
                     probe_int_fill, value=self.int_overrides[name]
                 ),
-                arguments={},
+                arguments=frozendict({}),
                 materializer=materializer,
             )
         return probe_arguments.fill(
@@ -4361,12 +4363,12 @@ class _LiquidAffinityProbe:
                 index_state=source.threshold_index_state,
                 static_index=source.threshold_static_index,
             ),
-            arguments={"table": table, "cell": cell},
+            arguments=frozendict({"table": table, "cell": cell}),
             materializer=self.materializer,
         )
         threshold = evaluate_probe_stage(
             function=functools.partial(probe_scalar, dtype=self.dtype),
-            arguments={"value": threshold_value},
+            arguments=frozendict({"value": threshold_value}),
             materializer=self.materializer,
         )
         if source.derived_of_liquid_dag is None:
@@ -4376,7 +4378,7 @@ class _LiquidAffinityProbe:
                     equality_above=source.equality_owner == "above",
                     dtype=self.dtype,
                 ),
-                arguments={"threshold": threshold},
+                arguments=frozendict({"threshold": threshold}),
                 materializer=self.materializer,
             )
         if self.materializer is not None:
@@ -4402,12 +4404,14 @@ class _LiquidAffinityProbe:
         dtype = self.dtype
         raw = evaluate_probe_stage(
             function=functools.partial(probe_raw_breakpoints, dtype=dtype),
-            arguments={
-                "values": tuple(
-                    self.resolved_breakpoint(source=source, rung=rung)
-                    for source in self.breakpoint_sources
-                )
-            },
+            arguments=frozendict(
+                {
+                    "values": tuple(
+                        self.resolved_breakpoint(source=source, rung=rung)
+                        for source in self.breakpoint_sources
+                    )
+                }
+            ),
             materializer=self.materializer,
         )
         # The original raw stage already owns the explicit-dtype empty vector.
@@ -4416,7 +4420,7 @@ class _LiquidAffinityProbe:
         clamped = (
             evaluate_probe_stage(
                 function=functools.partial(probe_clamped_breakpoints, dtype=dtype),
-                arguments={"raw": raw, "liquid_grid": self.liquid_grid},
+                arguments=frozendict({"raw": raw, "liquid_grid": self.liquid_grid}),
                 materializer=self.materializer,
             )
             if self.breakpoint_sources
@@ -4424,25 +4428,25 @@ class _LiquidAffinityProbe:
         )
         domain_start = evaluate_probe_stage(
             function=functools.partial(probe_grid_scalar, index=0, dtype=dtype),
-            arguments={"grid": self.liquid_grid},
+            arguments=frozendict({"grid": self.liquid_grid}),
             materializer=self.materializer,
         )
         domain_stop = evaluate_probe_stage(
             function=functools.partial(probe_grid_scalar, index=-1, dtype=dtype),
-            arguments={"grid": self.liquid_grid},
+            arguments=frozendict({"grid": self.liquid_grid}),
             materializer=self.materializer,
         )
 
         internal: list[FloatND] = []
         sorted_values = evaluate_probe_stage(
             function=probe_sorted,
-            arguments={"values": clamped},
+            arguments=frozendict({"values": clamped}),
             materializer=self.materializer,
         )
         boundaries = (
             evaluate_probe_stage(
                 function=probe_unstack,
-                arguments={"values": sorted_values},
+                arguments=frozendict({"values": sorted_values}),
                 materializer=self.materializer,
             )
             if sorted_values.shape[0]
@@ -4451,17 +4455,19 @@ class _LiquidAffinityProbe:
         for raw_boundary in boundaries:
             boundary = evaluate_probe_stage(
                 function=functools.partial(probe_scalar, dtype=dtype),
-                arguments={"value": raw_boundary},
+                arguments=frozendict({"value": raw_boundary}),
                 materializer=self.materializer,
             )
             if bool(
                 evaluate_probe_stage(
                     function=probe_between,
-                    arguments={
-                        "value": boundary,
-                        "lower": domain_start,
-                        "upper": domain_stop,
-                    },
+                    arguments=frozendict(
+                        {
+                            "value": boundary,
+                            "lower": domain_start,
+                            "upper": domain_stop,
+                        }
+                    ),
                     materializer=self.materializer,
                 )
             ) and (
@@ -4469,7 +4475,9 @@ class _LiquidAffinityProbe:
                 or bool(
                     evaluate_probe_stage(
                         function=probe_distinct,
-                        arguments={"value": boundary, "previous": internal[-1]},
+                        arguments=frozendict(
+                            {"value": boundary, "previous": internal[-1]}
+                        ),
                         materializer=self.materializer,
                     )
                 )
@@ -4482,14 +4490,14 @@ class _LiquidAffinityProbe:
             if not bool(
                 evaluate_probe_stage(
                     function=probe_greater,
-                    arguments={"upper": upper, "lower": lower},
+                    arguments=frozendict({"upper": upper, "lower": lower}),
                     materializer=self.materializer,
                 )
             ):
                 continue
             midpoint = evaluate_probe_stage(
                 function=probe_midpoint,
-                arguments={"lower": lower, "upper": upper},
+                arguments=frozendict({"lower": lower, "upper": upper}),
                 materializer=self.materializer,
             )
             inside = functools.partial(
@@ -4498,15 +4506,23 @@ class _LiquidAffinityProbe:
                 materializer=self.materializer,
             )
             if not bool(
-                inside(arguments={"value": midpoint, "lower": lower, "upper": upper})
+                inside(
+                    arguments=frozendict(
+                        {"value": midpoint, "lower": lower, "upper": upper}
+                    )
+                )
             ):
                 midpoint = evaluate_probe_stage(
                     function=probe_nextafter,
-                    arguments={"lower": lower, "upper": upper},
+                    arguments=frozendict({"lower": lower, "upper": upper}),
                     materializer=self.materializer,
                 )
             if not bool(
-                inside(arguments={"value": midpoint, "lower": lower, "upper": upper})
+                inside(
+                    arguments=frozendict(
+                        {"value": midpoint, "lower": lower, "upper": upper}
+                    )
+                )
             ):
                 msg = (
                     "resolved economic interval has positive width but no "
@@ -4525,10 +4541,12 @@ class _LiquidAffinityProbe:
             function=functools.partial(
                 probe_points, with_grid_samples=with_grid_samples, dtype=self.dtype
             ),
-            arguments={
-                "liquid_samples": self.liquid_samples,
-                "interval_samples": interval_samples,
-            },
+            arguments=frozendict(
+                {
+                    "liquid_samples": self.liquid_samples,
+                    "interval_samples": interval_samples,
+                }
+            ),
             materializer=self.materializer,
         )
 
@@ -4556,7 +4574,7 @@ class _LiquidAffinityProbe:
                     _evaluate_liquid_probe_program,
                     program=self.derivative_programs[order],
                 ),
-                arguments={"points": points, "arguments": arguments},
+                arguments=frozendict({"points": points, "arguments": arguments}),
                 materializer=self.materializer,
             )
         if self.materializer is not None:
@@ -5611,7 +5629,7 @@ def _worst_liquid_jacobian(
     worst = 0.0
     samples = evaluate_probe_stage(
         function=functools.partial(probe_law_samples, values=_LIQUID_PROBE_POINTS),
-        arguments={},
+        arguments=frozendict({}),
         materializer=materializer,
     )
     sweeps = tuple(
@@ -5634,7 +5652,7 @@ def _worst_liquid_jacobian(
                 if name not in overrides
                 else evaluate_probe_stage(
                     function=functools.partial(probe_int_fill, value=overrides[name]),
-                    arguments={},
+                    arguments=frozendict({}),
                     materializer=materializer,
                 )
                 for name, fill in zip(arg_names, fills, strict=True)
@@ -5646,16 +5664,18 @@ def _worst_liquid_jacobian(
                     function=functools.partial(
                         _evaluate_liquid_probe_program, program=program
                     ),
-                    arguments={
-                        "points": samples,
-                        "arguments": {
-                            name: arg
-                            for position, (name, arg) in enumerate(
-                                zip(arg_names, args, strict=True)
-                            )
-                            if position != liquid_pos
-                        },
-                    },
+                    arguments=frozendict(
+                        {
+                            "points": samples,
+                            "arguments": {
+                                name: arg
+                                for position, (name, arg) in enumerate(
+                                    zip(arg_names, args, strict=True)
+                                )
+                                if position != liquid_pos
+                            },
+                        }
+                    ),
                     materializer=materializer,
                 )
                 if program is not None
@@ -10374,7 +10394,7 @@ class _NBEGMDiscreteCore:
             for binding in discrete_spec.branch_bindings
         )
         empty_breakpoints = jnp.zeros((0,), dtype=liquid.dtype)
-        choices: list[dict[str, Float1D]] = []
+        choices: list[frozendict[str, Float1D]] = []
         for binding in discrete_spec.branch_bindings:
             coh_of_liquid = _BoundScalarFunction(
                 func=discrete_spec.coh_of_liquid_dag,
@@ -10389,11 +10409,13 @@ class _NBEGMDiscreteCore:
             )
             slope, intercept = affine_coefficients(coh_of_liquid)
             choices.append(
-                {
-                    "coh_slopes": jnp.reshape(slope, (1,)),
-                    "coh_intercepts": jnp.reshape(intercept, (1,)),
-                    "breakpoints": empty_breakpoints,
-                }
+                frozendict(
+                    {
+                        "coh_slopes": jnp.reshape(slope, (1,)),
+                        "coh_intercepts": jnp.reshape(intercept, (1,)),
+                        "breakpoints": empty_breakpoints,
+                    }
+                )
             )
         step = nbegm_discrete_envelope_step(
             next_value=next_value,
@@ -10775,7 +10797,7 @@ def _augment_liquid_with_jump_sides(
 def _shard_ride_carry_template(
     *,
     template: EGMCarry,
-    grids: Mapping[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     ride_along_state_names: tuple[StateName, ...],
     submesh_device_ids: tuple[int, ...],

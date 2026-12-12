@@ -156,7 +156,9 @@ def test_assembly_adds_to_the_internal_producer_reservations_once() -> None:
         codes=8, blocked_axis=0, dtype="float32", sharding=sharding
     )
     requirements = CoreExecutionRequirements(
-        internal_inputs={"scratch": InternalInputRef(producer="producer", label="bank")}
+        internal_inputs=frozendict(
+            {"scratch": InternalInputRef(producer="producer", label="bank")}
+        )
     )
     programs = {
         candidate: dataclasses.replace(program, requirements=requirements)

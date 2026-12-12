@@ -85,7 +85,7 @@ def test_public_blocked_solve_never_credits_a_selected_input_as_its_owner(
                 expected = inventory.resident_bytes(
                     consumes=(),
                     consumed_copies=frozenset(),
-                    temporary_bytes={},
+                    temporary_bytes=frozendict({}),
                 )
                 checked.append((got, expected))
                 assert got == expected, (
@@ -228,8 +228,8 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
     owner_bytes, block_bytes = 3 * cells * dtype.itemsize, cells * dtype.itemsize
     inventory = ResidentInventory(
         device_ids=(device.id,),
-        live={},
-        peer_bytes={device.id: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({device.id: 0}),
         declared_inputs=(),
         fixed_bytes=frozendict({device.id: owner_bytes}),
         shared_copies=copies,
@@ -245,7 +245,7 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
         block_bytes=block_bytes,
         device_id=device.id,
         compiler_bytes=compiler_memory_reservation(
-            compiled=compiled, widths={}
+            compiled=compiled, widths=frozendict({})
         ).reservation_bytes,
     )
 

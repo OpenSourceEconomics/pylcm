@@ -116,7 +116,7 @@ def test_hardware_prefix_reuses_pool_rule_and_final_name_validation_order() -> N
     plain = resolve_execution_config(
         config=config,
         visible_device_ids=(7, 3),
-        device_pool_limit_bytes={3: 1024},
+        device_pool_limit_bytes=frozendict({3: 1024}),
         state_names=frozenset(),
     )
     assert plain.device_memory_bytes == 768

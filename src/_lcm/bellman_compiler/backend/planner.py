@@ -26,7 +26,7 @@ the action it reduces.
 import dataclasses
 import itertools
 import math
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
 from _lcm.bellman_compiler import rules
@@ -128,7 +128,7 @@ class BellmanPlan:
         return sorted(self.steps, key=lambda s: depth[s.id])  # stable
 
     def temp_bytes(
-        self, *, step: Step, depth: int, place: Mapping[StepId, int] | None = None
+        self, *, step: Step, depth: int, place: dict[StepId, int] | None = None
     ) -> int:
         """Return the bytes a step needs while it runs, beyond its inputs and output.
 
@@ -485,7 +485,9 @@ class _PlanBuilder:
                 inputs=flat,
                 note="beta * sum_r P_r E_r / sum_r P_r, finalized (support-tracked)",
                 detail=Combination(
-                    blocks=tuple(block_tables), discount=disc, mixed=mixed
+                    blocks=tuple(block_tables),
+                    discount=disc,
+                    mixed=frozendict(mixed),
                 ),
             )
         ]
@@ -637,7 +639,9 @@ class _PlanBuilder:
             kind="koopmans",
             inputs=ins,
             note=f"W = {type(ir.aggregator.fn).__name__}(utility, CE)",
-            detail=Koopmans(utility=tuple(utility), continuation=cont[0], args=args),
+            detail=Koopmans(
+                utility=tuple(utility), continuation=cont[0], args=frozendict(args)
+            ),
         )
 
 

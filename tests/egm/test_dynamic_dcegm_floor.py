@@ -59,9 +59,9 @@ def _aggregator(*, utility: FloatND, CE: FloatND, discount_factor: float) -> Flo
     return utility + discount_factor * CE
 
 
-def _probabilities(**kwargs: FloatND) -> dict[str, FloatND]:
+def _probabilities(**kwargs: FloatND) -> frozendict[str, FloatND]:
     del kwargs
-    return {}
+    return frozendict()
 
 
 def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:

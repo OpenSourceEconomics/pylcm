@@ -16,7 +16,7 @@ Each factor keeps the bodies it came from, so the rules can read their facts.
 """
 
 import math
-from collections.abc import Callable, Hashable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -75,7 +75,7 @@ type GridValues = HostArray | ValueND
 type FactorSource = str
 
 # The values of the variables a factor function reads, by name.
-type VarValues = Mapping[VarName, ValueND]
+type VarValues = frozendict[VarName, ValueND]
 
 # A period: an int, or a scalar array of any integer width (pylcm may pass int64).
 type Period = ValueND | int
@@ -226,7 +226,7 @@ class Aggregator:
     fn: Callable[..., ValueND]
     """The aggregator."""
 
-    args: Mapping[ParameterName, AggregatorArgument]
+    args: frozendict[ParameterName, AggregatorArgument]
     """Every argument besides utility and CE: a parameter or a factor."""
 
 
@@ -237,7 +237,7 @@ class Lottery:
     ce: CertaintyEquivalent
     """The certainty equivalent."""
 
-    params: Mapping[str, tuple[RegimeName, QualifiedName]]
+    params: frozendict[str, tuple[RegimeName, QualifiedName]]
     """The flat parameter of each of its runtime parameters."""
 
 
@@ -254,7 +254,7 @@ class LoweringHooks:
     declared: ScopeFunction
     """The variables a regime function may read, from its declared arguments."""
 
-    funcs: Mapping[FunctionName, Callable[..., ArgumentTree]]
+    funcs: frozendict[FunctionName, Callable[..., ArgumentTree]]
     """The regime's functions, parameters bound, keyed as in the DAG."""
 
     variables: frozenset[VarName]

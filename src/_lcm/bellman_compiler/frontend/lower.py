@@ -11,7 +11,7 @@ scopes and split the terms (see `rules/`).
 """
 
 import inspect
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 
 import jax
 import jax.numpy as jnp
@@ -213,7 +213,9 @@ class _Lowering:
             for name in ready:
                 f = pending.pop(name)
                 signature = inspect.signature(f).parameters
-                dtypes = {a: out_dtypes.get(a, self._dtype(a)) for a in signature}
+                dtypes = frozendict(
+                    {a: out_dtypes.get(a, self._dtype(a)) for a in signature}
+                )
                 bodies[name] = analyze(
                     name=name,
                     fn=f,
@@ -296,7 +298,7 @@ class _Lowering:
         self,
         *,
         target: FunctionName,
-        extra: Mapping[FunctionName, Function] | None = None,
+        extra: frozendict[FunctionName, Function] | None = None,
         block: RegimeName | None = None,
     ) -> Composed:
         """Return a DAG function composed with what it depends on (see `Composed`)."""
@@ -371,7 +373,9 @@ class _Lowering:
                 kind="mask",
                 name=name,
                 source=name.split(":")[1],
-                fn=self.compose(target=name, extra={name: self.funcs[name]}),
+                fn=self.compose(
+                    target=name, extra=frozendict({name: self.funcs[name]})
+                ),
             )
         if plan is not None and self.realise is not None:
             # the current shocks' weights: pylcm's factors, multiplied across groups
@@ -578,11 +582,13 @@ class _Lowering:
                 )
                 raise NotRepresentable(msg)
             args[name] = ("param", (regime, key))
-        ir.aggregator = Aggregator(fn=agg, args=args)
+        ir.aggregator = Aggregator(fn=agg, args=frozendict(args))
         if ce is not None:
             ir.lottery = Lottery(
                 ce=ce,
-                params={a: (regime, k) for a, k in ce.flat_param_names.items()},
+                params=frozendict(
+                    {a: (regime, k) for a, k in ce.flat_param_names.items()}
+                ),
             )
         ir.notes.append(
             f"W = {type(agg).__name__}(utility, CE"
@@ -647,7 +653,7 @@ class _Lowering:
                     raise NotRepresentable(msg)
                 value = SupportNode(
                     support=self.compose(
-                        target=support, extra={support: self.funcs[support]}
+                        target=support, extra=frozendict({support: self.funcs[support]})
                     ),
                     draw=d,
                 )
@@ -685,7 +691,9 @@ class _Lowering:
                 name=wname,
                 source=f"{wname} -> {d}",
                 fn=self.compose(
-                    target=wname, extra={wname: self.funcs[wname]}, block=target
+                    target=wname,
+                    extra=frozendict({wname: self.funcs[wname]}),
+                    block=target,
                 ),
                 block=target,
                 out_var=d,
@@ -732,10 +740,14 @@ class _Lowering:
                     nb, dist = f"edge_neighbour__{wname}", f"edge_distance__{wname}"
                     extend = (
                         self.compose(
-                            target=nb, extra={nb: rows.neighbour}, block=target
+                            target=nb,
+                            extra=frozendict({nb: rows.neighbour}),
+                            block=target,
                         ),
                         self.compose(
-                            target=dist, extra={dist: rows.distance}, block=target
+                            target=dist,
+                            extra=frozendict({dist: rows.distance}),
+                            block=target,
                         ),
                     )
                 self._add(
@@ -744,7 +756,9 @@ class _Lowering:
                     kind="weight",
                     name=wname,
                     source=f"{wname} -> {d}",
-                    fn=self.compose(target=wname, extra={wname: weight}, block=target),
+                    fn=self.compose(
+                        target=wname, extra=frozendict({wname: weight}), block=target
+                    ),
                     block=target,
                     out_var=d,
                     extend=extend,
@@ -772,7 +786,11 @@ class _Lowering:
             grid_obj = tctx.grid_objects[ts]
             kind = "node" if is_discrete(tgrid) else "linear interpolation"
             coord = TargetCoordinate(
-                self.compose(target=name, extra={name: self.funcs[name]}, block=target),
+                self.compose(
+                    target=name,
+                    extra=frozendict({name: self.funcs[name]}),
+                    block=target,
+                ),
                 grid_obj,
                 np.asarray(tgrid),
                 _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
@@ -826,7 +844,7 @@ class _Lowering:
             fid=f"p{index}",
             kind="regime_weight",
             name=p,
-            fn=self.compose(target=p, extra={p: self.funcs[p]}),
+            fn=self.compose(target=p, extra=frozendict({p: self.funcs[p]})),
             block=target,
             facts=False,
         )
@@ -905,7 +923,7 @@ def _support_node(
     *,
     name: FunctionName,
     fn: Callable[..., ArgumentTree],
-    dtypes: Mapping[ReferenceName, InputSpec],
+    dtypes: frozendict[ReferenceName, InputSpec],
 ) -> InputSpec:
     """Return the shape of one node of a lottery's support.
 

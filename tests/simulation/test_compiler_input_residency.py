@@ -116,7 +116,7 @@ def test_cached_runtime_counts_a_new_dead_owner_but_not_an_input_alias(
     assert analysis is not None
     assert analysis.argument_size_in_bytes == source.nbytes
     budget = compiler_memory_reservation(
-        compiled=profile.executable, widths={}
+        compiled=profile.executable, widths=frozendict({})
     ).reservation_bytes
     del output
 

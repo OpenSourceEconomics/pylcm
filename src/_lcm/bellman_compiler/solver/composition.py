@@ -75,14 +75,12 @@ SOURCE = "source__"
 # The solve's grids of the root regime, while its composition is answered: a grid
 # whose points are runtime parameters is known only then.
 _SOLVE_GRIDS: contextvars.ContextVar[
-    tuple[RegimeName, Mapping[VarName, ValueND]] | None
+    tuple[RegimeName, dict[VarName, ValueND]] | None
 ] = contextvars.ContextVar("composition_solve_grids", default=None)
 
 
 @contextlib.contextmanager
-def solving_on(
-    *, regime: RegimeName, grids: Mapping[VarName, ValueND]
-) -> Generator[None]:
+def solving_on(*, regime: RegimeName, grids: dict[VarName, ValueND]) -> Generator[None]:
     """Answer the composition of `regime` on the grids the solve hands its program."""
     token = _SOLVE_GRIDS.set((regime, grids))
     try:
@@ -193,7 +191,7 @@ class _Through:
     """
 
     fn: Function
-    through: Mapping[StateName, Function]
+    through: frozendict[StateName, Function]
 
     def __post_init__(self) -> None:
         names: dict[str, None] = {}
@@ -237,8 +235,8 @@ def _bound(*, fn: Function, path: str, ctx: ModelContext) -> Bound:
 def _substituted(
     *,
     ctx: ModelContext,
-    projection: Mapping[StateName, Function],
-    source_grids: Mapping[VarName, HostArray],
+    projection: frozendict[StateName, Function],
+    source_grids: frozendict[VarName, HostArray],
 ) -> ModelContext:
     """Return a destination's context with its states functions of the source's."""
     missing = set(ctx.state_names) - set(projection)
@@ -255,9 +253,9 @@ def _substituted(
     return dataclasses.replace(
         ctx,
         user=dataclasses.replace(ctx.user, composition_action=None),
-        functions={**ctx.functions, **projection},
+        functions=frozendict({**ctx.functions, **projection}),
         state_names=tuple(source_grids),
-        grids={**ctx.grids, **source_grids},
+        grids=frozendict({**ctx.grids, **source_grids}),
     )
 
 
@@ -271,15 +269,15 @@ class _Sub:
     regime: RegimeName
     program: codegen.Program
     targets: tuple[RegimeName, ...]
-    v_rank: Mapping[RegimeName, int]
-    inputs: Mapping[VarName, HostArray]
+    v_rank: frozendict[RegimeName, int]
+    inputs: frozendict[VarName, HostArray]
     """The grids the program reads, by variable name."""
 
     @property
     def ir(self) -> BellmanIR:
         return self.program.ir
 
-    def current_inputs(self) -> dict[VarName, ValueND]:
+    def current_inputs(self) -> frozendict[VarName, ValueND]:
         """The grids the program reads: the root's own as the solve hands them.
 
         The root regime's grids, and the source states every destination reads
@@ -288,33 +286,35 @@ class _Sub:
         out = {k: jnp.asarray(v) for k, v in self.inputs.items()}
         solve = _SOLVE_GRIDS.get()
         if solve is None:
-            return out
+            return frozendict(out)
         root, grids = solve
         for k in out:
             if self.regime == root and k in grids:
                 out[k] = jnp.asarray(grids[k])
             elif k.startswith(SOURCE) and k.removeprefix(SOURCE) in grids:
                 out[k] = jnp.asarray(grids[k.removeprefix(SOURCE)])
-        return out
+        return frozendict(out)
 
-    def grids(self) -> dict[VarName, ValueND]:
+    def grids(self) -> frozendict[VarName, ValueND]:
         return self.program._grids(self.current_inputs())  # noqa: SLF001
 
     def run(
         self,
         *,
         period: Period,
-        v_next: Mapping[RegimeName, FloatND],
+        v_next: frozendict[RegimeName, FloatND],
         flat_params: params.FlatParamsView,
     ) -> tb.Table:
         return self.program.table(
             period=period,
-            next_regime_to_V_arr={
-                t: codegen.without_members_axis(
-                    v=v_next[t], rank=self.v_rank[t], target=t
-                )
-                for t in self.targets
-            },
+            next_regime_to_V_arr=frozendict(
+                {
+                    t: codegen.without_members_axis(
+                        v=v_next[t], rank=self.v_rank[t], target=t
+                    )
+                    for t in self.targets
+                }
+            ),
             flat_params=flat_params,
             grids=self.current_inputs(),
         )
@@ -331,7 +331,7 @@ class _Sub:
         if hooks is None:
             msg = "a lowered IR carries its lowering hooks"
             raise ValueError(msg)
-        composed = hooks.compose(target=name, extra={name: fn})
+        composed = hooks.compose(target=name, extra=frozendict({name: fn}))
         scope = (*self.ir.states, *self.ir.outer)
         return evaluate(
             fn=composed, scope=scope, grids=self.grids(), period=period
@@ -359,11 +359,15 @@ def compile_sub(
         regime=ctx.regime,
         program=codegen.emit(group.plan),
         targets=targets,
-        v_rank={
-            t: len(spec.shape)
-            for t, spec in codegen.v_specs(ctx=ctx, targets=targets).items()
-        },
-        inputs={v: np.asarray(ctx.grids[v]) for v in (*ir.states, *ir.actions)},
+        v_rank=frozendict(
+            {
+                t: len(spec.shape)
+                for t, spec in codegen.v_specs(ctx=ctx, targets=targets).items()
+            }
+        ),
+        inputs=frozendict(
+            {v: np.asarray(ctx.grids[v]) for v in (*ir.states, *ir.actions)}
+        ),
     )
 
 
@@ -389,14 +393,10 @@ class Answer:
     full: bool = True
     """Whether a member may leave (Full); Participating applies the rule to staying."""
 
-    destinations: Mapping[str, tuple[Answer, int]] = dataclasses.field(
-        default_factory=dict
-    )
+    destinations: frozendict[str, tuple[Answer, int]] = frozendict()
     """Per member: its destination's Raw answer, and the member's slot there."""
 
-    adjustments: Mapping[str, tuple[Function, str]] = dataclasses.field(
-        default_factory=dict
-    )
+    adjustments: frozendict[str, tuple[Function, str]] = frozendict()
     """Per member: its utility adjustment, and the name it is evaluated under."""
 
     available: tuple[Function, str] | None = None
@@ -411,7 +411,7 @@ class Answer:
         self,
         *,
         period: Period,
-        v_next: Mapping[RegimeName, FloatND],
+        v_next: frozendict[RegimeName, FloatND],
         flat_params: params.FlatParamsView,
     ) -> tuple[FloatND, BoolND]:
         """Return (values over (*states, [draw], member), defined over the rest)."""
@@ -512,7 +512,7 @@ class Answer:
         active: BoolND,
         lead: tuple[VarName, ...],
         period: Period,
-        v_next: Mapping[RegimeName, FloatND],
+        v_next: frozendict[RegimeName, FloatND],
         flat_params: params.FlatParamsView,
     ) -> tuple[FloatND, BoolND]:
         """Formation by consent: both prefer the couple, strictly; else stay."""
@@ -590,8 +590,8 @@ class Built:
 def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     *,
     root_ctx: ModelContext,
-    contexts: Mapping[RegimeName, SolverBuildContext],
-    fixed: Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]],
+    contexts: frozendict[RegimeName, SolverBuildContext],
+    fixed: frozendict[RegimeName, frozendict[QualifiedName, ParamsLeaf]],
     periods: tuple[int, ...],
     targets: tuple[RegimeName, ...],
     budget: int,
@@ -615,7 +615,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         return solver_model_context(
             build=build_,
             flat=root_ctx.flat,
-            fixed=fixed.get(regime, {}),
+            fixed=fixed.get(regime, frozendict()),
             target_grids=target_grid_values(build=build_, period=period),
             period=period,
         )
@@ -629,28 +629,32 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         reads.update(dict.fromkeys(out))
         return out
 
-    source_grids = {
-        SOURCE + s: np.asarray(root_ctx.grids[s]) for s in root_ctx.state_names
-    }
-    through_root: dict[StateName, Function] = {
-        s: _Source(SOURCE + s) for s in root_ctx.state_names
-    }
+    source_grids = frozendict(
+        {SOURCE + s: np.asarray(root_ctx.grids[s]) for s in root_ctx.state_names}
+    )
+    through_root: frozendict[StateName, Function] = frozendict(
+        {s: _Source(SOURCE + s) for s in root_ctx.state_names}
+    )
 
     def projected(
         *,
         regime: RegimeName,
-        projection: Mapping[StateName, Function],
+        projection: frozendict[StateName, Function],
         owner_ctx: ModelContext,
         prefix: str,
-        through: Mapping[StateName, Function],
-    ) -> tuple[ModelContext, dict[StateName, Function]]:
-        functions: dict[StateName, Function] = {
-            state: _Through(
-                fn=_bound(fn=fn, path=f"{prefix}__projection__{state}", ctx=owner_ctx),
-                through=through,
-            )
-            for state, fn in projection.items()
-        }
+        through: frozendict[StateName, Function],
+    ) -> tuple[ModelContext, frozendict[StateName, Function]]:
+        functions: frozendict[StateName, Function] = frozendict(
+            {
+                state: _Through(
+                    fn=_bound(
+                        fn=fn, path=f"{prefix}__projection__{state}", ctx=owner_ctx
+                    ),
+                    through=through,
+                )
+                for state, fn in projection.items()
+            }
+        )
         return (
             _substituted(
                 ctx=context(regime), projection=functions, source_grids=source_grids
@@ -661,10 +665,10 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
     def raw(
         *,
         regime: RegimeName,
-        projection: Mapping[StateName, Function],
+        projection: frozendict[StateName, Function],
         owner_ctx: ModelContext,
         prefix: str,
-        through: Mapping[StateName, Function],
+        through: frozendict[StateName, Function],
     ) -> Answer:
         ctx, _ = projected(
             regime=regime,
@@ -693,7 +697,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         *,
         ctx: ModelContext,
         sub_ctx: ModelContext,
-        through: Mapping[StateName, Function],
+        through: frozendict[StateName, Function],
         full: bool,
         draws: bool,
     ) -> Answer:
@@ -716,7 +720,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             prefix = f"composition_action__destinations__{member}"
             answer = raw(
                 regime=d.regime,
-                projection=cast("Mapping[StateName, Function]", d.projection),
+                projection=cast("frozendict[StateName, Function]", d.projection),
                 owner_ctx=ctx,
                 prefix=prefix,
                 through=through,
@@ -736,8 +740,8 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
             pareto=sub.ir.pareto,
             rule=rule,
             full=full,
-            destinations=destinations,
-            adjustments=adjustments,
+            destinations=frozendict(destinations),
+            adjustments=frozendict(adjustments),
             available=aux(
                 fn=declaration.available,
                 path="composition_action__available",
@@ -764,7 +768,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         couple_ctx = context(d.regime)
         sub_ctx, couple_states = projected(
             regime=d.regime,
-            projection=cast("Mapping[StateName, Function]", d.projection),
+            projection=cast("frozendict[StateName, Function]", d.projection),
             owner_ctx=root_ctx,
             prefix="composition_action__destinations__self",
             through=through_root,
@@ -795,7 +799,7 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         counterparty = rule.counterparty
         other = raw(
             regime=counterparty.regime,
-            projection=cast("Mapping[StateName, Function]", counterparty.projection),
+            projection=cast("frozendict[StateName, Function]", counterparty.projection),
             owner_ctx=root_ctx,
             prefix="composition_action__counterparty",
             through=through_root,

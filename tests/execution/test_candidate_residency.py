@@ -30,13 +30,15 @@ def test_candidates_query_only_their_own_live_alias_groups(
 ) -> None:
     """An independent two-device allocation sum includes concurrent output."""
     ledger = PlannedInputLiveness(
-        dispatch_accesses={
-            (1, "producer"): (),
-            (0, "active"): ("a", "b"),
-            (0, "peer"): (),
-        },
+        dispatch_accesses=frozendict(
+            {
+                (1, "producer"): (),
+                (0, "active"): ("a", "b"),
+                (0, "peer"): (),
+            }
+        ),
         retained_artifacts=("a", "alias_a", "b"),
-        aliases={"alias_a": "a"},
+        aliases=frozendict({"alias_a": "a"}),
     )
     producer = ScheduledUnit(
         period=1,
@@ -63,14 +65,16 @@ def test_candidates_query_only_their_own_live_alias_groups(
         output_bytes_per_device=7,
     )
     inventory = footprint.plan_resident_inventory(
-        waves_by_period={1: ((producer,),), 0: ((active, peer),)},
-        fold_dispatches={},
+        waves_by_period=frozendict({1: ((producer,),), 0: ((active, peer),)}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints={
-            "a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
-            "alias_a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
-            "b": ArtifactFootprint(bytes_per_device=10, device_ids=(1,)),
-        },
+        footprints=frozendict(
+            {
+                "a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
+                "alias_a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
+                "b": ArtifactFootprint(bytes_per_device=10, device_ids=(1,)),
+            }
+        ),
     )[(0, "active")]
     # Device 0 carries A=20. Device 1 carries A=20, B=10, peer output=7.
     # Candidate input buffers are excluded once; aliases never charge twice.
@@ -97,8 +101,8 @@ def test_fixed_and_reserved_storage_sum_per_device_before_the_maximum() -> None:
     """Disjoint per-device burdens do not become a false sum of maxima."""
     inventory = footprint.ResidentInventory(
         device_ids=(0, 1),
-        live={},
-        peer_bytes={0: 3, 1: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({0: 3, 1: 0}),
         declared_inputs=(),
         fixed_bytes=frozendict({0: 100, 1: 20}),
         internal_bytes=11,
@@ -107,7 +111,9 @@ def test_fixed_and_reserved_storage_sum_per_device_before_the_maximum() -> None:
         ),
     )
     assert inventory.resident_bytes(consumes=()) == 114  # max(100+3+11,20+80+11)
-    assert inventory.resident_bytes(consumes=(), temporary_bytes={1: 9}) == 120
+    assert (
+        inventory.resident_bytes(consumes=(), temporary_bytes=frozendict({1: 9})) == 120
+    )
     # A compiler-live shared copy is excluded only from its reserved destination.
     assert (
         inventory.resident_bytes(consumes=(), consumed_copies=frozenset({"shared"}))
@@ -126,8 +132,8 @@ def _inventory_with_fixed_only_device() -> footprint.ResidentInventory:
     """Workspace on device 1, a fixed owner on device 0, nothing on device 2."""
     return footprint.ResidentInventory(
         device_ids=(1,),
-        live={},
-        peer_bytes={1: 3},
+        live=frozendict({}),
+        peer_bytes=frozendict({1: 3}),
         declared_inputs=(),
         fixed_bytes=frozendict({0: 500, 1: 20, 2: 0}),
         internal_bytes=11,
@@ -154,10 +160,12 @@ def _internal_pair(*, first: PytreeValue, second: PytreeValue) -> PytreeValue:
 def test_internal_reservation_uses_producer_identity_and_candidate_maximum() -> None:
     """Abstract identity does not decide the number of future allocations."""
     requirements = CoreExecutionRequirements(
-        internal_inputs={
-            "first": InternalInputRef(producer="producer", label="first"),
-            "second": InternalInputRef(producer="producer", label="second"),
-        }
+        internal_inputs=frozendict(
+            {
+                "first": InternalInputRef(producer="producer", label="first"),
+                "second": InternalInputRef(producer="producer", label="second"),
+            }
+        )
     )
     program = ResolvedCoreProgram(
         name="consumer",

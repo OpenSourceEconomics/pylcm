@@ -72,7 +72,7 @@ def collect_nbegm_metadata(
     piece_sets = _collect_piece_sets(functions=resolved, boundaries=boundaries)
     schedules = _collect_piecewise_affine_schedules(resolved)
     return NBEGMRegistry(
-        boundaries=frozendict(boundaries),
+        boundaries=boundaries,
         piece_sets=piece_sets,
         piecewise_affine_schedules=schedules,
     )
@@ -81,7 +81,7 @@ def collect_nbegm_metadata(
 def resolve_declaration_pool(
     *,
     functions: Mapping[FunctionName, UserFunction | Phased | None],
-) -> dict[FunctionName, UserFunction]:
+) -> frozendict[FunctionName, UserFunction]:
     """Return the callable solve-phase pool the NB-EGM declarations live on.
 
     `Regime.functions` legitimately holds `Phased` entries (a solve/simulate
@@ -115,11 +115,11 @@ def resolve_declaration_pool(
             )
             raise NBEGMCaseError(msg)
         resolved[name] = entry
-    return resolved
+    return frozendict(resolved)
 
 
 def _collect_piecewise_affine_schedules(
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
 ) -> tuple[PiecewiseAffineMeta, ...]:
     """Read every declared piecewise-affine schedule, one per schedule output."""
     schedules: list[PiecewiseAffineMeta] = []
@@ -153,8 +153,8 @@ def _collect_piecewise_affine_schedules(
 
 
 def _collect_boundaries(
-    functions: Mapping[FunctionName, UserFunction],
-) -> dict[FunctionName, CaseBoundary]:
+    functions: frozendict[FunctionName, UserFunction],
+) -> frozendict[FunctionName, CaseBoundary]:
     """Read every structured case boundary in the function pool."""
     boundaries: dict[FunctionName, CaseBoundary] = {}
     for name, func in functions.items():
@@ -165,13 +165,13 @@ def _collect_boundaries(
         )
         if isinstance(boundary, CaseBoundary):
             boundaries[name] = boundary
-    return boundaries
+    return frozendict(boundaries)
 
 
 def _collect_piece_sets(
     *,
-    functions: Mapping[FunctionName, UserFunction],
-    boundaries: Mapping[FunctionName, CaseBoundary],
+    functions: frozendict[FunctionName, UserFunction],
+    boundaries: frozendict[FunctionName, CaseBoundary],
 ) -> tuple[PieceSet, ...]:
     """Group pieces by (output, predicate) and require both sides exactly once."""
     boundary_name_by_identity = {

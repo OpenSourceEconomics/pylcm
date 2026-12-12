@@ -13,7 +13,7 @@ per-combo carry holds the per-node published points, not the envelope workspace.
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -121,7 +121,7 @@ def _get_solve_one_combo_asset_rows(
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _AssetComboRows | BoundedResult[_ConditionalAssetRows],
@@ -191,7 +191,7 @@ class _SolveOneComboAssetRows:
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
 
-    resolved_process_grids: Mapping[StateName, FloatND]
+    resolved_process_grids: frozendict[StateName, FloatND]
     """Solve-time grids of runtime-resolved process states."""
 
     def __call__(
@@ -382,7 +382,7 @@ class _SolveOneNode:
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
 
-    resolved_process_grids: Mapping[StateName, FloatND]
+    resolved_process_grids: frozendict[StateName, FloatND]
     """Solve-time grids of runtime-resolved process states."""
 
     savings_point_width: int | None
@@ -1018,7 +1018,7 @@ def _continuation_of_euler_state(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND],
+    resolved_process_grids: frozendict[StateName, FloatND],
 ) -> ScalarFloat | BoundedResult[ScalarFloat]:
     """Expected continuation with the Euler slot as the grad argument.
 
@@ -1076,7 +1076,7 @@ def _get_expected_continuation_value(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[[ScalarFloat], ScalarFloat | BoundedResult[ScalarFloat]]:
     """Build the expected-continuation map $W(A)$ for one combo pool.
 

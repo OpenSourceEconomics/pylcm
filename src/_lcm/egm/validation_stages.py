@@ -75,7 +75,7 @@ type _Static = (
 
 # None means a fixed equation-specific arity checked by check_jaxpr, not a
 # value-dependent number of inputs. No name-based fallback is permitted.
-_PRIMITIVE_ARITIES: Mapping[Primitive, int | None] = frozendict(
+_PRIMITIVE_ARITIES: frozendict[Primitive, int | None] = frozendict(
     {
         primitive_objects.add_p: 2,
         primitive_objects.sub_p: 2,
@@ -295,13 +295,13 @@ class ValidationStage:
     """Array-free code and original context for one eager dispatch boundary."""
 
     primitive: Primitive
-    parameters: Mapping[ReferenceName, _Static]
+    parameters: frozendict[ReferenceName, _Static]
     context: JaxprEqnContext
     identity: Hashable
     """Canonical dataflow/parameter/context identity, never argument values."""
 
     def __call__(
-        self, *, parameters: Mapping[ReferenceName, jax.Array]
+        self, *, parameters: frozendict[ReferenceName, jax.Array]
     ) -> tuple[jax.Array, ...]:
         operands = tuple(parameters[f"operand_{i}"] for i in range(len(parameters)))
         with self.context.manager:
@@ -571,7 +571,7 @@ def _call_validation(
 def _validation_operand(
     *,
     atom: Var | Literal,
-    variables: Mapping[Var, int],
+    variables: dict[Var, int],
     literal_values: list[ProcessValue],
     literal_base: int,
 ) -> _ProcessOperand:
@@ -594,7 +594,7 @@ def _literal_bindings(
     *,
     graph: Jaxpr,
     initial_values: tuple[ProcessValue, ...],
-    variables: Mapping[Var, int],
+    variables: dict[Var, int],
 ) -> tuple[tuple[ProcessValue, ...], dict[int, int]]:
     """Keep original literal values in dynamic ownership, outside cached code."""
     literals: list[ProcessValue] = []
@@ -677,7 +677,7 @@ def prepare_validation_recipe(
 
 
 def validation_identity(
-    *, parameters: Mapping[ReferenceName, jax.Array]
+    *, parameters: frozendict[ReferenceName, jax.Array]
 ) -> tuple[jax.Array, ...]:
     """Place literal/identity callback outputs through the same admitted compiler."""
     return tuple(parameters[f"operand_{i}"] for i in range(len(parameters)))

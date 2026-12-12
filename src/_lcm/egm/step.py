@@ -1422,7 +1422,7 @@ def _build_feasibility_function(
 class _ComboFeasibility:
     """Evaluate and conjoin current constraints at the route's bound state."""
 
-    constraints_func: Callable[..., Mapping[str, BoolND]]
+    constraints_func: Callable[..., dict[str, BoolND]]
     """The concatenated constraint DAG, returning every constraint by name."""
 
     def __call__(self, **combo_pool: EconFunctionArg) -> ScalarBool:

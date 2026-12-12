@@ -534,7 +534,7 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
 
 def fail_if_kernel_grids_withhold_their_points(
     *,
-    grids: Mapping[str, Grid],
+    grids: frozendict[str, Grid],
     regime_name: RegimeName,
     solver_name: str,
 ) -> None:
@@ -1175,7 +1175,7 @@ def _fail_if_numeric_spot_checks_fail(
             _call_with_varied(
                 func=resources_func,
                 fixed=resources_kwargs,
-                varied={solver.continuous_state: w},
+                varied=frozendict({solver.continuous_state: w}),
             )
             for w in euler_items
         ]
@@ -1232,15 +1232,17 @@ def _fail_if_numeric_spot_checks_fail(
                 resources_value = _call_with_varied(
                     func=resources_func,
                     fixed=resources_kwargs,
-                    varied={solver.continuous_state: w},
+                    varied=frozendict({solver.continuous_state: w}),
                 )
                 post_value = _call_with_varied(
                     func=post_func,
                     fixed=post_kwargs,
-                    varied={
-                        solver.continuous_state: w,
-                        solver.continuous_action: c,
-                    },
+                    varied=frozendict(
+                        {
+                            solver.continuous_state: w,
+                            solver.continuous_action: c,
+                        }
+                    ),
                 )
                 expected = resources_value - c
                 if not _isclose(
@@ -1558,7 +1560,7 @@ def _find_jump_at_node_resolution(
 def _law_values_on_sample(
     *,
     law_func: UserFunction,
-    context: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    context: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     euler_state_name: StateName,
     post_decision_name: FunctionName,
     savings_value: ScalarFloat,
@@ -1590,7 +1592,7 @@ def _law_at_euler_state(
     state_value: ScalarFloat,
     *,
     law_func: UserFunction,
-    context: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    context: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     euler_state_name: StateName,
     post_decision_name: FunctionName,
     savings_value: ScalarFloat,
@@ -1599,10 +1601,12 @@ def _law_at_euler_state(
     return _call_with_varied(
         func=law_func,
         fixed=context,
-        varied={
-            euler_state_name: state_value,
-            post_decision_name: savings_value,
-        },
+        varied=frozendict(
+            {
+                euler_state_name: state_value,
+                post_decision_name: savings_value,
+            }
+        ),
     )
 
 
@@ -1670,7 +1674,7 @@ def _solve_grids(
 
 def _continuous_non_process_names(
     *,
-    grids: Mapping[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[StateOrActionName, ...]:
     """Names of continuous grids that are not stochastic processes."""
     return tuple(
@@ -1811,8 +1815,8 @@ def _fixed_kwargs(
 def _call_with_varied(
     *,
     func: UserFunction,
-    fixed: Mapping[ReferenceName, ScalarFloat | ScalarInt],
-    varied: Mapping[ReferenceName, FloatND],
+    fixed: frozendict[ReferenceName, ScalarFloat | ScalarInt],
+    varied: frozendict[ReferenceName, FloatND],
 ) -> FloatND | IntND:
     """Call `func` with fixed kwargs plus the varied values it actually takes.
 

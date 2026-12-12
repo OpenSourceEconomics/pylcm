@@ -7,7 +7,6 @@
 """
 
 import math
-from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
@@ -37,7 +36,11 @@ def _added(*, ctx: EvalContext, step: Step, env: Env) -> tb.Table:
 
 
 def _with_unread(
-    *, out: tb.Table, added: tb.Table, sizes: Mapping[VarName, int], semiring: Semiring
+    *,
+    out: tb.Table,
+    added: tb.Table,
+    sizes: frozendict[VarName, int],
+    semiring: Semiring,
 ) -> tb.Table:
     """Return `out` lifted by `scale * log(n)` for the `n` options no input reads.
 
@@ -58,7 +61,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     return _with_unread(
         out=tb.reduce(t=added, axes_out=step.axes, semiring=semiring),
         added=added,
-        sizes={a: ctx.ir.vars[a].size for a in step.reduces},
+        sizes=frozendict({a: ctx.ir.vars[a].size for a in step.reduces}),
         semiring=semiring,
     )
 
@@ -95,10 +98,12 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
 
     # each block adds scale * log(width) for an unread streamed action; folding the
     # n / width blocks by the semiring adds the rest of scale * log(n)
-    sizes = {x: width if x == a else ctx.ir.vars[x].size for x in step.reduces}
+    sizes = frozendict(
+        {x: width if x == a else ctx.ir.vars[x].size for x in step.reduces}
+    )
 
     def part(b: LoopIndex) -> tb.Table:
-        here = {a: (b * width, width)}
+        here = frozendict({a: (b * width, width)})
         blk = [as_table(slice_table(obj=t, blocks=here)) for t in tables]
         added = tb.add(tables=blk, order=ctx.order)
         r = _with_unread(

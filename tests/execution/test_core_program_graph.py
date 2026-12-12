@@ -112,7 +112,7 @@ def test_compiler_options_survive_materialization_and_resolution() -> None:
     options = (("scan_unroll", 1),)
     declaration = dataclasses.replace(_native_program(), compiler_options=options)
     materialized = materialize_core_program(program=declaration, context=_context())
-    resolved = resolve_core_program(program=materialized, tile_widths={})
+    resolved = resolve_core_program(program=materialized, tile_widths=frozendict({}))
     assert (
         materialized.compiler_options,
         resolved.compiler_options,
@@ -151,7 +151,7 @@ def test_native_graph_is_snapshotted_and_materialized_through_one_builder() -> N
         cast("dict[str, CoreProgram]", graph)["injected"] = declaration
 
     materialized = materialize_core_program(program=graph["main"], context=_context())
-    resolved = resolve_core_program(program=materialized, tile_widths={})
+    resolved = resolve_core_program(program=materialized, tile_widths=frozendict({}))
 
     assert resolved.name == "main"
     assert resolved.function is declaration.function

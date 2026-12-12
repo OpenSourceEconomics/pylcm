@@ -82,13 +82,15 @@ def test_direct_continuation_preserves_ordered_active_child_status() -> None:
     )
     continuation = _BoundContinuation(
         plan=plan,
-        regime_transition_probs={
-            "zeta": jnp.asarray(1.0),
-            "alpha": subnormal,
-            "dead": jnp.asarray(0.0),
-        },
+        regime_transition_probs=frozendict(
+            {
+                "zeta": jnp.asarray(1.0),
+                "alpha": subnormal,
+                "dead": jnp.asarray(0.0),
+            }
+        ),
         risk_aversion=None,
-        child_readers={"zeta": zeta, "alpha": alpha, "dead": dead},
+        child_readers=frozendict({"zeta": zeta, "alpha": alpha, "dead": dead}),
         next_regime_to_continuation=frozendict({}),
         dtype=dtype,
     )
@@ -148,9 +150,11 @@ def test_ez_continuation_keeps_status_as_auxiliary_of_value_gradient() -> None:
             post_decision_name="savings",
             query_targets=("second", "first"),
         ),
-        regime_transition_probs={"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)},
+        regime_transition_probs=frozendict(
+            {"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)}
+        ),
         risk_aversion=risk,
-        child_readers={"first": first, "second": second},
+        child_readers=frozendict({"first": first, "second": second}),
         next_regime_to_continuation=frozendict({}),
         dtype=risk.dtype,
     )

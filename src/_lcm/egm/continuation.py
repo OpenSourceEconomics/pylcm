@@ -298,7 +298,7 @@ class _ChildRead:
     weight_keys: tuple[str, ...]
     """`weight_<target>__next_<state>` keys aligned with the stochastic dims."""
 
-    weights_func: Callable[..., Mapping[str, FloatND]] | None
+    weights_func: Callable[..., dict[str, FloatND]] | None
     """Concatenated intrinsic-weights function, or `None` without stochastic dims."""
 
     passive_state_names: tuple[StateName, ...]
@@ -339,7 +339,7 @@ class _ChildRead:
     no carry row, it only feeds the laws reading it.
     """
 
-    local_support_func: Callable[..., Mapping[str, FloatND | IntND]] | None = None
+    local_support_func: Callable[..., dict[str, FloatND | IntND]] | None = None
     """Concatenated support providers of the local draws, or `None` without."""
 
     local_support_keys: tuple[str, ...] = ()
@@ -424,7 +424,7 @@ def bind_continuation(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: DTypeLike,
     stochastic_node_width: int | None = None,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     co_map_state_names: tuple[StateName, ...] = (),
     collect_continuation_read_counts: bool = False,
 ) -> Callable[
@@ -492,21 +492,23 @@ def bind_continuation(
         if plan.risk_aversion_param_name is not None
         else None
     )
-    child_readers = {
-        target: _get_child_carry_reader(
-            read=_with_co_map_states(
-                read=plan.child_reads[target], co_map_state_names=co_map_state_names
-            ),
-            carry=next_regime_to_continuation[target],
-            combo_pool=combo_pool,
-            post_decision_name=plan.post_decision_name,
-            stochastic_node_width=stochastic_node_width,
-            resolved_process_grids=resolved_process_grids,
-            risk_aversion=risk_aversion,
-            collect_continuation_read_counts=collect_continuation_read_counts,
-        )
-        for target in plan.stateful_targets
-    }
+    child_readers = frozendict(
+        {
+            target: _get_child_carry_reader(
+                read=_with_co_map_states(
+                    read=plan.child_reads[target], co_map_state_names=co_map_state_names
+                ),
+                carry=next_regime_to_continuation[target],
+                combo_pool=combo_pool,
+                post_decision_name=plan.post_decision_name,
+                stochastic_node_width=stochastic_node_width,
+                resolved_process_grids=resolved_process_grids,
+                risk_aversion=risk_aversion,
+                collect_continuation_read_counts=collect_continuation_read_counts,
+            )
+            for target in plan.stateful_targets
+        }
+    )
 
     return _BoundContinuation(
         plan=plan,
@@ -541,13 +543,13 @@ class _BoundContinuation:
     plan: ContinuationPlan
     """Build-time statics of the continuation aggregation."""
 
-    regime_transition_probs: Mapping[RegimeName, FloatND]
+    regime_transition_probs: frozendict[RegimeName, FloatND]
     """The combo's regime transition probabilities, by target."""
 
     risk_aversion: FloatND | None
     """The Epstein-Zin risk-aversion coefficient; `None` for the linear read."""
 
-    child_readers: Mapping[RegimeName, Callable[[ScalarFloat], _ChildCarryResult]]
+    child_readers: frozendict[RegimeName, Callable[[ScalarFloat], _ChildCarryResult]]
     """Per stateful target, the carry read at a savings node."""
 
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
@@ -644,7 +646,7 @@ class _BoundContinuation:
                     jnp.where(is_distribution, nu, jnp.nan),
                     jnp.where(is_distribution, dnu_ds, jnp.nan),
                 ),
-                statuses=statuses,
+                statuses=frozendict(statuses),
                 read_counts=read_counts,
             )
         blended_marginal = jnp.asarray(0.0, dtype=self.dtype)
@@ -685,7 +687,7 @@ class _BoundContinuation:
                 jnp.where(is_distribution, blended_value, jnp.nan),
                 jnp.where(is_distribution, blended_marginal, jnp.nan),
             ),
-            statuses=statuses,
+            statuses=frozendict(statuses),
             read_counts=read_counts,
         )
 
@@ -735,7 +737,7 @@ class _BoundContinuation:
         self,
         *,
         output: tuple[ScalarFloat, ScalarFloat],
-        statuses: Mapping[RegimeName, QueryInputStatus],
+        statuses: frozendict[RegimeName, QueryInputStatus],
         read_counts: ContinuationReadCounts | None,
     ) -> (
         tuple[ScalarFloat, ScalarFloat] | BoundedResult[tuple[ScalarFloat, ScalarFloat]]
@@ -891,7 +893,7 @@ def _get_child_carry_reader(
     combo_pool: EconFunctionKwargs,
     post_decision_name: FunctionName,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     risk_aversion: FloatND | None = None,
     collect_continuation_read_counts: bool = False,
 ) -> Callable[[ScalarFloat], _ChildCarryResult]:
@@ -954,7 +956,7 @@ def _resolve_child_node_operands(
     *,
     read: _ChildRead,
     combo_pool: EconFunctionKwargs,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> tuple[tuple[FloatND | IntND, ...], tuple[Float1D, ...]]:
     """Resolve the canonical node supports and original probability factors."""
     stochastic_node_values = tuple(
@@ -1183,7 +1185,7 @@ class _ChildEulerState:
     next_state_key: str
     """Key of the child's Euler state in the DAG's output mapping."""
 
-    draws: Mapping[str, ScalarFloat | ScalarInt] = frozendict({})
+    draws: frozendict[str, ScalarFloat | ScalarInt] = frozendict({})
     """Values of the draws the Euler-state law reads, at the node being read."""
 
     def __call__(self, savings: ScalarFloat) -> ScalarFloat:
@@ -1193,7 +1195,7 @@ class _ChildEulerState:
         return inner[self.next_state_key]
 
     def at_node(
-        self, *, draws: Mapping[str, ScalarFloat | ScalarInt]
+        self, *, draws: frozendict[str, ScalarFloat | ScalarInt]
     ) -> _ChildEulerState:
         """The Euler state with the draws it reads fixed at one node."""
         return replace(self, draws=draws)
@@ -1225,7 +1227,9 @@ class _ActualChildQuery:
             zip(_draw_axis_names(read=read), stochastic_values, strict=True)
         )
         euler = self.child_euler_state.at_node(
-            draws={name: draw_values[name] for name in read.euler_draw_names}
+            draws=frozendict(
+                {name: draw_values[name] for name in read.euler_draw_names}
+            )
         )
         liquid, gradient = jax.value_and_grad(euler)(self.savings_value)
         states = {
@@ -1315,7 +1319,9 @@ def _compute_row_queries_and_gradients(
             zip(_draw_axis_names(read=read), stochastic_values, strict=True)
         )
         child_euler_state = cast("_ChildEulerState", child_euler_state).at_node(
-            draws={name: draw_values[name] for name in read.euler_draw_names}
+            draws=frozendict(
+                {name: draw_values[name] for name in read.euler_draw_names}
+            )
         )
     stochastic_values = stochastic_values[: len(read.stochastic_state_names)]
     if isinstance(read.query, NBEGMQuery):
@@ -3254,7 +3260,7 @@ class _ChildDrawReads:
     local_draw_sizes: tuple[int, ...]
     """Node counts of the local draws."""
 
-    local_support_func: Callable[..., Mapping[str, FloatND | IntND]] | None
+    local_support_func: Callable[..., dict[str, FloatND | IntND]] | None
     """Concatenated support providers of the local draws."""
 
 

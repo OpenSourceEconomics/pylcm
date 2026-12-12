@@ -1991,7 +1991,9 @@ def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
     registry = _FreedShardRegistry()
     registry.register(array=stored, artifact="stored")
     registry.register(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(dispatch_accesses={"d": ("stored", "wider")})
+    ledger = PlannedInputLiveness(
+        dispatch_accesses=frozendict({"d": ("stored", "wider")})
+    )
     ledger.commit_successful_dispatch(dispatch="d")
 
     release_closed_artifacts(
@@ -2014,7 +2016,9 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
     registry = BufferRegistry()
     registry.register(array=stored, artifact="stored")
     registry.register(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(dispatch_accesses={"d": ("stored", "wider")})
+    ledger = PlannedInputLiveness(
+        dispatch_accesses=frozendict({"d": ("stored", "wider")})
+    )
     ledger.commit_successful_dispatch(dispatch="d")
 
     records = release_closed_artifacts(

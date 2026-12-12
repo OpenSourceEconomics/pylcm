@@ -71,14 +71,16 @@ def test_workspace_width_candidates_ceiling_below_the_floor_names_the_axis() -> 
     with pytest.raises(ExecutionPlanningError, match=r"'cell'.*\b2\b"):
         workspace_width_candidates(
             axes=(_tiled(extent=8, minimum_width=4),),
-            width_ceilings={"cell": 2},
+            width_ceilings=frozendict({"cell": 2}),
             budget_bytes=1_000_000,
         )
 
 
 def test_bootstrap_widths_respects_the_ceiling() -> None:
     """An unbudgeted plan lowers the bounded axis at the ceiling, not its bootstrap."""
-    widths = bootstrap_widths(axes=(_tiled(extent=8),), width_ceilings={"cell": 2})
+    widths = bootstrap_widths(
+        axes=(_tiled(extent=8),), width_ceilings=frozendict({"cell": 2})
+    )
 
     assert widths == {"cell": 2}
 

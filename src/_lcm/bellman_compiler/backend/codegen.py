@@ -13,7 +13,7 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
 """
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 
 import jax
 import jax.numpy as jnp
@@ -94,7 +94,7 @@ class Program:
             period=period,
             next_regime_to_V_arr=next_regime_to_V_arr,
             flat_params=flat_params,
-            grids=self._grids(grids),
+            grids=self._grids(frozendict(grids)),
         )
         return _value(_table(env["V"]))
 
@@ -118,11 +118,13 @@ class Program:
         )
         return _table(env["V"])
 
-    def _grids(self, grids: Grids) -> dict[VarName, ValueND]:
-        return {
-            **{v: jnp.asarray(x) for v, x in self.full_grids.items()},
-            **{k: jnp.asarray(grids[k]) for k in self.ir.states + self.ir.actions},
-        }
+    def _grids(self, grids: Grids) -> Grids:
+        return frozendict(
+            {
+                **{v: jnp.asarray(x) for v, x in self.full_grids.items()},
+                **{k: jnp.asarray(grids[k]) for k in self.ir.states + self.ir.actions},
+            }
+        )
 
     def _run_all(
         self,
@@ -138,7 +140,7 @@ class Program:
                 steps=list(self.plan.steps),
                 env={},
                 grids=grids,
-                blocks={},
+                blocks=frozendict(),
                 period=period,
                 v_next=next_regime_to_V_arr,
             )
@@ -192,16 +194,18 @@ class Program:
 
         def body(b: ScalarInt) -> list[tuple[ValueND, ValueND]]:
             start = b * width
-            here = {axis: (start, width)}
+            here = frozendict({axis: (start, width)})
             out = self._run(
                 level=level + 1,
                 steps=inner,
                 env={k: _slice_obj(obj=v, blocks=here) for k, v in env.items()},
-                grids={
-                    **grids,
-                    axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width),
-                },
-                blocks={**blocks, **here},
+                grids=frozendict(
+                    {
+                        **grids,
+                        axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width),
+                    }
+                ),
+                blocks=frozendict({**blocks, **here}),
                 period=period,
                 v_next=v_next,
             )
@@ -256,7 +260,7 @@ def _abstract(tree: ArgumentTree) -> ArgumentTree:
 def compile_and_measure(
     *,
     fn: Program,
-    v_specs: Mapping[RegimeName, jax.ShapeDtypeStruct],
+    v_specs: frozendict[RegimeName, jax.ShapeDtypeStruct],
     example: ProgramArguments,
 ) -> tuple[jax.stages.Compiled, int]:
     """Compile for the example's input shapes; return it and the bytes it needs.
@@ -268,7 +272,7 @@ def compile_and_measure(
     specs = jax.tree.map(
         lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype), example
     )
-    specs["next_regime_to_V_arr"] = dict(v_specs)
+    specs["next_regime_to_V_arr"] = v_specs
     compiled = jitted.lower(specs).compile()
     mem = compiled.memory_analysis()
     need = (
@@ -284,7 +288,7 @@ def arguments(
     return {
         **{name: jnp.asarray(ctx.grids[name]) for name in ctx.state_names},
         **{name: jnp.asarray(ctx.grids[name]) for name in ctx.action_names},
-        "next_regime_to_V_arr": dict(v_next),
+        "next_regime_to_V_arr": v_next,
         "flat_params": ctx.flat,
         "period": jnp.asarray(period, jnp.int32),
         "age": jnp.asarray(ctx.ages[period]),
@@ -308,7 +312,7 @@ def without_members_axis(*, v: FloatND, rank: int, target: RegimeName) -> FloatN
 
 def v_specs(
     *, ctx: ModelContext, targets: Iterable[RegimeName]
-) -> dict[RegimeName, jax.ShapeDtypeStruct]:
+) -> frozendict[RegimeName, jax.ShapeDtypeStruct]:
     """Return each target's next-period value shape: its states, then its members.
 
     A target of one member is read without its member axis.
@@ -321,7 +325,7 @@ def v_specs(
             (*(np.shape(target.grids[s])[0] for s in target.state_names), *members),
             jnp.result_type(float),
         )
-    return out
+    return frozendict(out)
 
 
 # Measured chunk workspaces of one regime and period group, by factor source,
@@ -350,7 +354,7 @@ def attach_chunk_workspace(
     if ir.hooks is None:
         return
     ws = ir.hooks.chunk_workspace
-    args = arguments(ctx=ctx, period=period, v_next={})
+    args = arguments(ctx=ctx, period=period, v_next=frozendict())
     full = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
     for s in plan.steps:
         f = s.factor
@@ -384,11 +388,16 @@ def attach_chunk_workspace(
                     xs = [jnp.asarray(g[v])[i] for v, i in zip(scope, idx, strict=True)]
                     return jax.vmap(
                         lambda *x: jnp.asarray(
-                            fn(values=dict(zip(scope, x, strict=True)), period=period)
+                            fn(
+                                values=frozendict(zip(scope, x, strict=True)),
+                                period=period,
+                            )
                         )
                     )(*xs)
 
-            grids = {k: args[k] for k in ir.states + ir.actions if k in args}
+            grids = frozendict(
+                {k: args[k] for k in ir.states + ir.actions if k in args}
+            )
             compiled = (
                 jax.jit(chunk)
                 .lower(

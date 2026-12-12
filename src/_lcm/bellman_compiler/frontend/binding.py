@@ -22,7 +22,7 @@ from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     VarName,
 )
-from _lcm.bellman_compiler.ir.params import ParamAddress
+from _lcm.bellman_compiler.ir.params import FlatParamsView, ParamAddress
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf
 from lcm.typing import (
@@ -46,8 +46,8 @@ class Bound:
         *,
         fn: Function,
         name: FunctionName,
-        consts: Mapping[ParameterName, ParamsLeaf],
-        runtime: Mapping[ParameterName, ParamAddress],
+        consts: frozendict[ParameterName, ParamsLeaf],
+        runtime: frozendict[ParameterName, ParamAddress],
         free: tuple[ParameterName, ...],
     ) -> None:
         self.fn = fn
@@ -137,7 +137,13 @@ def bind(
             msg = f"{regime}: no parameter value for argument {a!r} of {name!r}"
             raise NotRepresentable(msg)
     free = tuple(a for a in signature if a not in consts and a not in runtime)
-    return Bound(fn=fn, name=name, consts=consts, runtime=runtime, free=free)
+    return Bound(
+        fn=fn,
+        name=name,
+        consts=frozendict(consts),
+        runtime=frozendict(runtime),
+        free=free,
+    )
 
 
 def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
@@ -149,7 +155,9 @@ def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
     if fn is None:
         return {}
     signature = list(inspect.signature(fn).parameters)
-    edges = ctx.flat.get("edges", {}).get(ctx.regime, {})
+    edges = cast("FlatParamsView", ctx.flat.get("edges", frozendict())).get(
+        ctx.regime, frozendict()
+    )
     consts = {a: ctx.fixed[a] for a in signature if a in ctx.fixed}
     variables = set(ctx.state_names) | set(ctx.action_names) | {"period", "age"}
     runtime: dict[ParameterName, ParamAddress] = {}
@@ -170,7 +178,13 @@ def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
             if found is not None:
                 runtime[a] = (found, a)
     free = tuple(a for a in signature if a not in consts and a not in runtime)
-    bound = Bound(fn=fn, name="P", consts=consts, runtime=runtime, free=free)
+    bound = Bound(
+        fn=fn,
+        name="P",
+        consts=frozendict(consts),
+        runtime=frozendict(runtime),
+        free=free,
+    )
     probe = cast(
         "Mapping[RegimeName, FloatND]",
         bound(
@@ -190,7 +204,7 @@ def regime_functions(
     ctx: ModelContext,
     targets: tuple[RegimeName, ...],
     fed: frozenset[VarName],
-) -> dict[FunctionName, Bound | Pick]:
+) -> frozendict[FunctionName, Bound | Pick]:
     """Return a regime's finalized functions, parameters bound, keyed as in the DAG.
 
     - DAG functions under their names, constraints as `constraint:<name>`;
@@ -222,7 +236,7 @@ def regime_functions(
     for target, p in regime_probabilities(ctx).items():
         if target in targets:
             out[f"P[{target}]"] = p
-    return out
+    return frozendict(out)
 
 
 def is_transition_weight(name: FunctionName) -> bool:

@@ -10,7 +10,7 @@ nothing about asset-row mode, the multi-target machinery itself, or the kernel
 orchestration that maps it over the discrete-combo product.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import cast
 
@@ -263,7 +263,7 @@ def _get_solve_one_combo(
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _ComboRows | BoundedResult[_ConditionalComboRows],
@@ -343,7 +343,7 @@ class _SolveOneCombo:
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
 
-    resolved_process_grids: Mapping[StateName, FloatND]
+    resolved_process_grids: frozendict[StateName, FloatND]
     """Solve-time grids of runtime-resolved process states."""
 
     def __call__(
@@ -1040,7 +1040,7 @@ def _get_compute_node(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     economic_continuation: Callable[
         [ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]
     ]

@@ -12,7 +12,6 @@ probabilities depend on different states can make the shared expectation larger 
 the separate ones. So the rule offers both plans and the cost model picks.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, FactorId, VarName
@@ -40,7 +39,7 @@ class MixCandidate:
 
     ir: BellmanIR
     blocks: tuple[RegimeName, ...]
-    tables: Mapping[RegimeName, tuple[FactorId, ...]]
+    tables: frozendict[RegimeName, tuple[FactorId, ...]]
     """Each target's weights and reads, by the table ids `shared_table_id` gives."""
 
     @property
@@ -104,14 +103,16 @@ def _candidates(ir: BellmanIR) -> list[MixCandidate]:
         MixCandidate(
             ir=ir,
             blocks=tuple(blocks),
-            tables={
-                b: tuple(
-                    shared_table_id(ir=ir, factor=f)
-                    for f in ir.factors
-                    if f.block == b and f.kind in ("weight", "read")
-                )
-                for b in blocks
-            },
+            tables=frozendict(
+                {
+                    b: tuple(
+                        shared_table_id(ir=ir, factor=f)
+                        for f in ir.factors
+                        if f.block == b and f.kind in ("weight", "read")
+                    )
+                    for b in blocks
+                }
+            ),
         )
         for blocks in by_draws.values()
     ]

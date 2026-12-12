@@ -301,7 +301,7 @@ def resolve_execution_hardware(
     *,
     config: ExecutionConfig,
     visible_device_ids: tuple[int, ...],
-    device_pool_limit_bytes: Mapping[int, int | None],
+    device_pool_limit_bytes: frozendict[int, int | None],
 ) -> ExecutionHardware:
     """Apply the original selection/pool/headroom rule without model-name inputs."""
     device_ids = visible_device_ids if config.devices is None else config.devices
@@ -350,7 +350,7 @@ def resolve_execution_config(
     visible_device_ids: tuple[int, ...],
     state_names: frozenset[StateName],
     regime_names: frozenset[RegimeName] = frozenset(),
-    device_pool_limit_bytes: Mapping[int, int | None] = frozendict({}),
+    device_pool_limit_bytes: frozendict[int, int | None] = frozendict({}),
 ) -> ResolvedExecution:
     """Check a configuration against the model and freeze it.
 
@@ -437,7 +437,7 @@ def resolve_execution_config(
 def _requested_budget(
     *,
     requested: int | Literal["device"] | None,
-    pool_limits: Mapping[int, int | None],
+    pool_limits: frozendict[int, int | None],
 ) -> tuple[int | None, Literal["explicit", "device", "none"]]:
     """Return the budget request before the headroom, and where it came from.
 
@@ -486,7 +486,7 @@ def _effective_device_memory_bytes(
     *,
     requested_bytes: int | None,
     headroom_fraction: float,
-    pool_limits: Mapping[int, int | None],
+    pool_limits: frozendict[int, int | None],
 ) -> int | None:
     """Return the ceiling admission checks against, given what the devices hold.
 
@@ -525,7 +525,7 @@ def _headroom_bytes(*, limit: int, fraction: float) -> int:
 
 def _fail_if_a_width_names_an_unknown_regime(
     *,
-    widths_by_regime: Mapping[RegimeName, Mapping[str, int]],
+    widths_by_regime: frozendict[RegimeName, frozendict[str, int]],
     regime_names: frozenset[RegimeName],
 ) -> None:
     """Reject a per-regime axis width for a regime the model does not declare."""
@@ -543,7 +543,7 @@ def _fail_if_a_width_names_an_unknown_regime(
 
 def fail_if_per_regime_widths_name_non_solve_axes(
     *,
-    axis_widths_by_regime: Mapping[RegimeName, Mapping[str, int]],
+    axis_widths_by_regime: frozendict[RegimeName, frozendict[str, int]],
     solve_programs: Iterable[CoreProgram],
 ) -> None:
     """Reject a per-regime width for an axis the solve phase does not declare.
@@ -637,7 +637,7 @@ class SupportsMemoryStats(Protocol):
     def id(self) -> int:
         """Return the device id."""
 
-    def memory_stats(self) -> Mapping[str, int] | None:
+    def memory_stats(self) -> dict[str, int] | None:
         """Return the backend's allocator counters, or `None`."""
 
 

@@ -17,7 +17,7 @@ interpolate through one implementation.
 """
 
 import functools
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple, cast
 
@@ -798,7 +798,7 @@ def _build_template_egm_carry_at_dtype(
 def shard_carry_template(
     *,
     template: EGMCarry,
-    grids: Mapping[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     leading_axis_names: tuple[StateName, ...],
     devices: tuple[jax.Device, ...],

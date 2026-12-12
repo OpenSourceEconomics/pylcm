@@ -17,7 +17,7 @@ requests always yield the same placement.
 
 import dataclasses
 import math
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable, Sequence
 
 from _lcm.typing import RegimeName
 from lcm.exceptions import ExecutionPlanningError
@@ -184,7 +184,7 @@ def _device_block_size(*, request: PlacementRequest, n_devices: int) -> int:
 class _FootprintRank:
     """Rank devices by planned footprint, then by id; a key for `min`."""
 
-    footprint: Mapping[int, int]
+    footprint: dict[int, int]
     """Bytes already planned for each device id."""
 
     def __call__(self, device: int) -> tuple[int, int]:

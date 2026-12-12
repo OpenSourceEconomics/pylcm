@@ -762,7 +762,7 @@ class ExecuteWithPendingWorkKwargs(TypedDict, closed=True):
 
     owner: PendingSolveWork
     compiled: jax.stages.Compiled
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: dict[ReferenceName, PytreeValue]
     transfers: tuple[ResolvedValueTransfer, ...]
     cache: TransferCache | None
     donates: bool

@@ -454,7 +454,7 @@ def _report_pool_limit(*, monkeypatch: pytest.MonkeyPatch, bytes_limit: int) -> 
     monkeypatch.setenv("XLA_PYTHON_CLIENT_PREALLOCATE", "true")
     monkeypatch.setattr(
         "lcm.model.visible_device_pool_limits",
-        lambda: dict.fromkeys(visible_device_ids(), bytes_limit),
+        lambda: frozendict.fromkeys(visible_device_ids(), bytes_limit),
     )
 
 

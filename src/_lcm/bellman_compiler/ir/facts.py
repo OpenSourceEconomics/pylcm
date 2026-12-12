@@ -22,7 +22,7 @@ so code generation can later evaluate a piece of a body on its own.
 
 import inspect
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -292,7 +292,7 @@ def analyze(
     name: str,
     fn: Callable[..., ArgumentTree],
     inputs: set[ReferenceName],
-    dtypes: Mapping[ReferenceName, InputSpec],
+    dtypes: frozendict[ReferenceName, InputSpec],
     opaque: bool = False,
 ) -> Facts:
     """Trace `fn` with scalar inputs and derive its facts.
@@ -402,7 +402,7 @@ def trace(
     *,
     fn: Callable[..., ArgumentTree],
     signature: Sequence[ReferenceName],
-    dtypes: Mapping[ReferenceName, InputSpec],
+    dtypes: frozendict[ReferenceName, InputSpec],
 ) -> tuple[ClosedJaxpr, tuple[ParamKey, ...]]:
     """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
 
@@ -446,8 +446,8 @@ def trace(
     ) -> ArgumentTree:
         with params.overriding(
             cast(
-                "Mapping[ParamAddress, ParamValue]",
-                dict(zip(keys, param_values, strict=True)),
+                "frozendict[ParamAddress, ParamValue]",
+                frozendict(zip(keys, param_values, strict=True)),
             )
         ):
             return call(*values)

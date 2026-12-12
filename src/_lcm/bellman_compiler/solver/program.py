@@ -9,7 +9,7 @@ and traces the admitted program into pylcm's.
 import contextvars
 import functools
 import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from typing import Self, cast
 
 import jax
@@ -68,7 +68,7 @@ from lcm.typing import (
 CORE = "main"
 
 # The flat parameters as shape and dtype descriptors.
-type FlatParamsShapes = Mapping[RegimeName, ShapeDtypePytree]
+type FlatParamsShapes = frozendict[RegimeName, ShapeDtypePytree]
 
 
 def _over_budget(*, regime: RegimeName, error: MemoryError) -> UnsupportedModelError:
@@ -96,7 +96,7 @@ def _shapes(flat_params: FlatParamsView) -> FlatParamsShapes:
             if hasattr(x, "dtype") or isinstance(x, (bool, int, float, np.number))
             else x
         ),
-        dict(flat_params),
+        flat_params,
     )
 
 
@@ -134,7 +134,7 @@ class LazyGroupProgram:
         """The front end's view of the group, once compiled."""
         self.program: codegen.Program | None = None
         self.v_rank: dict[RegimeName, int] = {}
-        self.contexts: Mapping[RegimeName, SolverBuildContext] | None = None
+        self.contexts: frozendict[RegimeName, SolverBuildContext] | None = None
         """Every regime's build context, for a regime with a composition action."""
         self.composition: Built | None = None
         self.by_period: dict[int, LazyGroupProgram] | None = None
@@ -149,19 +149,19 @@ class LazyGroupProgram:
             is not None
         )
 
-    def fixed_for(self, *, regime: RegimeName) -> Mapping[QualifiedName, ParamsLeaf]:
+    def fixed_for(self, *, regime: RegimeName) -> frozendict[QualifiedName, ParamsLeaf]:
         """Return a regime's fixed parameters and its edges', as one mapping.
 
         pylcm hands the regimes' fixed params and their edges' fixed params apart; the
         front end reads them together, as the engine's resolved fixed params.
         """
-        own = cast("FlatParamsLevel", self.fixed_flat_params.get(regime, {}))
+        own = cast("FlatParamsLevel", self.fixed_flat_params.get(regime, frozendict()))
         edges = cast(
-            "Mapping[RegimeName, FlatParamsLevel]",
-            self.fixed_flat_params.get("edges", {}),
+            "FlatParamsView", self.fixed_flat_params.get("edges", frozendict())
         )
         return cast(
-            "Mapping[QualifiedName, ParamsLeaf]", {**own, **edges.get(regime, {})}
+            "frozendict[QualifiedName, ParamsLeaf]",
+            frozendict({**own, **edges.get(regime, frozendict())}),
         )
 
     def __getstate__(self) -> dict[str, object]:  # noqa: PAN001 - the instance's own attributes, of every type
@@ -186,28 +186,33 @@ class LazyGroupProgram:
             return flat_params
         out: dict[RegimeName, FlatParamsLevel] = {}
         for r in {*fixed, *flat_params} - {"edges"}:
-            out[r] = {
-                **cast("FlatParamsLevel", fixed.get(r, {})),
-                **flat_params.get(r, {}),
-            }
-        fixed_edges = cast(
-            "Mapping[RegimeName, FlatParamsLevel]", fixed.get("edges", {})
-        )
-        edges = cast(
-            "Mapping[RegimeName, FlatParamsLevel]", flat_params.get("edges", {})
-        )
+            out[r] = frozendict(
+                {
+                    **cast("FlatParamsLevel", fixed.get(r, frozendict())),
+                    **flat_params.get(r, frozendict()),
+                }
+            )
+        fixed_edges = cast("FlatParamsView", fixed.get("edges", frozendict()))
+        edges = cast("FlatParamsView", flat_params.get("edges", frozendict()))
         if fixed_edges or edges:
             out["edges"] = cast(
                 "FlatParamsLevel",
-                {
-                    r: {**fixed_edges.get(r, {}), **edges.get(r, {})}
-                    for r in {*fixed_edges, *edges}
-                },
+                frozendict(
+                    {
+                        r: frozendict(
+                            {
+                                **fixed_edges.get(r, frozendict()),
+                                **edges.get(r, frozendict()),
+                            }
+                        )
+                        for r in {*fixed_edges, *edges}
+                    }
+                ),
             )
-        return out
+        return frozendict(out)
 
     def for_period(
-        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+        self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int
     ) -> Self:
         """Return the program of the group's periods whose composition problems agree.
 
@@ -238,7 +243,7 @@ class LazyGroupProgram:
         return cast("Self", self.by_period[period])
 
     def _composition_signature(
-        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+        self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int
     ) -> Hashable:
         """Return what the composition problems of `period` depend on."""
         return tuple(
@@ -253,7 +258,7 @@ class LazyGroupProgram:
         )
 
     def read_targets(
-        self, contexts: Mapping[RegimeName, SolverBuildContext]
+        self, contexts: frozendict[RegimeName, SolverBuildContext]
     ) -> tuple[RegimeName, ...]:
         """Attach every regime's context; return the targets the group reads.
 
@@ -306,7 +311,7 @@ class LazyGroupProgram:
         period: Period,
         age: ValueND,
         flat_params: FlatParamsView,
-        states: Mapping[VarName, ValueND],
+        states: dict[VarName, ValueND],
     ) -> ScalarBool:
         """Whether the current shocks' law is invalid at some state, as GridSearch asks.
 
@@ -326,7 +331,7 @@ class LazyGroupProgram:
                 for g, _, _ in plan.bindings
             }
 
-        def valid_at(point: Mapping[VarName, ValueND]) -> ValueND:
+        def valid_at(point: dict[VarName, ValueND]) -> ValueND:
             _, _, valid = plan.realise_nodes(
                 arguments={**point, "period": period, "age": age},
                 group_params=cast("AdmittedGroupParams", group_params),
@@ -363,7 +368,9 @@ class LazyGroupProgram:
                 self.composition = build_composition(
                     root_ctx=ctx,
                     contexts=self.contexts,
-                    fixed={r: self.fixed_for(regime=r) for r in self.contexts},
+                    fixed=frozendict(
+                        {r: self.fixed_for(regime=r) for r in self.contexts}
+                    ),
                     periods=self.periods,
                     targets=self.targets,
                     budget=self.memory_budget,
@@ -418,9 +425,9 @@ class LazyGroupProgram:
         self,
         *,
         period: Period,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
-        grids: Mapping[VarName, ValueND],
+        grids: dict[VarName, ValueND],
     ) -> FloatND:
         with solving_on(regime=self.build.regime_name, grids=grids):
             return _composed_value(
@@ -435,7 +442,7 @@ class LazyGroupProgram:
         *,
         period: Period,
         age: ValueND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
         **grids: ValueND,
     ) -> tuple[FloatND, ScalarBool]:
@@ -456,10 +463,12 @@ class LazyGroupProgram:
                 grids=grids,
             )
             return (value if self.collective else value[..., None]), invalid
-        v_next = {
-            t: codegen.without_members_axis(v=v, rank=self.v_rank[t], target=t)
-            for t, v in next_regime_to_V_arr.items()
-        }
+        v_next = frozendict(
+            {
+                t: codegen.without_members_axis(v=v, rank=self.v_rank[t], target=t)
+                for t, v in next_regime_to_V_arr.items()
+            }
+        )
         value = self.program(
             period=period,
             age=age,
@@ -476,7 +485,7 @@ def _composed_value(
     *,
     built: Built,
     period: Period,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     flat_params: FlatParamsView,
 ) -> FloatND:
     """Return the root's value under its composition action's rule."""

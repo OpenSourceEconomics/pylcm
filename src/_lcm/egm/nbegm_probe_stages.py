@@ -1,6 +1,6 @@
 """Original NB host-probe numerical stages, preserving primitive evaluation order."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import jax.numpy as jnp
 from jax.typing import DTypeLike
@@ -21,7 +21,7 @@ from lcm.typing import (
 def evaluate_probe_stage[T: PytreeValue](
     *,
     function: Callable[..., T],
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
     materializer: DatedGenerationMaterializer | None,
 ) -> T:
     """Evaluate the same original stage directly or through its existing owner."""

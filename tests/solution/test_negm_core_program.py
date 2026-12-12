@@ -171,9 +171,9 @@ def _compiled_cores(
                 program=materialized,
                 # The whole-axis width, which is what the compiled call below
                 # runs at: it passes no width keyword, so every loop fuses.
-                tile_widths={
-                    axis.name: axis.extent for axis in materialized.requirements.axes
-                },
+                tile_widths=frozendict(
+                    {axis.name: axis.extent for axis in materialized.requirements.axes}
+                ),
                 input_transfer_plan=_aligned_transfer_plan(program=materialized),
             )
             producers[name] = frozendict(

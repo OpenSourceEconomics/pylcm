@@ -185,7 +185,7 @@ def test_no_budget_compiles_bootstrap_or_fixed_widths_exactly_once() -> None:
             _axis(name="outer", extent=5),
             _axis(name="inner", extent=7),
         ),
-        fixed_widths={"inner": 3},
+        fixed_widths=frozendict({"inner": 3}),
         compile_candidate=compile_candidate,
     )
 
@@ -233,7 +233,7 @@ def test_fixed_axis_is_singleton_while_other_axes_keep_their_frontier() -> None:
             _axis(name="fixed", extent=8),
             _axis(name="searched", extent=5),
         ),
-        fixed_widths={"fixed": 3},
+        fixed_widths=frozendict({"fixed": 3}),
         budget_bytes=1,
     )
 
@@ -246,7 +246,7 @@ def test_a_fixed_width_above_the_extent_is_clamped_to_the_extent() -> None:
     """A width larger than the axis extent selects the whole axis."""
     candidates = workspace_width_candidates(
         axes=(_axis(extent=8),),
-        fixed_widths={"action_product": 99},
+        fixed_widths=frozendict({"action_product": 99}),
     )
 
     assert candidates == ({"action_product": 8},)
@@ -261,7 +261,7 @@ def test_a_fixed_width_declared_by_another_program_is_ignored() -> None:
     """
     candidates = workspace_width_candidates(
         axes=(_axis(extent=8),),
-        fixed_widths={"interval": 2},
+        fixed_widths=frozendict({"interval": 2}),
     )
 
     assert candidates == ({"action_product": 4},)
@@ -347,14 +347,14 @@ def test_width_product_then_declaration_order_lexicographic_widths_rank_plans() 
 
 def test_compiler_peak_bytes_reads_the_attribute_record() -> None:
     executable = _Executable(analysis=_stats(7))
-    assert compiler_peak_bytes(compiled=executable, widths={}) == 7
+    assert compiler_peak_bytes(compiled=executable, widths=frozendict({})) == 7
 
 
 def test_compiler_peak_bytes_reads_a_real_compiled_report() -> None:
     """A JAX executable's own memory report passes the record check."""
     compiled = jax.jit(lambda values: values + 1).lower(jnp.ones(2)).compile()
     expected = cast("CompilerMemoryReport", compiled.memory_analysis())
-    assert compiler_peak_bytes(compiled=compiled, widths={}) == (
+    assert compiler_peak_bytes(compiled=compiled, widths=frozendict({})) == (
         expected.peak_memory_in_bytes
     )
 
@@ -403,7 +403,7 @@ def test_report_that_is_not_an_allocation_record_fails_closed(
     with pytest.raises(ExecutionPlanningError, match="not an allocation record"):
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"action_product": 2},
+            fixed_widths=frozendict({"action_product": 2}),
             compile_candidate=compiler,
             budget_bytes=10,
         )
@@ -434,7 +434,7 @@ def test_malformed_memory_analysis_fails_closed(analysis: SimpleNamespace) -> No
     with pytest.raises(ExecutionPlanningError, match="no valid per-device reservation"):
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"action_product": 2},
+            fixed_widths=frozendict({"action_product": 2}),
             compile_candidate=compiler,
             budget_bytes=10,
         )
@@ -449,7 +449,7 @@ def test_missing_memory_analysis_fails_closed(compiled: object) -> None:  # noqa
     with pytest.raises(ExecutionPlanningError, match="analysis is unavailable"):
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"action_product": 2},
+            fixed_widths=frozendict({"action_product": 2}),
             compile_candidate=lambda _widths: compiled,
             budget_bytes=10,
         )
@@ -462,7 +462,7 @@ def test_failing_memory_analysis_is_wrapped_with_its_cause() -> None:
     with pytest.raises(ExecutionPlanningError, match="analysis failed") as caught:
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"action_product": 2},
+            fixed_widths=frozendict({"action_product": 2}),
             compile_candidate=lambda _widths: executable,
             budget_bytes=10,
         )
@@ -519,7 +519,7 @@ def test_all_fixed_axes_compile_only_one_candidate_and_report_overbudget() -> No
                 _axis(name="outer", extent=8),
                 _axis(name="inner", extent=7),
             ),
-            fixed_widths={"outer": 3, "inner": 5},
+            fixed_widths=frozendict({"outer": 3, "inner": 5}),
             compile_candidate=compiler,
             budget_bytes=10,
         )
@@ -629,7 +629,7 @@ def test_invalid_fixed_width_is_rejected_before_compilation(
     with pytest.raises(ValueError, match="must be positive"):
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"action_product": fixed_width},
+            fixed_widths=frozendict({"action_product": fixed_width}),
             compile_candidate=lambda _widths: object(),
         )
 
@@ -639,7 +639,7 @@ def test_an_empty_fixed_width_axis_name_is_rejected_before_compilation() -> None
     with pytest.raises(TypeError, match="non-empty axis name"):
         plan_workspace(
             axes=(_axis(),),
-            fixed_widths={"": 2},
+            fixed_widths=frozendict({"": 2}),
             compile_candidate=lambda _widths: object(),
         )
 
@@ -815,7 +815,7 @@ def test_a_proposal_the_alignment_zeroes_lifts_to_the_first_aligned_width() -> N
     """A width below the alignment becomes the smallest admissible multiple of it."""
     candidates = workspace_width_candidates(
         axes=(_axis(extent=16, minimum_width=1, alignment=8),),
-        fixed_widths={"action_product": 4},
+        fixed_widths=frozendict({"action_product": 4}),
     )
 
     assert candidates == ({"action_product": 8},)
@@ -825,7 +825,7 @@ def test_a_proposal_lifted_past_the_minimum_lands_on_an_aligned_width() -> None:
     """Lifting past the floor keeps the width aligned rather than stopping at it."""
     candidates = workspace_width_candidates(
         axes=(_axis(extent=16, minimum_width=5, alignment=4),),
-        fixed_widths={"action_product": 6},
+        fixed_widths=frozendict({"action_product": 6}),
     )
 
     assert candidates == ({"action_product": 8},)
@@ -835,7 +835,7 @@ def test_an_axis_shorter_than_its_alignment_is_planned_at_its_extent() -> None:
     """With no admissible multiple below it, the extent is the only width left."""
     candidates = workspace_width_candidates(
         axes=(_axis(extent=6, minimum_width=1, alignment=8),),
-        fixed_widths={"action_product": 4},
+        fixed_widths=frozendict({"action_product": 4}),
     )
 
     assert candidates == ({"action_product": 6},)
@@ -855,7 +855,7 @@ def test_a_fixed_width_is_rounded_down_to_the_axis_alignment() -> None:
     """A fixed width the alignment does not divide is shortened, never widened."""
     candidates = workspace_width_candidates(
         axes=(_axis(extent=12, alignment=4),),
-        fixed_widths={"action_product": 7},
+        fixed_widths=frozendict({"action_product": 7}),
     )
 
     assert candidates == ({"action_product": 4},)

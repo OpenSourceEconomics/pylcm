@@ -575,12 +575,14 @@ def test_plan_rejects_missing_channel_or_mapping_path() -> None:
     transfer = _resolve_aligned(value=stored)
 
     with pytest.raises(KeyError, match="input argument"):
-        apply_value_transfer_plan(arguments={}, plan=(transfer,))
+        apply_value_transfer_plan(arguments=frozendict({}), plan=(transfer,))
     with pytest.raises(KeyError, match="mapping path"):
         apply_value_transfer_plan(
-            arguments={
-                ValueInputChannel.NEXT_REGIME_VALUE.value: {"retired": stored},
-            },
+            arguments=frozendict(
+                {
+                    ValueInputChannel.NEXT_REGIME_VALUE.value: {"retired": stored},
+                }
+            ),
             plan=(transfer,),
         )
 

@@ -452,16 +452,20 @@ def test_discrete_envelope_step_matches_brute_over_a_binary_choice() -> None:
         return liquid ** (-crra)
 
     choices = (
-        {
-            "coh_slopes": jnp.asarray([1.0]),
-            "coh_intercepts": jnp.asarray([base_yes]),
-            "breakpoints": jnp.zeros((0,)),
-        },
-        {
-            "coh_slopes": jnp.asarray([1.0]),
-            "coh_intercepts": jnp.asarray([base_no]),
-            "breakpoints": jnp.zeros((0,)),
-        },
+        frozendict(
+            {
+                "coh_slopes": jnp.asarray([1.0]),
+                "coh_intercepts": jnp.asarray([base_yes]),
+                "breakpoints": jnp.zeros((0,)),
+            }
+        ),
+        frozendict(
+            {
+                "coh_slopes": jnp.asarray([1.0]),
+                "coh_intercepts": jnp.asarray([base_no]),
+                "breakpoints": jnp.zeros((0,)),
+            }
+        ),
     )
 
     value, _marginal, _policy, choice = nbegm_discrete_envelope_step(
@@ -523,16 +527,20 @@ def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock() -> None:
         return liquid ** (-crra)
 
     choices = (
-        {
-            "coh_slopes": jnp.asarray([1.0]),
-            "coh_intercepts": jnp.asarray([base_yes]),
-            "breakpoints": jnp.zeros((0,)),
-        },
-        {
-            "coh_slopes": jnp.asarray([1.0]),
-            "coh_intercepts": jnp.asarray([base_no]),
-            "breakpoints": jnp.zeros((0,)),
-        },
+        frozendict(
+            {
+                "coh_slopes": jnp.asarray([1.0]),
+                "coh_intercepts": jnp.asarray([base_yes]),
+                "breakpoints": jnp.zeros((0,)),
+            }
+        ),
+        frozendict(
+            {
+                "coh_slopes": jnp.asarray([1.0]),
+                "coh_intercepts": jnp.asarray([base_no]),
+                "breakpoints": jnp.zeros((0,)),
+            }
+        ),
     )
 
     value, _marginal, _policy, _choice = nbegm_discrete_envelope_step(

@@ -191,7 +191,9 @@ def test_a_host_loop_leaves_the_planned_inner_width_keyword_unchanged() -> None:
             program.requirements, host_axis_names=("outer_candidate",)
         ),
     )
-    resolved = resolve_core_program(program=program, tile_widths={"action_product": 2})
+    resolved = resolve_core_program(
+        program=program, tile_widths=frozendict({"action_product": 2})
+    )
 
     assert dict(resolved.static_kwargs) == {_WIDTH_KEYWORD: 2}
 
@@ -462,7 +464,7 @@ def test_explicit_value_program_rejects_wrong_lowered_metadata_before_compile(
         donation_candidates=(),
         disposition_reason="test_dense_route",
     )
-    resolved = resolve_core_program(program=program, tile_widths={})
+    resolved = resolve_core_program(program=program, tile_widths=frozendict({}))
     lowered = jax.jit(resolved.function).lower(**resolved.arguments)
 
     with pytest.raises(TypeError, match=message):
@@ -557,7 +559,7 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
 
     resolved = resolve_core_program(
         program=materialized,
-        tile_widths={"action_product": 3, "cell": 3},
+        tile_widths=frozendict({"action_product": 3, "cell": 3}),
         input_transfer_plan=_resolve_value_input_transfer_plan(
             program=materialized,
             source_value_template=next_V["alive"],
@@ -607,7 +609,9 @@ def test_ev1_grid_search_plans_cells_with_canonical_action_reduction() -> None:
 
     resolved = resolve_core_program(
         program=materialized,
-        tile_widths={axis.name: axis.extent for axis in program.requirements.axes},
+        tile_widths=frozendict(
+            {axis.name: axis.extent for axis in program.requirements.axes}
+        ),
         input_transfer_plan=_resolve_value_input_transfer_plan(
             program=materialized,
             source_value_template=next_V["alive"],
@@ -629,10 +633,10 @@ def test_resolver_binds_width_without_adding_a_dynamic_argument() -> None:
         program.function(**program.arguments)
 
     resolved_three = resolve_core_program(
-        program=program, tile_widths={"action_product": 3}
+        program=program, tile_widths=frozendict({"action_product": 3})
     )
     resolved_four = resolve_core_program(
-        program=program, tile_widths={"action_product": 4}
+        program=program, tile_widths=frozendict({"action_product": 4})
     )
 
     assert isinstance(resolved_three, ResolvedCoreProgram)
@@ -668,7 +672,9 @@ def test_each_resolution_checks_the_current_partial_signature() -> None:
     """A changed callable signature is checked when a new resolution begins."""
     function = functools.partial(_hard_max_core)
     program = replace(_program(), function=function)
-    resolved = resolve_core_program(program=program, tile_widths={"action_product": 2})
+    resolved = resolve_core_program(
+        program=program, tile_widths=frozendict({"action_product": 2})
+    )
     assert resolved.function is function
     assert_array_equal(
         resolved.function(**resolved.arguments, **resolved.static_kwargs), 9.0
@@ -680,7 +686,9 @@ def test_each_resolution_checks_the_current_partial_signature() -> None:
         inspect.Signature([inspect.Parameter("first", inspect.Parameter.KEYWORD_ONLY)]),
     )
     with pytest.raises(TypeError, match="not accepted by the core function"):
-        resolve_core_program(program=program, tile_widths={"action_product": 3})
+        resolve_core_program(
+            program=program, tile_widths=frozendict({"action_product": 3})
+        )
 
 
 def test_candidate_resolutions_preserve_width_order_identity_and_values() -> None:
@@ -722,7 +730,9 @@ def test_a_host_driven_program_declares_no_execution_axis() -> None:
     )
 
     with pytest.raises(ValueError, match=r"Execution axes are for planned"):
-        resolve_core_program(program=program, tile_widths={"action_product": 2})
+        resolve_core_program(
+            program=program, tile_widths=frozendict({"action_product": 2})
+        )
 
 
 @pytest.mark.parametrize(
@@ -766,11 +776,11 @@ def test_the_specialization_key_separates_the_two_x64_arithmetic_profiles() -> N
     try:
         jax.config.update("jax_enable_x64", False)  # noqa: FBT003
         without_x64 = resolve_core_program(
-            program=_program(), tile_widths={"action_product": 3}
+            program=_program(), tile_widths=frozendict({"action_product": 3})
         ).specialization_key
         jax.config.update("jax_enable_x64", True)  # noqa: FBT003
         with_x64 = resolve_core_program(
-            program=_program(), tile_widths={"action_product": 3}
+            program=_program(), tile_widths=frozendict({"action_product": 3})
         ).specialization_key
     finally:
         jax.config.update("jax_enable_x64", original)
@@ -807,7 +817,7 @@ def test_unbudgeted_width_candidate_is_the_fixed_width() -> None:
     """A fixed axis width is the sole unbudgeted candidate."""
     candidates = workspace_width_candidates(
         axes=_program().requirements.axes,
-        fixed_widths={"action_product": 3},
+        fixed_widths=frozendict({"action_product": 3}),
     )
 
     assert candidates == ({"action_product": 3},)
@@ -829,7 +839,7 @@ def test_resolver_rejects_invalid_planner_widths(
     with pytest.raises(ValueError, match=message):
         resolve_core_program(
             program=_program(),
-            tile_widths={"action_product": tile_width},
+            tile_widths=frozendict({"action_product": tile_width}),
         )
 
 
@@ -886,7 +896,7 @@ def test_resolver_rejects_invalid_canonical_product_declarations(
                     coordinate_extents=coordinate_extents,
                 )
             ),
-            tile_widths={"action_product": 1},
+            tile_widths=frozendict({"action_product": 1}),
         )
 
 
@@ -904,7 +914,7 @@ def test_resolver_rejects_a_non_canonical_product_order() -> None:
     with pytest.raises(ValueError, match=r"canonical.*c"):
         resolve_core_program(
             program=_program(axis=axis),
-            tile_widths={"action_product": 1},
+            tile_widths=frozendict({"action_product": 1}),
         )
 
 
@@ -921,7 +931,7 @@ def test_resolver_rejects_invalid_widths(*, width: int, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         resolve_core_program(
             program=_program(),
-            tile_widths={"action_product": width},
+            tile_widths=frozendict({"action_product": width}),
         )
 
 
@@ -929,7 +939,7 @@ def test_resolver_rejects_a_width_for_an_unknown_axis() -> None:
     with pytest.raises(ValueError, match=r"unknown.*axis"):
         resolve_core_program(
             program=_program(),
-            tile_widths={"other": 2},
+            tile_widths=frozendict({"other": 2}),
         )
 
 
@@ -943,7 +953,7 @@ def test_resolver_rejects_a_dynamic_argument_colliding_with_the_width() -> None:
     with pytest.raises(ValueError, match=r"width keyword.*arguments"):
         resolve_core_program(
             program=_program(arguments=arguments),
-            tile_widths={"action_product": 3},
+            tile_widths=frozendict({"action_product": 3}),
         )
 
 
@@ -964,7 +974,7 @@ def test_resolver_rejects_reduction_with_an_unhashable_semantic_key() -> None:
     with pytest.raises(TypeError, match=r"semantic_key.*hashable"):
         resolve_core_program(
             program=_program(axis=axis),
-            tile_widths={"action_product": 1},
+            tile_widths=frozendict({"action_product": 1}),
         )
 
 

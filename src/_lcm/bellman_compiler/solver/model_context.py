@@ -47,7 +47,7 @@ from lcm.typing import (
 )
 
 # Every target's state-grid values, None where a grid cannot be materialized.
-type TargetGrids = Mapping[RegimeName, Mapping[VarName, HostArray | None]]
+type TargetGrids = frozendict[RegimeName, frozendict[VarName, HostArray | None]]
 
 
 # ------------------------------------------------------------------------- deciding
@@ -262,20 +262,27 @@ def target_grid_values(*, build: SolverBuildContext, period: int) -> TargetGrids
 
     The targets' grids in `period + 1`, materialized at build, outside any trace.
     """
-    return {
-        t: {
-            k: grid_values(g)
-            for k, g in {**info.discrete_states, **info.continuous_states}.items()
+    return frozendict(
+        {
+            t: frozendict(
+                {
+                    k: grid_values(g)
+                    for k, g in {
+                        **info.discrete_states,
+                        **info.continuous_states,
+                    }.items()
+                }
+            )
+            for t, info in target_infos(build=build, period=period + 1).items()
         }
-        for t, info in target_infos(build=build, period=period + 1).items()
-    }
+    )
 
 
 def solver_model_context(
     *,
     build: SolverBuildContext,
     flat: FlatParamsView,
-    fixed: Mapping[QualifiedName, ParamsLeaf],
+    fixed: frozendict[QualifiedName, ParamsLeaf],
     target_grids: TargetGrids,
     period: int,
 ) -> ModelContext:
@@ -300,14 +307,20 @@ def solver_model_context(
     for target in build.regimes_to_active_periods:
         info = infos.get(target)
         if info is None:  # a stateless target (e.g. `dead`)
-            targets[target] = TargetContext(state_names=(), grids={}, grid_objects={})
+            targets[target] = TargetContext(
+                state_names=(), grids=frozendict(), grid_objects=frozendict()
+            )
             continue
         targets[target] = TargetContext(
             state_names=tuple(info.state_names),
-            grids={
-                k: v for k, v in target_grids.get(target, {}).items() if v is not None
-            },
-            grid_objects={**info.discrete_states, **info.continuous_states},
+            grids=frozendict(
+                {
+                    k: v
+                    for k, v in target_grids.get(target, frozendict()).items()
+                    if v is not None
+                }
+            ),
+            grid_objects=frozendict({**info.discrete_states, **info.continuous_states}),
             members=tuple(build.user_regimes[target].members),
         )
     return ModelContext(
@@ -322,13 +335,15 @@ def solver_model_context(
         current_plan=build.current_iid_plans.get(period),
         state_names=tuple(sas.state_names),
         action_names=tuple(sas.action_names),
-        grids={
-            **{k: np.asarray(v) for k, v in states.items()},
-            **{k: np.asarray(v) for k, v in sas.actions.items()},
-        },
+        grids=frozendict(
+            {
+                **{k: np.asarray(v) for k, v in states.items()},
+                **{k: np.asarray(v) for k, v in sas.actions.items()},
+            }
+        ),
         fixed=fixed,
         terminal=terminal,
-        targets=targets,
+        targets=frozendict(targets),
         flat=flat,
         ages=jnp.asarray(np.asarray(build.ages.values)),
         # the regime's effective aggregator (the processed one wraps the user's)

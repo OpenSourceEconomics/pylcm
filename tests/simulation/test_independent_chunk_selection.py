@@ -84,7 +84,7 @@ def _selector(
 
     def no_cartesian(
         **kwargs: Unpack[WidthCandidateInputs],
-    ) -> tuple[workspace_planning.Mapping[str, int], ...]:
+    ) -> tuple[frozendict[str, int], ...]:
         assert kwargs["budget_bytes"] is None
         return original_widths(**kwargs)
 

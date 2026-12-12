@@ -13,7 +13,6 @@ therefore means "this pattern was not found", not "nothing is materialised".
 
 import dataclasses
 import re
-from collections.abc import Mapping
 from enum import Enum
 
 _HLO_COMPUTATION = re.compile(r"^(?:ENTRY\s+)?%(?P<name>[^\s(]+)\s+\(.*\{\s*$")
@@ -51,7 +50,7 @@ class ReduceFusionVerdict(Enum):
     """The fusion, or the origin of one of its tables, was not read completely."""
 
 
-def classify_reduce_fusions(hlo_text: str) -> Mapping[str, ReduceFusionVerdict]:
+def classify_reduce_fusions(hlo_text: str) -> frozendict[str, ReduceFusionVerdict]:
     """Classify each reduce fusion of an optimized HLO module by its gather tables.
 
     A reduce fusion is `MATERIALISED_GATHER` when one of its gathers reads its
@@ -126,9 +125,9 @@ class _HloInstruction:
 class _HloModule:
     """The computations of an optimized HLO module and their root instructions."""
 
-    computations: Mapping[str, Mapping[str, _HloInstruction]]
+    computations: frozendict[str, frozendict[str, _HloInstruction]]
     """Instructions of each computation, by name."""
-    roots: Mapping[str, str]
+    roots: frozendict[str, str]
     """Name of each computation's root instruction."""
     incomplete: frozenset[str]
     """Computations with a line the parser did not recognise, or without a root."""
@@ -173,8 +172,10 @@ class _HloModule:
             msg = "The HLO text has no recognised entry computation."
             raise UnrecognisedHloError(msg)
         return cls(
-            computations=computations,
-            roots=roots,
+            computations=frozendict(
+                {name: frozendict(body) for name, body in computations.items()}
+            ),
+            roots=frozendict(roots),
             incomplete=frozenset(incomplete | (set(computations) - set(roots))),
         )
 
@@ -212,7 +213,7 @@ class _HloModule:
         self,
         *,
         gather: _HloInstruction,
-        body: Mapping[str, _HloInstruction],
+        body: frozendict[str, _HloInstruction],
         call: _HloInstruction,
         caller: str,
     ) -> ReduceFusionVerdict:
@@ -276,7 +277,7 @@ class _HloModule:
 
 
 def _producer(
-    *, name: str, instructions: Mapping[str, _HloInstruction], index: int | None
+    *, name: str, instructions: frozendict[str, _HloInstruction], index: int | None
 ) -> tuple[_HloInstruction | None, int | None]:
     """Follow views and tuple projections from `name` to the producing instruction.
 

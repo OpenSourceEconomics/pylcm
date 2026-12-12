@@ -61,15 +61,15 @@ type _TemplateNode = str | Mapping[str, _TemplateNode]
 
 
 class _InventoryKwargs(TypedDict):
-    waves_by_period: Mapping[int, tuple[tuple[footprint.ScheduledUnit, ...], ...]]
-    fold_dispatches: Mapping[
+    waves_by_period: frozendict[int, tuple[tuple[footprint.ScheduledUnit, ...], ...]]
+    fold_dispatches: frozendict[
         tuple[int, backward_induction.RegimeName, backward_induction.RegimeName],
         Hashable,
     ]
     ledger: backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, ValueArtifactAddress
     ]
-    footprints: Mapping[Hashable, footprint.ArtifactFootprint]
+    footprints: frozendict[Hashable, footprint.ArtifactFootprint]
 
 
 # Points of the wealth grid, so one regime value is this many elements.

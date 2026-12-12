@@ -468,10 +468,12 @@ def test_default_interval_stream_preserves_the_dense_period(
     resolved = resolve_core_program(
         program=materialized,
         input_transfer_plan=_aligned_transfer_plan(program=materialized),
-        tile_widths={
-            axis.name: bootstrap_width(extent=axis.extent)
-            for axis in materialized.requirements.axes
-        },
+        tile_widths=frozendict(
+            {
+                axis.name: bootstrap_width(extent=axis.extent)
+                for axis in materialized.requirements.axes
+            }
+        ),
     )
     streamed = jax.jit(partial(resolved.function, **resolved.static_kwargs))(
         **resolved.arguments

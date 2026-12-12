@@ -424,7 +424,9 @@ class EGM(OneMarginSolver):
         # evaluations establishes an identity between the nodes.
         all_state_nodes = state_grids[liquid_state].to_jax()
         resources_at_nodes = _call_with_varied(
-            func=composed_resources, fixed={}, varied={liquid_state: all_state_nodes}
+            func=composed_resources,
+            fixed=frozendict({}),
+            varied=frozendict({liquid_state: all_state_nodes}),
         )
         disagreeing = ~jnp.isclose(
             jnp.asarray(resources_at_nodes), all_state_nodes, rtol=rtol, atol=atol
@@ -446,11 +448,13 @@ class EGM(OneMarginSolver):
             for action_value in action_sample:
                 actual = _call_with_varied(
                     func=composed_post,
-                    fixed={},
-                    varied={
-                        liquid_state: state_value,
-                        consumption_action: action_value,
-                    },
+                    fixed=frozendict({}),
+                    varied=frozendict(
+                        {
+                            liquid_state: state_value,
+                            consumption_action: action_value,
+                        }
+                    ),
                 )
                 expected = state_value - action_value
                 if not _isclose(actual=actual, expected=expected, rtol=rtol, atol=atol):

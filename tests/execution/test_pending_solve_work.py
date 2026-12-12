@@ -178,7 +178,9 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
         )
         .compile()
     )
-    kept_paths = compiler_input_paths(compiled=compiled, arguments={"value": original})
+    kept_paths = compiler_input_paths(
+        compiled=compiled, arguments=frozendict({"value": original})
+    )
     assert bool(kept_paths) is keep
     transfer = resolve_value_transfer(
         target=ValueArtifactAddress(
@@ -203,7 +205,7 @@ def _exercise_copy(  # noqa: PLR0915 -- one real transfer/dispatch/lifetime witn
     cache = (
         PeriodTransferCache(
             registry=BufferRegistry(),
-            consumer_counts={cache_key: 2},
+            consumer_counts=frozendict({cache_key: 2}),
             pending_outputs=outputs,
             before_delete=owner.before_delete,
         )

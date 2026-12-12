@@ -198,9 +198,9 @@ def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
         function=_reader_body,
         argument_builder=_StateOnly(),
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "scalar": InternalInputRef(producer="source", label="scalar")
-            }
+            internal_inputs=frozendict(
+                {"scalar": InternalInputRef(producer="source", label="scalar")}
+            )
         ),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,

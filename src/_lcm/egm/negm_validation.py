@@ -66,7 +66,6 @@ savings-stage functions — e.g. a non-additively-separable utility cross-term i
 
 import functools
 import inspect
-from collections.abc import Mapping
 from typing import cast
 
 import jax.numpy as jnp
@@ -406,11 +405,13 @@ def _fail_if_outer_law_reads_the_inner_margin(
     inner = solver.inner
     inner_margin_names = {inner.continuous_action, inner.post_decision_function}
     opaque_functions = _without(functions=functions, names={solver.outer_post_decision})
-    sibling_laws = {
-        f"next_{state_name}": value
-        for state_name, value in user_regime.state_transitions.items()
-        if state_name != solver.outer_state
-    }
+    sibling_laws = frozendict(
+        {
+            f"next_{state_name}": value
+            for state_name, value in user_regime.state_transitions.items()
+            if state_name != solver.outer_state
+        }
+    )
     for label, transition_func in _transition_variants(value=law):
         ancestors = _ancestors_through_sibling_laws(
             functions=opaque_functions,
@@ -436,9 +437,9 @@ def _fail_if_outer_law_reads_the_inner_margin(
 
 def _ancestors_through_sibling_laws(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_func: UserFunction,
-    sibling_laws: Mapping[TransitionFunctionName, StateTransitionEntry],
+    sibling_laws: frozendict[TransitionFunctionName, StateTransitionEntry],
 ) -> frozenset[str]:
     """Ancestors of a law of motion, following the other laws it reads.
 
@@ -567,7 +568,7 @@ def _fail_if_utility_couples_action_and_outer_margin(
 def _utility_at_action_and_outer(
     *,
     utility_func: UserFunction,
-    fixed: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    fixed: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     action_name: FunctionName,
     outer_name: FunctionName,
     consumption: ScalarFloat,
@@ -577,7 +578,7 @@ def _utility_at_action_and_outer(
     return _call_with_varied(
         func=utility_func,
         fixed=fixed,
-        varied={action_name: consumption, outer_name: outer},
+        varied=frozendict({action_name: consumption, outer_name: outer}),
     )
 
 

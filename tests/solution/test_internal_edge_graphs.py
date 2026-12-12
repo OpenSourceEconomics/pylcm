@@ -330,7 +330,7 @@ def _program(
     name: str,
     function: Callable[..., PytreeValue],
     builder: CoreArgumentBuilder,
-    internal_inputs: Mapping[str, InternalInputRef],
+    internal_inputs: frozendict[str, InternalInputRef],
     internal_outputs: tuple[InternalOutputSpec, ...],
     output_roles: OutputRoleTree,
     planned: bool,
@@ -380,13 +380,15 @@ def _chain(*, depth: int, planned: bool, reverse: bool) -> Mapping[str, CoreProg
             ),
             builder=_StateArguments(planned=planned) if is_root else _NoArguments(),
             internal_inputs=(
-                {}
+                frozendict()
                 if is_root
-                else {
-                    "upstream": InternalInputRef(
-                        producer=f"p{index - 1}", label="value"
-                    )
-                }
+                else frozendict(
+                    {
+                        "upstream": InternalInputRef(
+                            producer=f"p{index - 1}", label="value"
+                        )
+                    }
+                )
             ),
             internal_outputs=(InternalOutputSpec(label="value", path=()),),
             output_roles=VALUE,
@@ -403,7 +405,7 @@ def _fork_join() -> Mapping[str, CoreProgram]:
         name="root",
         function=_root_body,
         builder=_StateArguments(planned=False),
-        internal_inputs={},
+        internal_inputs=frozendict({}),
         internal_outputs=(InternalOutputSpec(label="value", path=()),),
         output_roles=VALUE,
         planned=False,
@@ -413,9 +415,9 @@ def _fork_join() -> Mapping[str, CoreProgram]:
             name=name,
             function=function,
             builder=_NoArguments(),
-            internal_inputs={
-                "upstream": InternalInputRef(producer="root", label="value")
-            },
+            internal_inputs=frozendict(
+                {"upstream": InternalInputRef(producer="root", label="value")}
+            ),
             internal_outputs=(InternalOutputSpec(label="value", path=()),),
             output_roles=VALUE,
             planned=False,
@@ -426,10 +428,12 @@ def _fork_join() -> Mapping[str, CoreProgram]:
         name="join",
         function=_join_body,
         builder=_NoArguments(),
-        internal_inputs={
-            "left": InternalInputRef(producer="left", label="value"),
-            "right": InternalInputRef(producer="right", label="value"),
-        },
+        internal_inputs=frozendict(
+            {
+                "left": InternalInputRef(producer="left", label="value"),
+                "right": InternalInputRef(producer="right", label="value"),
+            }
+        ),
         internal_outputs=(),
         output_roles=VALUE,
         planned=False,
@@ -443,7 +447,7 @@ def _two_labels() -> Mapping[str, CoreProgram]:
         name="pair",
         function=_pair_body,
         builder=_StateArguments(planned=False),
-        internal_inputs={},
+        internal_inputs=frozendict({}),
         internal_outputs=(
             InternalOutputSpec(label="value", path=(0,)),
             InternalOutputSpec(label="carry", path=(1,)),
@@ -455,10 +459,12 @@ def _two_labels() -> Mapping[str, CoreProgram]:
         name="sum",
         function=_pair_consumer,
         builder=_NoArguments(),
-        internal_inputs={
-            "first": InternalInputRef(producer="pair", label="value"),
-            "second": InternalInputRef(producer="pair", label="carry"),
-        },
+        internal_inputs=frozendict(
+            {
+                "first": InternalInputRef(producer="pair", label="value"),
+                "second": InternalInputRef(producer="pair", label="carry"),
+            }
+        ),
         internal_outputs=(),
         output_roles=VALUE,
         planned=False,
@@ -472,7 +478,7 @@ def _nested_path() -> Mapping[str, CoreProgram]:
         name="nested",
         function=_nested_body,
         builder=_StateArguments(planned=False),
-        internal_inputs={},
+        internal_inputs=frozendict({}),
         internal_outputs=(InternalOutputSpec(label="deep", path=(1, "inner", "deep")),),
         output_roles=(
             VALUE,
@@ -484,7 +490,9 @@ def _nested_path() -> Mapping[str, CoreProgram]:
         name="reader",
         function=_nested_consumer,
         builder=_NoArguments(),
-        internal_inputs={"deep": InternalInputRef(producer="nested", label="deep")},
+        internal_inputs=frozendict(
+            {"deep": InternalInputRef(producer="nested", label="deep")}
+        ),
         internal_outputs=(),
         output_roles=VALUE,
         planned=False,
