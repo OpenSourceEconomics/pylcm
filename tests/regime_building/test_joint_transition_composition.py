@@ -523,11 +523,23 @@ def test_callable_phased_support_keeps_one_static_schema() -> None:
         )
 
 
-@pytest.mark.parametrize("hash_seed", [0, 1, 2])
-def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
-    hash_seed: int,
+@pytest.mark.parametrize(
+    ("written_order", "hash_seed"),
+    [
+        (("alpha", "beta", "gamma"), 0),
+        (("beta", "alpha", "gamma"), 1),
+        (("alpha", "gamma", "beta"), 2),
+    ],
+)
+def test_joint_lottery_axes_follow_the_target_state_layout(
+    *, written_order: tuple[str, str, str], hash_seed: int
 ) -> None:
-    """Independent joint lotteries retain their declared node order in each process."""
+    """Joint lotteries are ordered by the target's state layout, not as written.
+
+    Each kernel takes the position of its earliest output among the target's
+    states (`g`, `a`, `b`), so `gamma`, `alpha`, `beta` in every written order of
+    `joint_transitions` and under every hash seed.
+    """
     root = Path(__file__).resolve().parents[2]
     script = textwrap.dedent("""
         import json
@@ -556,6 +568,17 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
             return jnp.asarray([0.25, 0.75])
         def p3() -> FloatND:
             return jnp.asarray([0.25, 0.25, 0.5])
+        kernels = {
+            'gamma': JointTransition(support_size=4,
+                support=jnp.arange(4, dtype=float), probabilities=p4,
+                outputs={'g': gamma_output}),
+            'alpha': JointTransition(support_size=2,
+                support=jnp.arange(2, dtype=float), probabilities=p2,
+                outputs={'a': alpha_output}),
+            'beta': JointTransition(support_size=3,
+                support=jnp.arange(3, dtype=float), probabilities=p3,
+                outputs={'b': beta_output}),
+        }
         observed = []
         original = Q_and_F._build_target_continuation
         def observe(**kwargs: Any) -> Any:
@@ -571,15 +594,7 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
                     'source': Regime(
                         functions={'utility': lambda: 0.0},
                         joint_transitions={'target': {
-                            'gamma': JointTransition(support_size=4,
-                                support=jnp.arange(4, dtype=float), probabilities=p4,
-                                outputs={'g': gamma_output}),
-                            'alpha': JointTransition(support_size=2,
-                                support=jnp.arange(2, dtype=float), probabilities=p2,
-                                outputs={'a': alpha_output}),
-                            'beta': JointTransition(support_size=3,
-                                support=jnp.arange(3, dtype=float), probabilities=p3,
-                                outputs={'b': beta_output}),
+                            name: kernels[name] for name in WRITTEN_ORDER
                         }},
                     ),
                     'target': Regime(
@@ -601,7 +616,15 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
     pixi = shutil.which("pixi")
     assert pixi is not None
     completed = subprocess.run(  # noqa: S603 - fixed, repository-owned test script
-        [pixi, "run", "-e", "tests-cpu", "python", "-c", script],
+        [
+            pixi,
+            "run",
+            "-e",
+            "tests-cpu",
+            "python",
+            "-c",
+            f"WRITTEN_ORDER = {written_order!r}\n{script}",
+        ],
         cwd=root,
         env={
             **os.environ,
@@ -624,6 +647,7 @@ def test_joint_lottery_axes_follow_declaration_order_across_hash_seeds(
     observed = json.loads(lines[0].removeprefix("LOTTERY_AXES="))
     assert observed, "The public model must construct a target continuation"
     assert all(order == ["gamma", "alpha", "beta"] for order in observed), (
+        written_order,
         hash_seed,
         observed,
     )

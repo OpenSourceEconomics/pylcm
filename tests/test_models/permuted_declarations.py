@@ -2,8 +2,9 @@
 
 A mapping carries names and no order, so the order in which a model's `regimes`
 and `shocks`, the `shocks` of each `ShockGroup`, and each regime's `states`,
-`state_transitions`, `actions` and the `utilities` of a `CollectiveUtility`, are
-written must not change any result. `build_permuted` calls an unchanged model
+`state_transitions`, `actions`, `joint_transitions` (its targets and each
+target's kernels) and the `utilities` of a `CollectiveUtility`, are written must
+not change any result. `build_permuted` calls an unchanged model
 factory and rewrites those mappings in the `Model(...)` call it makes. The order
 of the members (`CollectiveUtility.tie_order`) and of the shocks inside one
 `ShockGroup` (`ShockGroup.order`) is named by the API and left alone.
@@ -71,6 +72,12 @@ def _permuted_regime(*, regime: Regime, order: KeyOrder) -> Regime:
         states=_permuted(mapping=regime.states, order=order),
         state_transitions=_permuted(mapping=regime.state_transitions, order=order),
         actions=_permuted(mapping=regime.actions, order=order),
+        joint_transitions={
+            target: _permuted(mapping=kernels, order=order)
+            for target, kernels in _permuted(
+                mapping=regime.joint_transitions, order=order
+            ).items()
+        },
         functions={
             name: replace(
                 function, utilities=_permuted(mapping=function.utilities, order=order)

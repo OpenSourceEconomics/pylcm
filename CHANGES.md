@@ -52,6 +52,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The leading axes of an `AdditiveShockTransition`'s averaged value follow the order
   in which the shock's signatures declare its conditioners, not the order in which the
   `conditioners` keys are written.
+- The draws of several `JointTransition` kernels toward one target are ordered by the
+  target's states: each kernel takes the place of its earliest output in the target's
+  state order. The order in which the kernels are written in `joint_transitions` no
+  longer means anything. Results of a model with several joint kernels toward one
+  target can move in the last bits.
 
 ### A collective regime names its member order
 

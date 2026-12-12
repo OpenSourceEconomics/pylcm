@@ -4625,6 +4625,12 @@ def _prepare_numerical_solution_phase(
         nested_transitions=nested_transitions,
         all_grids=all_grids,
         state_grids=state_grids,
+        state_order_by_regime=frozendict(
+            {
+                name: info.state_names
+                for name, info in regime_to_v_interpolation_info.items()
+            }
+        ),
         regime_params_template=regime_params_template,
         edge_params_template=edge_params_template,
         variables=variables,
@@ -5935,6 +5941,12 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         nested_transitions=nested_transitions,
         all_grids=all_grids,
         state_grids=state_grids,
+        state_order_by_regime=frozendict(
+            {
+                name: info.state_names
+                for name, info in regime_to_v_interpolation_info.items()
+            }
+        ),
         regime_params_template=regime_params_template,
         edge_params_template=edge_params_template,
         variables=variables,
@@ -6879,6 +6891,7 @@ def _process_regime_core(
     nested_transitions: _TransitionBundles,
     all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
+    state_order_by_regime: frozendict[RegimeName, tuple[StateName, ...]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
     variables: Variables,
@@ -6917,6 +6930,8 @@ def _process_regime_core(
             processing.
         all_grids: Immutable mapping of regime names to Grid spec objects.
         state_grids: Immutable mapping of regime names to their state grids.
+        state_order_by_regime: Each regime's states in the order of its value
+            array's axes.
         regime_params_template: The regime's parameter template.
         variables: States and actions of the regime with kind/topology/process tags.
         post_decision_shocks: The post-decision shocks of this regime. They are no
@@ -7277,6 +7292,7 @@ def _process_regime_core(
             (*carried_process_grids, *entered_process_grids)
         ),
         joint_transitions=joint_transitions,
+        state_order_by_regime=state_order_by_regime,
         phase_name=phase_name,
         original_lottery_layouts=frozendict(original_lottery_layouts),
         source_draws=frozenset(source_draw_grids),
@@ -7653,12 +7669,16 @@ def _build_transition_plans(
     explicit_entry_processes: frozenset[tuple[RegimeName, ProcessName]],
     support_index_processes: frozenset[tuple[RegimeName, ProcessName]],
     joint_transitions: frozendict[RegimeName, frozendict[str, JointTransition]],
+    state_order_by_regime: frozendict[RegimeName, tuple[StateName, ...]],
     phase_name: PhaseName,
     original_lottery_layouts: frozendict[str, OriginalLotteryLayout] = frozendict({}),
     source_draws: frozenset[tuple[RegimeName, ProcessName]] = frozenset(),
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
 ) -> TargetTransitionPlans:
     """Lower ordinary and joint declarations into complete target-edge plans.
+
+    `state_order_by_regime` holds each regime's states in the order of its value
+    array's axes; it orders the lotteries toward a target, see `_lottery_order`.
 
     `source_draws` names the `(target, process)` pairs whose draw is taken from
     the source's process inside the transition: a law toward `target` reads it,
@@ -7885,8 +7905,92 @@ def _build_transition_plans(
                 {state_name: outputs[state_name] for state_name in output_order}
             ),
             output_order=output_order,
+            lottery_order=_lottery_order(
+                target=target,
+                bundle_lotteries=tuple(name for name in bundle if name in lotteries),
+                lotteries=frozendict(lotteries),
+                joint_kernels=joint_kernels,
+                state_order=state_order_by_regime.get(target, ()),
+                grids=all_grids.get(target, frozendict({})),
+            ),
         )
     return frozendict(plans)
+
+
+def _lottery_order(
+    *,
+    target: RegimeName,
+    bundle_lotteries: tuple[str, ...],
+    lotteries: frozendict[str, TransitionLotteryInfo],
+    joint_kernels: frozendict[str, JointTransition],
+    state_order: tuple[StateName, ...],
+    grids: frozendict[StateOrActionName, Grid],
+) -> tuple[str, ...]:
+    """Name the lotteries toward `target` in the order of their continuation axes.
+
+    1. The draws of the source's Markov laws, as the target's bundle holds them:
+       in the written order of the source's `state_transitions`, a law for every
+       target before one written per target.
+    2. The draws of the target's processes, in the target's state order.
+    3. The joint kernels, each at the place of its earliest output in the
+       target's state order, so the written order of `joint_transitions` does
+       not matter.
+    4. The draws local to the transition, as the target's bundle holds them.
+
+    Raises:
+        ModelInitializationError: If two joint kernels toward `target` set no
+            state of the target's value array, so nothing orders them.
+
+    """
+    markov = tuple(
+        name
+        for name in bundle_lotteries
+        if lotteries[name].support_origin is SupportOrigin.TARGET_GRID
+        and not isinstance(
+            grids.get(name.removeprefix("next_")), _ContinuousStochasticProcess
+        )
+    )
+    processes = tuple(
+        f"next_{state}"
+        for state in state_order
+        if f"next_{state}" in lotteries
+        and isinstance(grids.get(state), _ContinuousStochasticProcess)
+    )
+    positions = {
+        kernel_name: min(
+            (
+                state_order.index(state)
+                for state in kernel.outputs
+                if state in state_order
+            ),
+            default=len(state_order),
+        )
+        for kernel_name, kernel in joint_kernels.items()
+    }
+    unplaced = [
+        name for name, position in positions.items() if position == len(state_order)
+    ]
+    if len(unplaced) > 1:
+        msg = (
+            f"The joint kernels {sorted(unplaced)} toward regime '{target}' set no "
+            "state of its value array, so their draws have no order; merge them "
+            "into one kernel."
+        )
+        raise ModelInitializationError(msg)
+    joint = tuple(sorted(joint_kernels, key=positions.__getitem__))
+    local = tuple(
+        name
+        for name in bundle_lotteries
+        if lotteries[name].support_origin is SupportOrigin.SOURCE_PROCESS
+    )
+    order = (*markov, *processes, *joint, *local)
+    if len(order) != len(lotteries) or frozenset(order) != frozenset(lotteries):
+        msg = (
+            f"The lottery axes {order} toward regime '{target}' do not name its "
+            f"lotteries {sorted(lotteries)} once each."
+        )
+        raise ModelInitializationError(msg)
+    return order
 
 
 def _process_next_regime_cells(

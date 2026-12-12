@@ -33,13 +33,14 @@ _TRANSITION_FILE = '9af6d48d9a3097d21b446dbd589b63fec9dc5e47869868ede3f0a868d6b7
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
 # fourth takes the regime names as a set; the fifth annotates its laws as
-# `frozendict`.
+# `frozendict`; the sixth annotates the keyword arguments `_read` takes as a `dict`.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
     'dae75a4b903e91ad8a464146c5bef71d4b9320a8cf408c4f9a9c63e30b737774',
     'e9ccb9f3112256835793d6fee7f64652741b9ba703bb06de2a38274ff044e008',
     '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
+    '9f309d2ca2ae5f452ba763fd8aafc2bdbad297a03a81e897536b6d25834ca6df',
 )
 _AUTHORITIES = {
     '_lcm.regime_building.schedules._PeriodDispatch': (

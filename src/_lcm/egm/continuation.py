@@ -3287,10 +3287,10 @@ def _child_draw_reads(
 
     """
     plan = transition_plans[target]
-    lottery_names = tuple(name for name in bundle if plan.is_lottery(name))
+    lottery_names = plan.lottery_order
     local = tuple(
         lottery
-        for lottery in plan.lotteries.values()
+        for lottery in (plan.lotteries[name] for name in lottery_names)
         if lottery.lifetime is LotteryLifetime.TRANSITION_LOCAL
         and lottery.support_provider_name is not None
     )

@@ -19,6 +19,7 @@ from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building import Q_and_F as q_and_f
 from _lcm.regime_building.next_state import _create_continuous_stochastic_next_func
 from _lcm.regime_building.processing import _get_weights_func_for_process
+from _lcm.transition_plans import TargetTransitionPlans
 from _lcm.typing import (
     ArrayTree,
     EconFunctionsMapping,
@@ -1159,6 +1160,7 @@ def test_process_edges_build_one_reusable_corner_program(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
@@ -1174,6 +1176,7 @@ def test_process_edges_build_one_reusable_corner_program(
         result = original(
             functions=functions,
             period_targets=period_targets,
+            transition_plans=transition_plans,
             phase=phase,
             build=counted,
         )
@@ -1210,12 +1213,17 @@ def test_process_edge_program_builds_each_target_twice(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
         before = target_builds
         result = original_edges(
-            functions=functions, period_targets=period_targets, phase=phase, build=build
+            functions=functions,
+            period_targets=period_targets,
+            transition_plans=transition_plans,
+            phase=phase,
+            build=build,
         )
         if phase == "simulation" and set(period_targets) == {"left", "right"}:
             observations.append(target_builds - before)
@@ -1268,11 +1276,16 @@ def test_linear_process_edges_read_only_each_targets_local_corners(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
         result = original_edges(
-            functions=functions, period_targets=period_targets, phase=phase, build=build
+            functions=functions,
+            period_targets=period_targets,
+            transition_plans=transition_plans,
+            phase=phase,
+            build=build,
         )
         if phase == "simulation" and set(period_targets) == {"left", "right"}:
             assert isinstance(result[0], q_and_f._ComputeCE)
@@ -1324,11 +1337,16 @@ def test_process_edge_corners_keep_nonfinite_and_zero_semantics(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
         result = original(
-            functions=functions, period_targets=period_targets, phase=phase, build=build
+            functions=functions,
+            period_targets=period_targets,
+            transition_plans=transition_plans,
+            phase=phase,
+            build=build,
         )
         if phase == "simulation" and set(period_targets) == {"left", "right"}:
             assert isinstance(result[0], q_and_f._ComputeCE)
@@ -1432,6 +1450,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
         *,
         functions: EconFunctionsMapping,
         period_targets: tuple[RegimeName, ...],
+        transition_plans: TargetTransitionPlans,
         phase: Literal["solution", "simulation"],
         build: Callable[..., _EdgeBuildResult],
     ) -> _EdgeBuildResult:
@@ -1447,6 +1466,7 @@ def test_process_edges_retain_the_original_cartesian_corners(
         result = original(
             functions=functions,
             period_targets=period_targets,
+            transition_plans=transition_plans,
             phase=phase,
             build=counted,
         )

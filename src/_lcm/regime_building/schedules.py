@@ -1309,7 +1309,7 @@ class _PeriodMasked:
 
 
 def _read(
-    *, kwargs: Mapping[str, EconFunctionArg], names: tuple[str, ...]
+    *, kwargs: dict[str, EconFunctionArg], names: tuple[str, ...]
 ) -> dict[str, EconFunctionArg]:
     return {name: kwargs[name] for name in names}
 

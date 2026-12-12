@@ -78,6 +78,9 @@ class _TransitionPlanKwargs(TypedDict):
     joint_transitions: frozendict[
         processing.RegimeName, frozendict[str, processing.JointTransition]
     ]
+    state_order_by_regime: frozendict[
+        processing.RegimeName, tuple[processing.StateName, ...]
+    ]
     phase_name: processing.PhaseName
     original_lottery_layouts: NotRequired[
         frozendict[str, processing.OriginalLotteryLayout]

@@ -242,6 +242,8 @@ class TargetTransitionPlan:
     lotteries: frozendict[str, TransitionLotteryInfo]
     outputs: frozendict[str, TransitionOutputInfo]
     output_order: tuple[str, ...]
+    lottery_order: tuple[str, ...]
+    """The names of `lotteries`, in the order of their axes on the continuation."""
 
     def is_lottery(self, transition_name: TransitionFunctionName) -> bool:
         """Return whether a transition name is a finite lottery axis."""

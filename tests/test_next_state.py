@@ -117,6 +117,7 @@ def test_get_next_state_function_with_simulate_target() -> None:
             explicit_entry_processes=frozenset(),
             support_index_processes=frozenset(),
             joint_transitions=frozendict(),
+            state_order_by_regime=frozendict({"mock": ("b",)}),
             phase_name="simulation",
         ),
     )

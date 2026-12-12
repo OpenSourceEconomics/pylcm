@@ -601,9 +601,9 @@ def _build_case_output(
             predicate_name=piece_set.predicate_name,
             when_func=piece_set.when_func,
             otherwise_func=piece_set.otherwise_func,
-            argument_annotations={
-                name: _return_annotation(functions[name]) for name in producer_names
-            },
+            argument_annotations=tuple(
+                (name, _return_annotation(functions[name])) for name in producer_names
+            ),
             return_annotation=_case_output_annotation(
                 functions=functions,
                 output=piece_set.output,
@@ -625,8 +625,8 @@ class _ComposedCaseOutput:
     """Name of the piece owning the predicate's `True` side."""
     otherwise_func: FunctionName
     """Name of the piece owning the predicate's `False` side."""
-    argument_annotations: dict[str, str]
-    """Annotation of each producer, in signature order."""
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
+    """Each producer with its annotation, in signature order."""
     return_annotation: str
     """Annotation of the output."""
 
@@ -657,23 +657,26 @@ def _with_inferred_case_annotations(
 ) -> UserFunction:
     """Fill only missing DAG annotations on an internal case-function proxy."""
     annotations = ensure_annotations_are_strings(get_annotations(function))
-    argument_annotations = {}
+    argument_annotations: list[tuple[ReferenceName, str]] = []
     for name in inspect.signature(function).parameters:
         inferred = _annotation_for_argument(functions=functions, name=name)
         declared = annotations.get(name)
-        argument_annotations[name] = (
-            inferred
-            if isinstance(function, Condition) and inferred != "no_annotation_found"
-            else declared
-            if declared not in {None, "no_annotation_found"}
-            else inferred
+        argument_annotations.append(
+            (
+                name,
+                inferred
+                if isinstance(function, Condition) and inferred != "no_annotation_found"
+                else declared
+                if declared not in {None, "no_annotation_found"}
+                else inferred,
+            )
         )
 
     return cast(
         "UserFunction",
         _AnnotatedCaseFunction(
             function=function,
-            argument_annotations=argument_annotations,
+            argument_annotations=tuple(argument_annotations),
             return_annotation=annotations.get("return", "no_annotation_found"),
         ),
     )
@@ -690,8 +693,8 @@ class _AnnotatedCaseFunction:
 
     function: UserFunction
     """The case function evaluated on each call."""
-    argument_annotations: dict[str, str]
-    """Annotation of each argument, in signature order."""
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
+    """Each argument with its annotation, in signature order."""
     return_annotation: str
     """Annotation of the return value."""
 
@@ -858,10 +861,10 @@ class _ComposedResources:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={
-                self.base_name: self.base_annotation,
-                self.cost_name: self.cost_annotation,
-            },
+            args=(
+                (self.base_name, self.base_annotation),
+                (self.cost_name, self.cost_annotation),
+            ),
             return_annotation=self.base_annotation,
             name=self.resources_name,
         )
@@ -947,25 +950,28 @@ def _fail_if_continuation_slot_is_mixed(
 def _publish_signature(
     *,
     target: _ComposedCaseOutput | _AnnotatedCaseFunction | _ComposedResources,
-    args: dict[ReferenceName, str],
+    args: tuple[tuple[ReferenceName, str], ...],
     return_annotation: str,
     name: str,
 ) -> None:
     """Publish a DAG-facing signature, annotations, and name on a callable instance.
 
     The instance is a frozen dataclass, so the attributes go through
-    `object.__setattr__`. `args` maps each argument name to its annotation
-    string; the DAG reads both the signature and `__annotations__`.
+    `object.__setattr__`. `args` pairs each argument name with its annotation
+    string, in signature order; the DAG reads both the signature and
+    `__annotations__`.
     """
     signature = inspect.Signature(
         [
             inspect.Parameter(
                 arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
             )
-            for arg, annotation in args.items()  # noqa: MOR002 - each producer builds `args` in signature order, its documented contract
+            for arg, annotation in args
         ],
         return_annotation=return_annotation,
     )
     object.__setattr__(target, "__signature__", signature)
-    object.__setattr__(target, "__annotations__", {**args, "return": return_annotation})
+    object.__setattr__(
+        target, "__annotations__", {**dict(args), "return": return_annotation}
+    )
     object.__setattr__(target, "__name__", name)

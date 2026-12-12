@@ -560,11 +560,11 @@ def _continuation_reads(
     returns beside them. A dependency taking variadic arguments could read any
     name, so its reads are unknown.
     """
-    parameters = [
+    parameters = frozenset(
         parameter
         for dep in deps
         for parameter in inspect.signature(dep).parameters.values()
-    ]
+    )
     if any(
         parameter.kind
         in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
@@ -2397,6 +2397,7 @@ def _get_compute_CE(
         return _get_compute_CE_with_process_edges(
             functions=functions,
             period_targets=period_targets,
+            transition_plans=transition_plans,
             phase=extend_process_edges,
             build=functools.partial(
                 _get_compute_CE,
@@ -2802,7 +2803,7 @@ class _LinearProcessEdgeExtension(_ProcessEdgeExtension):
 def _can_reuse_linear_process_expectations(
     *,
     functions: EconFunctionsMapping,
-    edges: dict[FunctionName, EdgeRows],
+    edges: frozendict[FunctionName, EdgeRows],
     compute: _ComputeCE,
 ) -> bool:
     """Admit only built-in linear readers with no selected-row dependencies."""
@@ -2867,6 +2868,7 @@ def _get_compute_CE_with_process_edges(
     *,
     functions: EconFunctionsMapping,
     period_targets: tuple[RegimeName, ...],
+    transition_plans: TargetTransitionPlans,
     phase: Literal["solution", "simulation"],
     build: Callable[
         ...,
@@ -2886,20 +2888,24 @@ def _get_compute_CE_with_process_edges(
     `build` is `_get_compute_CE` with every argument but these two bound. Every
     process weight of a reachable target that carries `EdgeRows` is extended in
     `phase`, a solve only where `EdgeRows.in_solve`; with none, the closure is the
-    plain one.
+    plain one. Each extended process takes one bit of the corner index, in the
+    order of `period_targets` and, within a target, of its lottery axes.
     """
-    prefixes = tuple(f"weight_{target}__" for target in period_targets)
-    edges = {
-        name: rows
-        for name, func in functions.items()
-        if name.startswith(prefixes)
-        and isinstance(rows := getattr(func, "edge_rows", None), EdgeRows)
+    weight_names = tuple(
+        (target, transition_plans[target].lotteries[name].weight_name)
+        for target in period_targets
+        for name in transition_plans[target].lottery_order
+    )
+    edge_rows = tuple(
+        (target, name, rows)
+        for target, name in weight_names
+        if isinstance(rows := getattr(functions.get(name), "edge_rows", None), EdgeRows)
         and (phase == "simulation" or rows.in_solve)
-    }
+    )
     compute_CE, deps, arg_names = build(
         functions=functions, period_targets=period_targets
     )
-    if not edges:
+    if not edge_rows:
         return compute_CE, deps, arg_names
     corner = build(
         functions=frozendict(
@@ -2908,19 +2914,21 @@ def _get_compute_CE_with_process_edges(
                 name: _get_process_corner_row(
                     edge=functions[name],
                     neighbour=rows.neighbour,
-                    shift=len(edges) - axis - 1,
+                    shift=len(edge_rows) - axis - 1,
                 )
-                for axis, (name, rows) in enumerate(edges.items())  # noqa: MOR004 - each edge takes its own bit of a fully enumerated corner index
+                for axis, (_, name, rows) in enumerate(edge_rows)
             }
         ),
         period_targets=period_targets,
     )[0]
     extension = _ProcessEdgeExtension(
-        distances=tuple(rows.distance for rows in edges.values()),
+        distances=tuple(rows.distance for _, _, rows in edge_rows),
         corner=cast("_ComputeCE", corner),
     )
     if isinstance(compute_CE, _ComputeCE) and _can_reuse_linear_process_expectations(
-        functions=functions, edges=edges, compute=compute_CE
+        functions=functions,
+        edges=frozendict({name: rows for _, name, rows in edge_rows}),
+        compute=compute_CE,
     ):
         extension = _LinearProcessEdgeExtension(
             distances=extension.distances,
@@ -2929,9 +2937,9 @@ def _get_compute_CE_with_process_edges(
                 (
                     target,
                     tuple(
-                        len(edges) - axis - 1
-                        for axis, name in enumerate(edges)
-                        if name.startswith(f"weight_{target}__")
+                        len(edge_rows) - axis - 1
+                        for axis, (edge_target, _, _) in enumerate(edge_rows)
+                        if edge_target == target
                     ),
                 )
                 for target in period_targets
@@ -4070,13 +4078,13 @@ def _build_target_continuation(
             ),
         )
     )
-    lottery_variables = tuple(
-        key for key in bundle if transition_plans[target_regime_name].is_lottery(key)
-    )
+    lottery_variables = transition_plans[target_regime_name].lottery_order
+    # Only membership matters here: the interpolator lays the entered axes out
+    # in the target's state order.
     basis_variables = tuple(
-        key
-        for key in bundle
-        if transition_plans[target_regime_name].has_interpolation_basis(key)
+        f"next_{name}"
+        for name in v_interpolation_info.state_names
+        if transition_plans[target_regime_name].has_interpolation_basis(f"next_{name}")
     )
     # A declared entry names one value on the target's node axis, so it is
     # interpolated there rather than enumerated: only a genuine draw gets an axis
@@ -4451,9 +4459,7 @@ def _contract_target_lotteries(
     unchanged = (None, bundle, transition_plans, v_interpolation_info)
     if source is None or not ordinary_reader:
         return unchanged
-    lottery_names = tuple(
-        key for key in bundle if transition_plans[target_regime_name].is_lottery(key)
-    )
+    lottery_names = transition_plans[target_regime_name].lottery_order
     read_draws = frozenset(
         draw
         for draws in draw_dependencies_by_law(

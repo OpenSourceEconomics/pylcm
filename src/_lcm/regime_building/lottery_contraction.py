@@ -234,7 +234,7 @@ class LotteryContraction:
     """The target whose value array the draws are summed into."""
 
     lotteries: tuple[ContractedLottery, ...]
-    """The contracted draws, in the target's law order."""
+    """The contracted draws, in the order of the target's lottery axes."""
 
     prepared_by_caller: bool = False
     """Whether the calling program supplies the table.
@@ -326,25 +326,25 @@ class LotteryContraction:
         contracted = {lottery.law_name: lottery for lottery in self.lotteries}
         outputs = {
             name: dataclasses.replace(
-                output,
+                plan.outputs[name],
                 continuation_coordinate=PhysicalCoordinate(),
-                physical_resolver=bundle[output.next_state_name],
+                physical_resolver=bundle[plan.outputs[name].next_state_name],
                 lottery_dependencies=frozenset(),
             )
-            if output.next_state_name in contracted
-            else output
-            for name, output in plan.outputs.items()
+            if plan.outputs[name].next_state_name in contracted
+            else plan.outputs[name]
+            for name in plan.output_order
         }
+        lottery_order = tuple(
+            name for name in plan.lottery_order if name not in contracted
+        )
         rewritten = dataclasses.replace(
             plan,
             lotteries=frozendict(
-                {
-                    name: info
-                    for name, info in plan.lotteries.items()
-                    if name not in contracted
-                }
+                {name: plan.lotteries[name] for name in lottery_order}
             ),
             outputs=frozendict(outputs),
+            lottery_order=lottery_order,
         )
         return frozendict({**transition_plans, target_regime_name: rewritten})
 
@@ -413,9 +413,8 @@ def plan_lottery_contraction(
     )
     lotteries = tuple(
         lottery
-        for law_name in bundle
-        if plan.is_lottery(law_name)
-        and (
+        for law_name in plan.lottery_order
+        if (
             lottery := _plan_one_lottery(
                 target_regime_name=target_regime_name,
                 law_name=law_name,

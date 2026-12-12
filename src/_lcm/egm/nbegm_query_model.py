@@ -1,6 +1,6 @@
 """Canonical liquid-coordinate authority for conditional NB continuation reads."""
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 lazy from dataclasses import replace
 
@@ -83,7 +83,7 @@ class NBEGMQueryModel:
         default=False, metadata={"fingerprint_omit_if_default": True}
     )
     """Retain each actual D feasibility row for the enclosing outer fold."""
-    functions_by_period: Mapping[int, EconFunctionsMapping] | None = field(
+    functions_by_period: frozendict[int, EconFunctionsMapping] | None = field(
         default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Actual period-resolved derived role pools, absent on ordinary NB models."""
@@ -92,8 +92,8 @@ class NBEGMQueryModel:
 def derive_finite_inner_models(
     *,
     model: NBEGMQueryModel,
-    functions_by_period: Mapping[int, EconFunctionsMapping],
-    declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
+    functions_by_period: frozendict[int, EconFunctionsMapping],
+    declarations_by_period: frozendict[int, frozendict[FunctionName, UserFunction]],
 ) -> frozendict[str, NBEGMQueryModel]:
     """Build finite roles from the actual period-specific substituted DAGs."""
     if model.authority.finite_outer is None:
@@ -108,8 +108,8 @@ def derive_finite_inner_models(
 def _derive_inner_models(
     *,
     model: NBEGMQueryModel,
-    functions_by_period: Mapping[int, EconFunctionsMapping],
-    declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
+    functions_by_period: frozendict[int, EconFunctionsMapping],
+    declarations_by_period: frozendict[int, frozendict[FunctionName, UserFunction]],
 ) -> frozendict[str, NBEGMQueryModel]:
     """Preserve each nested role's real function pool and interval ownership."""
     outer = model.authority.finite_outer

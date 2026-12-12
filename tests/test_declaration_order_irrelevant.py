@@ -24,6 +24,7 @@ from lcm import (
     CollectiveUtility,
     DiscreteGrid,
     InitialNodes,
+    JointTransition,
     LinSpacedGrid,
     Model,
     Regime,
@@ -480,3 +481,121 @@ def test_a_saved_solution_loads_in_a_model_with_reordered_regimes(
     expected = _panel(model=saver, case=case, solution=solution)
     got = _panel(model=loader, case=case, solution=loaded)
     pd.testing.assert_frame_equal(got.loc[expected.index, expected.columns], expected)
+
+
+@categorical(ordered=False)
+class _JointRegimeId:
+    source: ScalarInt
+    target: ScalarInt
+
+
+def _alpha_output(alpha: FloatND) -> ContinuousState:
+    return alpha
+
+
+def _beta_output(beta: FloatND) -> ContinuousState:
+    return beta
+
+
+def _gamma_output(gamma: FloatND) -> ContinuousState:
+    return gamma
+
+
+def _alpha_probabilities() -> FloatND:
+    return jnp.asarray([0.3725, 0.6275])
+
+
+def _beta_probabilities() -> FloatND:
+    return jnp.asarray([0.211, 0.2907, 0.4983])
+
+
+def _gamma_probabilities() -> FloatND:
+    return jnp.asarray([0.5909, 0.1092, 0.077, 0.2229])
+
+
+def _joint_target_utility(
+    *, g: ContinuousState, a: ContinuousState, b: ContinuousState
+) -> FloatND:
+    return jnp.log1p(g) + jnp.sqrt(1.0 + a) + jnp.exp(0.1 * b)
+
+
+def _joint_source_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _three_joint_kernels_model() -> Model:
+    """One source whose three joint kernels each set one state of the target."""
+    return Model(
+        regimes={
+            "source": Regime(
+                functions={"utility": _joint_source_utility},
+                joint_transitions={
+                    "target": {
+                        "alpha": JointTransition(
+                            support_size=2,
+                            support=jnp.arange(2, dtype=float),
+                            probabilities=_alpha_probabilities,
+                            outputs={"a": _alpha_output},
+                        ),
+                        "beta": JointTransition(
+                            support_size=3,
+                            support=jnp.arange(3, dtype=float),
+                            probabilities=_beta_probabilities,
+                            outputs={"b": _beta_output},
+                        ),
+                        "gamma": JointTransition(
+                            support_size=4,
+                            support=jnp.arange(4, dtype=float),
+                            probabilities=_gamma_probabilities,
+                            outputs={"g": _gamma_output},
+                        ),
+                    }
+                },
+            ),
+            "target": Regime(
+                states={
+                    "g": LinSpacedGrid(start=0.0, stop=3.0, n_points=4),
+                    "a": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                    "b": LinSpacedGrid(start=0.0, stop=2.0, n_points=3),
+                },
+                functions={"utility": _joint_target_utility},
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_JointRegimeId,
+        initial_nodes={0: "source"},
+        edges={"source": {"target": 0}},
+    )
+
+
+def test_written_order_of_joint_kernels_changes_no_bit() -> None:
+    """Two models differing only in how `joint_transitions` is written agree exactly.
+
+    Each kernel's draw is an axis of the continuation; the axes are ordered by the
+    target's state layout, so the written order of the kernels reaches no sum.
+    """
+    kernel_names = frozenset({"alpha", "beta", "gamma"})
+
+    def kernels_reversed(names: tuple[str, ...]) -> tuple[str, ...]:
+        return names[::-1] if frozenset(names) == kernel_names else names
+
+    declared = _three_joint_kernels_model()
+    reordered = build_permuted(
+        factory=_three_joint_kernels_model, order=kernels_reversed
+    )
+    assert tuple(reordered.user_regimes["source"].joint_transitions["target"]) == (
+        "gamma",
+        "beta",
+        "alpha",
+    )
+    params = {"source": {"koopmans_aggregator": {"discount_factor": 0.95}}}
+
+    expected = declared.solve(params=params, log_level="off")
+    got = reordered.solve(params=params, log_level="off")
+    for step, regimes in expected.values.items():
+        for regime in regimes:
+            np.testing.assert_array_equal(
+                got.value_array(step=step, regime=regime).to_numpy(),
+                expected.value_array(step=step, regime=regime).to_numpy(),
+                err_msg=f"V at step {step}, regime {regime}",
+            )
