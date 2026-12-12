@@ -221,7 +221,7 @@ repos:
         name: positions come from names, not a mapping's order
         entry: pixi run -e type-checking python -m tests.ci.mapping_order
         args:
-          - --iteration-files=^src/_lcm/(persistence/period|simulation/(chunk_admission|eager_stages|host_operations|runtime)|solution/(fingerprint|lowering_descriptors|structural_blueprints))\.py$
+          - --iteration-files=^src/_lcm/(persistence/period|simulation/(chunk_admission|eager_stages|host_operations|runtime)|regime_building/(__init__|V|action_partitioning|age_specialization|argmax|broadcast|canonicalize|composite_states|conditional_actions|decoupled|diagnostics|finalize|fixed_components|fixed_process_laws|fixed_regime_support|gated_edges|invariant_blocking|invariant_components|max_Q_over_a|ndimage|next_state|phases|reachable_states|shock_average|stochastic_state_transitions|transition_invariants|transition_support|transitions|value_adapter|w_dag|zero_safe)|solution/(fingerprint|lowering_descriptors|structural_blueprints))\.py$
         language: system
         files: ^src/.*\.py$
         exclude: ^src/_lcm_regime_finder/

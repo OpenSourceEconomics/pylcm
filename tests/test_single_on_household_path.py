@@ -190,7 +190,7 @@ def test_the_engine_regime_of_a_single_carries_the_member_self() -> None:
 def test_role_vocabulary_gives_the_member_self_no_role() -> None:
     """The member `"self"` is no role; a household's members are, in order."""
     vocabulary = build_role_vocabulary(
-        {"single": ("self",), "couple": ("f", "m"), "widow": ("self",)}
+        frozendict({"single": ("self",), "couple": ("f", "m"), "widow": ("self",)})
     )
 
     assert dict(vocabulary) == {"f": 0, "m": 1}

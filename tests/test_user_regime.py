@@ -619,7 +619,7 @@ def test_regime_has_no_activity_argument() -> None:
 def _finalize(regime: UserRegime, *, law: RegimeLawDeclaration) -> UserRegime:
     """Run the completeness validation the model applies to a regime and its law."""
     return finalize_regimes(
-        user_regimes={"regime": regime},
+        user_regimes=frozendict({"regime": regime}),
         laws={"regime": bind_regime_law(law)},
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -813,7 +813,7 @@ def test_collect_state_transitions_missing_state_raises() -> None:
     with pytest.raises(
         RegimeInitializationError, match="has no entry in state_transitions"
     ):
-        collect_state_transitions(states=states, state_transitions={})
+        collect_state_transitions(states=states, state_transitions=frozendict({}))
 
 
 def test_regime_with_fixed_states_only() -> None:

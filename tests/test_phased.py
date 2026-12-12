@@ -308,7 +308,7 @@ def test_carried_state_without_law_of_motion_is_rejected() -> None:
     )
     with pytest.raises(RegimeInitializationError, match="state_transitions"):
         finalize_regimes(
-            user_regimes={"regime": regime},
+            user_regimes=frozendict({"regime": regime}),
             laws={"regime": law},
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),

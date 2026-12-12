@@ -373,7 +373,7 @@ def test_negm_regime_rejects_nonlinear_certainty_equivalent() -> None:
     regime = _VALID.replace(certainty_equivalent=PowerMean())
     with pytest.raises(RegimeInitializationError, match="does not support a nonlinear"):
         finalize_regimes(
-            user_regimes={"alive": regime},
+            user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
@@ -397,7 +397,7 @@ def test_user_defined_resources_with_a_declared_outer_cost_is_rejected() -> None
     )
     with pytest.raises(ModelInitializationError, match="pylcm composes"):
         finalize_regimes(
-            user_regimes={"alive": regime},
+            user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
@@ -416,7 +416,7 @@ def test_missing_resources_base_with_a_declared_outer_cost_is_rejected() -> None
     )
     with pytest.raises(ModelInitializationError, match="resources_before_outer_cost"):
         finalize_regimes(
-            user_regimes={"alive": regime},
+            user_regimes=frozendict({"alive": regime}),
             laws=_LAWS,
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
@@ -443,7 +443,7 @@ def test_finalize_composes_resources_as_base_minus_outer_cost() -> None:
     )
 
     finalized = finalize_regimes(
-        user_regimes={"alive": regime},
+        user_regimes=frozendict({"alive": regime}),
         laws=_LAWS,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -476,7 +476,7 @@ def test_finalize_composes_resources_with_a_phased_base() -> None:
     )
 
     finalized = finalize_regimes(
-        user_regimes={"alive": regime},
+        user_regimes=frozendict({"alive": regime}),
         laws=_LAWS,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

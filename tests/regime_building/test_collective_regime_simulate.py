@@ -115,7 +115,7 @@ def _solve_and_process(
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
-                user_regimes=regimes_dict,
+                user_regimes=frozendict(regimes_dict),
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
@@ -125,7 +125,7 @@ def _solve_and_process(
             laws=bound_laws,
         ),
         user_regimes=finalize_regimes(
-            user_regimes=regimes_dict,
+            user_regimes=frozendict(regimes_dict),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),

@@ -248,8 +248,10 @@ def test_partitioned_regimes_cap_the_action_width_so_every_device_owns_a_block(
 
     ceilings = action_partition_width_ceilings(
         user_regimes=model.user_regimes,
-        action_partitions={"working": count},
-        fixed_widths_by_regime=fixed,
+        action_partitions=frozendict({"working": count}),
+        fixed_widths_by_regime=frozendict(
+            {name: frozendict(widths) for name, widths in fixed.items()}
+        ),
     )
 
     assert {name: dict(axes) for name, axes in ceilings.items()} == expected

@@ -61,7 +61,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
-                user_regimes={"couple": regime},
+                user_regimes=frozendict({"couple": regime}),
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
@@ -71,7 +71,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
             laws=laws,
         ),
         user_regimes=finalize_regimes(
-            user_regimes={"couple": regime},
+            user_regimes=frozendict({"couple": regime}),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),

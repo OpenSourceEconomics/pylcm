@@ -971,7 +971,7 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
             ),
             "period": jnp.int32(0),
             "age": jnp.int32(0),
-            "next_regime_to_V_arr": {},
+            "next_regime_to_V_arr": frozendict({}),
             AGENT_WIDTH_KEYWORD: width,
         }
     )

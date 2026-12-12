@@ -259,7 +259,7 @@ def test_default_H_injected_for_non_terminal() -> None:
     """The model-level aggregator is injected on the non-terminal finalized regime."""
     regime = UserRegime(functions={"utility": _zero_utility})
     finalized = finalize_regimes(
-        user_regimes={"regime": regime},
+        user_regimes=frozendict({"regime": regime}),
         laws=bind_laws({"regime": _always_to_a}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -272,7 +272,7 @@ def test_default_W_not_injected_for_terminal() -> None:
     """Terminal regimes have no continuation, so they get no aggregator."""
     r = UserRegime(functions={"utility": _zero_utility})
     finalized = finalize_regimes(
-        user_regimes={"regime": r},
+        user_regimes=frozendict({"regime": r}),
         laws=bind_laws({"regime": None}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -292,7 +292,7 @@ def test_custom_W_not_overwritten() -> None:
         koopmans_aggregator=my_W,
     )
     finalized = finalize_regimes(
-        user_regimes={"regime": r},
+        user_regimes=frozendict({"regime": r}),
         laws=bind_laws({"regime": _always_to_a}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

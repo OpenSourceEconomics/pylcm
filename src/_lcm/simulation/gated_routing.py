@@ -746,7 +746,7 @@ def _per_row_leg_outcomes(
     legs: tuple[ResolvedMemberRoute, ...],
     own_member: Int1D,
     regime_names_to_ids: RegimeNamesToIds,
-    role_ids: Mapping[str, int],
+    role_ids: frozendict[str, int],
 ) -> tuple[Int1D, Int1D, Int1D]:
     """Read each row's own leg and both of that leg's complete destinations.
 
@@ -963,7 +963,7 @@ def _accepted_arg_names(func: _EdgeCallable) -> frozenset[str]:
     return accepted
 
 
-def _role_code(*, name: str | None, role_ids: Mapping[str, int]) -> int:
+def _role_code(*, name: str | None, role_ids: frozendict[str, int]) -> int:
     """Return the role code of a member name; `NO_ROLE` for a role-less leg.
 
     The member `"self"` occupies no role either, as `role_code` defines.

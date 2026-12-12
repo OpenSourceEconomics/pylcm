@@ -54,7 +54,7 @@ def _finalized_keeper_regimes() -> frozendict[RegimeName, FinalizedUserRegime]:
     `Model` construction.
     """
     return finalize_regimes(
-        user_regimes={"keeper": build_working_regime(), "dead": dead},
+        user_regimes=frozendict({"keeper": build_working_regime(), "dead": dead}),
         laws=_KEEPER_LAWS,
         derived_categoricals=frozendict({}),
         koopmans_aggregator=LinearAggregator(),

@@ -277,7 +277,7 @@ def _fail_if_a_law_sets_a_state_no_target_carries(
 
 def prepare_graph(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
     edges: GraphEdges,
     ages: TimeAxis,

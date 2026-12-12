@@ -81,7 +81,7 @@ def test_regime_overlapping_states_actions(
         match=r"States and actions cannot have overlapping names.",
     ):
         finalize_regimes(
-            user_regimes={"regime": regime},
+            user_regimes=frozendict({"regime": regime}),
             laws=bind_laws({"regime": lambda: 0}),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),

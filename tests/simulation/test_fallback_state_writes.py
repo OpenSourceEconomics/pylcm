@@ -297,7 +297,7 @@ def _solve_kernel_level(
         {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
     )
     user_regimes = finalize_regimes(
-        user_regimes=regimes_dict,
+        user_regimes=frozendict(regimes_dict),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

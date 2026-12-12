@@ -90,7 +90,7 @@ def simulate_inputs() -> _SimulateInputs:
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -113,7 +113,7 @@ def simulate_inputs() -> _SimulateInputs:
         "simulation_output_dtypes": _get_output_dtypes(
             shocks=frozendict({}),
             user_regimes=finalize_regimes(
-                user_regimes=user_regimes,
+                user_regimes=frozendict(user_regimes),
                 laws=laws,
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),

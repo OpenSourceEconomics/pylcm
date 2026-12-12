@@ -65,7 +65,7 @@ type _CanonicalJointTransitions = frozendict[
 
 def canonicalize_phased_regimes(
     *,
-    raw_specs: Mapping[RegimeName, PhasedRegimeSpec],
+    raw_specs: frozendict[RegimeName, PhasedRegimeSpec],
     all_regime_names: frozenset[RegimeName],
     solution_reachability: PhaseReachability | None = None,
     simulation_reachability: PhaseReachability | None = None,
@@ -105,10 +105,12 @@ def canonicalize_phased_regimes(
             if phase_name == "solution"
             else simulation_reachability
         )
-        states_per_regime = {
-            regime_name: frozenset(getattr(spec, phase_name).grid_states)
-            for regime_name, spec in raw_specs.items()
-        }
+        states_per_regime = frozendict(
+            {
+                regime_name: frozenset(getattr(spec, phase_name).grid_states)
+                for regime_name, spec in raw_specs.items()
+            }
+        )
         for regime_name, spec in raw_specs.items():
             phase_slice: RegimePhaseSpec = getattr(spec, phase_name)
             canonical_targets = (
@@ -167,7 +169,7 @@ def canonicalize_phased_regimes(
 def _canonicalize_phase_transitions(
     *,
     phase_slice: RegimePhaseSpec,
-    states_per_regime: Mapping[RegimeName, frozenset[StateName]],
+    states_per_regime: frozendict[RegimeName, frozenset[StateName]],
     all_regime_names: frozenset[RegimeName] | None = None,
     source_label: str = "",
     temporal_targets: frozenset[RegimeName] | None = None,
@@ -249,7 +251,7 @@ def _canonicalize_phase_transitions(
 def _canonicalize_joint_transitions(
     *,
     phase_slice: RegimePhaseSpec,
-    states_per_regime: Mapping[RegimeName, frozenset[StateName]],
+    states_per_regime: frozendict[RegimeName, frozenset[StateName]],
     all_regime_names: frozenset[RegimeName],
     source_label: str,
     temporal_targets: frozenset[RegimeName],
@@ -337,7 +339,7 @@ def _split_laws(
     phase_slice: RegimePhaseSpec,
 ) -> tuple[
     dict[StateName, _CanonicalLaw],
-    dict[StateName, Mapping[RegimeName, _CanonicalLaw]],
+    dict[StateName, dict[RegimeName, _CanonicalLaw]],
 ]:
     """Split a slice's laws into bare and per-target groups, identities desugared.
 
@@ -345,7 +347,7 @@ def _split_laws(
     from the grid's intrinsic transition logic, not from `state_transitions`.
     """
     bare_laws: dict[StateName, _CanonicalLaw] = {}
-    per_target_laws: dict[StateName, Mapping[RegimeName, _CanonicalLaw]] = {}
+    per_target_laws: dict[StateName, dict[RegimeName, _CanonicalLaw]] = {}
     for state_name, raw in phase_slice.state_transitions.items():
         if isinstance(
             phase_slice.grid_states.get(state_name), _ContinuousStochasticProcess

@@ -21,7 +21,7 @@ stored profile under the deciding member's choice probabilities, as in
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, NamedTuple, cast
 
@@ -276,7 +276,7 @@ class _DecoupledQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg | PRNGKeyND,
     ) -> BoundedArgmaxOutput | BoundedMaxOutput:
         """Return `(index, value)` or `(value, empty)` at this cell."""

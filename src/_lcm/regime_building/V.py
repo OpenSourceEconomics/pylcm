@@ -10,7 +10,7 @@ import dataclasses
 import functools
 import inspect
 import operator
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import no_type_check
 
 import jax
@@ -633,7 +633,7 @@ class _NamedCategoryGuard:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND"),
+            args=tuple((arg, "FloatND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="guard_named_categories",
         )
@@ -675,7 +675,7 @@ class _ProcessCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_process_coordinate",
         )
@@ -697,7 +697,7 @@ class _IdentityCoordinate:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="identity_coordinate",
         )
@@ -740,7 +740,7 @@ class _LookupWrapper:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND | IntND"),
+            args=tuple((arg, "FloatND | IntND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="lookup_wrapper",
         )
@@ -775,7 +775,7 @@ class _EnteredProcessCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_entered_process_coordinate",
         )
@@ -814,7 +814,7 @@ class _RuntimePointsIrregCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys([self.in_name, self.points_param], "FloatND"),
+            args=((self.in_name, "FloatND"), (self.points_param, "FloatND")),
             return_annotation="FloatND",
             name="find_irreg_coordinate",
         )
@@ -847,7 +847,7 @@ class _FixedPointsIrregCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_irreg_coordinate",
         )
@@ -877,7 +877,7 @@ class _GridCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_coordinate",
         )
@@ -906,7 +906,7 @@ class _Interpolator:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND"),
+            args=tuple((arg, "FloatND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="interpolate",
         )
@@ -930,27 +930,30 @@ class _Interpolator:
 def _publish_signature(
     *,
     target: Callable[..., ArrayTree],
-    args: Mapping[ReferenceName, str],
+    args: tuple[tuple[ReferenceName, str], ...],
     return_annotation: str,
     name: str,
 ) -> None:
     """Publish a DAG-facing signature, annotations, and name on a callable instance.
 
     The instance is a frozen dataclass, so the attributes go through
-    `object.__setattr__`. `args` maps each argument name to its annotation
-    string; the DAG reads both the signature and `__annotations__`.
+    `object.__setattr__`. `args` pairs each argument name with its annotation
+    string, in signature order; the DAG reads both the signature and
+    `__annotations__`.
     """
     signature = inspect.Signature(
         [
             inspect.Parameter(
                 arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
             )
-            for arg, annotation in args.items()
+            for arg, annotation in args
         ],
         return_annotation=return_annotation,
     )
     object.__setattr__(target, "__signature__", signature)
-    object.__setattr__(target, "__annotations__", {**args, "return": return_annotation})
+    object.__setattr__(
+        target, "__annotations__", {**dict(args), "return": return_annotation}
+    )
     object.__setattr__(target, "__name__", name)
 
 

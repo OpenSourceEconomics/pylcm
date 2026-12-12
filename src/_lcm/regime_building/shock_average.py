@@ -28,7 +28,7 @@ contributes its share against a large finite value.
 import dataclasses
 import inspect
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import NoReturn, no_type_check
 
 import jax
@@ -203,12 +203,12 @@ class ShockAveragePlan:
 def plan_shock_average(
     *,
     target_regime_name: RegimeName,
-    bundle: Mapping[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     v_interpolation_info: VInterpolationInfo,
     lottery_variables: tuple[TransitionFunctionName, ...],
-    dependencies_by_law: Mapping[TransitionFunctionName, frozenset[str]],
+    dependencies_by_law: frozendict[TransitionFunctionName, frozenset[str]],
     allowed_inputs: frozenset[str] | None,
     co_map_state_names: tuple[StateName, ...],
 ) -> ShockAveragePlan | None:
@@ -289,7 +289,7 @@ def plan_shock_average(
     shock_args = get_union_of_args([_shock_function(functions=functions, law=law)])
     conditioners = tuple(
         (name, support)
-        for name, support in law.conditioners.items()
+        for name, support in law.conditioners.items()  # noqa: MOR002 - the averaged value's leading axes follow the declared conditioners, an array layout like the state order
         if name in shock_args
     )
     shock_param_names = tuple(
@@ -348,7 +348,7 @@ def _split_shock_draws(
     plans: TargetTransitionPlan,
     v_interpolation_info: VInterpolationInfo,
     lottery_variables: tuple[TransitionFunctionName, ...],
-    dependencies_by_law: Mapping[TransitionFunctionName, frozenset[str]],
+    dependencies_by_law: frozendict[TransitionFunctionName, frozenset[str]],
     allowed_inputs: frozenset[str] | None,
     co_map_state_names: tuple[StateName, ...],
 ) -> tuple[tuple[TransitionFunctionName, ...], tuple[TransitionFunctionName, ...]]:
@@ -653,7 +653,7 @@ class _ShockAverageReader:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND"),
+            args=tuple((arg, "FloatND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="read_shock_average",
         )
@@ -683,7 +683,7 @@ class _ShockAverageReader:
 
     @no_type_check
     def _average(
-        self, kwargs: Mapping[ReferenceName, EconFunctionArg]
+        self, kwargs: dict[ReferenceName, EconFunctionArg]
     ) -> tuple[FloatND, FloatND]:
         """Return the averaged value and its merged points for every combination.
 
@@ -741,7 +741,7 @@ class _ShockAverageReader:
             coefficients = jnp.ones(1, dtype=values.dtype)
             shifts = jnp.zeros(1, dtype=jnp.int32)
 
-        def shock_at(index: Mapping[str, ScalarInt]) -> FloatND:
+        def shock_at(index: dict[str, ScalarInt]) -> FloatND:
             return self.shock(
                 **{name: v[index["c"]] for name, v in condition_values.items()},
                 **{name: v[index["j"]] for name, v in kept_values.items()},
@@ -865,7 +865,7 @@ def _shock_function(
 def _reads(
     *,
     functions: EconFunctionsMapping,
-    bundle: Mapping[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     targets: tuple[FunctionName | TransitionFunctionName, ...],
 ) -> frozenset[str]:
     """Return every input the targets read, through helpers."""

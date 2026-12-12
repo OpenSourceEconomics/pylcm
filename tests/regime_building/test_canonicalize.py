@@ -116,7 +116,7 @@ def _canonicalize(
     regimes, laws = _split(declared)
     return canonicalize_regimes(
         user_regimes=finalize_regimes(
-            user_regimes=regimes,
+            user_regimes=frozendict(regimes),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
@@ -298,7 +298,7 @@ def test_temporal_graph_limits_canonical_transition_bundles() -> None:
         }
     )
     finalized = finalize_regimes(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),

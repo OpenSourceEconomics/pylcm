@@ -11,8 +11,6 @@ These checks run once per phase while the model builds, over Python-level
 descriptors and function signatures, so they cost nothing on the traced path.
 """
 
-from collections.abc import Mapping
-
 from dags import get_annotations
 from dags.tree.tree_utils import QNAME_DELIMITER
 
@@ -95,8 +93,8 @@ def fail_if_transition_namespaces_are_mixed(
 
 def _functions_feeding(
     *,
-    roots: Mapping[str, UserFunction],
-    candidates: Mapping[str, UserFunction],
+    roots: dict[str, UserFunction],
+    candidates: frozendict[str, UserFunction],
 ) -> dict[str, UserFunction]:
     """Return the unqualified functions the roots read, directly or through others.
 

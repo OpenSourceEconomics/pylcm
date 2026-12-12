@@ -242,7 +242,7 @@ def _solve_consent(
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
-                user_regimes=_make_consent_regimes(),
+                user_regimes=frozendict(_make_consent_regimes()),
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
@@ -252,7 +252,7 @@ def _solve_consent(
             laws=laws,
         ),
         user_regimes=finalize_regimes(
-            user_regimes=_make_consent_regimes(),
+            user_regimes=frozendict(_make_consent_regimes()),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
@@ -357,7 +357,7 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
         process_regimes(
             prepared_structure=build_prepared_structure(
                 user_regimes=finalize_regimes(
-                    user_regimes=regimes,
+                    user_regimes=frozendict(regimes),
                     derived_categoricals={},
                     koopmans_aggregator=LinearAggregator(),
                     certainty_equivalent=LinearExpectation(),
@@ -367,7 +367,7 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
                 laws=laws,
             ),
             user_regimes=finalize_regimes(
-                user_regimes=regimes,
+                user_regimes=frozendict(regimes),
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),

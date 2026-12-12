@@ -180,7 +180,7 @@ def _process(
     )
     bound = bind_laws(laws)
     finalized = finalize_regimes(
-        user_regimes=regimes_dict,
+        user_regimes=frozendict(regimes_dict),
         laws=bound,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

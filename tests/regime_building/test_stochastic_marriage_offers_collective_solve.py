@@ -256,7 +256,7 @@ def _solve_offer_regimes(
     user_regimes = _make_offer_regimes()
     laws = _offer_laws(user_regimes)
     finalized = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -465,7 +465,7 @@ def test_endogenous_offer_distribution_is_rejected() -> None:
     # Build succeeds — the ill-formed argument is not caught until solve.
     laws = _offer_laws(regimes)
     finalized = finalize_regimes(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

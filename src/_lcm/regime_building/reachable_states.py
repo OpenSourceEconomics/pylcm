@@ -75,11 +75,11 @@ class ReachableStates:
 
 def enumerate_reachable_states(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     ages: TimeAxis,
     state_names: Sequence[StateName],
-    start_codes: Mapping[StateName, Sequence[int]],
+    start_codes: Mapping[StateName, Sequence[int]],  # noqa: EMA001 - the public `CompositeState.start_codes` as declared
 ) -> ReachableStates:
     """Enumerate the tuples of `state_names` reachable from the declared starts.
 
@@ -143,7 +143,7 @@ def enumerate_reachable_states(
 
 
 def _carriers(
-    *, regimes: Mapping[RegimeName, Regime], members: tuple[StateName, ...]
+    *, regimes: frozendict[RegimeName, Regime], members: tuple[StateName, ...]
 ) -> frozenset[RegimeName]:
     """Return regimes carrying every member; refuse partial or non-discrete ones."""
     carriers: set[RegimeName] = set()
@@ -173,10 +173,10 @@ def _carriers(
 
 def _fail_if_start_codes_are_invalid(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     carriers: frozenset[RegimeName],
     members: tuple[StateName, ...],
-    start_codes: Mapping[StateName, Sequence[int]],
+    start_codes: Mapping[StateName, Sequence[int]],  # noqa: EMA001 - the public `CompositeState.start_codes` as declared
 ) -> None:
     """Require nonempty start codes on every member's grid."""
     if not carriers:
@@ -196,7 +196,7 @@ def _fail_if_start_codes_are_invalid(
 
 def _edges(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     carriers: frozenset[RegimeName],
     ages: TimeAxis,
 ) -> dict[int, tuple[tuple[RegimeName, RegimeName, str], ...]]:
@@ -231,7 +231,7 @@ class _SuccessorEvaluator:
     def __init__(
         self,
         *,
-        regimes: Mapping[RegimeName, Regime],
+        regimes: frozendict[RegimeName, Regime],
         members: tuple[StateName, ...],
         ages: TimeAxis,
     ) -> None:
@@ -354,7 +354,7 @@ def _build_program(
     )
 
     def offending(
-        func: Callable[..., Mapping[str, jax.Array] | jax.Array],
+        func: Callable[..., frozendict[str, jax.Array] | jax.Array],
     ) -> tuple[ReferenceName, ...]:
         return tuple(
             sorted(
@@ -383,7 +383,7 @@ def _build_program(
         laws[law_name] = phase.transitions[target][law_name]
     law_func = concatenate_functions(
         functions=dict(functions) | laws,
-        targets=list(laws),
+        targets=list(laws),  # noqa: MOR002 - dags returns the laws keyed by name
         return_type="dict",
         enforce_signature=False,
     )
@@ -408,7 +408,7 @@ def _build_program(
     feasibility = (
         concatenate_functions(
             functions=dict(functions) | usable,
-            targets=list(usable),
+            targets=list(usable),  # noqa: MOR002 - the constraints are combined by logical and, which commutes
             aggregator=jnp.logical_and,
             enforce_signature=False,
         )

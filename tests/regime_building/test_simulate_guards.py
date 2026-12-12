@@ -587,19 +587,21 @@ def test_stateless_collective_without_any_action_finalizes() -> None:
     placeholder discrete action.
     """
     finalized = finalize_regimes(
-        user_regimes={
-            "couple": Regime(
-                functions={
-                    "utility": CollectiveUtility(
-                        utilities={
-                            "m": lambda: jnp.asarray(7.0),
-                            "f": lambda: jnp.asarray(3.0),
-                        },
-                        tie_order=("f", "m"),
-                    )
-                },
-            )
-        },
+        user_regimes=frozendict(
+            {
+                "couple": Regime(
+                    functions={
+                        "utility": CollectiveUtility(
+                            utilities={
+                                "m": lambda: jnp.asarray(7.0),
+                                "f": lambda: jnp.asarray(3.0),
+                            },
+                            tie_order=("f", "m"),
+                        )
+                    },
+                )
+            }
+        ),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),

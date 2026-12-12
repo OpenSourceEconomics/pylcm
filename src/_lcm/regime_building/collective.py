@@ -52,7 +52,7 @@ from lcm.typing import (
 
 def collective_argmax_and_readout(
     *,
-    member_Q: Mapping[str, FloatND],
+    member_Q: dict[str, FloatND],
     feasibility: BoolND,
     weights: Mapping[str, FloatND | float],
     action_axes: tuple[int, ...],
@@ -118,7 +118,7 @@ def collective_argmax_and_readout(
 
 def collective_readout(
     *,
-    member_Q: Mapping[str, FloatND],
+    member_Q: dict[str, FloatND],
     feasibility: BoolND,
     weights: Mapping[str, FloatND | float],
     action_axes: tuple[int, ...],
@@ -376,7 +376,7 @@ def decider_expected_values(
 
 def _weighted_sum(
     *,
-    member_Q: Mapping[str, FloatND],
+    member_Q: dict[str, FloatND],
     weights: Mapping[str, FloatND | float],
 ) -> FloatND:
     """Scalarize the per-member Q into the Pareto-weighted objective Σ_κ λ_κ Q^κ.
@@ -445,7 +445,7 @@ PARETO_OBJECTIVE_ENTRY = "pareto_objective"
 NO_ROLE = -1
 
 
-def role_code(*, name: str | None, role_ids: Mapping[str, int]) -> int:
+def role_code(*, name: str | None, role_ids: frozendict[str, int]) -> int:
     """Return the row code of a member name.
 
     `NO_ROLE` for no member and for the member `"self"`: a row in a regime whose
@@ -473,7 +473,10 @@ def member_name(*, base: str, member: str) -> str:
 
 
 def member_slots[T](
-    *, base: str, declaration: T | Mapping[str, T], members: tuple[str, ...]
+    *,
+    base: str,
+    declaration: T | Mapping[str, T],  # noqa: EMA001 - a public `Regime` slot keyed by member
+    members: tuple[str, ...],
 ) -> tuple[tuple[str, T], ...]:
     """Return each member's params entry and declaration of a slot, in member order.
 
@@ -490,7 +493,7 @@ def member_slots[T](
 
 
 def build_role_vocabulary(
-    members_by_regime: Mapping[RegimeName, tuple[str, ...]],
+    members_by_regime: frozendict[RegimeName, tuple[str, ...]],
 ) -> frozendict[str, int]:
     """Assign one code to every role any regime of the model declares.
 
@@ -556,8 +559,8 @@ def build_pareto_weights(
     objective: ParetoObjective | None,
     members: tuple[str, ...],
     state_names: frozenset[StateName],
-    carried_imputations: Mapping[StateName, UserFunction] = frozendict({}),
-    solve_functions: Mapping[FunctionName, UserFunction] = frozendict({}),
+    carried_imputations: frozendict[StateName, UserFunction] = frozendict({}),
+    solve_functions: frozendict[FunctionName, UserFunction] = frozendict({}),
 ) -> ParetoWeights:
     """Build the weight evaluator a collective regime's kernels call per cell.
 
@@ -590,7 +593,7 @@ def build_pareto_weights(
     Returns:
         The evaluator, its argument names, and the normalization convention.
     """
-    declared: Mapping[str, UserFunction | float] = (
+    declared = (
         frozendict(dict.fromkeys(members, 1.0 / len(members)))
         if objective is None
         else objective.weights
@@ -696,7 +699,7 @@ def _constant_weight(value: float) -> Callable[..., FloatND]:
 def _reads_a_carried_state(
     *,
     weight: UserFunction,
-    carried_imputations: Mapping[StateName, UserFunction],
+    carried_imputations: frozendict[StateName, UserFunction],
 ) -> bool:
     """Whether this weight names a carried state among its arguments."""
     return any(arg in carried_imputations for arg in get_union_of_args([weight]))
@@ -705,8 +708,8 @@ def _reads_a_carried_state(
 def _compose_carried_imputations(
     *,
     weight: UserFunction,
-    carried_imputations: Mapping[StateName, UserFunction],
-    solve_functions: Mapping[FunctionName, UserFunction],
+    carried_imputations: frozendict[StateName, UserFunction],
+    solve_functions: frozendict[FunctionName, UserFunction],
     state_names: frozenset[StateName],
     context: frozenset[str],
 ) -> tuple[Callable[..., FloatND], frozenset[str]]:

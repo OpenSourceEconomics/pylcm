@@ -173,7 +173,7 @@ class ShockRegistry:
         return frozendict({name: frozendict(slots) for name, slots in groups.items()})
 
     @property
-    def state_inputs_by_regime(self) -> Mapping[RegimeName, frozenset[StateName]]:
+    def state_inputs_by_regime(self) -> frozendict[RegimeName, frozenset[StateName]]:
         """Retain current-law state dependencies in both canonical phase walks."""
         inputs: dict[RegimeName, frozenset[StateName]] = {}
         for (regime, _, _), binding in self.bindings.items():
@@ -338,14 +338,16 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                         name for item in regimes.values() for name in item.constraints
                     ),
                 )
-                state_grids = {
-                    name: value
-                    for name, raw in regime.states.items()
-                    if isinstance(
-                        value := raw.simulate if isinstance(raw, Phased) else raw,
-                        DiscreteGrid,
-                    )
-                }
+                state_grids = frozendict(
+                    {
+                        name: value
+                        for name, raw in regime.states.items()
+                        if isinstance(
+                            value := raw.simulate if isinstance(raw, Phased) else raw,
+                            DiscreteGrid,
+                        )
+                    }
+                )
                 helpers = _law_helpers(
                     group=group, functions=functions, states=frozenset(regime.states)
                 )
@@ -359,7 +361,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                 bindings[regime_name, phase, group_name] = ShockBinding(
                     group=_adapt_law_values(
                         group=group.bind_conditioning(state_grids=state_grids),
-                        grids={**state_grids, **clock_grids},
+                        grids=frozendict({**state_grids, **clock_grids}),
                     ),
                     state_inputs=state_inputs,
                     state_domains=frozendict(
@@ -378,7 +380,9 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                                 "LawCallable",
                                 adapt_user_function(
                                     func=function,
-                                    value_grids={**state_grids, **clock_grids},
+                                    value_grids=frozendict(
+                                        {**state_grids, **clock_grids}
+                                    ),
                                     encode=encoding_grid(
                                         value_grids=state_grids, name=name
                                     )
@@ -411,7 +415,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
 
 
 def _adapt_law_values(
-    *, group: ShockGroup, grids: Mapping[str, DiscreteGrid | StageClock]
+    *, group: ShockGroup, grids: frozendict[str, DiscreteGrid | StageClock]
 ) -> ShockGroup:
     """Decode only user callable reads; conditioned lookups deliberately read codes."""
     laws = {}

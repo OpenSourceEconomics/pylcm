@@ -27,13 +27,19 @@ from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.typing import ContinuousState, DiscreteState, UserFunction
 
-type _StateLaw = UserFunction | Phased | Mapping[RegimeName, UserFunction | Phased]
+type _StateLaw = (
+    UserFunction | Phased | Mapping[RegimeName, UserFunction | Phased]  # noqa: EMA001 - a per-target law in the public `Regime` field
+)
+# A regime's states and state laws as declared: the public `Regime` fields, or
+# the same slots of any regime-like declaration the params template walks.
+type RegimeStates = Mapping[StateName, JointStateEntry]  # noqa: EMA001 - the public `Regime` field as declared
+type RegimeStateTransitions = Mapping[StateName, _StateLaw | None]  # noqa: EMA001 - the public `Regime` field as declared
 
 
 def collect_state_transitions(
     *,
-    states: Mapping[StateName, JointStateEntry],
-    state_transitions: Mapping[StateName, _StateLaw | None],
+    states: RegimeStates,
+    state_transitions: RegimeStateTransitions,
     joint_output_names: Collection[StateName] = (),
     phase: Literal["solve", "simulate"] | None = None,
 ) -> dict[TransitionFunctionName, UserFunction | Phased]:

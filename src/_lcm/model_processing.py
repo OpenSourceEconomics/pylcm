@@ -110,7 +110,7 @@ lazy from _lcm.solution.nnbegm import _BoundNNBEGM
 def build_regimes_and_template(
     *,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     enable_jit: bool,
     fixed_params: UserParams,
@@ -182,7 +182,7 @@ def build_regimes_and_template(
 def _build_regimes_and_template_with_fixed_params(
     *,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     enable_jit: bool,
     fixed_params: UserParams,
@@ -805,7 +805,7 @@ def _validate_all_variables_used(
     current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
         {}
     ),
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     broadcast_variables: Mapping[RegimeName, frozenset[str]],
     ages: TimeAxis,
@@ -973,7 +973,7 @@ def _validate_all_variables_used(
     kept = compute_kept_variables(
         user_regimes=user_regimes,
         laws=laws,
-        candidates=unread_by_regime,
+        candidates=frozendict(unread_by_regime),
         koopmans_aggregator=None,
         ages=ages,
         active_periods_by_regime=active_periods_by_regime,

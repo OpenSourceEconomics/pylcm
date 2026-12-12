@@ -231,7 +231,7 @@ def _solve_fixture() -> tuple[
         {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
     )
     finalized = finalize_regimes(
-        user_regimes=regimes_dict,
+        user_regimes=frozendict(regimes_dict),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),

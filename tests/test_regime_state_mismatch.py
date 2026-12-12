@@ -1081,7 +1081,7 @@ def test_simple_law_uses_targets_from_its_own_phase(
         solution=simple_graph if simple_phase == "solve" else explicit_graph,
         simulation=simple_graph if simple_phase == "simulate" else explicit_graph,
     )
-    regimes = {"working_life": working, "retirement": retired}
+    regimes = frozendict({"working_life": working, "retirement": retired})
     if mismatched_target:
         with pytest.raises(ModelInitializationError, match="Discrete state 'health'"):
             _validate_categoricals(regimes, reachability=reachability)

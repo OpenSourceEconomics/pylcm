@@ -9,7 +9,6 @@ as asked or refused; an explicit device count is never reduced.
 """
 
 import math
-from collections.abc import Mapping
 
 from _lcm.regime_building.finalize import FinalizedUserRegime
 from _lcm.regime_building.processing import _declared_extent
@@ -26,13 +25,13 @@ _REMEDY = (
 
 def fail_if_action_partition_route_is_unsupported(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-    action_partitions: Mapping[RegimeName, int],
+    action_partitions: frozendict[RegimeName, int],
     sharded_states: frozenset[StateName],
     continuous_sharded_state: StateName | None,
     n_devices: int,
-    fixed_widths_by_regime: Mapping[RegimeName, Mapping[str, int]],
+    fixed_widths_by_regime: frozendict[RegimeName, frozendict[str, int]],
 ) -> None:
     """Refuse a request the action-partitioned GridSearch route does not serve.
 
@@ -54,10 +53,10 @@ def fail_if_action_partition_route_is_unsupported(
     """
     failures = [
         failure
-        for regime_name, count in action_partitions.items()
+        for regime_name in sorted(action_partitions)
         for failure in _request_failures(
             regime_name=regime_name,
-            count=count,
+            count=action_partitions[regime_name],
             user_regimes=user_regimes,
             laws=laws,
             sharded_states=sharded_states,
@@ -77,9 +76,9 @@ def fail_if_action_partition_route_is_unsupported(
 
 def action_partition_width_ceilings(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
-    action_partitions: Mapping[RegimeName, int],
-    fixed_widths_by_regime: Mapping[RegimeName, Mapping[str, int]],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
+    action_partitions: frozendict[RegimeName, int],
+    fixed_widths_by_regime: frozendict[RegimeName, frozendict[str, int]],
 ) -> frozendict[RegimeName, frozendict[str, int]]:
     """Return the action-block ceiling each partitioned regime is planned under.
 
@@ -108,12 +107,12 @@ def _request_failures(
     *,
     regime_name: RegimeName,
     count: int,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     sharded_states: frozenset[StateName],
     continuous_sharded_state: StateName | None,
     n_devices: int,
-    fixed_widths: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
 ) -> list[str]:
     """Name what one regime's entry asks that the route does not serve."""
     if regime_name not in user_regimes:

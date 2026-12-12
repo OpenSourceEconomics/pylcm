@@ -242,7 +242,9 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
             user_regimes=finalize_regimes(
-                user_regimes={"couple": couple, "couple_terminal": couple_terminal},
+                user_regimes=frozendict(
+                    {"couple": couple, "couple_terminal": couple_terminal}
+                ),
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
@@ -252,7 +254,9 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
             laws=laws,
         ),
         user_regimes=finalize_regimes(
-            user_regimes={"couple": couple, "couple_terminal": couple_terminal},
+            user_regimes=frozendict(
+                {"couple": couple, "couple_terminal": couple_terminal}
+            ),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
@@ -344,7 +348,9 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
         process_regimes(
             prepared_structure=build_prepared_structure(
                 user_regimes=finalize_regimes(
-                    user_regimes={"couple": couple, "single_terminal": single_terminal},
+                    user_regimes=frozendict(
+                        {"couple": couple, "single_terminal": single_terminal}
+                    ),
                     derived_categoricals={},
                     koopmans_aggregator=LinearAggregator(),
                     certainty_equivalent=LinearExpectation(),
@@ -354,7 +360,9 @@ def test_nonterminal_collective_regime_with_singleton_target_is_rejected() -> No
                 laws=laws,
             ),
             user_regimes=finalize_regimes(
-                user_regimes={"couple": couple, "single_terminal": single_terminal},
+                user_regimes=frozendict(
+                    {"couple": couple, "single_terminal": single_terminal}
+                ),
                 derived_categoricals={},
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),

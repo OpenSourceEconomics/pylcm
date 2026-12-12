@@ -44,13 +44,13 @@ lazy from lcm.regime import Regime
 type _PhaseStateTransition = (
     UserFunction
     | StochasticTransition
-    | Mapping[RegimeName, UserFunction | StochasticTransition]
+    | Mapping[RegimeName, UserFunction | StochasticTransition]  # noqa: EMA001 - a per-target law as declared, possibly inside a `Phased`
     | None
 )
 type _PhaseRegimeTransition = (
     UserFunction
     | StochasticTransition
-    | Mapping[RegimeName, StochasticTransition | _CoarseTransitionCell]
+    | Mapping[RegimeName, StochasticTransition | _CoarseTransitionCell]  # noqa: EMA001 - a per-target law as declared, possibly inside a `Phased`
     | None
 )
 type _PhaseJointTransitions = frozendict[RegimeName, frozendict[str, JointTransition]]
@@ -165,7 +165,7 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
             joint_transitions=solve_joint_transitions,
             regime_transition=solve_transition,
             koopmans_aggregator=cast(
-                "UserFunction | Mapping[str, UserFunction] | None", solve_aggregator
+                "UserFunction | frozendict[str, UserFunction] | None", solve_aggregator
             ),
             objective_aggregator=user_regime.get_objective_aggregator(),
         ),
@@ -177,7 +177,8 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
             joint_transitions=simulate_joint_transitions,
             regime_transition=simulate_transition,
             koopmans_aggregator=cast(
-                "UserFunction | Mapping[str, UserFunction] | None", simulate_aggregator
+                "UserFunction | frozendict[str, UserFunction] | None",
+                simulate_aggregator,
             ),
             objective_aggregator=user_regime.get_objective_aggregator(phase="simulate"),
         ),
@@ -265,7 +266,7 @@ def _resolve_law_free_slots(*, user_regime: Regime) -> _LawFreeSlots:
 
 def normalize_all_regime_phases(
     *,
-    user_regimes: Mapping[RegimeName, Regime],
+    user_regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
 ) -> frozendict[RegimeName, PhasedRegimeSpec]:
     """Normalize every regime's `Phased` slots into per-phase specs.
@@ -300,10 +301,10 @@ def _build_phase_spec(
     constraints: dict[str, ConstraintLike],
     functions: dict[FunctionName, UserFunction],
     grid_states: dict[StateName, Grid | AgeSpecializedGrid],
-    state_transitions: Mapping[StateName, _PhaseStateTransition],
+    state_transitions: frozendict[StateName, _PhaseStateTransition],
     joint_transitions: _PhaseJointTransitions,
     regime_transition: _PhaseRegimeTransition,
-    koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None,
+    koopmans_aggregator: UserFunction | frozendict[str, UserFunction] | None,
     objective_aggregator: UserFunction | None,
 ) -> RegimePhaseSpec:
     """Assemble one phase's slice from its resolved slot values."""
@@ -469,17 +470,23 @@ def _composition_action_phase_variation_paths(
     declaration = user_regime.composition_action
     if declaration is None:
         return ()
-    projections = {
-        f"composition_action.destinations[{role!r}].projection": target.projection
-        for role, target in declaration.destinations.items()
-    }
+    projections = [
+        (
+            f"composition_action.destinations[{role!r}].projection",
+            declaration.destinations[role].projection,
+        )
+        for role in sorted(declaration.destinations)
+    ]
     if isinstance(declaration.rule, Consent):
-        projections["composition_action.counterparty.projection"] = (
-            declaration.rule.counterparty.projection
+        projections.append(
+            (
+                "composition_action.counterparty.projection",
+                declaration.rule.counterparty.projection,
+            )
         )
     return tuple(
         path
-        for path, projection in projections.items()
+        for path, projection in projections
         if isinstance(projection, Phased)
         and projection.solve is not projection.simulate
     )
@@ -614,7 +621,7 @@ class RegimePhaseSpec:
     joint_transitions: _PhaseJointTransitions
     """Phase-resolved joint kernels, explicitly scoped by target and node name."""
 
-    koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None
+    koopmans_aggregator: UserFunction | frozendict[str, UserFunction] | None
     """Phase-resolved Bellman aggregator, each member's by member name when the
     declaration is keyed by member; `None` for terminal regimes. With a
     `Decoupled` declaration it is the value aggregator."""

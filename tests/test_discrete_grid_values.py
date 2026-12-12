@@ -362,18 +362,20 @@ def test_model_refuses_one_name_with_different_values() -> None:
     """A variable declared with values must carry the same values everywhere."""
     with pytest.raises(RegimeInitializationError, match="same values"):
         collect_value_grids(
-            regimes={
-                "a": UserRegime(
-                    states={"wealth": _WEALTH},
-                    state_transitions={"wealth": _identity_wealth},
-                    functions={"utility": _zero_utility},
-                ),
-                "b": UserRegime(
-                    states={"wealth": DiscreteGrid(values=np.array([0, 1, 2]))},
-                    state_transitions={"wealth": _identity_wealth},
-                    functions={"utility": _zero_utility},
-                ),
-            },
+            regimes=frozendict(
+                {
+                    "a": UserRegime(
+                        states={"wealth": _WEALTH},
+                        state_transitions={"wealth": _identity_wealth},
+                        functions={"utility": _zero_utility},
+                    ),
+                    "b": UserRegime(
+                        states={"wealth": DiscreteGrid(values=np.array([0, 1, 2]))},
+                        state_transitions={"wealth": _identity_wealth},
+                        functions={"utility": _zero_utility},
+                    ),
+                }
+            ),
             derived_categoricals={},
         )
 
@@ -1162,7 +1164,7 @@ def test_a_model_level_derived_value_grid_counts_for_the_refusals() -> None:
     )
     with pytest.raises(RegimeInitializationError, match=r"condition.*enough"):
         collect_value_grids(
-            regimes={"working": working},
+            regimes=frozendict({"working": working}),
             derived_categoricals={"bonus": DiscreteGrid(values=np.array([10, 20]))},
         )
 

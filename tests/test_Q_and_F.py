@@ -89,7 +89,7 @@ def test_get_Q_and_F_function() -> None:
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -1296,7 +1296,7 @@ def test_a_joint_lottery_reads_its_arms_against_their_own_scales() -> None:
             jnp.asarray([1.0], dtype=dtype),
         ],
         lottery_shifts=[jnp.zeros((), jnp.int32), jnp.asarray(40, jnp.int32)],
-        ce_flat_param_names={},
+        ce_flat_param_names=frozendict({}),
         states_actions_params={},
     )
 

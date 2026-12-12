@@ -197,7 +197,7 @@ def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     }
 
     merged, broadcast = merge_model_slots(
-        user_regimes=regimes, laws=laws, model_slots=model_slots
+        user_regimes=frozendict(regimes), laws=laws, model_slots=model_slots
     )
 
     slots = ("functions", "constraints", "states", "state_transitions", "actions")

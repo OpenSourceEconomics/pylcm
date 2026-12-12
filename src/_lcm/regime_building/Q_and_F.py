@@ -27,7 +27,11 @@ from dags import (
 )
 from dags.tree import qname_from_tree_path
 
-from _lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
+from _lcm.certainty_equivalent import (
+    CertaintyEquivalent,
+    LinearExpectation,
+    MemberCertaintyEquivalents,
+)
 from _lcm.dtypes import (
     canonical_float_dtype,
 )
@@ -935,7 +939,7 @@ class ResolvedProjectedRegimeValue:
     regime: RegimeName
     """Name of the reference regime whose same-period V is read."""
 
-    projection: Mapping[StateName, UserFunction]
+    projection: Mapping[StateName, UserFunction]  # noqa: EMA001 - the public `ProjectedRegimeValue.projection`
     """Per-reference-state projection functions (user vocabulary, DAG-resolved).
 
     This is the mapping the author declared on the reference.
@@ -990,9 +994,9 @@ def _build_same_period_ref_reader(
     ref: ResolvedProjectedRegimeValue,
     v_interpolation_info: VInterpolationInfo,
     functions: EconFunctionsMapping,
-    deterministic_transitions: Mapping[TransitionFunctionName, TransitionFunction] = (
-        frozendict({})
-    ),
+    deterministic_transitions: frozendict[
+        TransitionFunctionName, TransitionFunction
+    ] = (frozendict({})),
     v_mapping_arg: ReferenceName = SAME_PERIOD_V_ARG,
     params_mapping_arg: ReferenceName = SAME_PERIOD_PARAMS_ARG,
 ) -> Callable[..., FloatND]:
@@ -1223,8 +1227,8 @@ def _reference_interpolator_param_qnames(
 
 def _lookup_reference_params(
     *,
-    qnames: Mapping[str, str],
-    regime_to_params: Mapping[RegimeName, Mapping[str, ParamsLeaf]],
+    qnames: frozendict[str, str],
+    regime_to_params: frozendict[RegimeName, frozendict[str, ParamsLeaf]],
     ref_regime: RegimeName,
 ) -> frozendict[str, ParamsLeaf]:
     """Resolve a reader's interpolation helpers in the REFERENCE regime's params.
@@ -1275,11 +1279,11 @@ def get_Q_and_F_collective(
     objective_aggregator: EconFunction | None = None,
     members: tuple[str, ...],
     certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
+    | MemberCertaintyEquivalents
     | None = None,
     co_map_state_names: tuple[StateName, ...] = (),
     continuation_functions: EconFunctionsMapping | None = None,
-    gated_continuations: Mapping[RegimeName, GatedContinuationSpec] = frozendict({}),
+    gated_continuations: frozendict[RegimeName, GatedContinuationSpec] = frozendict({}),
     count_raise_landings: bool = False,
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     lottery_contraction_source: LotteryContractionSource | None = None,
@@ -1819,7 +1823,7 @@ class _MemberSlicedInterpolator:
 def evaluate_projected_readers(
     *,
     readers: tuple[ProjectedLandingReader, ...],
-    landing_states: Mapping[StateName, ContinuousState | DiscreteState],
+    landing_states: dict[StateName, ContinuousState | DiscreteState],
     other_values: QAndFKwargs,
 ) -> frozendict[str, FloatND]:
     """Read each projected reference at one landing point.
@@ -1867,7 +1871,7 @@ class _NodeDrawResolution:
     interpolator: Callable[..., FloatND]
     """The target's V interpolator, resolving the laws below on the node axis."""
 
-    resolve_at_node: Callable[..., Mapping[str, FloatND]]
+    resolve_at_node: Callable[..., frozendict[str, FloatND]]
     """Resolve the draw-dependent laws at one node, keyed `next_<state>`."""
 
     resolved_names: frozenset[TransitionFunctionName]
@@ -1890,7 +1894,7 @@ def _get_pointwise_gated_interpolator(
     draw_resolution: _NodeDrawResolution | None = None,
     landing_counter: Callable[..., IntND] | None = None,
     fallback_checks: tuple[tuple[str, tuple[tuple[StateName, Float1D], ...]], ...] = (),
-    process_nodes: Mapping[TransitionFunctionName, Float1D] = frozendict({}),
+    process_nodes: frozendict[TransitionFunctionName, Float1D] = frozendict({}),
 ) -> Callable[..., FloatND | tuple[FloatND, IntND]]:
     """Read a gated edge's operand surfaces at the landing point, then gate.
 
@@ -2068,7 +2072,7 @@ class _PointwiseGatedInterpolator:
     """The last model period, clipping the target period."""
     target_ages: Float1D
     """Age at each model period."""
-    resolve_at_node: Callable[..., Mapping[str, FloatND]] | None
+    resolve_at_node: Callable[..., frozendict[str, FloatND]] | None
     """Resolves draw-dependent laws at the node, or `None`."""
     resolver_arg_names: tuple[ReferenceName, ...]
     """Arguments `resolve_at_node` is called with."""
@@ -2108,8 +2112,8 @@ class _PointwiseGatedInterpolator:
         self,
         *,
         name: str,
-        landing: Mapping[str, FloatND],
-        kwargs: Mapping[str, ParamsLeaf],
+        landing: dict[str, FloatND],
+        kwargs: dict[str, ParamsLeaf],
     ) -> ParamsLeaf | None:
         """Return what a gate or projection reads under one argument name.
 
@@ -2171,7 +2175,7 @@ class _PointwiseGatedInterpolator:
 
     @no_type_check
     def _combine_kwargs(
-        self, kwargs: Mapping[str, ParamsLeaf]
+        self, kwargs: dict[str, ParamsLeaf]
     ) -> tuple[
         dict[str, FloatND],
         dict[str, ContinuousState | DiscreteState],
@@ -2258,7 +2262,7 @@ class _PointwiseGatedInterpolator:
 def partition_continuation_targets(
     *,
     targets: tuple[RegimeName, ...],
-    regime_to_v_interpolation_info: Mapping[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
 ) -> tuple[tuple[RegimeName, ...], tuple[RegimeName, ...]]:
     """Partition canonical graph targets into stateful and stateless tuples.
 
@@ -2302,7 +2306,7 @@ def _get_compute_CE(
     member_certainty_equivalents: tuple[
         tuple[CertaintyEquivalent, frozendict[str, str]], ...
     ] = (),
-    gated_continuations: Mapping[RegimeName, GatedContinuationSpec] = frozendict({}),
+    gated_continuations: frozendict[RegimeName, GatedContinuationSpec] = frozendict({}),
     flat_param_names: frozenset[QualifiedName] | None = None,
     count_raise_landings: bool = False,
     lottery_contraction_source: LotteryContractionSource | None = None,
@@ -2525,8 +2529,8 @@ def _get_compute_CE(
                     (regime, state) for _, regime, grids in checks for state, _ in grids
                 ),
             )
-            for target_regime_name, checks in gated_scalar_fallback_checks.items()
-            if checks
+            for target_regime_name in scalar_targets
+            if (checks := gated_scalar_fallback_checks.get(target_regime_name))
         ),
     )
 
@@ -2798,7 +2802,7 @@ class _LinearProcessEdgeExtension(_ProcessEdgeExtension):
 def _can_reuse_linear_process_expectations(
     *,
     functions: EconFunctionsMapping,
-    edges: Mapping[FunctionName, EdgeRows],
+    edges: dict[FunctionName, EdgeRows],
     compute: _ComputeCE,
 ) -> bool:
     """Admit only built-in linear readers with no selected-row dependencies."""
@@ -3385,7 +3389,7 @@ def prepare_contracted_values(
 def _prepared_table(
     *,
     continuation: _TargetContinuation,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> FloatND | None:
     """The continuation's contracted table prepared ahead of the loops, if any."""
     contraction = continuation.lottery_contraction
@@ -3530,7 +3534,7 @@ class _TargetContinuation:
         *,
         next_values: FloatND,
         states_actions_params: QAndFKwargs,
-        marginals: Mapping[str, FloatND | IntND],
+        marginals: dict[str, FloatND | IntND],
         weights: FloatND,
         shifts: IntND,
         probability: FloatND,
@@ -3654,8 +3658,8 @@ class _TargetContinuation:
     def node_weights_at(
         self,
         *,
-        marginals: Mapping[str, FloatND | IntND],
-        next_states: Mapping[str, FloatND | IntND],
+        marginals: dict[str, FloatND | IntND],
+        next_states: dict[str, FloatND | IntND],
     ) -> tuple[FloatND, ...]:
         """Return each lottery axis's weight at its nodes, in axis order."""
         return tuple(
@@ -3910,7 +3914,7 @@ class _ResolveAtNode:
     """Per joint lottery, the DAG node supplying its support."""
     node_values: frozendict[TransitionFunctionName, Int1D | Float1D]
     """Per stochastic law, its nodes indexed by the draw's value."""
-    resolve: Callable[..., Mapping[str, FloatND]]
+    resolve: Callable[..., frozendict[str, FloatND]]
     """The dependent laws, concatenated with the DAG."""
     resolver_args: frozenset[ReferenceName]
     """Every argument `resolve` reads."""
@@ -3926,7 +3930,9 @@ class _ResolveAtNode:
         )
 
     @no_type_check
-    def __call__(self, **kwargs: EconFunctionArg | ArrayTree) -> Mapping[str, FloatND]:
+    def __call__(
+        self, **kwargs: EconFunctionArg | ArrayTree
+    ) -> frozendict[str, FloatND]:
         drawn: dict[TransitionFunctionName, ArrayTree] = {}
         for name in self.read_as_a_draw:
             index = kwargs[name].astype(jnp.int32)
@@ -4868,8 +4874,8 @@ def _co_mapped_landing_names(
 def _scalar_target_contribution(
     *,
     scalar_targets: tuple[RegimeName, ...],
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    active_regime_probs: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    active_regime_probs: frozendict[RegimeName, FloatND],
     as_lottery: bool,
     zero: FloatND,
     n_members: int,
@@ -5352,7 +5358,7 @@ def _aggregate_joint_lottery(
     lottery_values: Sequence[FloatND],
     lottery_weights: Sequence[FloatND],
     lottery_shifts: Sequence[IntND],
-    ce_flat_param_names: Mapping[str, str],
+    ce_flat_param_names: frozendict[str, str],
     states_actions_params: QAndFKwargs,
 ) -> FloatND:
     """Aggregate the continuation nodes of every retained target in one piece.

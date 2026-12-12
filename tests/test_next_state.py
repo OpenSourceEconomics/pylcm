@@ -37,7 +37,7 @@ def test_get_next_state_function_with_solve_target() -> None:
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

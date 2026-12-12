@@ -804,7 +804,7 @@ def bind_laws(
 
 def build_prepared_structure(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     ages: AgeGrid,
 ) -> PreparedModelStructure:

@@ -30,7 +30,7 @@ from lcm.typing import FloatND, Phase, StateName
 def collect_stochastic_state_transitions(
     *,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> frozendict[TransitionFunctionName, _StochasticStateTransition]:
     """Collect validation metadata for every `StochasticTransition` state transition.
 
@@ -138,7 +138,7 @@ def _add_stochastic_entry(
     target_regime_name: RegimeName | None,
     phase: Literal["solve", "simulate"] | None,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> None:
     """Static-check one StochasticTransition and append its metadata."""
     func = markov.func
@@ -188,7 +188,7 @@ def _find_state_grid(
     state_name: StateName,
     target_regime_name: RegimeName | None,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> StateEntry:
     """Look up the state's grid for outcome-axis sizing.
 

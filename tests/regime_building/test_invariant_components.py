@@ -506,7 +506,9 @@ def test_continuous_fixed_state_has_no_code_mapping() -> None:
 def test_eligible_explicit_blocking_passes() -> None:
     """A width-one block of an eligible type is accepted before dispatch."""
     fail_if_invariant_blocking_is_unsafe(
-        components=_components(_model()), block_widths={"pref_type": 1}, phase="solve"
+        components=frozendict(_components(_model())),
+        block_widths=frozendict({"pref_type": 1}),
+        phase="solve",
     )
 
 
@@ -530,8 +532,8 @@ def test_unsafe_explicit_blocking_fails_before_dispatch(
     """An unsafe request raises naming the failed condition."""
     with pytest.raises(ExecutionPlanningError, match=fragment):
         fail_if_invariant_blocking_is_unsafe(
-            components=_components(model_factory()),
-            block_widths=block_widths,
+            components=frozendict(_components(model_factory())),
+            block_widths=frozendict(block_widths),
             phase="solve",
         )
 
@@ -540,8 +542,8 @@ def test_unsafe_explicit_blocking_names_a_remedy() -> None:
     """The refusal tells the caller how to proceed without blocking."""
     with pytest.raises(ExecutionPlanningError, match="Remove"):
         fail_if_invariant_blocking_is_unsafe(
-            components=_components(_model(pref_law=_PER_TARGET_RESET)),
-            block_widths={"pref_type": 1},
+            components=frozendict(_components(_model(pref_law=_PER_TARGET_RESET))),
+            block_widths=frozendict({"pref_type": 1}),
             phase="solve",
         )
 

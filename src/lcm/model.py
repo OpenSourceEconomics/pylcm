@@ -1436,10 +1436,12 @@ class Model:
         # The engine reads each joint normal declaration in its lowered form;
         # the caller's regimes keep the declarations as written.
         declared_shock_regimes = regimes
-        regimes = {
-            name: regime.lower_joint_normal_processes()
-            for name, regime in regimes.items()
-        }
+        regimes = frozendict(
+            {
+                name: regime.lower_joint_normal_processes()
+                for name, regime in regimes.items()
+            }
+        )
         laws, graph_edges = bind_edge_laws(
             edges=self._edges, regimes=regimes, ages=self._time
         )
@@ -1527,10 +1529,12 @@ class Model:
                 f"{format_messages(regime_id_errors)}"
             )
             raise ModelInitializationError(msg)
-        regime_names_to_ids = {
-            name: int(code)
-            for name, code in get_category_codes(regime_id_class).items()
-        }
+        regime_names_to_ids = frozendict(
+            {
+                name: int(code)
+                for name, code in get_category_codes(regime_id_class).items()
+            }
+        )
         model_slots: ModelSlots = {
             "functions": factored_functions,
             "constraints": constraints,
@@ -1592,11 +1596,13 @@ class Model:
             edges=graph_edges,
             ages=self._time,
             initial_nodes=resolved_initial_nodes,
-            fixed_params={
-                name: value
-                for name, value in self.fixed_params.items()
-                if name not in self.shocks
-            },
+            fixed_params=frozendict(
+                {
+                    name: value
+                    for name, value in self.fixed_params.items()
+                    if name not in self.shocks
+                }
+            ),
             regime_order=tuple(
                 sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
             ),
@@ -1624,14 +1630,16 @@ class Model:
         )
         # A regime no agent visits owes its backward problem only, so none of
         # its simulate-side declarations is required.
-        merged_regimes = {
-            name: (
-                regime
-                if schedules.simulation_context_periods_by_regime[name]
-                else project_onto_solve_phase(regime)
-            )
-            for name, regime in merged_regimes.items()
-        }
+        merged_regimes = frozendict(
+            {
+                name: (
+                    regime
+                    if schedules.simulation_context_periods_by_regime[name]
+                    else project_onto_solve_phase(regime)
+                )
+                for name, regime in merged_regimes.items()
+            }
+        )
         discrete_names = declared_discrete_names(
             regimes=merged_regimes, derived_categoricals=derived_categoricals
         ) | frozenset(self._shock_registry.discrete_grids)
@@ -1703,14 +1711,16 @@ class Model:
             },
         )
         value_grids_by_regime = bind_reading_regimes(
-            value_grids={
-                **collect_adapter_grids(
-                    regimes=pruned_regimes,
-                    derived_categoricals=derived_categoricals,
-                ),
-                **self._shock_registry.discrete_grids,
-                **clock_grids,
-            },
+            value_grids=frozendict(
+                {
+                    **collect_adapter_grids(
+                        regimes=pruned_regimes,
+                        derived_categoricals=derived_categoricals,
+                    ),
+                    **self._shock_registry.discrete_grids,
+                    **clock_grids,
+                }
+            ),
             regimes=pruned_regimes,
         )
         adapters: AdapterMemo = {}

@@ -11,7 +11,7 @@ needs, which returns the winning action alongside the value.
 import functools
 import inspect
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, cast
 
@@ -337,7 +337,7 @@ class _SmoothedMaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return each member's expected maximum and the dissolution flag."""
@@ -406,7 +406,7 @@ class _HardMaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return each member's value at the cell and the dissolution flag."""
@@ -603,7 +603,7 @@ class _StreamedMaxQOverA:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return each member's value at the cell and the dissolution flag."""
@@ -783,7 +783,7 @@ class _ActionPartitionedMaxQOverA:
     def __call__(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedMaxOutput:
         """Return every member's value and the dissolution flag after the merge."""
@@ -819,7 +819,7 @@ class _ActionPartitionedMaxQOverA:
 
 
 def _arguments_named[V](
-    *, arguments: Mapping[ReferenceName, V], names: frozenset[str]
+    *, arguments: dict[ReferenceName, V], names: frozenset[str]
 ) -> dict[ReferenceName, V]:
     """Return the entries of `arguments` whose names `names` lists."""
     return {name: value for name, value in arguments.items() if name in names}
@@ -928,7 +928,7 @@ def _fail_if_streaming_co_map_layout_is_invalid(
             "Streaming co-map continuation in_axes must name at least one target."
         )
     inconsistent_target_names = [
-        (state_name, tuple(target_axes))
+        (state_name, tuple(sorted(target_axes)))
         for state_name, target_axes in zip(
             co_map_state_names, co_map_v_arr_in_axes, strict=True
         )
@@ -945,8 +945,8 @@ def _fail_if_streaming_co_map_layout_is_invalid(
         for state_name, target_axes in zip(
             co_map_state_names, co_map_v_arr_in_axes, strict=True
         )
-        for target, axis in target_axes.items()
-        if axis is not None
+        for target in sorted(target_names)
+        if (axis := target_axes[target]) is not None
         and (not isinstance(axis, int) or isinstance(axis, bool) or axis != 0)
     ]
     if invalid:
@@ -1106,7 +1106,7 @@ class _TasteShockArgmaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg | PRNGKeyND,
     ) -> BoundedArgmaxOutput:
         """Return the flat index of the drawn action and its noise-free value."""
@@ -1208,7 +1208,7 @@ class _HardMaxArgmaxQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> BoundedArgmaxOutput:
         """Return the flat index of the chosen action and the value it attains."""

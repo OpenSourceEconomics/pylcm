@@ -48,8 +48,8 @@ type _Reader = FunctionEntry | ConstraintEntry | StateTransitionEntry
 def add_conditional_action_pins(
     *,
     regime_name: RegimeName,
-    actions: Mapping[ActionName, ActionEntry],
-    constraints: Mapping[FunctionName, ConstraintEntry],
+    actions: dict[ActionName, ActionEntry],
+    constraints: dict[FunctionName, ConstraintEntry],
     readers: tuple[_Reader, ...],
 ) -> tuple[dict[FunctionName, ConstraintEntry], list[str]]:
     """Add one pin constraint per conditional action of a merged regime.
@@ -173,7 +173,7 @@ class _SignedPin:
                 inspect.Parameter(
                     name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation
                 )
-                for name, annotation in self.annotations.items()
+                for name, annotation in self.annotations.items()  # noqa: MOR002 - keyword-only parameters, which the DAG binds by name
             ],
             return_annotation="BoolND",
         )
@@ -213,11 +213,11 @@ def _create_pin(
 
 def bind_specialized_annotations(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     ages: TimeAxis | None,
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
     visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-) -> Mapping[RegimeName, UserRegime]:
+) -> frozendict[RegimeName, UserRegime]:
     """Re-sign conditional-action pins whose readers are built per age or period.
 
     Every concrete callable such a reader builds has the same call signature at
@@ -379,7 +379,7 @@ def _condition_errors(
     regime_name: RegimeName,
     action_name: ActionName,
     action: ConditionalAction,
-    discrete: Mapping[ActionName, DiscreteGrid],
+    discrete: dict[ActionName, DiscreteGrid],
 ) -> list[str]:
     errors = []
     for name, values in action.active_when.items():

@@ -2,7 +2,7 @@
 
 import inspect
 import operator
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast, no_type_check
 
@@ -160,7 +160,7 @@ def get_next_state_function_for_simulation(
             functions=dict(extended) | dict(functions) | original_weights,
             targets=[
                 output.next_state_name
-                for output in transition_plans[target_regime_name].outputs.values()
+                for output in transition_plans[target_regime_name].outputs.values()  # noqa: MOR002 - dags returns the outputs keyed by name
             ],
             return_type="dict",
             enforce_signature=False,
@@ -188,7 +188,7 @@ class _GivenNextState:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.argument: self.annotation},
+            args=((self.argument, self.annotation),),
             return_annotation=self.annotation,
             name="given_next_state",
         )
@@ -250,7 +250,7 @@ def _get_next_weights_function(
     """
     targets = [
         f"weight_{regime_name}__{func_name}"
-        for func_name in transitions
+        for func_name in transitions  # noqa: MOR002 - dags returns the weights keyed by name
         if select(plans=transition_plans, target=regime_name, name=func_name)
     ]
     # A weight law may read another transition's `next_<state>` output within the
@@ -408,11 +408,11 @@ class _RealizedJointNode:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={
-                f"weight_{self.qname}": "FloatND",
-                f"key_{self.qname}": "PRNGKeyND",
-                self.support_provider_name: self.node_annotation,
-            },
+            args=(
+                (f"weight_{self.qname}", "FloatND"),
+                (f"key_{self.qname}", "PRNGKeyND"),
+                (self.support_provider_name, self.node_annotation),
+            ),
             return_annotation=self.node_annotation,
             name="realized_node",
         )
@@ -474,7 +474,10 @@ class _DiscreteStochasticNextState:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={f"weight_{self.qname}": "FloatND", f"key_{self.qname}": "PRNGKeyND"},
+            args=(
+                (f"weight_{self.qname}", "FloatND"),
+                (f"key_{self.qname}", "PRNGKeyND"),
+            ),
             return_annotation="DiscreteState",
             name="next_stochastic_state",
         )
@@ -551,8 +554,8 @@ def _create_continuous_stochastic_next_func(
 def _resolve_conditioned_sigma(
     *,
     grid: _ContinuousStochasticProcess,
-    grids: Mapping[StateOrActionName, Grid],
-) -> tuple[StateConditioned, Mapping[str, Float1D]] | None:
+    grids: frozendict[StateOrActionName, Grid],
+) -> tuple[StateConditioned, frozendict[str, Float1D]] | None:
     """Resolve each conditioned parameter's code-ordered values, else None.
 
     Reuses `sigma_array_by_code` so simulation gathers the values under exactly the
@@ -568,10 +571,12 @@ def _resolve_conditioned_sigma(
             f"same regime as the process."
         )
         raise ModelInitializationError(msg)
-    return sc, {
-        param: sigma_array_by_code(cond_grid=conditioning_grid, by=declaration.by)
-        for param, declaration in grid.conditioned_params
-    }
+    return sc, frozendict(
+        {
+            param: sigma_array_by_code(cond_grid=conditioning_grid, by=declaration.by)
+            for param, declaration in grid.conditioned_params
+        }
+    )
 
 
 def _create_ar1_next_func(
@@ -579,19 +584,21 @@ def _create_ar1_next_func(
     qname: QualifiedName,
     state_name: StateName,
     grid: _AR1Process,
-    conditioned: tuple[StateConditioned, Mapping[str, Float1D]] | None = None,
+    conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None = None,
 ) -> StochasticNextFunction:
     fixed_params = dict(grid.params)
-    runtime_param_names = {
-        qname_from_tree_path((state_name, p)): p for p in grid.params_to_pass_at_runtime
-    }
-    args: dict[ReferenceName, str] = {
-        f"key_{qname}": "PRNGKeyND",
-        state_name: "ContinuousState",
-        **dict.fromkeys(runtime_param_names, "FloatND"),
-    }
-    if conditioned is not None:
-        args[conditioned[0].on] = "DiscreteState"
+    runtime_names = tuple(
+        qname_from_tree_path((state_name, p)) for p in grid.params_to_pass_at_runtime
+    )
+    runtime_param_names = dict(
+        zip(runtime_names, grid.params_to_pass_at_runtime, strict=True)
+    )
+    args = (
+        (f"key_{qname}", "PRNGKeyND"),
+        (state_name, "ContinuousState"),
+        *((name, "FloatND") for name in runtime_names),
+        *(() if conditioned is None else ((conditioned[0].on, "DiscreteState"),)),
+    )
     return _AR1NextState(
         qname=qname,
         state_name=state_name,
@@ -611,13 +618,13 @@ class _AR1NextState:
     """Qualified `<target>__next_<state>` name of the transition."""
     state_name: StateName
     """Name of the process state whose current value the draw conditions on."""
-    args: dict[ReferenceName, str]
+    args: tuple[tuple[ReferenceName, str], ...]
     """Argument names and annotations, in signature order."""
     fixed_params: dict[str, ScalarFloat]
     """Process parameters fixed at construction."""
     runtime_param_names: dict[str, str]
     """Mapping of qualified runtime-param names to the process's own names."""
-    conditioned: tuple[StateConditioned, Mapping[str, Float1D]] | None
+    conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None
     """The conditioned parameters' values by code, or `None` if unconditioned."""
     draw_shock: Callable[..., ContinuousState]
     """The process's own draw."""
@@ -651,18 +658,20 @@ def _create_iid_next_func(
     qname: QualifiedName,
     state_name: StateName,
     grid: _IIDProcess,
-    conditioned: tuple[StateConditioned, Mapping[str, Float1D]] | None = None,
+    conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None = None,
 ) -> StochasticNextFunction:
     fixed_params = dict(grid.params)
-    runtime_param_names = {
-        qname_from_tree_path((state_name, p)): p for p in grid.params_to_pass_at_runtime
-    }
-    args: dict[ReferenceName, str] = {
-        f"key_{qname}": "PRNGKeyND",
-        **dict.fromkeys(runtime_param_names, "FloatND"),
-    }
-    if conditioned is not None:
-        args[conditioned[0].on] = "DiscreteState"
+    runtime_names = tuple(
+        qname_from_tree_path((state_name, p)) for p in grid.params_to_pass_at_runtime
+    )
+    runtime_param_names = dict(
+        zip(runtime_names, grid.params_to_pass_at_runtime, strict=True)
+    )
+    args = (
+        (f"key_{qname}", "PRNGKeyND"),
+        *((name, "FloatND") for name in runtime_names),
+        *(() if conditioned is None else ((conditioned[0].on, "DiscreteState"),)),
+    )
     return _IIDNextState(
         qname=qname,
         args=args,
@@ -679,13 +688,13 @@ class _IIDNextState:
 
     qname: QualifiedName
     """Qualified `<target>__next_<state>` name of the transition."""
-    args: dict[ReferenceName, str]
+    args: tuple[tuple[ReferenceName, str], ...]
     """Argument names and annotations, in signature order."""
     fixed_params: dict[str, ScalarFloat]
     """Process parameters fixed at construction."""
     runtime_param_names: dict[str, str]
     """Mapping of qualified runtime-param names to the process's own names."""
-    conditioned: tuple[StateConditioned, Mapping[str, Float1D]] | None
+    conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None
     """The conditioned parameters' values by code, or `None` if unconditioned."""
     draw_shock: Callable[..., ContinuousState]
     """The process's own draw."""
@@ -715,9 +724,9 @@ class _IIDNextState:
 
 def _conditioned_sigma(
     *,
-    conditioned: tuple[StateConditioned, Mapping[str, Float1D]] | None,
-    kwargs: Mapping[ReferenceName, FloatND | IntND | PRNGKeyND],
-) -> Mapping[str, ScalarFloat]:
+    conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None,
+    kwargs: dict[ReferenceName, FloatND | IntND | PRNGKeyND],
+) -> dict[str, ScalarFloat]:
     """Return each conditioned parameter's value at the conditioning state, else `{}`.
 
     Overrides the scalar the process holds for the parameter, so the draw uses the
@@ -735,25 +744,28 @@ def _conditioned_sigma(
 def _publish_signature(
     *,
     target: Callable[..., ArrayTree],
-    args: Mapping[ReferenceName, str],
+    args: tuple[tuple[ReferenceName, str], ...],
     return_annotation: str,
     name: str,
 ) -> None:
     """Publish a DAG-facing signature, annotations, and name on a callable instance.
 
     The instance is a frozen dataclass, so the attributes go through
-    `object.__setattr__`. `args` maps each argument name to its annotation
-    string; the DAG reads both the signature and `__annotations__`.
+    `object.__setattr__`. `args` pairs each argument name with its annotation
+    string, in signature order; the DAG reads both the signature and
+    `__annotations__`.
     """
     signature = inspect.Signature(
         [
             inspect.Parameter(
                 arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
             )
-            for arg, annotation in args.items()
+            for arg, annotation in args
         ],
         return_annotation=return_annotation,
     )
     object.__setattr__(target, "__signature__", signature)
-    object.__setattr__(target, "__annotations__", {**args, "return": return_annotation})
+    object.__setattr__(
+        target, "__annotations__", {**dict(args), "return": return_annotation}
+    )
     object.__setattr__(target, "__name__", name)

@@ -96,7 +96,7 @@ def test_only_reachable_targets_of_continuation_readers_publish_carries() -> Non
     }
 
     demands = _continuation_demands(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         phase_reachability=reachability,
     )
     assert frozenset(target for _source, target, _key in demands) == frozenset(

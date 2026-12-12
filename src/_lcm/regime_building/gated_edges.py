@@ -541,7 +541,7 @@ class ResolvedGatedEdge:
 
 def _select_period_callable[T](
     *,
-    by_period: Mapping[int, T],
+    by_period: frozendict[int, T],
     period: int,
     what: str,
     target: RegimeName,
@@ -688,7 +688,7 @@ def _ref_with_qualified_params(
 def _build_target_dag_pool(
     *,
     target_functions: EconFunctionsMapping,
-    target_deterministic_transitions: Mapping[
+    target_deterministic_transitions: frozendict[
         TransitionFunctionName, TransitionFunction
     ],
     edge_target: RegimeName,
@@ -749,7 +749,7 @@ def _build_target_dag_pool(
 
 def _fence_edge_consumer(
     *,
-    dag_pool: Mapping[FunctionName | TransitionFunctionName, Callable[..., FloatND]],
+    dag_pool: frozendict[FunctionName | TransitionFunctionName, Callable[..., FloatND]],
     seed_args: Iterable[ReferenceName],
     edge_target: RegimeName,
     context: str,
@@ -848,7 +848,7 @@ def _compile_edge_gate(
     edge: ResolvedGatedEdge,
     state_names: tuple[StateName, ...],
     target_functions: EconFunctionsMapping,
-    target_deterministic_transitions: Mapping[
+    target_deterministic_transitions: frozendict[
         TransitionFunctionName, TransitionFunction
     ],
     target_members: tuple[str, ...],
@@ -944,10 +944,10 @@ def get_edge_fold(
     edge: ResolvedGatedEdge,
     target_v_info: VInterpolationInfo,
     target_functions: EconFunctionsMapping,
-    target_deterministic_transitions: Mapping[
+    target_deterministic_transitions: frozendict[
         TransitionFunctionName, TransitionFunction
     ],
-    reference_v_info: Mapping[RegimeName, VInterpolationInfo],
+    reference_v_info: frozendict[RegimeName, VInterpolationInfo],
     target_members: tuple[str, ...],
 ) -> CompiledEdgeFold:
     """Build one edge's continuation: operand surfaces plus a pointwise gate.
@@ -1144,7 +1144,7 @@ def get_edge_simulate_gate_evaluator(
     edge: ResolvedGatedEdge,
     target_v_info: VInterpolationInfo,
     target_functions: EconFunctionsMapping,
-    target_deterministic_transitions: Mapping[
+    target_deterministic_transitions: frozendict[
         TransitionFunctionName, TransitionFunction
     ],
     target_members: tuple[str, ...],
@@ -1257,7 +1257,7 @@ def build_fallback_state_projector(
     target_regime_name: RegimeName,
     target_state_names: tuple[StateName, ...],
     target_functions: EconFunctionsMapping,
-    target_deterministic_transitions: Mapping[
+    target_deterministic_transitions: frozendict[
         TransitionFunctionName, TransitionFunction
     ],
     route: str,
@@ -1350,15 +1350,17 @@ def build_fallback_state_projector(
     """
     # A state the target carries only in simulation is a solve-phase imputation
     # among its functions; the projector reads the realized state instead.
-    dag_pool = {
-        name: func
-        for name, func in _build_target_dag_pool(
-            target_functions=target_functions,
-            target_deterministic_transitions=target_deterministic_transitions,
-            edge_target=target_regime_name,
-        ).items()
-        if name not in target_state_names
-    }
+    dag_pool = frozendict(
+        {
+            name: func
+            for name, func in _build_target_dag_pool(
+                target_functions=target_functions,
+                target_deterministic_transitions=target_deterministic_transitions,
+                edge_target=target_regime_name,
+            ).items()
+            if name not in target_state_names
+        }
+    )
     # The same fences the solve-side fold runs over this very leg's fallback
     # projections, from the same helper. `dag_pool` is the GATED TARGET's nodes, so
     # the fence's `edge_target` names the gated target whose node would capture a
@@ -1427,9 +1429,9 @@ def _build_landing_reader(
     *,
     name: str,
     ref: ResolvedProjectedRegimeValue,
-    reference_v_info: Mapping[RegimeName, VInterpolationInfo],
+    reference_v_info: frozendict[RegimeName, VInterpolationInfo],
     target_functions: EconFunctionsMapping,
-    target_deterministic_transitions: Mapping[
+    target_deterministic_transitions: frozendict[
         TransitionFunctionName, TransitionFunction
     ],
     state_names: tuple[StateName, ...],

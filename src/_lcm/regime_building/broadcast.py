@@ -93,7 +93,7 @@ from lcm.transition import (
 from lcm.typing import UserFunction
 
 # Which `Phased` side each `PhasedRegimeSpec` slice is built from.
-_PHASE_OF_SLICE: Mapping[PhaseName, Literal["solve", "simulate"]] = frozendict(
+_PHASE_OF_SLICE: frozendict[PhaseName, Literal["solve", "simulate"]] = frozendict(
     {"solution": "solve", "simulation": "simulate"}
 )
 
@@ -106,16 +106,16 @@ type SlotEntry = (
 class ModelSlots(TypedDict, total=False):
     """The model-level slots, each with the type its `Model` argument declares."""
 
-    functions: Mapping[FunctionName, FunctionEntry]
-    constraints: Mapping[FunctionName, ConstraintEntry]
-    states: Mapping[StateName, StateEntry]
-    state_transitions: Mapping[StateName, StateTransitionEntry]
-    actions: Mapping[ActionName, ActionEntry]
+    functions: Mapping[FunctionName, FunctionEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
+    constraints: Mapping[FunctionName, ConstraintEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
+    states: Mapping[StateName, StateEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
+    state_transitions: Mapping[StateName, StateTransitionEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
+    actions: Mapping[ActionName, ActionEntry]  # noqa: EMA001 - the `Model` argument as the user declares it
 
 
 def merge_model_slots(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     model_slots: ModelSlots,
     output_only_functions: tuple[FunctionName, ...] = (),
@@ -277,12 +277,12 @@ def merge_model_slots(
 
 def prune_broadcast_variables(
     *,
-    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+    current_iid_state_inputs: frozendict[RegimeName, frozenset[StateName]] = frozendict(
         {}
     ),
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    broadcast_variables: Mapping[RegimeName, frozenset[StateOrActionName]],
+    broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction,
     ages: TimeAxis | None = None,
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
@@ -405,12 +405,12 @@ def prune_broadcast_variables(
 
 def compute_kept_variables(
     *,
-    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+    current_iid_state_inputs: frozendict[RegimeName, frozenset[StateName]] = frozendict(
         {}
     ),
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
     ages: TimeAxis | None = None,
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
@@ -465,22 +465,28 @@ def compute_kept_variables(
         declaration plus the candidates in use.
 
     """
-    specs = {
-        regime_name: normalize_regime_phases(user_regime, law=laws[regime_name])
-        for regime_name, user_regime in user_regimes.items()
-    }
-    candidates_by_regime = {
-        regime_name: candidates.get(regime_name, frozenset())
-        for regime_name in user_regimes
-    }
-    declared_kept = {
-        regime_name: frozenset(
-            (set(user_regime.states) | set(user_regime.actions))
-            - candidates_by_regime[regime_name]
-            | current_iid_state_inputs.get(regime_name, frozenset())
-        )
-        for regime_name, user_regime in user_regimes.items()
-    }
+    specs = frozendict(
+        {
+            regime_name: normalize_regime_phases(user_regime, law=laws[regime_name])
+            for regime_name, user_regime in user_regimes.items()
+        }
+    )
+    candidates_by_regime = frozendict(
+        {
+            regime_name: candidates.get(regime_name, frozenset())
+            for regime_name in user_regimes
+        }
+    )
+    declared_kept = frozendict(
+        {
+            regime_name: frozenset(
+                (set(user_regime.states) | set(user_regime.actions))
+                - candidates_by_regime[regime_name]
+                | current_iid_state_inputs.get(regime_name, frozenset())
+            )
+            for regime_name, user_regime in user_regimes.items()
+        }
+    )
     return _joint_phase_closure(
         specs=specs,
         user_regimes=user_regimes,
@@ -498,7 +504,7 @@ def compute_kept_variables(
 
 
 def _reachable_targets(
-    *, user_regimes: Mapping[RegimeName, UserRegime], laws: RegimeLaws
+    *, user_regimes: frozendict[RegimeName, UserRegime], laws: RegimeLaws
 ) -> frozendict[RegimeName, frozenset[RegimeName]]:
     """Collect each regime's candidate targets, in either phase slice.
 
@@ -527,7 +533,7 @@ def _reachable_targets(
 
 def split_post_decision_states(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     discrete_names: frozenset[str],
     laws: RegimeLaws,
     koopmans_aggregator: UserFunction,
@@ -844,12 +850,12 @@ def _for_phase[T](*, value: T | Phased[T, T], phase: Literal["solve", "simulate"
 
 def _joint_phase_closure(
     *,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     all_regime_names: frozenset[RegimeName],
     ages: TimeAxis | None,
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
@@ -897,12 +903,12 @@ def _joint_phase_closure(
 
 def _phase_fixed_point(
     *,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     phase_name: PhaseName,
     all_regime_names: frozenset[RegimeName],
     ages: TimeAxis | None,
@@ -991,7 +997,7 @@ def _phase_fixed_point(
 
 def _without_joint_outputs(
     *,
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: dict[RegimeName, frozenset[StateOrActionName]],
     phase_slice: RegimePhaseSpec,
 ) -> dict[RegimeName, frozenset[StateOrActionName]]:
     """Drop from each target the states a joint transition of the source produces.
@@ -1035,7 +1041,7 @@ def _state_conditioned_names(
     *,
     user_regime: UserRegime,
     reachable_targets: frozenset[RegimeName],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     candidates: frozenset[StateOrActionName],
     grown_here: frozenset[StateOrActionName],
 ) -> frozenset[StateName]:
@@ -1132,10 +1138,10 @@ def _is_markov_law(law: StateTransitionEntry) -> bool:
 
 def _resolved_at_representative_age(
     *,
-    mapping: Mapping[str, UserFunction],
+    mapping: dict[str, UserFunction],
     ages: TimeAxis | None,
     active_periods: tuple[int, ...] | None,
-) -> Mapping[str, UserFunction]:
+) -> dict[str, UserFunction]:
     """Resolve `AgeSpecializedFunction` markers in `mapping` at a representative age.
 
     The dependency structure `get_ancestors` needs is age-invariant, so any active
@@ -1167,7 +1173,7 @@ def _needed_names(
     phase_name: PhaseName,
     koopmans_aggregator: UserFunction | None,
     candidate_targets: frozenset[RegimeName],
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: dict[RegimeName, frozenset[StateOrActionName]],
     ages: TimeAxis | None,
     active_periods: tuple[int, ...] | None,
     discrete_names: frozenset[str],
@@ -1217,7 +1223,7 @@ def _needed_names(
             mapping=pool, ages=ages, active_periods=active_periods
         )
         needed = set(
-            get_ancestors(resolved_pool, targets=list(roots), include_targets=True)
+            get_ancestors(resolved_pool, targets=list(roots), include_targets=True)  # noqa: MOR002 - the ancestors form a set, whatever the order of the targets
         )
         draw_roots = _draw_law_roots(
             phase_slice=phase_slice, regime=user_regime, reads=needed
@@ -1250,7 +1256,7 @@ def _draw_law_roots(
 
 
 def _code_edges(
-    *, discrete_names: frozenset[str], pool: Mapping[str, UserFunction]
+    *, discrete_names: frozenset[str], pool: dict[str, UserFunction]
 ) -> frozendict[str, UserFunction]:
     """Supply the edge from each discrete variable's code `<name>_code` to `<name>`.
 
@@ -1271,7 +1277,7 @@ def _code_edges(
 
 
 def _composed_resources_edge(
-    *, user_regime: UserRegime, pool: Mapping[str, UserFunction]
+    *, user_regime: UserRegime, pool: dict[str, UserFunction]
 ) -> frozendict[str, UserFunction]:
     """Supply the resources node a `NetOfAdjustmentCost` regime composes later.
 
@@ -1380,7 +1386,7 @@ def _law_roots(
     *,
     phase_slice: RegimePhaseSpec,
     candidate_targets: frozenset[RegimeName],
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: dict[RegimeName, frozenset[StateOrActionName]],
 ) -> frozendict[str, UserFunction]:
     """Key the laws of motion that rescue a state as pruning roots.
 
@@ -1411,8 +1417,8 @@ def _merged_slot[V: SlotEntry](
     *,
     slot_name: str,
     regime_name: RegimeName,
-    regime_slot: Mapping[str, V],
-    model_slot: Mapping[str, V],
+    regime_slot: Mapping[str, V],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
+    model_slot: Mapping[str, V],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
     dropped: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, V], tuple[str, ...]]:
     """Merge one slot of one regime under the exactly-one-level rule.
@@ -1448,8 +1454,8 @@ def _merge_one_slot(
     *,
     slot_name: str,
     regime_name: RegimeName,
-    regime_slot: Mapping[str, SlotEntry],
-    model_slot: Mapping[str, SlotEntry],
+    regime_slot: Mapping[str, SlotEntry],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
+    model_slot: Mapping[str, SlotEntry],  # noqa: EMA001 - a `Regime` field or a `Model` slot as declared
 ) -> tuple[str, ...]:
     """Apply the exactly-one-level rule to one slot of one regime.
 
@@ -1512,7 +1518,7 @@ def _model_slot_value_errors(*, model_slots: ModelSlots) -> tuple[str, ...]:
     is validated when the merged regimes are constructed; only the
     merge-specific vocabulary is checked here.
     """
-    slots: tuple[tuple[str, Mapping[str, SlotEntry]], ...] = (
+    slots: tuple[tuple[str, Mapping[str, SlotEntry]], ...] = (  # noqa: EMA001 - `Model` slots as declared
         ("functions", model_slots.get("functions", {})),
         ("constraints", model_slots.get("constraints", {})),
         ("states", model_slots.get("states", {})),
@@ -1522,8 +1528,8 @@ def _model_slot_value_errors(*, model_slots: ModelSlots) -> tuple[str, ...]:
     return tuple(
         f"Model-level {slot_name}['{name}'] cannot be `None` — masks are regime-level."
         for slot_name, slot in slots
-        for name, value in slot.items()
-        if value is None
+        for name in sorted(slot)
+        if slot[name] is None
     )
 
 

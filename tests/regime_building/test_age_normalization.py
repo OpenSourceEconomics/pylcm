@@ -71,7 +71,7 @@ def _normalized(
     declared = {"work": _next_regime, "dead": None}
     laws = bind_laws({name: declared[name] for name in regimes})
     finalized = finalize_regimes(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

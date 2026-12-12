@@ -77,8 +77,12 @@ def _scalar_lottery(
     """
     _, values, weights, _shifts, mass, _ = _scalar_target_contribution(
         scalar_targets=("live", "dead"),
-        next_regime_to_V_arr={"live": _float(live_V), "dead": _float(dead_V)},
-        active_regime_probs={"live": _float(live_prob), "dead": _float(dead_prob)},
+        next_regime_to_V_arr=frozendict(
+            {"live": _float(live_V), "dead": _float(dead_V)}
+        ),
+        active_regime_probs=frozendict(
+            {"live": _float(live_prob), "dead": _float(dead_prob)}
+        ),
         as_lottery=True,
         zero=_float(0.0),
         n_members=1,

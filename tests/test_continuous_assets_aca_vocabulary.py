@@ -303,7 +303,7 @@ def test_middle_assets_axis_retains_named_coordinates(
         function,
         static_argnames=("cell_width", "action_width") if streamed else ("cell_width",),
     )(
-        next_regime_to_V_arr={},
+        next_regime_to_V_arr=frozendict({}),
         pref_type=jnp.arange(2),
         assets=jnp.arange(24),
         aime=jnp.array([0, 1, 4]),

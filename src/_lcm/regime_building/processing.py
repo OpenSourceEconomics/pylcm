@@ -490,7 +490,7 @@ class PreparedModelStructure:
 
 def prepare_model_structure(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
@@ -592,7 +592,7 @@ def prepare_model_structure(
 
 def process_regimes(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     ages: TimeAxis,
     regime_names_to_ids: RegimeNamesToIds,
     enable_jit: bool,
@@ -620,7 +620,7 @@ def process_regimes(
 
 def prepare_regime_builder(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     ages: TimeAxis,
     regime_names_to_ids: RegimeNamesToIds,
     enable_jit: bool,
@@ -1074,7 +1074,7 @@ def finish_regime_builder(
     *,
     builder: _CanonicalRegimeBuilder,
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     prepared_structure: PreparedModelStructure,
     enable_jit: bool,
     regime_names_to_ids: RegimeNamesToIds,
@@ -1710,10 +1710,12 @@ class _CanonicalRegimeBuilder:
         # One role vocabulary for the whole model, carried on every regime so
         # a simulated row's role means the same thing wherever it goes.
         member_names_to_ids = build_role_vocabulary(
-            {
-                name: regime.members
-                for name, regime in self.representative_user_regimes.items()
-            }
+            frozendict(
+                {
+                    name: regime.members
+                    for name, regime in self.representative_user_regimes.items()
+                }
+            )
         )
         canonical_regimes: dict[RegimeName, Regime] = {}
         solution_builds: dict[RegimeName, _SolutionBuild] = {}
@@ -2695,7 +2697,7 @@ def _attach_gated_edge_folds(
     *,
     canonical_regimes: Mapping[RegimeName, Regime],
     gated_source_periods: Mapping[tuple[RegimeName, RegimeName], tuple[int, ...]],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     period_to_regime_v_interp: (
@@ -2984,7 +2986,7 @@ def _resolve_gated_edge(
     source_name: RegimeName,
     target_name: RegimeName,
     edge: GatedEdge,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> ResolvedGatedEdge:
     """Resolve one user `GatedEdge` to its engine form.
 
@@ -3140,7 +3142,7 @@ def _fail_if_a_pareto_weight_reads_an_action(user_regime: UserRegime) -> None:
 
 def _fail_if_collective_regime_targets_unsupported(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     nested_transitions_by_regime: Mapping[RegimeName, _TransitionBundles],
 ) -> None:
@@ -3200,9 +3202,9 @@ def _fail_if_collective_regime_targets_unsupported(
 
 def _fail_if_gated_edges_invalid(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
     gated_source_periods: Mapping[tuple[RegimeName, RegimeName], tuple[int, ...]],
@@ -3508,8 +3510,8 @@ def _fail_if_ref_invalid(
     *,
     prefix: str,
     ref: ProjectedRegimeValue,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     projection_phase: Literal["solve", "simulate"],
 ) -> None:
@@ -3649,7 +3651,7 @@ def _period_to_regime_grid_signature(
 
 def _build_period_v_interpolation_info(
     *,
-    representative_user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     grid_schedule: AgeGridSchedule | None,
     sharded_state_names: frozenset[StateName],
 ) -> frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None:
@@ -4014,7 +4016,7 @@ def _published_continuation_specs(
 
 def _continuation_demands(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     phase_reachability: PhaseReachability,
 ) -> tuple[tuple[RegimeName, RegimeName, ArtifactKey], ...]:
     """Return every `(source, target, key)` continuation demand in the model.
@@ -4038,7 +4040,7 @@ def _fail_if_a_continuation_demand_is_unmet(
     *,
     demands: tuple[tuple[RegimeName, RegimeName, ArtifactKey], ...],
     canonical_regimes: Mapping[RegimeName, Regime],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> None:
     """Refuse a model whose continuation target cannot serve its parent.
 
@@ -4261,7 +4263,7 @@ class _PreparedSolutionPhase:
     solver: Solver
     state_action_space: StateActionSpace
     submesh_device_ids: tuple[int, ...]
-    user_regimes: Mapping[RegimeName, UserRegime]
+    user_regimes: frozendict[RegimeName, UserRegime]
     validation_regime_transition_probs: RegimeTransitionFunction | None
     variables: Variables
     zero_node: bool
@@ -8974,7 +8976,7 @@ def _get_explicit_entry_weights_for_process(
 
 # keyword-only-exempt: primary-argument=user_regimes
 def _validate_categoricals(
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     *,
     reachability: ModelReachability,
 ) -> None:
@@ -9044,7 +9046,7 @@ def _validate_categoricals(
 
 
 def compute_merged_discrete_categories(
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> tuple[frozendict[str, tuple[str, ...]], frozendict[str, bool]]:
     """Compute merged categories and ordered flags for all discrete variables.
 
@@ -9084,7 +9086,7 @@ def compute_merged_discrete_categories(
 
 
 def _validate_ordered_flags(
-    *, user_regimes: Mapping[RegimeName, UserRegime], error_messages: list[str]
+    *, user_regimes: frozendict[RegimeName, UserRegime], error_messages: list[str]
 ) -> None:
     """Validate that the ordered flag is consistent for each discrete variable.
 
@@ -9674,7 +9676,7 @@ def _query_periods_without_co_map(
     co_map_state_names: tuple[StateName, ...],
     regime_name: RegimeName,
     active_periods: tuple[int, ...],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     period_regimes: PeriodRegimes | None,
 ) -> tuple[int, ...]:
     """Return the periods whose Q/F a query evaluates.

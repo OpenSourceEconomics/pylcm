@@ -58,7 +58,7 @@ def _specs(
         {"source": {"target": StochasticTransition(func=_probability)}, "target": None}
     )
     finalized = finalize_regimes(
-        user_regimes={"source": source, "target": target},
+        user_regimes=frozendict({"source": source, "target": target}),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

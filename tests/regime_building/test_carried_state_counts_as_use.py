@@ -529,9 +529,9 @@ def test_simulation_side_markers_resolve_at_an_age_the_regime_is_visited() -> No
     # `unread` stays a candidate after the solution slice, so the simulation
     # slice, whose utility is only built from age 1, is walked too.
     kept = compute_kept_variables(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
-        candidates={"work": frozenset({"skill", "unread"})},
+        candidates=frozendict({"work": frozenset({"skill", "unread"})}),
         koopmans_aggregator=None,
         ages=ages,
         active_periods_by_regime={"work": (0, 1), "retired": (1,), "dead": (2,)},
@@ -550,9 +550,9 @@ def test_the_closure_keeps_a_handed_over_state_without_age_information() -> None
     )
 
     kept = compute_kept_variables(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
-        candidates={"work": frozenset({"skill"})},
+        candidates=frozendict({"work": frozenset({"skill"})}),
         koopmans_aggregator=None,
     )
 

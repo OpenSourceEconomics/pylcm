@@ -184,7 +184,7 @@ def test_process_regimes() -> None:
         {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -306,7 +306,7 @@ def _two_non_terminal_regimes() -> frozendict[str, Regime]:
     )
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     finalized_user_regimes = finalize_regimes(
-        user_regimes={"early": early, "late": late, "done": done},
+        user_regimes=frozendict({"early": early, "late": late, "done": done}),
         laws=laws,
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
@@ -410,11 +410,13 @@ def test_carried_law_registered_for_carried_only_target() -> None:
     simulation silently freezes the carried value on the crossing.
     """
     working, law = _pair_handover_regime()
-    simulate_states_per_regime = {
-        "working": frozenset({"wealth", "pension_wealth"}),
-        "retired": frozenset({"pension_wealth"}),
-        "dead": frozenset(),
-    }
+    simulate_states_per_regime = frozendict(
+        {
+            "working": frozenset({"wealth", "pension_wealth"}),
+            "retired": frozenset({"pension_wealth"}),
+            "dead": frozenset(),
+        }
+    )
     canonical, _ = _canonicalize_phase_transitions(
         phase_slice=normalize_regime_phases(working, law=law).simulation,
         states_per_regime=simulate_states_per_regime,
@@ -472,11 +474,13 @@ def test_carried_state_counts_as_covered_for_reachability() -> None:
     # `retired` is not named in any per-target dict; its ordinary state need
     # (wealth) is covered by a bare law and the carried law covers the
     # carried state, so it must be reachable and receive both laws.
-    simulate_states_per_regime = {
-        "working": frozenset({"wealth", "health", "pension_wealth"}),
-        "retired": frozenset({"wealth", "pension_wealth"}),
-        "dead": frozenset(),
-    }
+    simulate_states_per_regime = frozendict(
+        {
+            "working": frozenset({"wealth", "health", "pension_wealth"}),
+            "retired": frozenset({"wealth", "pension_wealth"}),
+            "dead": frozenset(),
+        }
+    )
     canonical, _ = _canonicalize_phase_transitions(
         phase_slice=normalize_regime_phases(working, law=law).simulation,
         states_per_regime=simulate_states_per_regime,
@@ -525,7 +529,7 @@ def test_mock_regime_get_all_functions_matches_real_regime() -> None:
     }
     law = bind_regime_law(next_regime)
     real = finalize_regimes(
-        user_regimes={"regime": UserRegime(**kwargs)},
+        user_regimes=frozendict({"regime": UserRegime(**kwargs)}),
         laws={"regime": law},
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),

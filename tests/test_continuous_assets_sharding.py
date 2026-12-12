@@ -532,7 +532,7 @@ def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> No
         function,
         static_argnames=("cell_width", "action_width") if streamed else ("cell_width",),
     )(
-        next_regime_to_V_arr={},
+        next_regime_to_V_arr=frozendict({}),
         pref_type=jnp.arange(3),
         spousal_income=jnp.arange(3),
         assets=jnp.arange(-4, 20),

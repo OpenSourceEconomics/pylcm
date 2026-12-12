@@ -257,7 +257,7 @@ def test_conditioned_law_is_float_and_code_ordered_in_both_builders(
     declaration = StateConditioned(on="risk", by=mapping)
     process = _conditioned_process(family=family, declaration=declaration)
     risk = DiscreteGrid(category_class=_Risk)
-    grids = {"risk": risk, "income": process}
+    grids = frozendict({"risk": risk, "income": process})
 
     assert type(declaration.by["low"]) is float
     assert type(declaration.by["high"]) is float
