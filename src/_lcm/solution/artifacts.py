@@ -2,7 +2,7 @@
 
 import hashlib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, TypeGuard, cast, runtime_checkable
 
 import jax
 import numpy as np
@@ -14,7 +14,11 @@ from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.sequence_leaf import SequenceLeaf
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.finalize import FinalizedUserRegime
-from _lcm.solution.contract import BackwardInductionResult
+from _lcm.solution.contract import (
+    BackwardInductionResult,
+    SolvedPolicies,
+    SolvedValues,
+)
 from _lcm.solution.generation import CanonicalModelGeneration
 from _lcm.solution.host_values import (
     _LazyReadMapping,
@@ -27,6 +31,7 @@ from _lcm.solution.result_snapshot import own_artifact_store, own_value_store
 from _lcm.typing import (
     ArtifactPayload,
     FlatParams,
+    FloatND,
     HostArray,
     ParamsLeaf,
     PeriodToRegimeToSimulationPolicy,
@@ -177,7 +182,10 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         if component_values is None
         else component_values.coordinates
     )
-    replay: dict[ArtifactRef, ArtifactPayload] = dict(internal_result.replay_artifacts)
+    # A policy a solve wrote to disk is a lazy entry that reads it back.
+    replay: dict[ArtifactRef, ArtifactPayload | _LazyEntry] = dict(
+        internal_result.replay_artifacts
+    )
     retained_continuations: dict[ArtifactRef, ArtifactPayload] = dict(
         internal_result.retained_continuations
     )
@@ -186,9 +194,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     )
     diagnostics: dict[ArtifactRef, ArtifactPayload] = {}
     omissions: dict[ArtifactRef, OmissionReason] = {}
-    declared_replay_policies: frozendict[
-        int, frozendict[RegimeName, SimulationPolicy]
-    ] = frozendict(
+    declared_replay_policies: SolvedPolicies = frozendict(
         {
             period: frozendict(
                 {
@@ -311,17 +317,17 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             else component_values.value_store()
         ),
         retained_continuations=own_artifact_store(
-            entries=retained_continuations,
+            entries=frozendict(retained_continuations),
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
         replay_artifacts=own_artifact_store(
-            entries=replay,
+            entries=frozendict(replay),
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
         auxiliary_artifacts=own_artifact_store(
-            entries=auxiliary,
+            entries=frozendict(auxiliary),
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
@@ -393,7 +399,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         ),
         omissions=frozendict(omissions),
         diagnostics=own_artifact_store(
-            entries=diagnostics,
+            entries=frozendict(diagnostics),
             authorities=authority.artifacts,
             array_copier=array_copier,
         ),
@@ -403,12 +409,6 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         "_artifact_authority",
         frozendict(authority.artifacts),
     )
-    # The solve built its values as frozendicts; the result's field keeps the wide
-    # alias that a user's mapping also takes.
-    solved_values = cast(
-        "frozendict[int, frozendict[RegimeName, jax.Array | _LazyEntry]]",
-        internal_result.value_functions,
-    )
     object.__setattr__(
         result,
         "_engine_view",
@@ -416,23 +416,23 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             model_instance_id=model_instance_id,
             params_fingerprint=params_fingerprint,
             values=(
-                device_read_view(values=solved_values)
-                if _holds_host_arrays(nested=internal_result.value_functions)
-                else internal_result.value_functions
+                internal_result.value_functions
+                if _values_on_device(internal_result.value_functions)
+                else device_read_view(values=internal_result.value_functions)
             ),
             simulation_policies=(
                 (
-                    policy_read_view(policies=declared_replay_policies)
-                    if _stored_off_device(nested=declared_replay_policies)
-                    else declared_replay_policies
+                    declared_replay_policies
+                    if _policies_on_device(declared_replay_policies)
+                    else policy_read_view(policies=declared_replay_policies)
                 )
                 if retention.retains_replay
                 else frozendict({})
             ),
             replay_artifacts=(
-                lazy_read_view(entries=frozendict(replay))
-                if any(isinstance(entry, _LazyEntry) for entry in replay.values())
-                else frozendict(replay)
+                frozendict(replay)
+                if _holds_no_lazy_entry(replay)
+                else lazy_read_view(entries=frozendict(replay))
             ),
             authority=authority,
             component_values=component_values,
@@ -442,29 +442,44 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     return result
 
 
-def _stored_off_device(*, nested: PeriodToRegimeToSimulationPolicy) -> bool:
-    """Whether a solve stored these policies in host memory or on disk."""
-    return any(
+def _holds_no_lazy_entry(
+    entries: dict[ArtifactRef, ArtifactPayload | _LazyEntry],
+) -> TypeGuard[dict[ArtifactRef, ArtifactPayload]]:
+    """Whether every artifact is its payload itself, none a lazy entry."""
+    return not any(isinstance(entry, _LazyEntry) for entry in entries.values())
+
+
+def _policies_on_device(
+    policies: SolvedPolicies,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, SimulationPolicy]]]:
+    """Whether a solve kept these policies on the device.
+
+    A policy in pinned host memory or written to disk is read back through a
+    device view.
+    """
+    return not any(
         isinstance(policy, _LazyEntry)
         or any(
             is_host_value(leaf)
             for leaf in jax.tree.leaves(policy)
             if isinstance(leaf, jax.Array)
         )
-        for regime_to_policy in nested.values()
+        for regime_to_policy in policies.values()
         for policy in regime_to_policy.values()
     )
 
 
-def _holds_host_arrays(*, nested: PeriodToRegimeToVArr) -> bool:
-    """Whether a solve stored these per-period arrays off the device.
+def _values_on_device(
+    values: SolvedValues,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, FloatND]]]:
+    """Whether a solve kept these per-period arrays on the device.
 
     A value in pinned host memory or written to disk is read back through a
     device view.
     """
-    return any(
+    return not any(
         isinstance(array, _LazyEntry) or is_host_value(array)
-        for regime_to_array in nested.values()
+        for regime_to_array in values.values()
         for array in regime_to_array.values()
     )
 

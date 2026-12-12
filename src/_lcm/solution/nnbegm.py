@@ -1541,12 +1541,14 @@ class _NNBEGMPeriodKernel:
             "period": jnp.int32(period),
             "age": ages.values[period],
         }
-        bound = {name: value for name, value in pool.items() if name in accepted}
+        # The map's own signature orders its arguments.
+        arg_names = tuple(name for name in accepted if name in pool)
+        bound = frozendict({name: pool[name] for name in arg_names})
         return certify_declared_outer_inverse(
             func=self.outer_target_function,
-            arg_names=tuple(bound),
+            arg_names=arg_names,
             abstract_args=abstract_like(
-                values_in_order(mapping=bound, names=tuple(bound))
+                values_in_order(mapping=bound, names=arg_names)
             ),
             outer_action_name=self.outer_action,
             outer_post_decision_name=self.outer_post_decision,

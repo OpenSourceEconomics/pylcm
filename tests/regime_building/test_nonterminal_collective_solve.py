@@ -44,6 +44,7 @@ from _lcm.regime_building.transition_support import (
     _SupportedDeterministicTransition,
 )
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.utils.logging import get_logger
 from lcm import (
     AgeRange,
@@ -285,6 +286,7 @@ def test_nonterminal_collective_stochastic_state_expectation_is_per_member() -> 
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
 
     V_terminal = solution[1]["couple_terminal"]

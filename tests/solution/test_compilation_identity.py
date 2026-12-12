@@ -237,7 +237,7 @@ def test_candidate_frontier_describes_dynamic_arguments_once(
                 solver_group_key=regime.solution.solver_period_group_keys.get(period),
             ),
             layout_key=layouts[candidate[0]].compilation_key,
-            arguments={**program.arguments, **templates[candidate]},
+            arguments=frozendict({**program.arguments, **templates[candidate]}),
             specialization_key=program.specialization_key,
             output_roles=program.output_roles,
             donated_arguments=backward_induction._donated_arguments(
@@ -549,9 +549,9 @@ def test_an_arguments_key_ignores_the_written_order_of_the_arguments() -> None:
     period = jnp.zeros((), dtype=jnp.int32)
 
     assert backward_induction._abstract_arguments_key(
-        arguments={"wealth": wealth, "period": period}
+        arguments=frozendict({"wealth": wealth, "period": period})
     ) == backward_induction._abstract_arguments_key(
-        arguments={"period": period, "wealth": wealth}
+        arguments=frozendict({"period": period, "wealth": wealth})
     )
 
 

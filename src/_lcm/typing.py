@@ -11,6 +11,7 @@ from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import Field
 from typing import (
     TYPE_CHECKING,
+    Annotated,
     ClassVar,
     Literal,
     Protocol,
@@ -20,6 +21,7 @@ from typing import (
 import jax
 import numpy as np
 import numpy.typing as npt
+from beartype.vale import IsInstance
 from jax import Array
 from jaxtyping import Int, Key
 
@@ -61,9 +63,11 @@ lazy from _lcm.egm.published_policy import (
     NNBEGMSimPolicy,
 )
 lazy from _lcm.execution.output_layout import StateAxesLeading
+lazy from _lcm.solution.host_values import _ViewPeriods
 lazy from _lcm.solution.solver_diagnostics import SolverDiagnostics
 lazy from lcm._solver_api.authority import _ArtifactLeafToken
 lazy from lcm._solver_api.replay import ContinuationArtifact
+lazy from lcm._solver_api.stores import ValueStore
 lazy from lcm.solver_api import ArtifactKey
 
 # A time coordinate as a Python number: an integer period on a period axis, a float
@@ -470,25 +474,34 @@ type SimulationPolicy = (
 # Sparse over regimes: the inner mapping carries an entry only for regimes
 # whose kernels publish a simulation policy. Regimes that publish none are
 # absent — callers must not assume the full regime keyset.
-# Both are `Mapping`s, not `frozendict`s: a stored solution is a read-through
-# view (`_ViewPeriods` in `_lcm.solution.host_values`) and a user may supply one.
+# Each is one of:
+# - the frozendict a solve builds on the device
+# - the read-through view (`_ViewPeriods` in `_lcm.solution.host_values`) of what
+#   a solve kept in host memory or on disk, handing out a device copy of each
+#   entry it is asked for
+# - for values, a result's `ValueStore`, which reads each entry on lookup
 if TYPE_CHECKING:
     # Value function arrays by period and regime.
-    type PeriodToRegimeToVArr = Mapping[  # noqa: EMA001 - a read-through view or a user's mapping
-        int,
-        Mapping[RegimeName, FloatND],  # noqa: EMA001 - a read-through view or a user's mapping
-    ]
-    type PeriodToRegimeToSimulationPolicy = Mapping[  # noqa: EMA001 - a read-through view or a user's mapping
-        int,
-        Mapping[RegimeName, SimulationPolicy],  # noqa: EMA001 - a read-through view or a user's mapping
-    ]
+    type PeriodToRegimeToVArr = (
+        frozendict[int, frozendict[RegimeName, FloatND]]
+        | _ViewPeriods[FloatND]
+        | ValueStore
+    )
+    type PeriodToRegimeToSimulationPolicy = (
+        frozendict[int, frozendict[RegimeName, SimulationPolicy]]
+        | _ViewPeriods[SimulationPolicy]
+    )
 else:
-    # A stored solution is a read-through view whose entries are read on lookup,
-    # and a supplied one is checked entry by entry with its own messages, so the
-    # claw checks the outer container and reads no entry: naming the inner
-    # mapping's entries would make it look one up.
-    type PeriodToRegimeToVArr = Mapping[int, object]  # noqa: EMA001 - a read-through view or a user's mapping
-    type PeriodToRegimeToSimulationPolicy = Mapping[int, object]  # noqa: EMA001 - a read-through view or a user's mapping
+    # A runtime check samples one entry of a mapping, and a view or a value store
+    # reads an entry on lookup, copying it onto the device: the claw checks a
+    # frozendict's outer level and only the class of a view or a store.
+    type PeriodToRegimeToVArr = (
+        frozendict[int, object]
+        | Annotated[object, IsInstance[_ViewPeriods, ValueStore]]
+    )
+    type PeriodToRegimeToSimulationPolicy = (
+        frozendict[int, object] | Annotated[object, IsInstance[_ViewPeriods]]
+    )
 
 
 @runtime_checkable

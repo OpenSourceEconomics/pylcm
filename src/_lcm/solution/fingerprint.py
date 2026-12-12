@@ -884,7 +884,7 @@ def fingerprint_model_structure(
     regime_names_to_ids: RegimeNamesToIds,
     binding_recorder: BindingRecorder | None = None,
     array_recorder: Callable[[Array], None] | None = None,
-    shock_groups: Mapping[ShockGroupName, ShockGroup] = frozendict({}),
+    shock_groups: frozendict[ShockGroupName, ShockGroup] = frozendict({}),
     shock_fixed_params: UserParams = frozendict({}),
 ) -> str:
     """Hash the mathematical facts a model fixes at build.

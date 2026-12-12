@@ -333,7 +333,7 @@ def test_key_is_stable_and_versioned() -> None:
             flat_params=frozendict({}),
             base_state_action_spaces=frozendict({}),
         ),
-        "values": {},
+        "values": frozendict({}),
         "policies": None,
         "ages": model.ages,
         "initial_conditions": _initial(n=3),

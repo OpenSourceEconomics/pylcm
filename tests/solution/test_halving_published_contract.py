@@ -63,12 +63,12 @@ def _model(*, kind: str, enabled: bool, budget: int | None) -> Model:
 
 # keyword-only-exempt: library-callback=_group_cores_by_regime_period
 def _capture_grouping(
-    cores_by_triple: Mapping[
+    cores_by_triple: dict[
         backward_induction._CoreTriple, backward_induction.PlannedCore
     ],
     *,
     original: Callable[
-        [Mapping[backward_induction._CoreTriple, backward_induction.PlannedCore]],
+        [dict[backward_induction._CoreTriple, backward_induction.PlannedCore]],
         _GroupedCores,
     ],
     sink: dict[backward_induction._CoreTriple, int],

@@ -6,7 +6,7 @@ leaves the planner free everywhere else.
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -55,10 +55,10 @@ def _model_with(config: ExecutionConfig) -> Model:
 
 # keyword-only-exempt: library-callback=_group_cores_by_regime_period
 def _capture_grouping(
-    cores_by_triple: Mapping[backward_induction._CoreTriple, PlannedCore],
+    cores_by_triple: dict[backward_induction._CoreTriple, PlannedCore],
     *,
     original: Callable[
-        [Mapping[backward_induction._CoreTriple, PlannedCore]], GroupedCores
+        [dict[backward_induction._CoreTriple, PlannedCore]], GroupedCores
     ],
     sink: dict[tuple[str, int, str], dict[str, int]],
 ) -> GroupedCores:

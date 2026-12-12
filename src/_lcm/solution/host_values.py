@@ -22,6 +22,7 @@ from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
 from lcm.exceptions import ExecutionPlanningError, ValueStorageError
 from lcm.typing import FloatND, RegimeName
+lazy from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
 
 # The memory kind a stored value lives in.
 HOST_MEMORY_KIND: Literal["pinned_host"] = "pinned_host"
@@ -44,17 +45,14 @@ type _StandIn = jax.ShapeDtypeStruct | SimulationPolicy
 # onto the device, so at runtime they check nothing. Annotate such a parameter
 # with one of these, never with a precise mapping type.
 if TYPE_CHECKING:
-    # The stored values reach the simulation as `PeriodToRegimeToVArr`, a view or
-    # a user's mapping, so these three stay as wide as that alias until it is
-    # narrowed to a frozendict or a `_ViewPeriods`.
-    type StoredValues = Mapping[int, Mapping[RegimeName, jax.Array]]  # noqa: EMA001 - a read-through view or a user's mapping, as PeriodToRegimeToVArr
+    type StoredValues = PeriodToRegimeToVArr
     """Stored values by period and regime, or a read-through view of them."""
-    type DeclaredValues = Mapping[  # noqa: EMA001 - a read-through view or a user's mapping, as PeriodToRegimeToVArr
-        int,
-        Mapping[RegimeName, jax.Array | jax.ShapeDtypeStruct],  # noqa: EMA001 - a read-through view or a user's mapping, as PeriodToRegimeToVArr
-    ]
+    type DeclaredValues = (
+        PeriodToRegimeToVArr
+        | frozendict[int, frozendict[RegimeName, jax.Array | jax.ShapeDtypeStruct]]
+    )
     """Stored values, a view of them, or their planning stand-ins."""
-    type StoredPolicies = Mapping[int, Mapping[RegimeName, SimulationPolicy]]  # noqa: EMA001 - a read-through view or a user's mapping, as PeriodToRegimeToSimulationPolicy
+    type StoredPolicies = PeriodToRegimeToSimulationPolicy
     """Stored simulation policies, or a read-through view of them."""
     type _ViewPeriod[V: _OnDevice] = _DeviceReadPeriod[V]
     """One period of a read-through view."""
@@ -383,7 +381,9 @@ def policy_read_view(
     return cast("StoredPolicies", device_read_view(values=policies))
 
 
-def stored_form(values: StoredPolicies) -> StoredPolicies:
+def stored_form(
+    values: StoredPolicies,
+) -> StoredPolicies | frozendict[int, _LazyReadMapping[RegimeName, SimulationPolicy]]:
     """Return a read-through view's stored contents for a host-side check.
 
     Host-memory arrays come as they are; a lazy entry is read onto the CPU device

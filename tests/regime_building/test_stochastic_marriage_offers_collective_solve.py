@@ -47,6 +47,7 @@ from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.processing import process_regimes
 from _lcm.regime_law import RegimeLaws
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -74,7 +75,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
 )
-from tests.collective_fixtures import recorded_dissolution_flags
+from tests.collective_fixtures import policies_not_on_disk, recorded_dissolution_flags
 from tests.conftest import bind_laws, build_prepared_structure
 
 # Stochastic marriage offer: single_f (singleton) -> married_terminal (collective),
@@ -291,11 +292,11 @@ def _solve_offer_regimes(
             logger=get_logger(log_level="off"),
             enable_jit=enable_jit,
         )
-    return (
-        _bi_result.value_functions,
-        _bi_result.simulation_policies,
-        dissolution_flags,
-    )
+    values = _bi_result.value_functions
+    policies = _bi_result.simulation_policies
+    assert values_not_on_disk(values)
+    assert policies_not_on_disk(policies)
+    return values, policies, dissolution_flags
 
 
 def test_stochastic_marriage_offer_forms_couple_via_kernel() -> None:

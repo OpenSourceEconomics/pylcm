@@ -15,6 +15,7 @@ import h5py
 import jax.numpy as jnp
 import numpy as np
 
+from _lcm.solution.contract import SolvedValues
 from _lcm.typing import PeriodToRegimeToVArr
 from lcm._solver_api.entries import _LazyEntry
 from lcm.typing import FloatND
@@ -47,7 +48,9 @@ def _save_pkl(*, path: Path, obj: _Picklable) -> None:
     _atomic_dump(obj=obj, path=path, protocol=pickle.HIGHEST_PROTOCOL)
 
 
-def _save_h5(*, path: Path, period_to_regime_to_V_arr: PeriodToRegimeToVArr) -> None:
+def _save_h5(
+    *, path: Path, period_to_regime_to_V_arr: PeriodToRegimeToVArr | SolvedValues
+) -> None:
     """Write value function arrays to an HDF5 file.
 
     Datasets are stored at `/{period}/{regime_name}/V_arr`.

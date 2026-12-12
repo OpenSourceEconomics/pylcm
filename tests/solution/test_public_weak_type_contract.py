@@ -354,7 +354,7 @@ type _PlanningResult = tuple[
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
         backward_induction._CoreCandidate,
-        Mapping[ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[ReferenceName, backward_induction.ShapeDtypePytree],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress

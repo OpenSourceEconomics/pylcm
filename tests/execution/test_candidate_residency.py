@@ -1,6 +1,6 @@
 """Candidate-specific exclusions from one immutable schedule inventory."""
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import replace
 
 import jax
@@ -188,17 +188,20 @@ def test_internal_reservation_uses_producer_identity_and_candidate_maximum() -> 
     # Identical representative object under two labels sizes two future outputs.
     # Another consumer of those same labels adds no third allocation.
     templates: dict[
-        backward_induction._CoreCandidate, Mapping[str, jax.ShapeDtypeStruct]
+        backward_induction._CoreCandidate,
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ] = {
-        narrow: {"first": small, "second": small},
-        wide: {"first": large, "second": small},
-        duplicate: {"first": large, "second": small},
+        narrow: frozendict({"first": small, "second": small}),
+        wide: frozendict({"first": large, "second": small}),
+        duplicate: frozendict({"first": large, "second": small}),
     }
     actual = backward_induction._internal_reservations_by_cell(
         programs={narrow: program, wide: program, duplicate: program},
         templates=templates,
-        value_templates={},
-        value_axis_names={},
+        value_templates=frozendict({}),
+        value_axis_names=frozendict({}),
     )
     assert actual == {("acting", 0): (8 + 4) * 4}
     assert footprint.concrete_device_bytes(tree=tuple(templates.values())) == {}

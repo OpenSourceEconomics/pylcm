@@ -30,13 +30,13 @@ from _lcm.simulation.residency import (
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
+from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     ArrayTree,
     FlatParams,
     PytreeValue,
     RegimeNamesToIds,
-    SimulationPolicy,
 )
 from _lcm.utils.logging import LogLevel
 from lcm import NormalIIDProcess
@@ -56,14 +56,14 @@ from lcm.typing import (
 class PrepareChunkArguments(TypedDict):
     regimes: frozendict[RegimeName, EngineRegime]
     flat_params: FlatParams
-    values: Mapping[int, Mapping[RegimeName, jax.Array]]
+    values: StoredValues
     ages: TimeAxis
     initial_conditions: Mapping[str, jax.Array]
     regime_names_to_ids: RegimeNamesToIds
     original_population: int
     independent_taste: bool
     log_level: LogLevel
-    policies: NotRequired[Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None]
+    policies: NotRequired[StoredPolicies | None]
     process_grid_resolver: NotRequired[ProcessGridResolver | None]
     max_compilation_workers: NotRequired[int | None]
     group_sizes: NotRequired[tuple[int, ...] | None]

@@ -74,7 +74,7 @@ from tests.test_solver_api_out_of_tree import TerminalPublisher, dead_utility
 
 
 class _DonatedKwargs(TypedDict):
-    donations: backward_induction.Mapping[
+    donations: frozendict[
         backward_induction._CoreTriple, tuple[backward_induction.ResolvedDonation, ...]
     ]
     unit: backward_induction.DispatchUnit

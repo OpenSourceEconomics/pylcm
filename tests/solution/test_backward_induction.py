@@ -44,7 +44,7 @@ from _lcm.solution.backward_induction import (
     _uncompiled,
     solve,
 )
-from _lcm.solution.contract import PeriodKernel
+from _lcm.solution.contract import PeriodKernel, values_not_on_disk
 from _lcm.solution.grid_search import (
     _GridSearchArgumentBuilder,
     _GridSearchPeriodKernel,
@@ -473,6 +473,7 @@ def test_backward_induction_single_period_Qc_arr() -> None:
     )
 
     # `value_functions` is keyed by period, then by regime name.
+    assert values_not_on_disk(got.value_functions)
     aaae(got.value_functions[0]["default"], expected[..., np.newaxis])
 
 
@@ -516,7 +517,7 @@ def _program(*, transfer: ResolvedValueTransfer) -> ResolvedCoreProgram:
     )
 
 
-def _marks(*, marked: Mapping[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
+def _marks(*, marked: dict[_CoreCandidate, ResolvedCoreProgram]) -> list[bool]:
     """The reuse mark of every transfer in a marked program set, in plan order."""
     return [
         transfer.reused_by_several_consumers
@@ -526,7 +527,7 @@ def _marks(*, marked: Mapping[_CoreCandidate, ResolvedCoreProgram]) -> list[bool
 
 
 def _mark_reused_transfers(
-    *, resolved_programs: Mapping[_CoreCandidate, ResolvedCoreProgram]
+    *, resolved_programs: dict[_CoreCandidate, ResolvedCoreProgram]
 ) -> dict[_CoreCandidate, ResolvedCoreProgram]:
     """Mark every transfer whose result more than one source core of a period reads.
 
@@ -605,7 +606,7 @@ def _uncompiled_candidates() -> Mapping[Hashable, Hashable]:
     return _uncompiled(keys={_WIDE: "shared", _NARROW: "narrow"}, compiled={})
 
 
-def _triples_per_lowering() -> Mapping[Hashable, int]:
+def _triples_per_lowering() -> frozendict[Hashable, int]:
     return _count_triples_per_lowering_key(
         lowering_keys={_WIDE: "shared", _NARROW: "shared"}
     )

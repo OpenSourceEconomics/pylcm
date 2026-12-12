@@ -15,6 +15,7 @@ from numpy.testing import assert_array_almost_equal as aaae
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation.simulate import simulate
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.utils.logging import get_logger
 from lcm.ages import AgeGrid
 from tests.conftest import DECIMAL_PRECISION
@@ -61,6 +62,7 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         logger=get_logger(log_level="off"),
         enable_jit=False,
     ).value_functions
+    assert values_not_on_disk(solution)
     initial_conditions = frozendict(
         {
             "age": jnp.zeros(_N_AGENTS),

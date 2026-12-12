@@ -85,7 +85,7 @@ def test_every_compiled_core_is_a_planned_core(
         layout: backward_induction.ResolvedOutputLayout,
         tile_widths: frozendict[str, int],
         input_transfer_plan: tuple[backward_induction.ResolvedValueTransfer, ...] = (),
-        internal_input_templates: backward_induction.Mapping[
+        internal_input_templates: frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ] = frozendict({}),
         donated_arguments: tuple[str, ...] = (),

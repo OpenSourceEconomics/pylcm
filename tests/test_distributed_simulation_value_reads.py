@@ -125,7 +125,7 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
             values=values,
             period=0,
             devices=devices,
-            policies=frozendict({0: {"alive": policy}}),
+            policies=frozendict({0: frozendict({"alive": policy})}),
         )
     assert reservation == {
         source_device: logical_bytes,
@@ -194,7 +194,7 @@ def test_finite_profile_keeps_host_policy_scratch_outside_the_device_ceiling(
         values=values,
         period=0,
         devices=devices,
-        policies=frozendict({0: {"alive": policy}}),
+        policies=frozendict({0: frozendict({"alive": policy})}),
     )
     assert set(reservation) == set(devices)
 
@@ -569,13 +569,17 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     assert isinstance(owned, OwnedSolutionView)
     devices = jax.devices()
     agent_devices = (devices[3], devices[1])
-    originals = {
-        period: {
-            target: jax.device_put(value, devices[2])
-            for target, value in values.items()
+    originals = frozendict(
+        {
+            period: frozendict(
+                {
+                    target: jax.device_put(value, devices[2])
+                    for target, value in values.items()
+                }
+            )
+            for period, values in owned.values.items()
         }
-        for period, values in owned.values.items()
-    }
+    )
     before = jax.tree.map(np.asarray, originals)
     regime = model._regimes["married_ir"]
     plan = regime.simulation.composition_queries[1]
@@ -649,8 +653,18 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         for read in program.requirements.value_reads
         if read.target in shared_targets
     )
-    incomplete = {period: dict(values) for period, values in originals.items()}
-    del incomplete[missing.period][missing.regime]
+    incomplete = frozendict(
+        {
+            period: frozendict(
+                {
+                    target: value
+                    for target, value in values.items()
+                    if (period, target) != (missing.period, missing.regime)
+                }
+            )
+            for period, values in originals.items()
+        }
+    )
     with pytest.raises(KeyError) as error:
         _query_arguments(
             plan=plan,

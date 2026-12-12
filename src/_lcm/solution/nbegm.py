@@ -3711,10 +3711,11 @@ def _ride_discrete_actions(*, context: SolverBuildContext) -> DiscreteActionCode
 
 
 def _discrete_actions_of(*, space: StateActionSpace) -> DiscreteActionCodes:
-    """Pair each declared discrete action with its grid codes, in declared order."""
+    """Pair each discrete action with its grid codes, in the space's variable order."""
     return tuple(
-        (name, tuple(int(code) for code in codes))
-        for name, codes in space.discrete_actions.items()
+        (name, tuple(int(code) for code in space.discrete_actions[name]))
+        for name in space.state_and_discrete_action_names
+        if name in space.discrete_actions
     )
 
 

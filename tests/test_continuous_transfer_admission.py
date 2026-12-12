@@ -149,10 +149,12 @@ def _case(*, shared: bool) -> _Case:
             input_transfer_plan=transfers,
         )
     }
-    copies = backward_induction._period_copy_reservations(period=0, metadata=metadata)
+    copies = backward_induction._period_copy_reservations(
+        period=0, metadata=frozendict(metadata)
+    )
     scratch = backward_induction._period_transfer_scratch_reservations(
         period=0,
-        metadata=metadata,
+        metadata=frozendict(metadata),
         device_ids=ids,
     )
     # Independent byte oracle: two distinct local 27-element owners; every
@@ -204,7 +206,7 @@ def _resident(*, case: _Case, inventory: ResidentInventory) -> int:
     return backward_induction._candidate_resident_bytes(
         compiled=case.executable,
         program=case.program,
-        internal_arguments={},
+        internal_arguments=frozendict({}),
         inventory=inventory,
     )
 

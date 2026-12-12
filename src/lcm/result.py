@@ -29,7 +29,14 @@ from _lcm.simulation.result_dataframe import (
 )
 from _lcm.simulation.result_metadata import ResultMetadata, _compute_metadata
 from _lcm.time import TimeAxis
-from _lcm.typing import ActionName, ArrayTree, FlatParams, RegimeName, StateName
+from _lcm.typing import (
+    ActionName,
+    ArrayTree,
+    FlatParams,
+    PeriodToRegimeToVArr,
+    RegimeName,
+    StateName,
+)
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.stores import ValueStore, _ValueStoreBoundary
 from lcm.typing import BoolND, FloatND, FunctionName
@@ -37,7 +44,7 @@ lazy from lcm.exceptions import IncompatibleSolutionError
 lazy from lcm.solver_api import SolutionResult
 
 if TYPE_CHECKING:
-    type _PeriodValuesBoundary = Mapping[int, Mapping[RegimeName, FloatND]]
+    type _PeriodValuesBoundary = PeriodToRegimeToVArr
     type _SolutionResultBoundary = SolutionResult
 else:
     # A block-major simulation holds a `ValueStore` whose values are assembled

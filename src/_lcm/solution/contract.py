@@ -33,8 +33,17 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Annotated, Literal, Protocol, cast, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Literal,
+    Protocol,
+    TypeGuard,
+    cast,
+    runtime_checkable,
+)
 
+import jax
 from beartype.vale import IsInstance
 
 from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
@@ -75,18 +84,18 @@ from _lcm.typing import (
     EconFunctionsMapping,
     FlatParams,
     FunctionName,
-    PeriodToRegimeToSimulationPolicy,
-    PeriodToRegimeToVArr,
     PytreeValue,
     QAndFFunction,
     QualifiedName,
     RegimeName,
     RegimeTransitionFunction,
+    SimulationPolicy,
     StateName,
     StateOrActionName,
     TransitionFunctionsMapping,
 )
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
+from lcm._solver_api.entries import _LazyEntry
 from lcm.solver_api import (
     EGM_CONTINUATION,
     SIMULATION_POLICY,
@@ -104,6 +113,16 @@ from lcm.solver_api import (
 )
 from lcm.typing import Float1D, FloatND, UserFunction
 lazy from _lcm.regime_building.age_normalization import resolve_periodized_nodes
+
+# What a solve returns by period and regime: the value array or published
+# simulation policy itself, or under disk value storage a lazy entry
+# (`DiskValueEntry`, `DiskPolicyEntry`) that reads it back from the solve's
+# archive. Under host value storage the arrays are in pinned host memory. The
+# persistence module imports this one, so the entries go by their base class.
+type SolvedValues = frozendict[int, frozendict[RegimeName, FloatND | _LazyEntry]]
+type SolvedPolicies = frozendict[
+    int, frozendict[RegimeName, SimulationPolicy | _LazyEntry]
+]
 
 # The continuation channel is defined once in `_lcm.continuation`. Backward
 # induction treats `ContinuationPayload` opaquely; EGM solvers additionally
@@ -596,7 +615,7 @@ class BackwardInductionResult:
     addressed artifacts into a `SolutionResult`.
     """
 
-    value_functions: PeriodToRegimeToVArr
+    value_functions: SolvedValues
     """Immutable mapping of period to each regime's value-function array.
 
     Holds exactly the periods with at least one demanded node; a period outside
@@ -605,7 +624,7 @@ class BackwardInductionResult:
     archive.
     """
 
-    simulation_policies: PeriodToRegimeToSimulationPolicy
+    simulation_policies: SolvedPolicies
     """Immutable mapping of period to each regime's published simulation policy.
 
     Sparse over regimes: only kernels that publish a policy contribute entries.
@@ -635,6 +654,17 @@ class BackwardInductionResult:
 
     auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
     """Addressed solver-defined inspection/persistence artifacts."""
+
+
+def values_not_on_disk(
+    values: SolvedValues,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, FloatND]]]:
+    """Whether every value a solve returned is an array, none a disk entry."""
+    return all(
+        isinstance(value, jax.Array)
+        for regime_to_value in values.values()
+        for value in regime_to_value.values()
+    )
 
 
 @runtime_checkable

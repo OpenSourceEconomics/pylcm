@@ -636,7 +636,7 @@ def _capture_reading_inventory(
 
     captured: list[
         tuple[
-            Mapping[_CoreTriple, _ProgramExecutionMetadata],
+            frozendict[_CoreTriple, _ProgramExecutionMetadata],
             frozendict[_CoreTriple, ResidentInventory],
         ]
     ] = []

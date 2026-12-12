@@ -197,7 +197,9 @@ def test_gridsearch_roles_and_reservations_match_counter_precision() -> None:
         assert role.state_names == ()
     reservations = _period_feasibility_counter_reservations(
         active=frozenset({"alive", "other"}),
-        device_ids_by_regime={"alive": frozenset({0}), "other": frozenset({0, 1})},
+        device_ids_by_regime=frozendict(
+            {"alive": frozenset({0}), "other": frozenset({0, 1})}
+        ),
     )
     assert dict(reservations) == dict.fromkeys((0, 1), 2 * count_dtype.itemsize * 3)
 

@@ -46,7 +46,7 @@ class _LowerCandidate(Protocol):
         resolved: ResolvedCoreProgram,
         layout: ResolvedOutputLayout,
         donated: tuple[ReferenceName, ...],
-        internal_templates: Mapping[ReferenceName, ShapeDtypePytree],
+        internal_templates: frozendict[ReferenceName, ShapeDtypePytree],
     ) -> jax.stages.Lowered: ...
 
 
@@ -376,7 +376,7 @@ class _LoweringRecorder:
         resolved: ResolvedCoreProgram,
         layout: ResolvedOutputLayout,
         donated: tuple[ReferenceName, ...],
-        internal_templates: Mapping[ReferenceName, ShapeDtypePytree],
+        internal_templates: frozendict[ReferenceName, ShapeDtypePytree],
     ) -> jax.stages.Lowered:
         result = self._lower(
             label=label,

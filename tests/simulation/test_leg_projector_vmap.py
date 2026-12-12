@@ -38,6 +38,7 @@ from _lcm.simulation.gated_routing import (
     substitute_gated_edge_continuations,
 )
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import PeriodToRegimeToVArr, QualifiedName, RegimeNamesToIds
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
@@ -255,6 +256,7 @@ def _solve_fixture() -> tuple[
         logger=get_logger(log_level="off"),
         enable_jit=False,
     ).value_functions
+    assert values_not_on_disk(solution)
     return regimes, regime_names_to_ids, flat_params, solution
 
 

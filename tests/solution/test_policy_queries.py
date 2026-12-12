@@ -73,7 +73,7 @@ class _KernelCallKwargs(TypedDict):
 class _LowerCandidateKwargs(TypedDict):
     layout: backward.ResolvedOutputLayout
     donated: tuple[str, ...]
-    internal_templates: Mapping[backward.ReferenceName, backward.ShapeDtypePytree]
+    internal_templates: frozendict[backward.ReferenceName, backward.ShapeDtypePytree]
 
 
 class _CorePlanRecordKwargs(TypedDict):

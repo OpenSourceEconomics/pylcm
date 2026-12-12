@@ -7,7 +7,6 @@ inventory interfaces as test_continuous_transfer_admission.py.
 
 import dataclasses
 import math
-from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
@@ -60,7 +59,7 @@ def test_public_blocked_solve_never_credits_a_selected_input_as_its_owner(
         *,
         compiled: jax.stages.Compiled,
         program: ResolvedCoreProgram,
-        internal_arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        internal_arguments: frozendict[ReferenceName, ShapeDtypePytree],
         inventory: ResidentInventory,
     ) -> int:
         got = original(
@@ -221,10 +220,10 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
         )
     scratch = bi._period_transfer_scratch_reservations(
         period=0,
-        metadata=metadata,
+        metadata=frozendict(metadata),
         device_ids=(device.id,),
     )
-    copies = bi._period_copy_reservations(period=0, metadata=metadata)
+    copies = bi._period_copy_reservations(period=0, metadata=frozendict(metadata))
     owner_bytes, block_bytes = 3 * cells * dtype.itemsize, cells * dtype.itemsize
     inventory = ResidentInventory(
         device_ids=(device.id,),
@@ -267,7 +266,7 @@ def test_only_a_real_owner_pass_through_gets_aligned_input_credit() -> None:
     assert bi._aligned_input_artifacts(metadata=metadata) == (whole.target,)
     assert not bi._period_transfer_scratch_reservations(
         period=0,
-        metadata={("working", 0, "main"): metadata},
+        metadata=frozendict({("working", 0, "main"): metadata}),
         device_ids=(case.device_id,),
     )
 
@@ -296,7 +295,7 @@ def test_pruned_selected_view_has_the_exact_conservative_admission_threshold(
         return bi._candidate_resident_bytes(
             compiled=case.compiled,
             program=case.program,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 

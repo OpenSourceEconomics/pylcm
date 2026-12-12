@@ -37,7 +37,7 @@ from _lcm.simulation.gated_routing import (
     substitute_gated_edge_continuations,
 )
 from _lcm.solution.backward_induction import solve
-from _lcm.solution.contract import BackwardInductionResult
+from _lcm.solution.contract import BackwardInductionResult, values_not_on_disk
 from _lcm.typing import FlatRegimeParams, RegimeNamesToIds, StatesPerRegime
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -189,6 +189,7 @@ def _route_three_households() -> StatesPerRegime:
         carrying_fallback=False
     )
     married = regimes["married"]
+    assert values_not_on_disk(bi_result.value_functions)
     _substituted, same_period_mappings = substitute_gated_edge_continuations(
         regime=married,
         regime_name="married",

@@ -1088,7 +1088,7 @@ class Model:
     """Immutable admissible starts, keyed by the model's exact time coordinate."""
 
     @property
-    def shocks(self) -> Mapping[ShockGroupName, ShockGroup]:
+    def shocks(self) -> frozendict[ShockGroupName, ShockGroup]:
         """Return immutable model-level IID shock-group declarations."""
         if self._node_axis_adapter is not None:
             return self._node_axis_adapter.declared_groups
@@ -2844,7 +2844,7 @@ class Model:
         *,
         flat_params: FlatParams,
         generation: CanonicalModelGeneration | None = None,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = frozendict({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         params: UserParams,
         log: logging.Logger,
         retention: ResultRetention,
@@ -2914,7 +2914,7 @@ class Model:
         *,
         flat_params: FlatParams,
         generation: CanonicalModelGeneration | None = None,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = frozendict({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         params: UserParams,
         log: logging.Logger,
         retention: ResultRetention,
@@ -3113,7 +3113,7 @@ class Model:
         *,
         preparation: _SolutionPreparation,
         flat_params: FlatParams,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = frozendict({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         log: logging.Logger,
         max_compilation_workers: int | None,
         process_grid_resolver: ProcessGridResolver | None,
@@ -3189,7 +3189,7 @@ class Model:
         self,
         *,
         flat_params: FlatParams,
-        solve_parameter_views: Mapping[RegimeName, FlatParams] = frozendict({}),
+        solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict({}),
         program_fingerprint: str,
         params: UserParams,
         log: logging.Logger,
@@ -5641,7 +5641,7 @@ class Model:
         if self._owned_component_values(solution=solution) is not None:
             # A block-major result keeps its values on the host; its value
             # store assembles each value the lookup reads, when it reads it.
-            V_arrs = solution.values  # noqa: PD011
+            V_arrs = cast("ValueStore", solution.values)
         base = _build_base_state_action_spaces(
             regimes=self._regimes,
             flat_params=flat_params,

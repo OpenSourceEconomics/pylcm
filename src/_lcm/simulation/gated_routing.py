@@ -162,8 +162,8 @@ def simulation_gate_fold(
     period: int,
     next_regime_to_V_arr: Mapping[RegimeName, FloatND],
     base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
-    target_states_by_target: Mapping[
-        RegimeName, Mapping[str, ContinuousState | DiscreteState]
+    target_states_by_target: frozendict[
+        RegimeName, frozendict[str, ContinuousState | DiscreteState]
     ]
     | None = None,
     edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]],
@@ -350,8 +350,8 @@ def substitute_gated_edge_continuations(
     period: int,
     next_regime_to_V_arr: Mapping[RegimeName, FloatND],
     base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
-    target_states_by_target: Mapping[
-        RegimeName, Mapping[str, ContinuousState | DiscreteState]
+    target_states_by_target: frozendict[
+        RegimeName, frozendict[str, ContinuousState | DiscreteState]
     ]
     | None = None,
     period_to_regime_to_V_arr: Mapping[int, Mapping[RegimeName, FloatND]],

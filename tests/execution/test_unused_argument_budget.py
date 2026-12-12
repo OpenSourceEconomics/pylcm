@@ -224,7 +224,7 @@ def _compile_solve_read(
     candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings={"shape-only": candidate},
+        new_lowerings=frozendict({"shape-only": candidate}),
         resolved_programs={candidate: resolved},
         all_layouts={
             triple: resolve_output_layout(
@@ -234,10 +234,10 @@ def _compile_solve_read(
                 output_roles=VALUE,
             )
         },
-        internal_templates={candidate: {}},
+        internal_templates={candidate: frozendict({})},
         donations={candidate: ()},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        n_triples_per_lowering={"shape-only": 1},
+        n_triples_per_lowering=frozendict({"shape-only": 1}),
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger("unused-input-test"),
@@ -249,7 +249,7 @@ def _compile_solve_read(
         return backward_induction._candidate_resident_bytes(
             compiled=executable,
             program=resolved,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 

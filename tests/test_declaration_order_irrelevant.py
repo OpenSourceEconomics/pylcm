@@ -19,6 +19,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from _lcm.engine import StateActionSpace
+from _lcm.solution.nbegm import _discrete_actions_of
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -671,3 +673,22 @@ def test_written_order_of_markov_laws_changes_no_bit() -> None:
                     expected.value_array(step=step, regime=regime).to_numpy(),
                     err_msg=f"{law_order}: V at step {step}, regime {regime}",
                 )
+
+
+def test_nbegm_branch_actions_follow_the_variable_order() -> None:
+    """NB-EGM lists its discrete actions in the space's variable order, not by key."""
+    space = StateActionSpace(
+        states=frozendict({"wealth": jnp.linspace(0.0, 1.0, 3)}),
+        discrete_actions=frozendict(
+            {
+                "work": jnp.arange(2, dtype=jnp.int32),
+                "retire": jnp.arange(3, dtype=jnp.int32),
+            }
+        ),
+        continuous_actions=frozendict({}),
+        state_and_discrete_action_names=("wealth", "retire", "work"),
+    )
+    assert _discrete_actions_of(space=space) == (
+        ("retire", (0, 1, 2)),
+        ("work", (0, 1)),
+    )

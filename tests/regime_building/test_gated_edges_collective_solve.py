@@ -26,6 +26,7 @@ from _lcm.regime_building.processing import (
 )
 from _lcm.regime_law import RegimeLaws
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
 from _lcm.user_regime_validation import validate_regime_law
 from _lcm.utils.logging import get_logger
@@ -59,6 +60,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
 )
+from tests.collective_fixtures import policies_not_on_disk
 from tests.conftest import bind_laws, build_prepared_structure
 from tests.regime_building.test_collective_regime_simulate import (
     _dissolution_cost_f,
@@ -287,7 +289,11 @@ def _solve_consent(
         logger=get_logger(log_level="off"),
         enable_jit=enable_jit,
     )
-    return _bi_result.value_functions, _bi_result.simulation_policies
+    values = _bi_result.value_functions
+    policies = _bi_result.simulation_policies
+    assert values_not_on_disk(values)
+    assert policies_not_on_disk(policies)
+    return values, policies
 
 
 def test_consent_routes_marriage_value_and_single_value() -> None:

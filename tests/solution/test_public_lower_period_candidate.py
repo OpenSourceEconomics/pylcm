@@ -46,11 +46,11 @@ class _ContextResolver(Protocol):
     def __call__(
         self,
         *,
-        all_programs: Mapping[engine._CoreTriple, engine.CoreProgram],
+        all_programs: dict[engine._CoreTriple, engine.CoreProgram],
         regimes: frozendict[engine.RegimeName, engine.Regime],
         program_fingerprint: str,
         flat_params: engine.FlatParams,
-        solve_parameter_views: Mapping[engine.RegimeName, engine.FlatParams] = ...,
+        solve_parameter_views: frozendict[engine.RegimeName, engine.FlatParams] = ...,
         ages: engine.TimeAxis,
         next_regime_to_V_arr: frozendict[engine.RegimeName, engine.FloatND],
         next_regime_to_continuation: frozendict[
@@ -68,7 +68,7 @@ class _ContextResolver(Protocol):
             engine._StructuralBlueprint
         ]
         | None = ...,
-        base_state_action_spaces: Mapping[engine.RegimeName, engine.StateActionSpace]
+        base_state_action_spaces: frozendict[engine.RegimeName, engine.StateActionSpace]
         | None = ...,
         logger: logging.Logger | None = ...,
     ) -> _ResolvedContexts: ...
@@ -99,7 +99,7 @@ class _LowerKwargs(TypedDict):
     resolved: engine.ResolvedCoreProgram
     layout: engine.ResolvedOutputLayout
     donated: tuple[str, ...]
-    internal_templates: Mapping[engine.ReferenceName, engine.ShapeDtypePytree]
+    internal_templates: frozendict[engine.ReferenceName, engine.ShapeDtypePytree]
     label: str
 
 
@@ -110,7 +110,7 @@ class _LowerCallback(Protocol):
         resolved: engine.ResolvedCoreProgram,
         layout: engine.ResolvedOutputLayout,
         donated: tuple[str, ...],
-        internal_templates: Mapping[engine.ReferenceName, engine.ShapeDtypePytree],
+        internal_templates: frozendict[engine.ReferenceName, engine.ShapeDtypePytree],
         label: str,
     ) -> jax.stages.Lowered: ...
 
@@ -119,16 +119,16 @@ class _WaveCallback(Protocol):
     def __call__(
         self,
         *,
-        new_lowerings: Mapping[Hashable, engine._CoreCandidate],
-        resolved_programs: Mapping[engine._CoreCandidate, engine.ResolvedCoreProgram],
-        all_layouts: Mapping[engine._CoreTriple, engine.ResolvedOutputLayout],
-        internal_templates: Mapping[
+        new_lowerings: frozendict[Hashable, engine._CoreCandidate],
+        resolved_programs: dict[engine._CoreCandidate, engine.ResolvedCoreProgram],
+        all_layouts: dict[engine._CoreTriple, engine.ResolvedOutputLayout],
+        internal_templates: dict[
             engine._CoreCandidate,
-            Mapping[engine.ReferenceName, engine.ShapeDtypePytree],
+            frozendict[engine.ReferenceName, engine.ShapeDtypePytree],
         ],
-        donations: Mapping[engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]],
+        donations: dict[engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]],
         ages: engine.TimeAxis,
-        n_triples_per_lowering: Mapping[Hashable, int],
+        n_triples_per_lowering: frozendict[Hashable, int],
         log_kernel_memory: bool,
         n_workers: int,
         logger: logging.Logger,

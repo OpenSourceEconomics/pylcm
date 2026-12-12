@@ -97,7 +97,7 @@ from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.model import _VALUES_RETAINED_ON_THE_HOST, Model
 from lcm.result import SimulationResult
-from lcm.solver_api import ResultRetention, SolutionResult
+from lcm.solver_api import ResultRetention, SolutionResult, ValueStore
 from lcm.typing import (
     RegimeName,
     StateName,
@@ -1332,7 +1332,7 @@ def _collected_simulation(
         raw_results=raw_results,
         regimes=regimes,
         flat_params=flat_params,
-        step_to_regime_to_V_arr=solution.values,
+        step_to_regime_to_V_arr=cast("ValueStore", solution.values),
         ages=model._time,  # noqa: SLF001
         simulation_output_dtypes=model.simulation_output_dtypes,
         agent_batch_size=widths.pop(),

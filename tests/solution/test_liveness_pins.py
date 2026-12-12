@@ -8,8 +8,6 @@ family's host read of the target's `breakpoints` leaf, and every read of a
 program that declares none — and those are pinned so no release can free them.
 """
 
-from collections.abc import Mapping
-
 import jax
 import jax.numpy as jnp
 import pytest
@@ -94,7 +92,7 @@ def test_every_regime_value_is_retained() -> None:
     model = _egm_model(solver=EGM(savings_grid=_SAVINGS_GRID))
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 
@@ -113,7 +111,7 @@ def test_a_persisted_continuation_payload_is_retained_leaf_by_leaf() -> None:
     reference = ArtifactRef(step=3, regime="done", key=EGM_CONTINUATION)
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset({reference}),
     )
     continuation_specs: frozendict[RegimeName, ContinuationSpec] = frozendict(
@@ -143,7 +141,7 @@ def test_a_payload_no_retention_selected_is_not_retained() -> None:
     model = _egm_model(solver=EGM(savings_grid=_SAVINGS_GRID))
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 
@@ -156,7 +154,7 @@ def test_a_payload_no_retention_selected_is_not_retained() -> None:
 def _declared_read_consumer_counts(
     *,
     model: Model,
-    metadata: Mapping[tuple[str, int, str], _ProgramExecutionMetadata],
+    metadata: frozendict[tuple[str, int, str], _ProgramExecutionMetadata],
     disposition: CoreExecutionDisposition,
 ) -> set[int]:
     """Count the consumers the ledger gives every read declared at `disposition`."""
@@ -200,7 +198,7 @@ def test_a_dense_program_s_declared_leaf_read_is_a_counted_consumer() -> None:
         min(
             _declared_read_consumer_counts(
                 model=model,
-                metadata=_metadata(model=model),
+                metadata=frozendict(_metadata(model=model)),
                 disposition=CoreExecutionDisposition.DENSE,
             )
         )
@@ -214,7 +212,7 @@ def test_a_planned_program_s_declared_leaf_read_is_a_counted_consumer() -> None:
 
     assert _declared_read_consumer_counts(
         model=model,
-        metadata=_metadata(model=model),
+        metadata=frozendict(_metadata(model=model)),
         disposition=CoreExecutionDisposition.PLANNED,
     ) == {1}
 
@@ -237,7 +235,7 @@ def test_the_breakpoints_host_read_is_pinned_wherever_a_target_publishes_one() -
     )
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_metadata(model=model),
+        program_metadata=frozendict(_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
     pinned = [
@@ -395,7 +393,7 @@ def test_a_rolled_gated_continuation_aliases_the_same_edge_one_period_later() ->
     model = _gated_model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 

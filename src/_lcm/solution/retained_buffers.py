@@ -84,12 +84,16 @@ if TYPE_CHECKING:
         | Fraction
         | tuple[_RetainedValue, ...]
         | list[_RetainedValue]
-        | Mapping[int, _RetainedValue]
-        | Mapping[RegimeName, _RetainedValue]
-        | Mapping[tuple[int, RegimeName], _RetainedValue]
-        | Mapping[tuple[str, str], _RetainedValue]
-        | Mapping[ArtifactRef, _RetainedValue]
-        | Mapping[ArtifactKey, _RetainedValue]
+        | frozendict[int, _RetainedValue]
+        # `SolutionResult.values`, typed as the mapping a caller may supply.
+        | Mapping[int, _RetainedValue]  # noqa: EMA001 - a public result field typed as its input
+        | frozendict[RegimeName, _RetainedValue]
+        | frozendict[tuple[int, RegimeName], _RetainedValue]
+        | frozendict[tuple[str, str], _RetainedValue]
+        | frozendict[ArtifactRef, _RetainedValue]
+        # `ArtifactStore._entries`, typed as the mapping a caller may supply.
+        | Mapping[ArtifactRef, _RetainedValue]  # noqa: EMA001 - a public store field typed as its input
+        | frozendict[ArtifactKey, _RetainedValue]
         | None
     )
 else:
@@ -139,7 +143,7 @@ def retained_solution_buffers(*, solution: _SolutionInput) -> tuple[jax.Array, .
         collector.collect(store)
     collector.collect(solution._artifact_authority)  # noqa: SLF001
     collector.collect(solution._engine_view)  # noqa: SLF001
-    collector.collect(solution._consumed_views)  # noqa: SLF001
+    collector.collect(frozendict(solution._consumed_views))  # noqa: SLF001
     return tuple(collector.arrays.values())  # noqa: MOR002 - buffer roots for memory accounting
 
 

@@ -297,9 +297,9 @@ class NodeAxisInputs:
 class NodeAxisAdapter:
     """Record which declared groups a model solves on the node-state axis."""
 
-    declared_groups: Mapping[ShockGroupName, ShockGroup]
+    declared_groups: frozendict[ShockGroupName, ShockGroup]
     """Every group declared on the model, in declaration order."""
-    groups: Mapping[ShockGroupName, ShockGroup]
+    groups: frozendict[ShockGroupName, ShockGroup]
     """The groups solved on the node-state axis."""
     processes: Mapping[ShockName, _IIDProcess]
     """Internal node state of each adapted shock, named as the shock."""

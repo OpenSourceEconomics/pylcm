@@ -405,7 +405,7 @@ def test_a_cell_the_budget_cannot_host_never_enters_a_compilation_wave(
     original = backward_induction._count_triples_per_lowering_key
 
     def record(
-        *, lowering_keys: Mapping[backward_induction._CoreCandidate, Hashable]
+        *, lowering_keys: dict[backward_induction._CoreCandidate, Hashable]
     ) -> frozendict[Hashable, int]:
         lowered.update((triple[0], triple[1]) for triple, _width in lowering_keys)
         return original(lowering_keys=lowering_keys)
@@ -444,7 +444,7 @@ def test_only_a_core_with_room_left_for_a_workspace_is_lowered(
 
     assert backward_induction._triples_within_budget(
         candidates_by_triple={triple: [(triple, frozendict({}))]},
-        resident_bytes_by_triple={triple: resident_bytes},
+        resident_bytes_by_triple=frozendict({triple: resident_bytes}),
         budget_bytes=10,
     ) == ((expected,) if expected is not None else ())
 
@@ -503,7 +503,7 @@ def test_a_cell_the_budget_can_host_enters_a_compilation_wave(
     original = backward_induction._count_triples_per_lowering_key
 
     def record(
-        *, lowering_keys: Mapping[backward_induction._CoreCandidate, Hashable]
+        *, lowering_keys: dict[backward_induction._CoreCandidate, Hashable]
     ) -> frozendict[Hashable, int]:
         lowered.update((triple[0], triple[1]) for triple, _width in lowering_keys)
         return original(lowering_keys=lowering_keys)
@@ -590,7 +590,7 @@ def test_period_transfer_scratch_counts_pending_copy_occurrences(
     device = jax.devices()[0].id
     result = backward_induction._period_transfer_scratch_reservations(
         period=2,
-        metadata=metadata,
+        metadata=frozendict(metadata),
         device_ids=(device,),
     )
     assert dict(result) == {device: 26 if shared else 39}
@@ -605,6 +605,6 @@ def test_period_transfer_scratch_refuses_unbudgeted_endpoint() -> None:
     with pytest.raises(ExecutionPlanningError, match=r"endpoints.*admission devices"):
         backward_induction._period_transfer_scratch_reservations(
             period=2,
-            metadata=metadata,
+            metadata=frozendict(metadata),
             device_ids=(jax.devices()[0].id + 1,),
         )

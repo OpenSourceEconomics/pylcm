@@ -18,13 +18,14 @@ plus one trailing member axis.
 
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Unpack
+from typing import TypeGuard, Unpack
 
 import jax.numpy as jnp
 import pytest
 
 from _lcm.solution import backward_induction
-from _lcm.typing import RegimeName
+from _lcm.solution.contract import SolvedPolicies
+from _lcm.typing import RegimeName, SimulationPolicy
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -36,6 +37,7 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm._solver_api.entries import _LazyEntry
 from lcm.solver_api import KernelOutput
 from lcm.solvers import GridSearch
 from lcm.typing import (
@@ -449,3 +451,14 @@ def _shock_utility(*, wage_shock: FloatND, work: DiscreteAction) -> FloatND:
 def _shocked_terminal_utility() -> FloatND:
     """Constant terminal payoff, so the shocked regime has a live continuation."""
     return jnp.asarray(SHOCKED_TERMINAL_PAYOFF)
+
+
+def policies_not_on_disk(
+    policies: SolvedPolicies,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, SimulationPolicy]]]:
+    """Whether every policy a solve returned is the policy, none a disk entry."""
+    return not any(
+        isinstance(policy, _LazyEntry)
+        for regime_to_policy in policies.values()
+        for policy in regime_to_policy.values()
+    )

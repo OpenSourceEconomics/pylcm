@@ -675,7 +675,8 @@ class _GateFoldArguments(TypedDict):
 
     next_regime_to_V_arr: Mapping[RegimeName, FloatND]
     target_states_by_target: (
-        Mapping[RegimeName, Mapping[StateName, ContinuousState | DiscreteState]] | None
+        frozendict[RegimeName, frozendict[StateName, ContinuousState | DiscreteState]]
+        | None
     )
     edge_values: Mapping[RegimeName, Mapping[RegimeName, FloatND]]
     flat_params: FlatParams

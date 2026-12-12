@@ -19,6 +19,7 @@ from _lcm.persistence.io import (
     _write_environment_files,
     _write_metadata,
 )
+from _lcm.solution.contract import SolvedValues
 from _lcm.typing import InitialConditions, PeriodToRegimeToVArr
 from lcm.typing import UserParams
 lazy from lcm.model import Model
@@ -55,7 +56,7 @@ def _save_solve_snapshot(
     *,
     model: Model,
     params: UserParams,
-    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr | SolvedValues,
     log_path: Path,
     log_keep_n_latest: int,
 ) -> Path:

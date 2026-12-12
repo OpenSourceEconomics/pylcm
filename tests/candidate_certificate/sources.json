@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "3cf76c130ea0e49f9523f1169dfe5663f40a4af494d5046f66c7ac8ddcac1964",
+  "source_inventory_sha256": "d9f3b5219660233660862a87d951d0bb24f059a822116227372e8b85fd0a1eb4",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -434,7 +434,7 @@
     },
     {
       "path": "src/_lcm/simulation/gated_routing.py",
-      "sha256": "887e9c67bc605c2adb407a5155006e2aa9bb406ae5596c0c3771ec1c24034b07"
+      "sha256": "f3095a8cfc155b5dd2616c5e38425954a1705b959610f56a6023dc6d559633c9"
     },
     {
       "path": "src/_lcm/simulation/host_operations.py",
@@ -482,7 +482,7 @@
     },
     {
       "path": "src/_lcm/simulation/programs.py",
-      "sha256": "d14bbe0234a46c97d8dd733452c4ffbf1fcaff39e909484a4d88802de871d174"
+      "sha256": "ae47d62b0d30aa561bb0a436f1871811a5edac9a5d3f1a3da11912443bce94ec"
     },
     {
       "path": "src/_lcm/simulation/random.py",
@@ -550,7 +550,7 @@
     },
     {
       "path": "src/_lcm/solution/backward_induction.py",
-      "sha256": "ab206c773a800fab659e9cda60849849ec1c530e4ba53a36c215af8c1ee6331e"
+      "sha256": "1cf00eef00608532270f74a56dadb21b19fdbb2847be94ae9433976c473af997"
     },
     {
       "path": "src/_lcm/solution/collective_action_reduction.py",
@@ -566,7 +566,7 @@
     },
     {
       "path": "src/_lcm/solution/contract.py",
-      "sha256": "7d2a90e82a12f57c4bab8bcdb3d599cabc73c28282a2da58122a0cb0ec0f8871"
+      "sha256": "2aa6135101ed734b9b31b07753562fe7057569f7276759a20ff7fb79eac229ef"
     },
     {
       "path": "src/_lcm/solution/dcegm.py",
@@ -574,7 +574,7 @@
     },
     {
       "path": "src/_lcm/solution/diagnostics.py",
-      "sha256": "0937db872021b31e15360596eb1dc945b7f58e869b0baad8b9599244baedf593"
+      "sha256": "69a5891910d08800339bd01c08c4ef2cf04fbb99cda30d10a5e5331902d2a561"
     },
     {
       "path": "src/_lcm/solution/egm.py",
@@ -586,7 +586,7 @@
     },
     {
       "path": "src/_lcm/solution/fingerprint.py",
-      "sha256": "f72d7959ce04d1f2842cae9dfdaba7ac37fde56abfe21593ae8c40f61ab74f97"
+      "sha256": "b75f1f9f9993911a165612456075d6dae14b8f4b1b25b664099616990fabd88d"
     },
     {
       "path": "src/_lcm/solution/grid_search.py",
@@ -610,7 +610,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "37d91ce6ca25ada8fe860787de9686fa0597fe18c82b7f59885d70cc20827a29"
+      "sha256": "77ecb8a7af88698d0eb82afaf03104dcc80f5e3e970fcc63c402e82f9a544ad6"
     },
     {
       "path": "src/_lcm/solution/negm.py",
@@ -618,7 +618,7 @@
     },
     {
       "path": "src/_lcm/solution/nnbegm.py",
-      "sha256": "34e8015ebb1b485ecf80d530cef516007b70b9a39f22e367b9597f43a57c066b"
+      "sha256": "bc477cc85c61edd9d6330f833e98c6e16673bab9a0b329753f1483eca96c52a3"
     },
     {
       "path": "src/_lcm/solution/period_replay.py",
@@ -630,11 +630,11 @@
     },
     {
       "path": "src/_lcm/solution/result_snapshot.py",
-      "sha256": "e6641ccedc7449663f668c6925dbb1ec242efc4b381bd7ba0b3319c544c546a9"
+      "sha256": "7711319982465bfe9c2eb85094bde5426dbad3758a331e24da29a38cf72262b1"
     },
     {
       "path": "src/_lcm/solution/retained_buffers.py",
-      "sha256": "262c4858cb21a553457061fd0e19a40519b6314a20210d9b5295881695160e9c"
+      "sha256": "4f38998edab2264b6427f87a1386381902d6bcb22f311b514cd68a0b85601c5e"
     },
     {
       "path": "src/_lcm/solution/structural_blueprints.py",
@@ -714,7 +714,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "089b94b45b07ca1be9e710370e408239dd6b38bbfb9b13968d8c9a881ca0550d"
+      "sha256": "1825e347e8c7a7b6b042963240fe992f48bb0fa97131c9526e7d3b0c98abd317"
     },
     {
       "path": "src/lcm/processes.py",
@@ -726,7 +726,7 @@
     },
     {
       "path": "src/lcm/result.py",
-      "sha256": "f6fec453561736f0e2eb51a2a5b687d35c7cfab5b9cea2ce9184355fa3d197f7"
+      "sha256": "41ba792c461462519285e304c0f9b2c099038e4ce7af98d522d2299c6b0f136c"
     },
     {
       "path": "src/lcm/shocks.py",

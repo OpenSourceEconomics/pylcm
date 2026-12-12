@@ -113,14 +113,12 @@ from tests.simulation._profile_comparison import (
 
 
 class _ResolveArguments(TypedDict, closed=True):
-    all_programs: Mapping[
-        backward_induction._CoreTriple, backward_induction.CoreProgram
-    ]
+    all_programs: dict[backward_induction._CoreTriple, backward_induction.CoreProgram]
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
+        frozendict[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
     next_regime_to_V_arr: frozendict[
@@ -146,7 +144,7 @@ class _ResolveArguments(TypedDict, closed=True):
         | None
     ]
     base_state_action_spaces: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.StateActionSpace]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     logger: NotRequired[logging.Logger | None]
@@ -158,7 +156,9 @@ type _ResolveArgumentsResult = tuple[
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
@@ -1903,7 +1903,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     )
     copies = backward_induction._period_copy_reservations(
         period=0,
-        metadata={("acting", 0, "main"): metadata},
+        metadata=frozendict({("acting", 0, "main"): metadata}),
     )
     inventory = ResidentInventory(
         device_ids=(2,),
@@ -1922,13 +1922,13 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     candidate = (triple, frozendict({}))
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings={"transferred": candidate},
+        new_lowerings=frozendict({"transferred": candidate}),
         resolved_programs={candidate: program},
         all_layouts={triple: layout},
-        internal_templates={candidate: {}},
+        internal_templates={candidate: frozendict({})},
         donations={candidate: ()},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        n_triples_per_lowering={"transferred": 1},
+        n_triples_per_lowering=frozendict({"transferred": 1}),
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger(__name__),
@@ -1946,7 +1946,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         return backward_induction._candidate_resident_bytes(
             compiled=comp,
             program=program,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 
@@ -2332,12 +2332,12 @@ def test_solve_admission_covers_code_owners_held_off_the_execution_device(
     assert [(code.nbytes, code.devices()) for code in codes] == [
         (8, {jax.devices()[0]})
     ]
-    captured: list[Mapping[backward_induction._CoreTriple, ResidentInventory]] = []
+    captured: list[frozendict[backward_induction._CoreTriple, ResidentInventory]] = []
     original = backward_induction._resident_inventory_by_triple
 
     def record(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> Mapping[backward_induction._CoreTriple, ResidentInventory]:
+    ) -> frozendict[backward_induction._CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         captured.append(inventories)
         return inventories
@@ -2388,7 +2388,7 @@ def test_solve_counter_reservation_keeps_every_original_fixed_owner(
 
     def record(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> Mapping[backward_induction._CoreTriple, ResidentInventory]:
+    ) -> frozendict[backward_induction._CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         original_fixed = dict(kwargs.get("fixed_bytes", {}))
         execution = set(kwargs["device_ids"])

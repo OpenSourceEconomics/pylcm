@@ -16,7 +16,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -25,6 +25,7 @@ from _lcm.engine import Regime, StateActionSpace
 from _lcm.params.edges import regime_kernel_params
 from _lcm.persistence.solution import DiskValueEntry
 from _lcm.processes.grid_resolution import ProcessGridResolver
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.solution.feasibility import ContinuationReadCounts, FeasibilityCounts
 from _lcm.solution.host_values import device_read_view
 from _lcm.solution.validate_V import validate_V
@@ -350,9 +351,9 @@ def period_nan_error(
             diagnostic_rows=rows,
             solution=frozendict({period: period_values, period + 1: next_values}),
             partial_solution=(
-                device_read_view(values=partial)
-                if store_on_host
-                else cast("PeriodToRegimeToVArr", partial)
+                partial
+                if not store_on_host and values_not_on_disk(partial)
+                else device_read_view(values=partial)
             ),
             regimes=regimes,
             flat_params=flat_params,

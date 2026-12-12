@@ -14,9 +14,10 @@ from typing import TYPE_CHECKING
 import jax
 
 from _lcm.dtypes import CanonicalArrayWriter
+from _lcm.solution.contract import SolvedValues
 from _lcm.solution.host_values import HostValueEntry, is_host_value
 from _lcm.solution.native_values import NativeValueMaterializer
-from _lcm.typing import ArtifactPayload, JSONScalar, PeriodToRegimeToVArr
+from _lcm.typing import ArtifactPayload, JSONScalar
 from lcm._solver_api.authority import _ArrayCopier
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import (
@@ -187,7 +188,7 @@ def snapshot_artifact_store(
 
 def own_artifact_store(
     *,
-    entries: dict[ArtifactRef, ArtifactPayload],
+    entries: frozendict[ArtifactRef, ArtifactPayload | _LazyEntry],
     authorities: _AuthoritiesInput,
     array_copier: _ArrayCopier | None = None,
 ) -> _ArtifactStoreBoundary:
@@ -218,7 +219,7 @@ def own_artifact_store(
 
 # keyword-only-exempt: primary-argument=values
 def own_value_store(
-    values: PeriodToRegimeToVArr,
+    values: SolvedValues,
     *,
     host_budget_bytes: int | None = None,
 ) -> _ValueStoreBoundary:

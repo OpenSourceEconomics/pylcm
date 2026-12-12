@@ -35,23 +35,25 @@ type Triple = backward_induction._CoreTriple
 
 
 class _WaveKwargs(TypedDict):
-    new_lowerings: Mapping[Hashable, backward_induction._CoreCandidate]
-    resolved_programs: Mapping[
+    new_lowerings: frozendict[Hashable, backward_induction._CoreCandidate]
+    resolved_programs: dict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    all_layouts: Mapping[
+    all_layouts: dict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    internal_templates: Mapping[
+    internal_templates: dict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ]
-    donations: Mapping[
+    donations: dict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
     ages: backward_induction.TimeAxis
-    n_triples_per_lowering: Mapping[Hashable, int]
+    n_triples_per_lowering: frozendict[Hashable, int]
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
@@ -62,7 +64,7 @@ class _WaveKwargs(TypedDict):
 class _ResidencyKwargs(TypedDict):
     compiled: jax.stages.Compiled
     program: backward_induction.ResolvedCoreProgram
-    internal_arguments: Mapping[
+    internal_arguments: frozendict[
         backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
     ]
     inventory: backward_induction.ResidentInventory
@@ -73,7 +75,7 @@ class _CompilationKwargs(TypedDict):
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
+        frozendict[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
     next_regime_to_V_arr: frozendict[
@@ -101,7 +103,7 @@ class _CompilationKwargs(TypedDict):
         backward_induction.StructuralBlueprintCache | None
     ]
     base_state_action_spaces: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.StateActionSpace]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     collect_continuation_read_counts: NotRequired[bool]

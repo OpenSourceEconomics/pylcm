@@ -116,9 +116,9 @@ def test_numerical_argument_identity_agrees_for_arrays_and_descriptors(
             scalar.shape, scalar.dtype, weak_type=not weak, sharding=layout
         ),
     }
-    assert _abstract_arguments_key(arguments=altered) != _abstract_arguments_key(
-        arguments=described.arguments
-    )
+    assert _abstract_arguments_key(
+        arguments=frozendict(altered)
+    ) != _abstract_arguments_key(arguments=described.arguments)
 
 
 def test_committed_layout_and_distinct_layout_identity_are_preserved() -> None:
@@ -141,9 +141,9 @@ def test_committed_layout_and_distinct_layout_identity_are_preserved() -> None:
             original.shape, original.dtype, sharding=required
         ),
     }
-    assert _abstract_arguments_key(arguments=changed) != _abstract_arguments_key(
-        arguments=described.arguments
-    )
+    assert _abstract_arguments_key(
+        arguments=frozendict(changed)
+    ) != _abstract_arguments_key(arguments=described.arguments)
 
 
 def test_canonical_array_and_descriptor_metadata_requires_no_new_trace(

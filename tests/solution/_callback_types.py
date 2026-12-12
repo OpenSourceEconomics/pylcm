@@ -1,6 +1,5 @@
 """Keyword arguments received by solution publication observers."""
 
-from collections.abc import Mapping
 from typing import Literal, NotRequired, TypedDict, TypeGuard
 
 import jax
@@ -22,14 +21,12 @@ class ConsumeOutputKwargs(TypedDict):
 
 
 class PlanningKwargs(TypedDict):
-    all_programs: backward_induction.Mapping[
-        backward_induction._CoreTriple, backward_induction.CoreProgram
-    ]
+    all_programs: dict[backward_induction._CoreTriple, backward_induction.CoreProgram]
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[RegimeName, backward_induction.FlatParams]
+        frozendict[RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
     next_regime_to_V_arr: frozendict[
@@ -55,9 +52,7 @@ class PlanningKwargs(TypedDict):
         | None
     ]
     base_state_action_spaces: NotRequired[
-        backward_induction.Mapping[
-            backward_induction.RegimeName, backward_induction.StateActionSpace
-        ]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     logger: NotRequired[backward_induction.logging.Logger | None]
@@ -69,7 +64,7 @@ type PlanningResult = tuple[
     dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
     dict[
         backward_induction._CoreCandidate,
-        backward_induction.Mapping[
+        frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ],
     ],
@@ -92,7 +87,7 @@ class CompileFunctionsKwargs(TypedDict):
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[RegimeName, backward_induction.FlatParams]
+        frozendict[RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
     next_regime_to_V_arr: frozendict[
@@ -120,36 +115,34 @@ class CompileFunctionsKwargs(TypedDict):
         backward_induction.StructuralBlueprintCache | None
     ]
     base_state_action_spaces: NotRequired[
-        backward_induction.Mapping[
-            backward_induction.RegimeName, backward_induction.StateActionSpace
-        ]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     collect_continuation_read_counts: NotRequired[bool]
 
 
 class LowerWaveKwargs(TypedDict):
-    new_lowerings: backward_induction.Mapping[
+    new_lowerings: frozendict[
         backward_induction.Hashable, backward_induction._CoreCandidate
     ]
-    resolved_programs: backward_induction.Mapping[
+    resolved_programs: dict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    all_layouts: backward_induction.Mapping[
+    all_layouts: dict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    internal_templates: backward_induction.Mapping[
+    internal_templates: dict[
         backward_induction._CoreCandidate,
-        backward_induction.Mapping[
+        frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ],
     ]
-    donations: backward_induction.Mapping[
+    donations: dict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
     ages: backward_induction.TimeAxis
-    n_triples_per_lowering: backward_induction.Mapping[backward_induction.Hashable, int]
+    n_triples_per_lowering: frozendict[backward_induction.Hashable, int]
     log_kernel_memory: bool
     n_workers: int
     logger: backward_induction.logging.Logger
@@ -159,13 +152,13 @@ class LowerWaveKwargs(TypedDict):
 
 class FloorRefusalKwargs(TypedDict):
     triples: tuple[backward_induction._CoreTriple, ...]
-    resident_inventory: Mapping[
+    resident_inventory: frozendict[
         backward_induction._CoreTriple, backward_induction.ResidentInventory
     ]
     host_storage_inventory: (
         backward_induction.Callable[
             [],
-            Mapping[
+            frozendict[
                 backward_induction._CoreTriple, backward_induction.ResidentInventory
             ],
         ]
@@ -180,34 +173,32 @@ class MeasureVariantKwargs(TypedDict):
     variant_key: backward_induction.Hashable
     candidate: backward_induction._CoreCandidate
     triple: backward_induction._CoreTriple
-    compiled: backward_induction.Mapping[
-        backward_induction.Hashable, backward_induction.jax.stages.Compiled
-    ]
-    labels: backward_induction.Mapping[backward_induction.Hashable, str]
+    compiled: dict[backward_induction.Hashable, backward_induction.jax.stages.Compiled]
+    labels: dict[backward_induction.Hashable, str]
     memory_by_lowering_key: dict[
         backward_induction.Hashable, backward_induction.CompilerMemoryReservation
     ]
-    resolved_programs: backward_induction.Mapping[
+    resolved_programs: dict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    internal_templates: backward_induction.Mapping[
+    internal_templates: dict[
         backward_induction._CoreCandidate,
-        backward_induction.Mapping[
+        frozendict[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
         ],
     ]
-    resident_inventory: backward_induction.Mapping[
+    resident_inventory: frozendict[
         backward_induction._CoreTriple, backward_induction.ResidentInventory
     ]
     logger: backward_induction.logging.Logger
 
 
 class AbstractArgumentsKwargs(TypedDict):
-    arguments: backward_induction.Mapping[str, backward_induction.ArgumentTree]
+    arguments: frozendict[str, backward_induction.ArgumentTree]
 
 
 class ExecutionMetadataKwargs(TypedDict):
-    programs: backward_induction.Mapping[
+    programs: dict[
         backward_induction._CoreTriple, backward_induction.ResolvedCoreProgram
     ]
 
@@ -289,16 +280,16 @@ class EvaluateEdgeFoldKwargs(TypedDict):
     fold: backward_induction.CompiledEdgeFold
     fold_period: int
     fold_age: backward_induction.FoldAge
-    target_states: Mapping[
+    target_states: frozendict[
         str, backward_induction.ContinuousState | backward_induction.DiscreteState
     ]
-    same_period_mapping: Mapping[RegimeName, backward_induction.FloatND]
-    source_flat_params: Mapping[
+    same_period_mapping: frozendict[RegimeName, backward_induction.FloatND]
+    source_flat_params: frozendict[
         backward_induction.QualifiedName, backward_induction.ParamsLeaf
     ]
-    reference_flat_params: Mapping[
+    reference_flat_params: frozendict[
         RegimeName,
-        Mapping[backward_induction.QualifiedName, backward_induction.ParamsLeaf],
+        frozendict[backward_induction.QualifiedName, backward_induction.ParamsLeaf],
     ]
     shared_sharding: NotRequired[jax.sharding.Sharding | None]
 
@@ -327,7 +318,7 @@ type RetireDonatedInputsResult = tuple[
 class CandidateResidentKwargs(TypedDict):
     compiled: backward_induction.jax.stages.Compiled
     program: backward_induction.ResolvedCoreProgram
-    internal_arguments: backward_induction.Mapping[
+    internal_arguments: frozendict[
         backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
     ]
     inventory: backward_induction.ResidentInventory
@@ -340,7 +331,7 @@ class ResidentInventoryKwargs(TypedDict):
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     ledger: backward_induction.PlannedInputLiveness
     templates: backward_induction.SolveInputMappings[backward_induction.ValueTemplate]
-    program_metadata: backward_induction.Mapping[
+    program_metadata: frozendict[
         backward_induction._CoreTriple,
         backward_induction._ProgramExecutionMetadata,
     ]

@@ -55,7 +55,12 @@ from _lcm.persistence.solution import (
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.solution import backward_induction
 from _lcm.solution.backward_induction import ExecutableCache
-from _lcm.solution.contract import BackwardInductionResult, PeriodKernel
+from _lcm.solution.contract import (
+    BackwardInductionResult,
+    PeriodKernel,
+    SolvedPolicies,
+    values_not_on_disk,
+)
 from _lcm.solution.diagnostics import (
     FeasibilityWarnings,
     collect_component_feasibility_warnings,
@@ -76,7 +81,6 @@ from _lcm.solution.v_topology import (
 from _lcm.typing import (
     ArtifactPayload,
     FlatParams,
-    PeriodToRegimeToSimulationPolicy,
     RegimeName,
     StateName,
 )
@@ -142,7 +146,7 @@ type _Coordinate = tuple[int, RegimeName]
 # One payload channel a solve result publishes: per-period, per-regime payloads
 # or an addressed artifact store.
 type _PublishedChannel = (
-    PeriodToRegimeToSimulationPolicy
+    SolvedPolicies
     | frozendict[int, frozendict[RegimeName, SolverDiagnostics]]
     | ArtifactStore
 )
@@ -1004,6 +1008,8 @@ class ComponentSchedule:
             )
         self._unflushed_codes.append(code)
         values = result.value_functions
+        # A component solves under device or host value storage, never disk.
+        assert values_not_on_disk(values)  # noqa: S101
         published = (
             ("simulation policies", result.simulation_policies),
             ("replay artifacts", result.replay_artifacts),

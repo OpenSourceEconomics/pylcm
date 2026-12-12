@@ -187,9 +187,7 @@ class _ForwardProfileInputs(TypedDict):
     flat_params: forward_profiles.FlatParams
     base: forward_profiles.StateActionSpace
     base_spaces: frozendict[str, forward_profiles.StateActionSpace]
-    values: forward_profiles.Mapping[
-        int, forward_profiles.Mapping[str, forward_profiles.jax.Array]
-    ]
+    values: forward_profiles.DeclaredValues
     ages: forward_profiles.TimeAxis
     n_agents: int
     widths: frozendict[str, int]

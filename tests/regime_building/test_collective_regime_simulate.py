@@ -22,6 +22,7 @@ from _lcm.regime_building.transition_support import (
 )
 from _lcm.simulation.simulate import simulate
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import FlatRegimeParams, PeriodToRegimeToVArr, RegimeNamesToIds
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -244,6 +245,7 @@ def test_couple_simulates_recomputed_joint_argmax_two_periods() -> None:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
 
     initial_conditions = frozendict(
@@ -319,6 +321,7 @@ def test_couple_simulate_with_runtime_validation_enabled() -> None:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     initial_conditions = frozendict(
         {
@@ -487,6 +490,7 @@ def _solve_consent() -> _Solved:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return ages, regimes, regime_names_to_ids, flat_params, solution
 
@@ -801,6 +805,7 @@ def _solve_dissolution() -> _Solved:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return ages, regimes, regime_names_to_ids, flat_params, solution
 
@@ -1097,6 +1102,7 @@ def _solve_consent_discrete_axis() -> _Solved:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return ages, regimes, regime_names_to_ids, flat_params, solution
 
@@ -1470,6 +1476,7 @@ def test_to_dataframe_singleton_only_value_column_is_unchanged() -> None:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     initial_conditions = frozendict(
         {

@@ -56,6 +56,7 @@ from _lcm.typing import (
     ArtifactPayload,
     JSONValue,
     PeriodToRegimeToSimulationPolicy,
+    PeriodToRegimeToVArr,
     SimulationPolicy,
 )
 from lcm import ExecutionConfig, InvariantBlockSchedule, Model
@@ -878,7 +879,7 @@ def _cell_refusal(*, value_storage: Literal["device", "host"]) -> str:
     error = backward_induction._width_selection_failure(
         triple=("a", 0, "core"),
         resident_bytes=200,
-        transfer_scratch_bytes={},
+        transfer_scratch_bytes=frozendict({}),
         budget_bytes=100,
         execution=ResolvedExecution(
             device_ids=(0,),
@@ -1004,7 +1005,7 @@ def _cell_refusal_with_host_storage(*, fits: bool) -> str:
     error = backward_induction._width_selection_failure(
         triple=("a", 0, "core"),
         resident_bytes=200,
-        transfer_scratch_bytes={},
+        transfer_scratch_bytes=frozendict({}),
         budget_bytes=100,
         execution=ResolvedExecution(
             device_ids=(0,),
@@ -1040,7 +1041,7 @@ def test_a_refusal_says_when_host_storage_does_not_make_the_cell_fit() -> None:
 def _refused_cell(
     *,
     reservation_bytes: int | None = None,
-    reservations_by_width: Mapping[frozendict[str, int], int] | None = None,
+    reservations_by_width: dict[frozendict[str, int], int] | None = None,
     core: str = "core",
     host_fits: bool = False,
 ) -> backward_induction._CellBudgetError:
@@ -1198,10 +1199,12 @@ _STORED_VALUE = jnp.ones((4, 2))
 def _host_store(*, budget_bytes: int | None) -> ValueStore:
     """A store of three periods' host-stored values under one budget."""
     return own_value_store(
-        {
-            period: copy_values_to_host(period=period, values={"a": _STORED_VALUE})
-            for period in range(3)
-        },
+        frozendict(
+            {
+                period: copy_values_to_host(period=period, values={"a": _STORED_VALUE})
+                for period in range(3)
+            }
+        ),
         host_budget_bytes=budget_bytes,
     )
 
@@ -2317,7 +2320,7 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
         *,
         period: int,
         active_by_period: tuple[frozendict[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
         inside_prefetch[0] = True
@@ -2367,7 +2370,7 @@ def test_the_planner_reserves_what_one_period_copies_early(
         *,
         period: int,
         active_by_period: tuple[frozendict[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> None:
         before = host_values.device_copies_of_view(view_id=id(values))
@@ -2428,7 +2431,7 @@ def test_the_runtime_ledger_charges_the_early_copies(
         *,
         period: int,
         active_by_period: tuple[frozendict[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
         early = prefetch(

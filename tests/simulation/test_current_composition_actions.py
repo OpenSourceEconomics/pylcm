@@ -59,6 +59,7 @@ from lcm.shocks import (
     Product,
     ShockGroup,
 )
+from lcm.solver_api import ValueStore
 from lcm.typing import BoolND, FloatND, RegimeName, ScalarInt
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.simulation._callback_types import HostDispatch, RuntimeDispatch
@@ -816,6 +817,7 @@ def test_composition_chunk_profile_inventories_native_queries_and_frames() -> No
     """Outer admission includes the actual once-only route, not just final actions."""
     model = _hidden_offer_model(observed=True, enable_jit=True)
     solution = model.solve(params={}, log_level="off", runtime_checks=False)
+    assert isinstance(solution.values, ValueStore)
     regimes = model._runtime_regimes_for_shape(compile_batch_size=3)
     runtime = regimes["source"].simulation.programs.executor
     assert isinstance(runtime, SimulationRuntime)

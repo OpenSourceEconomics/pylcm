@@ -18,10 +18,10 @@ from _lcm.simulation.forward_program_profiles import (
 )
 from _lcm.simulation.operand_placement import agent_operand_sharding
 from _lcm.simulation.runtime import SimulationRuntime
+from _lcm.solution.host_values import DeclaredValues, StoredPolicies
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, PytreeValue, ShapeDtypePytree, SimulationPolicy
+from _lcm.typing import FlatParams, PytreeValue, ShapeDtypePytree
 from lcm.grids import DiscreteGrid
-from lcm.typing import RegimeName
 from tests.simulation._callback_types import RuntimeDispatch
 from tests.simulation.test_abstract_simulation_profiles import (
     _ConcreteAllocationError,
@@ -48,13 +48,13 @@ def _profile_forward_programs(
     regimes: frozendict[str, Regime],
     flat_params: FlatParams,
     base_spaces: frozendict[str, StateActionSpace],
-    values: Mapping[int, Mapping[str, jax.Array | jax.ShapeDtypeStruct]],
+    values: DeclaredValues,
     ages: TimeAxis,
     n_agents: int,
     widths: frozendict[str, int],
     ordinary_key: jax.ShapeDtypeStruct,
     taste_key: jax.ShapeDtypeStruct | None,
-    policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None = None,
+    policies: StoredPolicies | None = None,
 ) -> Mapping[tuple[int, str, str], ForwardProgramProfile]:
     """Profile every decision program of every regime from its entry descriptors.
 

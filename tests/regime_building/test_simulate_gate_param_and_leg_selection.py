@@ -42,6 +42,7 @@ from _lcm.simulation.gated_routing import (
 )
 from _lcm.simulation.simulate import _initial_own_member
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import FlatRegimeParams, PeriodToRegimeToVArr, RegimeNamesToIds
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -192,6 +193,7 @@ def _solve_f3_fixture() -> tuple[
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return regimes, regime_names_to_ids, flat_params, solution
 

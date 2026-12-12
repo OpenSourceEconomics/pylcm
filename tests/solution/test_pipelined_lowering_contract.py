@@ -8,7 +8,7 @@ interleavings.
 
 import logging
 import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from typing import ClassVar, Literal, TypedDict, Unpack
 
@@ -39,18 +39,19 @@ from tests.solution.test_pipelined_lowering import (
 
 
 class _WaveKwargs(TypedDict):
-    new_lowerings: Mapping[Hashable, backward_induction._CoreCandidate]
-    resolved_programs: Mapping[backward_induction._CoreCandidate, ResolvedCoreProgram]
-    all_layouts: Mapping[backward_induction._CoreTriple, ResolvedOutputLayout]
-    internal_templates: Mapping[
-        backward_induction._CoreCandidate, Mapping[ReferenceName, ShapeDtypePytree]
+    new_lowerings: frozendict[Hashable, backward_induction._CoreCandidate]
+    resolved_programs: dict[backward_induction._CoreCandidate, ResolvedCoreProgram]
+    all_layouts: dict[backward_induction._CoreTriple, ResolvedOutputLayout]
+    internal_templates: dict[
+        backward_induction._CoreCandidate,
+        frozendict[ReferenceName, ShapeDtypePytree],
     ]
-    donations: Mapping[
+    donations: dict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
     ages: TimeAxis
-    n_triples_per_lowering: Mapping[Hashable, int]
+    n_triples_per_lowering: frozendict[Hashable, int]
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
@@ -109,7 +110,7 @@ def _wave_kwargs(
         for i, (key, candidate) in enumerate(candidates.items())
     }
     kwargs: _WaveKwargs = {
-        "new_lowerings": candidates,
+        "new_lowerings": frozendict(candidates),
         "resolved_programs": resolved,
         "all_layouts": {
             triple: resolve_output_layout(
@@ -120,10 +121,12 @@ def _wave_kwargs(
             )
             for triple, _ in candidates.values()
         },
-        "internal_templates": {candidate: {} for candidate in candidates.values()},
+        "internal_templates": {
+            candidate: frozendict({}) for candidate in candidates.values()
+        },
         "donations": dict.fromkeys(candidates.values(), ()),
         "ages": AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        "n_triples_per_lowering": dict.fromkeys(keys, 1),
+        "n_triples_per_lowering": frozendict.fromkeys(keys, 1),
         "log_kernel_memory": False,
         "n_workers": n_workers,
         "logger": logging.getLogger("pipelined-lowering-contract"),

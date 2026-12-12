@@ -123,7 +123,7 @@ def test_a_folded_value_has_the_fold_among_its_planned_consumers() -> None:
     model = _model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
     folded = gated_edge_fold_value_reads(regimes=model._regimes, period=_PERIOD)[
@@ -140,7 +140,7 @@ def test_a_fold_dispatch_is_a_planned_dispatch_of_its_own() -> None:
     model = _model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 
@@ -160,7 +160,7 @@ def test_a_folded_value_is_retained_rather_than_pinned_by_the_fold() -> None:
     model = _model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
     folded = gated_edge_fold_value_reads(regimes=model._regimes, period=_PERIOD)[

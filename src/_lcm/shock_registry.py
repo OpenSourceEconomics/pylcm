@@ -126,7 +126,7 @@ class LegacyIIDAdapter:
 class ShockRegistry:
     """Snapshot explicit groups and regime/phase-specific compatibility records."""
 
-    groups: Mapping[ShockGroupName, ShockGroup]
+    groups: frozendict[ShockGroupName, ShockGroup]
     """Model declarations; shared references resolve to these exact objects."""
     innovations: Mapping[ShockName, BaseInnovation]
     """Named base identities; category codes and quadrature positions are absent."""

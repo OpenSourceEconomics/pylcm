@@ -19,6 +19,7 @@ from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.processing import process_regimes
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.utils.logging import get_logger
 from lcm import CollectiveUtility, DiscreteGrid, LinSpacedGrid, categorical
 from lcm.ages import AgeGrid
@@ -91,6 +92,7 @@ def test_terminal_collective_regime_solves_with_member_axis() -> None:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
 
     V = solution[0]["couple"]

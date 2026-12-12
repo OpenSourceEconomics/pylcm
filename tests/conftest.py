@@ -1026,7 +1026,7 @@ class AttachResolvedOutputLayoutKwargs(TypedDict, closed=True):
     layout: ResolvedOutputLayout
     tile_widths: frozendict[str, int]
     input_transfer_plan: NotRequired[tuple[ResolvedValueTransfer, ...]]
-    internal_input_templates: NotRequired[Mapping[ReferenceName, ShapeDtypePytree]]
+    internal_input_templates: NotRequired[frozendict[ReferenceName, ShapeDtypePytree]]
     donated_arguments: NotRequired[tuple[str, ...]]
     name: str
 
@@ -1047,7 +1047,7 @@ class ResidentInventoryKwargs(TypedDict, closed=True):
     regimes: frozendict[RegimeName, Regime]
     ledger: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress]
     templates: SolveInputMappings
-    program_metadata: Mapping[_CoreTriple, _ProgramExecutionMetadata]
+    program_metadata: frozendict[_CoreTriple, _ProgramExecutionMetadata]
     device_ids: tuple[int, ...]
     fixed_bytes: NotRequired[frozendict[int, int]]
 

@@ -82,16 +82,18 @@ def _run_wave(*, n_workers: int) -> dict[Hashable, jax.stages.Compiled]:
     }
     compiled: dict[Hashable, jax.stages.Compiled] = {}
     backward_induction._lower_and_compile_wave(
-        new_lowerings=candidates,
+        new_lowerings=frozendict(candidates),
         resolved_programs=resolved,
         all_layouts={
             triple: _layout(core_key=triple[2], wealth=wealth)
             for triple, _ in candidates.values()
         },
-        internal_templates={candidate: {} for candidate in candidates.values()},
+        internal_templates={
+            candidate: frozendict({}) for candidate in candidates.values()
+        },
         donations=dict.fromkeys(candidates.values(), ()),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        n_triples_per_lowering=dict.fromkeys(_KEYS, 1),
+        n_triples_per_lowering=frozendict(dict.fromkeys(_KEYS, 1)),
         log_kernel_memory=False,
         n_workers=n_workers,
         logger=logging.getLogger("pipelined-lowering-test"),
