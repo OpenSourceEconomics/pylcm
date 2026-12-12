@@ -220,10 +220,10 @@ class _Handover:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],  # noqa: ARG002
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],  # noqa: ARG002
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG002
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],  # noqa: ARG002
         flat_params: FlatParams,  # noqa: ARG002
         period: int,  # noqa: ARG002
         ages: TimeAxis,  # noqa: ARG002
@@ -363,9 +363,9 @@ def test_period_adapter_hands_selected_outputs_to_real_planned_cores(
         assert producer is graph["producer"]
     context = CoreBuildContext(
         state_action_space=states,
-        next_regime_to_V_arr={},
-        next_regime_to_continuation={},
-        flat_params={},
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
+        flat_params=frozendict(),
         period=0,
         ages=model._time,
     )

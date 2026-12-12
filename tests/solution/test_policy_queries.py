@@ -60,10 +60,10 @@ from tests.solution._callback_types import CompileFunctionsKwargs
 
 
 class _KernelCallKwargs(TypedDict):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: backward.StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, backward.ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, backward.ContinuationPayload]
     flat_params: backward.FlatParams
     period: int
     ages: backward.TimeAxis
@@ -81,7 +81,7 @@ class _CorePlanRecordKwargs(TypedDict):
     regime: backward.Regime
     program: backward.ResolvedCoreProgram
     layout: backward.ResolvedOutputLayout
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
     executable: jax.stages.Compiled
     memory: backward.CompilerMemoryReservation | None
     inventory: backward.ResidentInventory | None
@@ -485,9 +485,9 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     arguments = scalar.arguments(
         context=CoreBuildContext(
             state_action_space=context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=model._time,
         )
@@ -589,12 +589,14 @@ def test_native_query_bank_is_owned_and_published_by_native_programs(
         self: queries._PolicyQueryKernel, **arguments: Unpack[_KernelCallKwargs]
     ) -> queries.KernelOutput:
         cores = arguments["compiled_cores"]
-        arguments["compiled_cores"] = {
-            name: lambda _name=name, _compiled=compiled, **kwargs: record(
-                name=_name, compiled=_compiled, arguments=kwargs
-            )
-            for name, compiled in cores.items()
-        }
+        arguments["compiled_cores"] = frozendict(
+            {
+                name: lambda _name=name, _compiled=compiled, **kwargs: record(
+                    name=_name, compiled=_compiled, arguments=kwargs
+                )
+                for name, compiled in cores.items()
+            }
+        )
         return invoke(self, **arguments)
 
     monkeypatch.setattr(type(kernel), "__call__", observe)
@@ -647,12 +649,14 @@ def _solve_counting_dispatches(*, model: Model) -> tuple[list[str], FloatND]:
         self: queries._PolicyQueryKernel, **arguments: Unpack[_KernelCallKwargs]
     ) -> queries.KernelOutput:
         cores = arguments["compiled_cores"]
-        arguments["compiled_cores"] = {
-            name: lambda _name=name, _compiled=compiled, **kwargs: record(
-                name=_name, compiled=_compiled, arguments=kwargs
-            )
-            for name, compiled in cores.items()
-        }
+        arguments["compiled_cores"] = frozendict(
+            {
+                name: lambda _name=name, _compiled=compiled, **kwargs: record(
+                    name=_name, compiled=_compiled, arguments=kwargs
+                )
+                for name, compiled in cores.items()
+            }
+        )
         return invoke(self, **arguments)
 
     with pytest.MonkeyPatch.context() as patch:
@@ -769,7 +773,9 @@ def test_failed_query_chunks_never_publish_and_drain(
             del kwargs
             pytest.fail("A failed reader must never publish.")
 
-        arguments["compiled_cores"] = {**cores, "_chunks": reject, "_finish": publish}
+        arguments["compiled_cores"] = frozendict(
+            {**cores, "_chunks": reject, "_finish": publish}
+        )
         return invoke(self, **arguments)
 
     monkeypatch.setattr(queries.PendingSolveWork, "close", drain)
@@ -1066,9 +1072,9 @@ def test_tied_household_query_follows_the_members_not_the_grid(
     arguments = scalar.arguments(
         context=CoreBuildContext(
             state_action_space=context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=context.ages,
         )
@@ -1475,9 +1481,9 @@ def _information_mesh_inputs(
     ).arguments(
         context=CoreBuildContext(
             state_action_space=context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=model._time,
         )

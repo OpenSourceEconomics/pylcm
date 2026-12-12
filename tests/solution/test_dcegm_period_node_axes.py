@@ -1,6 +1,6 @@
 """A DC-EGM period group owns the actual stochastic mesh it integrates."""
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from pathlib import Path
 from typing import NotRequired, TypedDict, Unpack
 
@@ -59,7 +59,7 @@ class _SolveKwargs(TypedDict):
 class _StepKwargs(TypedDict):
     solver: step._BoundDCEGM
     regime_name: RegimeName
-    user_regimes: Mapping[RegimeName, step.UserRegime]
+    user_regimes: frozendict[RegimeName, step.UserRegime]
     laws: step.RegimeLaws
     functions: step.EconFunctionsMapping
     koopmans_aggregator: step.EconFunction
@@ -81,7 +81,7 @@ class _StepKwargs(TypedDict):
         frozendict[int, frozendict[RegimeName, Hashable]] | None
     ]
     period_to_user_regimes: NotRequired[
-        frozendict[int, Mapping[RegimeName, step.UserRegime]] | None
+        frozendict[int, frozendict[RegimeName, step.UserRegime]] | None
     ]
     age_values: FloatND | step.IntND
 

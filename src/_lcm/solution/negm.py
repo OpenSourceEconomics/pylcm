@@ -1097,7 +1097,7 @@ class _NEGMPeriodKernel:
             ),
         )
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
 
@@ -1154,10 +1154,10 @@ class _NEGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1192,7 +1192,7 @@ class _NEGMPeriodKernel:
                 ),
             )
         keeper_output = self.keeper_kernel(
-            compiled_cores={"main": compiled_cores["keeper"]},
+            compiled_cores=frozendict({"main": compiled_cores["keeper"]}),
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -1456,7 +1456,7 @@ def _keeper_with_prepared_floor(
 def _run_nested_feasibility_kernel(
     *,
     kernel: _NEGMPeriodKernel,
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]],
     context: CoreBuildContext,
 ) -> KernelOutput:
     """Dispatch the raw keeper record before the sole composite host publication."""
@@ -1653,9 +1653,9 @@ class _NEGMSweepArgumentBuilder:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        flat_params = cast("FlatParams", context.flat_params)
+        flat_params = context.flat_params
         arguments = dict(
             self.adjuster_builder(
                 replace(

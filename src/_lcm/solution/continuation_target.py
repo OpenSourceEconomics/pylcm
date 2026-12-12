@@ -82,7 +82,7 @@ def union_fixed_params(
     fixed_flat_params: FlatParams,
     regime_name: RegimeName,
     transition_target_names: tuple[RegimeName, ...],
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Union the regime's and its targets' fixed params for core binding."""
     bound: dict[QualifiedName, ParamsLeaf] = dict(
         regime_kernel_params(fixed_flat_params, regime_name=regime_name)
@@ -94,7 +94,7 @@ def union_fixed_params(
                 params=regime_kernel_params(fixed_flat_params, regime_name=target_name),
             )
         )
-    return bound
+    return frozendict(bound)
 
 
 def _namespace_target_param_names(

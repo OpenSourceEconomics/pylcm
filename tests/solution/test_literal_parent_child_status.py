@@ -10,7 +10,7 @@ new exact node solve must publish its child status and counts exactly once.
 """
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NotRequired, Unpack
@@ -84,10 +84,10 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 
 
 class _KernelArguments(TypedDict):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis
@@ -106,10 +106,10 @@ class _InnerKernelArguments(_KernelArguments, closed=True):
 
 class _AdjusterNodeArguments(TypedDict, closed=True):
     node: FloatND
-    adjuster_cores: Mapping[str, Callable[..., PytreeValue]]
+    adjuster_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis

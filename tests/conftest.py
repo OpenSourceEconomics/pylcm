@@ -1007,7 +1007,7 @@ class AttachResolvedOutputLayoutKwargs(TypedDict, closed=True):
 
     compiled: Callable[..., PytreeValue]
     layout: ResolvedOutputLayout
-    tile_widths: Mapping[str, int]
+    tile_widths: frozendict[str, int]
     input_transfer_plan: NotRequired[tuple[ResolvedValueTransfer, ...]]
     internal_input_templates: NotRequired[Mapping[ReferenceName, ShapeDtypePytree]]
     donated_arguments: NotRequired[tuple[str, ...]]

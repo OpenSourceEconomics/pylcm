@@ -13,7 +13,7 @@ the finite bank but skips the non-persistable adaptive policy and generated
 authority. Solver diagnostics follow `runtime_checks` independently of logging.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Literal, TypedDict, Unpack, cast
 
 import numpy as np
@@ -43,10 +43,12 @@ from tests.test_models import n_nbegm_toy, nbegm_ride_along_toy
 
 
 class _NativeKernelKwargs(TypedDict):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: nbegm_module.StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, nbegm_module.ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[
+        RegimeName, nbegm_module.ContinuationPayload
+    ]
     flat_params: nbegm_module.FlatParams
     period: int
     ages: nbegm_module.TimeAxis

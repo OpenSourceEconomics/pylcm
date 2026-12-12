@@ -773,7 +773,7 @@ class _BoundContinuation:
 
 def build_continuation_plan(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     transitions: TransitionFunctionsMapping,
@@ -786,8 +786,8 @@ def build_continuation_plan(
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     risk_aversion_param_name: QualifiedName | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
     certainty_equivalent: CertaintyEquivalent | None = None,
 ) -> ContinuationPlan:
@@ -2951,7 +2951,7 @@ def _collapse_stacked_candidates(
 
 def _build_child_reads(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     transitions: TransitionFunctionsMapping,
@@ -2961,8 +2961,8 @@ def _build_child_reads(
     source_euler_state_name: StateName,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
 ) -> frozendict[RegimeName, _ChildRead]:
     """Build the per-carry-target statics of the EGM kernel's child reads.

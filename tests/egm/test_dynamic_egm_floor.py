@@ -219,7 +219,7 @@ def scalar_context_output(
     assert isinstance(kernel, _EGMPeriodKernel)
     program = kernel.core_programs()["main"]
     output = kernel(
-        compiled_cores={"main": program.function},
+        compiled_cores=frozendict({"main": program.function}),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -750,10 +750,14 @@ def test_dynamic_egm_parent_requires_feature_child_record() -> None:
     _, kernel, context = parent_context()
     child = context["next_regime_to_continuation"]["saving"]
     assert isinstance(child, EGMCarry)
-    context["next_regime_to_continuation"] = {"saving": replace(child, query_data=None)}
+    context["next_regime_to_continuation"] = frozendict(
+        {"saving": replace(child, query_data=None)}
+    )
     with pytest.raises(TypeError, match="model-bound scalar query lacks"):
         kernel(
-            compiled_cores={"main": kernel.core_programs()["main"].function},
+            compiled_cores=frozendict(
+                {"main": kernel.core_programs()["main"].function}
+            ),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -771,7 +775,7 @@ def test_dynamic_egm_parent_requires_inherited_integrity_record() -> None:
 
     with pytest.raises(TypeError, match="model-owned declaration slots"):
         kernel(
-            compiled_cores={"main": drop_records},
+            compiled_cores=frozendict({"main": drop_records}),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -798,9 +802,9 @@ def test_dynamic_egm_source_integrity_precedes_child_coverage(
             data.corner_kind.shape, QueryNodeKind.PAD, dtype=jnp.int32
         ),
     )
-    context["next_regime_to_continuation"] = {
-        "saving": replace(child, query_data=damaged)
-    }
+    context["next_regime_to_continuation"] = frozendict(
+        {"saving": replace(child, query_data=damaged)}
+    )
     original = ScalarEGMQuery.evaluate_floor
     calls = []
 
@@ -823,7 +827,9 @@ def test_dynamic_egm_source_integrity_precedes_child_coverage(
         match=r"parent_borrowing.*nonfinite borrowing floor.*parent.*period 0",
     ):
         kernel(
-            compiled_cores={"main": kernel.core_programs()["main"].function},
+            compiled_cores=frozendict(
+                {"main": kernel.core_programs()["main"].function}
+            ),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -913,7 +919,7 @@ def test_dynamic_egm_parent_composes_child_marginal_once(
 
     monkeypatch.setattr(step_module, "invert_euler", measured_invert)
     kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -943,7 +949,9 @@ def test_dynamic_egm_parent_rejects_foreign_runtime_period() -> None:
     context["period"] = 1
     with pytest.raises(TypeError, match=r"period.*authority"):
         kernel(
-            compiled_cores={"main": kernel.core_programs()["main"].function},
+            compiled_cores=frozendict(
+                {"main": kernel.core_programs()["main"].function}
+            ),
             **context,
             logger=logging.getLogger(__name__),
         )
@@ -1371,7 +1379,7 @@ def test_dynamic_egm_parent_corner_keeps_derivative_channels_distinct(
 
     monkeypatch.setattr(step_module, "invert_euler", measured_invert)
     output = kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )

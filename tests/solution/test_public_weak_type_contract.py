@@ -228,10 +228,10 @@ class _ScalarEdgeKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,

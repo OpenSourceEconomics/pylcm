@@ -596,7 +596,7 @@ def _build_two_target_closure(
 
     def single(
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: FloatND | IntND,
     ) -> tuple[FloatND, BoolND]:
         Q, F = kernel(

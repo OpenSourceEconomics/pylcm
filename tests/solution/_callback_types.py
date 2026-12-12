@@ -219,7 +219,7 @@ type ExecutionMetadataResult = frozendict[
 
 class CoreCandidatesKwargs(TypedDict):
     program: core_program.MaterializedCoreProgram
-    tile_widths: tuple[core_program.Mapping[str, int] | None, ...]
+    tile_widths: tuple[frozendict[str, int] | None, ...]
     input_transfer_plan: NotRequired[tuple[core_program.ResolvedValueTransfer, ...]]
     abstract_inputs: NotRequired[bool]
 

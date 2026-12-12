@@ -331,9 +331,11 @@ def test_width_changes_the_lowered_computation(axis: str) -> None:
         program=core_program_graph(kernel=kernel)["replay"],
         context=CoreBuildContext(**context),
     )
-    full_widths = {item.name: item.extent for item in materialized.requirements.axes}
+    full_widths = frozendict(
+        {item.name: item.extent for item in materialized.requirements.axes}
+    )
     bodies = []
-    for widths in (full_widths, {**full_widths, axis: 1}):
+    for widths in (full_widths, frozendict({**full_widths, axis: 1})):
         resolved = resolve_core_program(
             program=materialized,
             tile_widths=widths,

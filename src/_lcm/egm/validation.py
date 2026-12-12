@@ -213,7 +213,7 @@ def validate_dcegm_regime(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     solution_reachability: PhaseReachability | None,
     shock_node_states: frozenset[StateName] = frozenset(),
@@ -1086,7 +1086,7 @@ def _finite_nnbegm_target_message(
 def _fail_if_target_regime_incompatible(
     *,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     solution_reachability: PhaseReachability,
     solver: _BoundDCEGM,

@@ -24,7 +24,7 @@ from _lcm.bellman_compiler.solver.composition import (
     reached_regimes,
     unsupported_composition,
 )
-from _lcm.certainty_equivalent import CertaintyEquivalent
+from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
 from _lcm.grids import Grid
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
@@ -353,7 +353,7 @@ def solver_model_context(
 
 
 def _one_member(
-    ce: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None,
+    ce: CertaintyEquivalent | MemberCertaintyEquivalents | None,
 ) -> CertaintyEquivalent | None:
     """Return the certainty equivalent of the regime's one member."""
     if isinstance(ce, Mapping):

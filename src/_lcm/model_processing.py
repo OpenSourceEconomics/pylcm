@@ -419,7 +419,7 @@ def validate_model_inputs(
     current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
         {}
     ),
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_id_class: type[DataclassInstance],
     broadcast_variables: Mapping[RegimeName, frozenset[str]],
@@ -743,12 +743,12 @@ def _reserved_age_errors(
 
 def _representative_for_validation(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
     active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
     visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-) -> Mapping[RegimeName, UserRegime]:
+) -> frozendict[RegimeName, UserRegime]:
     """Resolve age markers to their representatives, for solver-contract validation.
 
     Runs the same normalization boundary the build runs — phases first (local to one

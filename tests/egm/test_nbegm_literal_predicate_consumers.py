@@ -392,7 +392,7 @@ def _run_nb_installed(
 ) -> KernelOutput:
     """Run the installed NB main program on its real captured solve inputs."""
     return kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )

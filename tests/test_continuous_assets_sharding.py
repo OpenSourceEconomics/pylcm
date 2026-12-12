@@ -125,12 +125,12 @@ class _PrepareArguments(TypedDict, closed=True):
     arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _ProfileArguments(TypedDict, closed=True):
     n_agents: int
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _PlacementArguments(TypedDict, closed=True):
@@ -499,7 +499,7 @@ def _assert_assets_shards(value: jax.Array) -> None:
 def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> None:
     def q(
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         pref_type: DiscreteState,
         spousal_income: DiscreteState,
         assets: ContinuousState,

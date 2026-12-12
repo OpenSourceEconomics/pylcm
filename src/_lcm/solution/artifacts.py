@@ -105,7 +105,7 @@ class OwnedSolutionView:
 
 def selected_persistable_artifact_refs(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     authority: SolutionAuthority,
     retention: ResultRetention,
 ) -> frozenset[ArtifactRef]:
@@ -139,7 +139,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     *,
     internal_result: BackwardInductionResult,
     retention: ResultRetention,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     user_regimes: Mapping[RegimeName, FinalizedUserRegime],
     n_steps: int,
     model_instance_id: str,

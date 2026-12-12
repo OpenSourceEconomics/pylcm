@@ -531,7 +531,9 @@ def test_independent_program_keys_compile_concurrently(
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def compile_candidate(
-        self: runtime_module._SimulationCandidateCompiler, widths: Mapping[str, int], /
+        self: runtime_module._SimulationCandidateCompiler,
+        widths: frozendict[str, int],
+        /,
     ) -> CompiledSimulationProgram:
         barrier.wait()
         return original(self, widths)
@@ -568,7 +570,9 @@ def test_concurrent_duplicate_program_keys_compile_once(
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def compile_candidate(
-        self: runtime_module._SimulationCandidateCompiler, widths: Mapping[str, int], /
+        self: runtime_module._SimulationCandidateCompiler,
+        widths: frozendict[str, int],
+        /,
     ) -> CompiledSimulationProgram:
         compilations.append(1)
         return original(self, widths)
@@ -602,7 +606,9 @@ def test_a_failed_candidate_can_be_retried(
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def compile_candidate(
-        self: runtime_module._SimulationCandidateCompiler, widths: Mapping[str, int], /
+        self: runtime_module._SimulationCandidateCompiler,
+        widths: frozendict[str, int],
+        /,
     ) -> CompiledSimulationProgram:
         attempts.append(1)
         if len(attempts) == 1:

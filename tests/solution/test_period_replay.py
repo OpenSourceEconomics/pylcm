@@ -306,7 +306,7 @@ def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
 
 
 class _SelectProgramsKwargs(TypedDict):
-    graph: Mapping[str, CoreProgram]
+    graph: frozendict[str, CoreProgram]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
     collect_continuation_read_counts: NotRequired[bool]
@@ -664,7 +664,7 @@ def test_public_capture_from_separately_warmed_gpu_cache_requires_native_metadat
     )
 
     def observe(
-        *, compiled_cores: Mapping[str, PlannedCore]
+        *, compiled_cores: frozendict[str, PlannedCore]
     ) -> dict[str, dict[str, str]]:
         for name, core in compiled_cores.items():
             assert isinstance(core.compiled, jax.stages.Compiled)

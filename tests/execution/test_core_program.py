@@ -697,9 +697,9 @@ def test_candidate_resolutions_preserve_width_order_identity_and_values() -> Non
     candidates = resolve_core_program_candidates(
         program=program,
         tile_widths=(
-            {"action_product": 6},
-            {"action_product": 3},
-            {"action_product": 1},
+            frozendict({"action_product": 6}),
+            frozendict({"action_product": 3}),
+            frozendict({"action_product": 1}),
         ),
     )
     assert tuple(
@@ -718,7 +718,10 @@ def test_candidate_resolutions_validate_later_widths(invalid_width: int) -> None
     with pytest.raises((TypeError, ValueError), match=r"[Tt]ile width"):
         resolve_core_program_candidates(
             program=_program(),
-            tile_widths=({"action_product": 2}, {"action_product": invalid_width}),
+            tile_widths=(
+                frozendict({"action_product": 2}),
+                frozendict({"action_product": invalid_width}),
+            ),
         )
 
 
@@ -851,12 +854,10 @@ def test_program_and_resolution_snapshot_their_input_mappings() -> None:
     program = _program(arguments=raw_arguments)
     raw_arguments["injected"] = jnp.asarray(-1)
 
-    requested_widths = {"action_product": 3}
     resolved = resolve_core_program(
         program=program,
-        tile_widths=requested_widths,
+        tile_widths=frozendict({"action_product": 3}),
     )
-    requested_widths["action_product"] = 4
 
     assert "injected" not in program.arguments
     assert "injected" not in resolved.arguments

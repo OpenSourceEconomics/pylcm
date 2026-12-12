@@ -574,9 +574,9 @@ def test_scalar_query_prices_hidden_frame_without_hindsight(*, observed: bool) -
     arguments = scalar.arguments(
         context=CoreBuildContext(
             state_action_space=kernel.root_context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=kernel.root_context.ages,
         ),
@@ -677,9 +677,9 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
         scalar.arguments(
             context=CoreBuildContext(
                 state_action_space=definitions[root].context.state_action_space,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
-                flat_params={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
+                flat_params=frozendict(),
                 period=0,
                 ages=kernel.root_context.ages,
             ),
@@ -950,9 +950,9 @@ def test_strict_tie_has_empty_participating_policy_and_full_composition_action()
         arguments = scalar.arguments(
             context=CoreBuildContext(
                 state_action_space=kernel.root_context.state_action_space,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
-                flat_params={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
+                flat_params=frozendict(),
                 period=0,
                 ages=kernel.root_context.ages,
             ),
@@ -1546,9 +1546,9 @@ def test_own_raw_and_full_evaluate_canonical_problem_once(  # noqa: PLR0915 - ke
     operands = builder.operands(
         CoreBuildContext(
             state_action_space=kernel.root_context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=kernel.root_context.ages,
         )
@@ -1650,8 +1650,8 @@ def _sharing_chunk_arguments(
         cast("_ChunkArguments", kernel.programs["_chunks"].argument_builder).operands(
             CoreBuildContext(
                 state_action_space=kernel.root_context.state_action_space,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
                 flat_params=flat_params,
                 period=0,
                 ages=kernel.root_context.ages,

@@ -12,8 +12,6 @@ Both are pinned: their counts stay finite, and zero is never permission to
 release them.
 """
 
-from collections.abc import Mapping
-
 from _lcm.continuation import ContinuationSpec
 from _lcm.engine import Regime
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
@@ -29,7 +27,7 @@ HOST_READ_CONTINUATION_LEAVES: frozendict[ArtifactKey, tuple[tuple[str, ...], ..
 
 def undeclared_read_pins(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_name: RegimeName,
     period: int,
     declares_no_reads: bool,
@@ -69,7 +67,7 @@ def undeclared_read_pins(
 
 
 def _continuation_specs(
-    *, regimes: Mapping[RegimeName, Regime]
+    *, regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, ContinuationSpec]:
     """Return the continuation spec of every regime that publishes one."""
     return frozendict(
@@ -112,7 +110,7 @@ def _next_period_value_reads(
 
 def _continuation_leaf_pins(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     target_name: RegimeName,
     period: int,
     every_leaf: bool,

@@ -83,7 +83,7 @@ def test_every_compiled_core_is_a_planned_core(
         *,
         compiled: Callable[P, PytreeValue],
         layout: backward_induction.ResolvedOutputLayout,
-        tile_widths: backward_induction.Mapping[str, int],
+        tile_widths: frozendict[str, int],
         input_transfer_plan: tuple[backward_induction.ResolvedValueTransfer, ...] = (),
         internal_input_templates: backward_induction.Mapping[
             backward_induction.ReferenceName, backward_induction.ShapeDtypePytree

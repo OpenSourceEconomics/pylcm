@@ -1,6 +1,5 @@
 """Abstract core preparation preserves declared transfer authority without copies."""
 
-from collections.abc import Mapping
 from dataclasses import replace
 from typing import Never, cast
 
@@ -29,7 +28,7 @@ from lcm.typing import RegimeName
 
 
 def _read_value(
-    *, next_regime_to_V_arr: Mapping[RegimeName, jax.Array], extra: jax.Array
+    *, next_regime_to_V_arr: frozendict[RegimeName, jax.Array], extra: jax.Array
 ) -> jax.Array:
     return next_regime_to_V_arr["future"] + extra
 

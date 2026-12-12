@@ -71,7 +71,7 @@ type _CountMetadata = tuple[tuple[tuple[int, ...], str], ...]
 
 
 class _SelectInputs(TypedDict):
-    graph: Mapping[str, CoreProgram]
+    graph: frozendict[str, CoreProgram]
     retain_replay: bool
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
     collect_continuation_read_counts: NotRequired[bool]

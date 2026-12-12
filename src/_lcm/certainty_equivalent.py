@@ -8,9 +8,11 @@ Engine modules may import directly from here.
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Annotated
 
 import jax.numpy as jnp
 from beartype import beartype
+from beartype.vale import IsInstance
 
 from _lcm.beartype_conf import PARAMS_CONF, REGIME_CONF
 from _lcm.power_mean import (
@@ -600,6 +602,14 @@ def _args_for(
 ) -> dict[str, FloatND]:
     """Pick the entries of `params` that `func`'s signature declares."""
     return {name: params[name] for name in get_union_of_args([func]) - {CE_VALUE_ARG}}
+
+
+# A collective regime's certainty equivalents keyed by member, as `Regime` holds
+# them: a public `Mapping` that the regime freezes on construction.
+type MemberCertaintyEquivalents = Annotated[
+    Mapping[str, CertaintyEquivalent],  # noqa: EMA001 - the public `Regime` field
+    IsInstance[frozendict],
+]
 
 
 def aggregates_nonlinearly(

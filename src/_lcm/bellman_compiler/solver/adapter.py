@@ -27,7 +27,7 @@ whose state grid is not known at build is not supported.
 
 import dataclasses
 import logging
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from typing import Self, cast
 
 import jax.numpy as jnp
@@ -170,15 +170,15 @@ class _Kernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         if edge_regime_to_V_arr is not None:
             raise UnsupportedModelError(

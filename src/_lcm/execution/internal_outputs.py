@@ -34,7 +34,9 @@ type _SignatureTree = tuple[jax.tree_util.PyTreeDef, tuple[_LeafSignature, ...]]
 
 # The ordering lives beside the graph validation that needs it, and `core_program`
 # cannot import this module, so the public name is a delegate rather than a copy.
-def topological_program_order(*, graph: Mapping[str, CoreProgram]) -> tuple[str, ...]:
+def topological_program_order(
+    *, graph: frozendict[str, CoreProgram]
+) -> tuple[str, ...]:
     """Return graph keys so every producer precedes its consumers.
 
     Declaration order breaks ties, so a graph without internal edges keeps the
@@ -202,7 +204,7 @@ def assert_width_invariant_internal_outputs(
             raise ExecutionPlanningError(msg)
 
 
-def consumed_producer_names(*, graph: Mapping[str, CoreProgram]) -> frozenset[str]:
+def consumed_producer_names(*, graph: frozendict[str, CoreProgram]) -> frozenset[str]:
     """Return the programs of one graph whose internal outputs it consumes."""
     return frozenset(
         ref.producer

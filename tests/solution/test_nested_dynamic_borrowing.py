@@ -229,13 +229,18 @@ def _inner(
     programs = select_programs(
         graph=core_program_graph(kernel=kernel), retain_replay=True
     )
-    compiled_cores = {
-        name: partial(
-            program.function,
-            **{axis.width_keyword: axis.extent for axis in program.requirements.axes},
-        )
-        for name, program in programs.items()
-    }
+    compiled_cores = frozendict(
+        {
+            name: partial(
+                program.function,
+                **{
+                    axis.width_keyword: axis.extent
+                    for axis in program.requirements.axes
+                },
+            )
+            for name, program in programs.items()
+        }
+    )
     if prepared_source_floor is not None:
         assert type(prepared_source_floor) is BoundedResult
         assert len(prepared_source_floor.bound_status) == 1

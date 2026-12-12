@@ -189,9 +189,9 @@ def test_a_simulation_program_refuses_to_bind_arguments_at_model_build() -> None
         build_arguments(
             CoreBuildContext(
                 state_action_space=None,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
-                flat_params={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
+                flat_params=frozendict(),
                 period=0,
                 ages=None,
             )
@@ -422,7 +422,7 @@ def test_a_body_with_no_per_agent_argument_is_called_once() -> None:
 
 def _toy_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     consumption: FloatND,
     work: FloatND,
     wealth: FloatND,
@@ -473,7 +473,7 @@ def _reducers() -> tuple[ArgmaxQOverAFunction, _StreamedArgmaxQOverA]:
 
 def _work_bonus_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     consumption: FloatND,
     work: FloatND,
     wealth: FloatND,
@@ -490,7 +490,7 @@ def _work_bonus_Q_and_F(
 
 def _tied_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     consumption: FloatND,
     work: FloatND,
     wealth: FloatND,
@@ -507,7 +507,7 @@ def _tied_Q_and_F(
 
 def _nan_where_feasible_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     consumption: FloatND,
     work: FloatND,
     wealth: FloatND,
@@ -525,7 +525,7 @@ def _nan_where_feasible_Q_and_F(
 
 def _nan_where_infeasible_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     consumption: FloatND,
     work: FloatND,
     wealth: FloatND,
@@ -664,7 +664,7 @@ def test_full_width_decision_publishes_the_identity_each_rule_names(
 
 def _vector_valued_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     consumption: FloatND,
     work: FloatND,
     wealth: FloatND,
@@ -734,7 +734,7 @@ _LARGE_ACTIONS = {"first": jnp.arange(3.0), "second": jnp.arange(2000.0)}
 
 def _large_feasible_nan_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     first: FloatND,
     second: FloatND,
 ) -> tuple[FloatND, BoolND]:
@@ -746,7 +746,7 @@ def _large_feasible_nan_Q_and_F(
 
 def _large_tied_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     first: FloatND,
     second: FloatND,
 ) -> tuple[FloatND, BoolND]:

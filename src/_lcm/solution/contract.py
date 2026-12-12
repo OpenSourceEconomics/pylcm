@@ -35,7 +35,7 @@ from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
-from _lcm.certainty_equivalent import CertaintyEquivalent
+from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
 from _lcm.constraints.processed import ProcessedConstraintsMapping
 from _lcm.constraints.routes import (
     ConstraintPlan,
@@ -131,7 +131,7 @@ if TYPE_CHECKING:
 
     type RegimeLawsMapping = Mapping[RegimeName, RegimeLaw]
 
-    type UserRegimesMapping = Mapping[RegimeName, FinalizedUserRegime]
+    type UserRegimesMapping = frozendict[RegimeName, FinalizedUserRegime]
     type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
 else:
     # The innovation plan imports the solver facade through its law registry.
@@ -140,7 +140,7 @@ else:
     # Resolving the element types closes a cycle via the `lcm.solvers` façade,
     # which re-exports `Solver` from this module. ty reads the precise types
     # above; the beartype claw checks only the outer container at runtime.
-    UserRegimesMapping = Mapping
+    UserRegimesMapping = frozendict
     RegimeLawsMapping = Mapping
     RegimeToVInterpolationInfo = frozendict
 
@@ -237,7 +237,7 @@ class SolverBuildContext:
     regime_name: RegimeName
     """Name of the regime the kernels are built for."""
 
-    current_iid_plans: Mapping[int, CurrentIIDPlan | None] = field(
+    current_iid_plans: frozendict[int, CurrentIIDPlan | None] = field(
         default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Exact-age current innovation support, separate from real state axes."""
@@ -274,13 +274,13 @@ class SolverBuildContext:
     template yet; filled for the `declare_continuation_reads` call that follows
     once every regime is built.
     """
-    scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None
+    scalar_query_models: frozendict[RegimeName, ScalarEGMQueryModel] | None = None
     """Trusted scalar query pools prepared once before numerical kernel factories."""
 
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None
     """Trusted DC query pools, independent of the consuming solver family."""
 
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = field(
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = field(
         default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Independent canonical NB liquid/interval query pools for actual targets."""
@@ -464,7 +464,7 @@ class SolverBuildContext:
     has_taste_shocks: bool
     """Whether the regime declares EV1 taste shocks on its discrete actions."""
 
-    certainty_equivalent: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None
     """Nonlinear certainty equivalent declared by the regime, if any; a
     collective regime's may be keyed by member.
 
@@ -658,10 +658,10 @@ class PeriodKernel(Protocol):
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,

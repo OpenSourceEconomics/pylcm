@@ -21,7 +21,7 @@ they are meant to test.
 
 import inspect
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import TYPE_CHECKING, NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -202,10 +202,10 @@ class _StopAfterCaptureError(Exception):
 
 
 class _KernelArguments(TypedDict):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis

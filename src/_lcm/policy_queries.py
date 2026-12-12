@@ -539,11 +539,7 @@ class _LandingReadArguments:
             raise ValueError("A landing read needs its actual economic age.")
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
             **dict(cast("StateActionSpace", context.state_action_space).actions),
-            **dict(
-                regime_kernel_params(
-                    cast("FlatParams", context.flat_params), regime_name=self.target
-                )
-            ),
+            **dict(regime_kernel_params(context.flat_params, regime_name=self.target)),
             "period": jnp.int32(self.period),
             "age": context.ages.values[self.period],
         }
@@ -1675,7 +1671,7 @@ class _QueryArguments:
         context = replace(
             context,
             flat_params=_query_flat_params(
-                flat_params=cast("FlatParams", context.flat_params),
+                flat_params=context.flat_params,
                 fixed_flat_params=self.fixed_flat_params,
             ),
         )
@@ -1795,7 +1791,7 @@ def _query_projection_operands(
         source_state_names=frozenset(
             cast("StateActionSpace", context.state_action_space).state_names
         ),
-        flat_params=cast("FlatParams", context.flat_params),
+        flat_params=context.flat_params,
     )
 
 
@@ -3132,15 +3128,15 @@ class _PolicyQueryKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Tabulate the destinations of stored reads, run every chunk in one
         dispatch, check statuses, then publish the bank.
@@ -3207,7 +3203,7 @@ class _PolicyQueryKernel:
     def _tables(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         context: CoreBuildContext,
         owner: PendingSolveWork,
     ) -> Mapping[str, Mapping[str, FloatND | BoolND]]:

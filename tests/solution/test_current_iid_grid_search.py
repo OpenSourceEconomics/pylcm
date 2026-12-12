@@ -720,8 +720,8 @@ def _scalar_core(*, model: Model, params: UserParams) -> MaterializedCoreProgram
         state_action_space=solution.state_action_space(
             regime_params=regime_kernel_params(flat, regime_name="alive")
         ),
-        next_regime_to_V_arr={},
-        next_regime_to_continuation={},
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
         flat_params=flat,
         period=0,
         ages=model._time,

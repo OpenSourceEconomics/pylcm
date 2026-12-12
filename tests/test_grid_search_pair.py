@@ -3,7 +3,7 @@
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from copy import deepcopy
 from logging import Logger
 from pathlib import Path
@@ -559,10 +559,10 @@ def test_block_result_projects_solution_result_dissolution_artifacts() -> None:
 
 
 class _MetadataKernelArguments(TypedDict, closed=True):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis

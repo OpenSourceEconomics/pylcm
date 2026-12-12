@@ -739,16 +739,20 @@ def _profile_program(
 
 def _concrete_widths(
     *, program: CoreProgram, n_agents: int, widths: Mapping[str, int]
-) -> dict[str, int]:
+) -> frozendict[str, int]:
     """Clamp the chunk's widths to each declared axis at this agent extent."""
-    return {
-        axis.name: min(
-            widths.get(axis.name, n_agents if axis.name == "agent" else axis.extent),
-            n_agents if axis.name == "agent" else axis.extent,
-        )
-        for axis in program.requirements.axes
-        if axis.name != "agent" or n_agents > 1
-    }
+    return frozendict(
+        {
+            axis.name: min(
+                widths.get(
+                    axis.name, n_agents if axis.name == "agent" else axis.extent
+                ),
+                n_agents if axis.name == "agent" else axis.extent,
+            )
+            for axis in program.requirements.axes
+            if axis.name != "agent" or n_agents > 1
+        }
+    )
 
 
 def _stochastic_keys(

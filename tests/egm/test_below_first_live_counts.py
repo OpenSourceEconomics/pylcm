@@ -211,7 +211,7 @@ def _produced_row(*, literal: bool) -> tuple[EGMCarry, float]:
     assert isinstance(step, _EGMStep)
     assert step.pieces.feasibility_func is None
     output = kernel(
-        compiled_cores={"replay": program.function},
+        compiled_cores=frozendict({"replay": program.function}),
         **context,
         logger=logging.getLogger(__name__),
     )

@@ -147,9 +147,9 @@ def test_checked_selection_preserves_retention_builder_and_internal_locators(
         program=program,
         context=CoreBuildContext(
             state_action_space=None,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=None,
         ),
@@ -174,10 +174,12 @@ def test_checked_internal_outputs_keep_unique_producer_labels(
     with pytest.raises(ValueError, match=r"[Ll]abel|[Dd]uplicate"):
         core_program_graph(
             kernel=_DCEGMPeriodKernel(
-                _core_programs={
-                    "main": _with_checked(program=_program(), labels=labels),
-                    "replay": _program(name="replay", replay=True),
-                },
+                _core_programs=frozendict(
+                    {
+                        "main": _with_checked(program=_program(), labels=labels),
+                        "replay": _program(name="replay", replay=True),
+                    }
+                ),
                 regime_name="source",
                 stateful_targets=frozenset(),
                 transition_target_names=(),
@@ -189,10 +191,12 @@ def test_checked_internal_outputs_keep_unique_producer_labels(
 def test_fixed_parameters_bind_both_declared_functions(*, retain_replay: bool) -> None:
     """Checked and unchecked functions receive source and qualified target params."""
     kernel = _DCEGMPeriodKernel(
-        _core_programs={
-            "main": _with_checked(program=_program()),
-            "replay": _with_checked(program=_program(name="replay", replay=True)),
-        },
+        _core_programs=frozendict(
+            {
+                "main": _with_checked(program=_program()),
+                "replay": _with_checked(program=_program(name="replay", replay=True)),
+            }
+        ),
         regime_name="source",
         stateful_targets=frozenset(),
         transition_target_names=("target",),

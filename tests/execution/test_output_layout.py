@@ -402,7 +402,9 @@ def test_published_value_placement_is_asserted_not_repaired() -> None:
     )
 
     with pytest.raises(AssertionError, match="sharding"):
-        _publish_kernel_value(value=replicated, compiled_cores={"main": core})
+        _publish_kernel_value(
+            value=replicated, compiled_cores=frozendict({"main": core})
+        )
 
 
 def _state_axes_roles() -> tuple[

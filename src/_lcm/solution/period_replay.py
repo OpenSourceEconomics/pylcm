@@ -924,7 +924,7 @@ def _restore_state_action_space_layout(
 
 def _assert_cores_match_recorded_layout(
     *,
-    compiled_cores: Mapping[str, PlannedCore],
+    compiled_cores: frozendict[str, PlannedCore],
     recorded: Mapping[str, CoreLayoutDescriptor],
 ) -> None:
     """Check every replayed core against the placement the capture recorded.

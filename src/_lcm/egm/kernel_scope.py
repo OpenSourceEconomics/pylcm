@@ -9,8 +9,6 @@ model-time `validation` module does not have — so they live alongside the
 kernel build rather than with the model-construction validators.
 """
 
-from collections.abc import Mapping
-
 from _lcm.constraints.bounds import matches_installed_literal_bound
 from _lcm.constraints.processed import ProcessedConstraintsMapping
 from _lcm.egm.preferences import concatenate_felicity, concatenate_regime_function
@@ -45,7 +43,7 @@ def _find_unsupported_feature(
     *,
     solver: _BoundDCEGM,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     utility_name: FunctionName,
@@ -121,7 +119,7 @@ def _find_unsupported_feature(
 def _find_unsupported_target_feature(
     *,
     target: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     transitions: TransitionFunctionsMapping,

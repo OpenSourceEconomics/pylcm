@@ -37,7 +37,7 @@ class RuntimePreparation(TypedDict):
     arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class RuntimeDispatch(TypedDict):
@@ -50,7 +50,7 @@ class RuntimeDispatch(TypedDict):
 
 class WidthProfileInputs(TypedDict):
     n_agents: int
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class WorkspacePlanning[Compiled](TypedDict):

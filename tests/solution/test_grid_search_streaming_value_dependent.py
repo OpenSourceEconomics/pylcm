@@ -204,7 +204,7 @@ def test_value_dependent_model_declares_its_required_program_disposition(
 def _observable_Q_and_F(
     *,
     choice: jax.Array,
-    next_regime_to_V_arr: Mapping[RegimeName, jax.Array],
+    next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
     edge_reference_regime_to_V_arr: Mapping[RegimeName, jax.Array],
     edge_reference_regime_to_params: Mapping[RegimeName, Mapping[str, jax.Array]],
 ) -> tuple[jax.Array, jax.Array]:
@@ -283,9 +283,9 @@ def _observable_route() -> tuple[
         program=declaration,
         context=CoreBuildContext(
             state_action_space=None,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=None,
         ),

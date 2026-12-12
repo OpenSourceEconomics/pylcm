@@ -1429,9 +1429,9 @@ class _CanonicalRegimeBuilder:
         gated_continuations_by_source: Mapping[
             RegimeName, Mapping[RegimeName, GatedContinuationSchedule]
         ],
-        scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None,
-        dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None,
-        nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None,
+        scalar_query_models: frozendict[RegimeName, ScalarEGMQueryModel] | None,
+        dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None,
+        nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None,
         prepare_solution: Callable[..., _PreparedSolutionPhase],
     ) -> _PreparedCanonicalSolution:
         """Prepare actual source economics once, retaining shared phase objects."""
@@ -4333,7 +4333,7 @@ def _prepare_solution_phase(
     current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     declared_regime_transition: _PhaseRegimeTransition,
     phase_reachability: PhaseReachability,
@@ -4378,9 +4378,9 @@ def _prepare_solution_phase(
         frozendict({})
     ),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
-    scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    scalar_query_models: frozendict[RegimeName, ScalarEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
 ) -> _PreparedSolutionPhase:
     """Prepare canonical economics and context without building CorePrograms."""
     query_model = (
@@ -4475,7 +4475,7 @@ def _prepare_numerical_solution_phase(
     current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     declared_regime_transition: _PhaseRegimeTransition,
     phase_reachability: PhaseReachability,
@@ -4520,9 +4520,9 @@ def _prepare_numerical_solution_phase(
         frozendict({})
     ),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
-    scalar_query_models: Mapping[RegimeName, ScalarEGMQueryModel] | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    scalar_query_models: frozendict[RegimeName, ScalarEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
 ) -> _PreparedSolutionPhase:
     """Prepare canonical economics and context without building CorePrograms."""
     query_model = (
@@ -5386,15 +5386,15 @@ class _TerminalCarryPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Run the base kernel, then add the regime's carry to its continuations.
 
@@ -5443,7 +5443,7 @@ class _TerminalCarryPeriodKernel:
 
 def _supplied_edge_kwargs(
     *,
-    edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None,
+    edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None,
 ) -> frozendict[ReferenceName, Mapping[RegimeName, FloatND]]:
     """Relay the optional edge argument only when the caller supplied it.
 

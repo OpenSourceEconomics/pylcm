@@ -278,7 +278,7 @@ def admit_invariant_blocking(
     route = AgentGroupingRoute(
         state_name=state_name,
         codes=component.codes,
-        value_axis_names=_value_axis_names(regimes=regimes),
+        value_axis_names=_value_axis_names(regimes=frozendict(regimes)),
     )
     return frozendict(
         {

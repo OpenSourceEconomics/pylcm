@@ -129,7 +129,7 @@ def _cached_authority_slot(
 
 
 class _SelectProgramsArguments(TypedDict, closed=True):
-    graph: Mapping[str, CoreProgram]
+    graph: frozendict[str, CoreProgram]
     retain_replay: bool
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
 

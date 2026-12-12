@@ -421,7 +421,7 @@ class SimulationRuntime:
         arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
     ) -> CompiledSimulationProgram:
         """Compile an explicitly placed abstract candidate without admitting a call.
 
@@ -449,7 +449,7 @@ class SimulationRuntime:
         arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         wave: CompilationWave,
         label: str,
         wait: bool = False,
@@ -573,7 +573,7 @@ class SimulationRuntime:
         *,
         program: MaterializedCoreProgram,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         abstract_inputs: bool = False,
     ) -> CompiledSimulationProgram:
         """Own one compilation per concrete width without retaining live arguments."""
@@ -625,7 +625,7 @@ class SimulationRuntime:
         *,
         executable: jax.stages.Compiled,
         key: Hashable,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
     ) -> None:
         """Cache an executable compiled by a wave under its lowering key."""
         compiled = _with_compiler_memory(
@@ -731,7 +731,7 @@ def _simulation_lowering_key(
     runtime: SimulationRuntime,
     program: MaterializedCoreProgram,
     n_agents: int,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
 ) -> Hashable:
     """Return the full compiler-identity key shared by compilation and dispatch.
 
@@ -919,7 +919,7 @@ class _CachedSimulationCandidateCompiler:
     program: MaterializedCoreProgram
     n_agents: int
 
-    def __call__(self, widths: Mapping[str, int]) -> CompiledSimulationProgram:
+    def __call__(self, widths: frozendict[str, int]) -> CompiledSimulationProgram:
         return self.runtime.compile_candidate(
             program=self.program, n_agents=self.n_agents, widths=widths
         )
@@ -1042,7 +1042,7 @@ class _SimulationCandidateCompiler:
     shard_agents: bool = False
     """Place the independent agent loop inside the selected device partitions."""
 
-    def __call__(self, widths: Mapping[str, int]) -> CompiledSimulationProgram:
+    def __call__(self, widths: frozendict[str, int]) -> CompiledSimulationProgram:
         """Return the executable for exactly these proposed static widths."""
         if not self.enable_jit:
             function, _, static_kwargs = self._bound(widths)
@@ -1053,7 +1053,7 @@ class _SimulationCandidateCompiler:
             executable=self.lower(widths).compile(), static_kwargs=frozendict({})
         )
 
-    def lower(self, widths: Mapping[str, int]) -> jax.stages.Lowered:
+    def lower(self, widths: frozendict[str, int]) -> jax.stages.Lowered:
         """Trace and lower the program at exactly these proposed static widths.
 
         Lowering binds the program to a mesh over the agent devices, so its
@@ -1080,7 +1080,7 @@ class _SimulationCandidateCompiler:
         return lowered
 
     def _bound(
-        self, widths: Mapping[str, int]
+        self, widths: frozendict[str, int]
     ) -> tuple[Callable[..., PytreeValue], Mapping[str, ArgumentTree], dict[str, int]]:
         """Return the callable, its dynamic arguments and its static keywords."""
         if (
@@ -1175,9 +1175,9 @@ def _build_context(
     """Carry complete invocation operands without retaining a simulated population."""
     return SimulationBuildContext(
         state_action_space=None,
-        next_regime_to_V_arr={},
-        next_regime_to_continuation={},
-        flat_params={},
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
+        flat_params=frozendict(),
         period=period,
         ages=None,
         call_arguments=frozendict(sorted(arguments.items())),

@@ -331,7 +331,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
         *,
         program: MaterializedCoreProgram,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         abstract_inputs: bool = False,
     ) -> CompiledSimulationProgram:
         if not planning[0] and not checked and program.name == "simulate_exit_full":

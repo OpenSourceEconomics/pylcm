@@ -83,7 +83,7 @@ def continuation_leaf_reads(
 
 def published_continuation_template(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     target: RegimeName,
     period: int | None = None,
 ) -> ContinuationReader | None:
@@ -107,7 +107,7 @@ def published_continuation_template(
 
 def published_continuation_templates(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     targets: Iterable[RegimeName],
 ) -> frozendict[RegimeName, ContinuationReader]:
     """Return the published payload of each target that has one, in name order.

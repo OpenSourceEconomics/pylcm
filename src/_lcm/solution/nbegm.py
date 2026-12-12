@@ -2228,7 +2228,7 @@ class _NBEGMArgumentBuilder(_EGMArgumentBuilder):
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Retain the existing law preparation and add only the actual carry channel."""
         arguments = super().__call__(context)
         if not self.owned_child_reads:
@@ -2390,7 +2390,7 @@ class _RideAlongArgumentBuilder:
     ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         """Return the exact kwargs shared by lowering and the runtime call."""
         state_action_space = cast("StateActionSpace", context.state_action_space)
-        flat_params = cast("FlatParams", context.flat_params)
+        flat_params = context.flat_params
         ages = cast("TimeAxis", context.ages)
         states = dict(state_action_space.states)
         interval_arguments = (
@@ -2421,7 +2421,7 @@ class _RideAlongArgumentBuilder:
         self,
         *,
         states: Mapping[StateName, ContinuousState | DiscreteState],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     ) -> frozendict[RegimeName, EGMCarry]:
         """Filter the carry to this period's targets and place it on the co-map mesh.
 
@@ -2586,7 +2586,7 @@ class _RideAlongNBEGMPeriodKernel:
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
 
@@ -2618,10 +2618,10 @@ class _RideAlongNBEGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,

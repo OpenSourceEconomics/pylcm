@@ -314,10 +314,10 @@ class _PeriodKernel:
     def __call__[Ignored, AgeAxis, CoreResult](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., CoreResult]],
+        compiled_cores: frozendict[str, Callable[..., CoreResult]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,  # noqa: ARG002
         period: int,
         ages: AgeAxis,  # noqa: ARG002
@@ -884,7 +884,7 @@ def _target_value_core(
     *,
     wealth: Float1D,
     productivity: Float1D,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     next_count: FloatND,
 ) -> tuple[FloatND, Counter]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Add the best next-period value of every target to the wealth grid.

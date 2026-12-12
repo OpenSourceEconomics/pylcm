@@ -245,7 +245,7 @@ class _CacheArguments(TypedDict, closed=True):
 
 class _PeakArguments[Compiled](TypedDict, closed=True):
     compiled: Compiled
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _DevicePutArguments(TypedDict, closed=True):
@@ -1980,7 +1980,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     core = backward_induction._attach_resolved_output_layout(
         compiled=generous.compiled,
         layout=layout,
-        tile_widths={},
+        tile_widths=frozendict(),
         input_transfer_plan=transfers,
         name="main",
     )

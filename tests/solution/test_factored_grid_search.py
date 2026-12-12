@@ -577,7 +577,7 @@ def test_a_composition_action_beyond_the_lowered_rules_is_refused(
         composition_action=dataclasses.replace(declaration, **change),
     )
     reason = composition.unsupported_composition(
-        regime="couple", user_regimes=regimes, ages=ModelTime(n_steps=4)
+        regime="couple", user_regimes=frozendict(regimes), ages=ModelTime(n_steps=4)
     )
     assert reason is not None
     assert match in reason

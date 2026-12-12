@@ -1936,7 +1936,9 @@ def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
 
     baseline = _fingerprint_model_for_test(
         ages=ages,
-        regimes={"alive": _fingerprint_regime(second_period_nodes=(2.0, 3.0))},
+        regimes=frozendict(
+            {"alive": _fingerprint_regime(second_period_nodes=(2.0, 3.0))}
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
         regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
@@ -1944,7 +1946,9 @@ def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
     )
     moved = _fingerprint_model_for_test(
         ages=ages,
-        regimes={"alive": _fingerprint_regime(second_period_nodes=(2.0, 4.0))},
+        regimes=frozendict(
+            {"alive": _fingerprint_regime(second_period_nodes=(2.0, 4.0))}
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
         regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
@@ -1968,15 +1972,17 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
 
     forward = _fingerprint_model_for_test(
         ages=ages,
-        regimes={
-            "alive": _fingerprint_regime(
-                second_period_nodes=(2.0, 3.0),
-                artifact_authorities={
-                    left: left_authority,
-                    right: right_authority,
-                },
-            )
-        },
+        regimes=frozendict(
+            {
+                "alive": _fingerprint_regime(
+                    second_period_nodes=(2.0, 3.0),
+                    artifact_authorities={
+                        left: left_authority,
+                        right: right_authority,
+                    },
+                )
+            }
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
         regime_names_to_ids=regime_names_to_ids,
@@ -1984,15 +1990,17 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
     )
     reversed_order = _fingerprint_model_for_test(
         ages=ages,
-        regimes={
-            "alive": _fingerprint_regime(
-                second_period_nodes=(2.0, 3.0),
-                artifact_authorities={
-                    right: right_authority,
-                    left: left_authority,
-                },
-            )
-        },
+        regimes=frozendict(
+            {
+                "alive": _fingerprint_regime(
+                    second_period_nodes=(2.0, 3.0),
+                    artifact_authorities={
+                        right: right_authority,
+                        left: left_authority,
+                    },
+                )
+            }
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
         regime_names_to_ids=regime_names_to_ids,
@@ -2005,10 +2013,12 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
 def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
     """Equal names and regimes cannot hide a different categorical code assignment."""
     solver = SimpleNamespace(identity=("test-solver", 1))
-    regimes = {
-        name: _fingerprint_regime(second_period_nodes=(2.0, 3.0))
-        for name in ("alive", "dead")
-    }
+    regimes = frozendict(
+        {
+            name: _fingerprint_regime(second_period_nodes=(2.0, 3.0))
+            for name in ("alive", "dead")
+        }
+    )
     user_regimes = {name: SimpleNamespace(solver=solver) for name in ("alive", "dead")}
     flat_params = cast(
         "FlatParams",
@@ -2102,7 +2112,7 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
 
 class _ModelStructureKwargs(TypedDict):
     ages: TimeAxis
-    regimes: Mapping[RegimeName, EngineRegime]
+    regimes: frozendict[RegimeName, EngineRegime]
     user_regimes: fingerprints._FingerprintUserRegimes
     laws: fingerprints._FingerprintLaws
     regime_names_to_ids: RegimeNamesToIds

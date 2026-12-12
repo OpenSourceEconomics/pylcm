@@ -530,7 +530,7 @@ def project_solution_params(
 
 def fingerprint_solution_support(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> str:
@@ -702,7 +702,7 @@ def _union_parameter_usage(
 def fingerprint_model(
     *,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     user_regimes: _FingerprintUserRegimes,
     laws: _FingerprintLaws,
     regime_names_to_ids: RegimeNamesToIds,
@@ -748,7 +748,7 @@ def fingerprint_model(
 def fingerprint_model_programs(
     *,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     user_regimes: _FingerprintUserRegimes,
     laws: _FingerprintLaws,
     regime_names_to_ids: RegimeNamesToIds,
@@ -878,7 +878,7 @@ def fingerprint_model_declarations(
 def fingerprint_model_structure(
     *,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     user_regimes: _FingerprintUserRegimes,
     laws: _FingerprintLaws,
     regime_names_to_ids: RegimeNamesToIds,

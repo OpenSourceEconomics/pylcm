@@ -30,7 +30,7 @@ import dataclasses
 # construction, `width_frontier` the actual frontier function, `planner` the
 # workspace preparation, `memory_report` the backend memory request, and
 # `placement` the per-call binding whose *presence* the repeat must still show.
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Unpack
 
 import jax
@@ -114,7 +114,7 @@ def _install_counters(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
 
     # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.__call__
     def counted_call(
-        self: _SimulationCandidateCompiler, widths: Mapping[str, int]
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
     ) -> CompiledSimulationProgram:
         counts["lowering"] += 1
         return original_call(self, widths)

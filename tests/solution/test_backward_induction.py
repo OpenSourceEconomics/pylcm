@@ -310,7 +310,7 @@ def test_backward_induction() -> None:
         lazy: FloatND,
         wealth: FloatND,
         labor_supply: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         period: IntND,  # noqa: ARG001
         age: FloatND,  # noqa: ARG001
         discount_factor: float = 0.9,
@@ -337,7 +337,7 @@ def test_backward_induction() -> None:
         lazy: FloatND,
         wealth: FloatND,
         labor_supply: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],  # noqa: ARG001
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG001
         period: IntND,  # noqa: ARG001
         age: FloatND,  # noqa: ARG001
     ) -> tuple[FloatND, BoolND]:
@@ -422,7 +422,7 @@ def test_backward_induction_single_period_Qc_arr() -> None:
         c: FloatND,
         b: FloatND,
         d: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],  # noqa: ARG001
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG001
         period: IntND,  # noqa: ARG001
         age: FloatND,  # noqa: ARG001
     ) -> tuple[FloatND, BoolND]:

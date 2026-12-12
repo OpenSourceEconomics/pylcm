@@ -1862,7 +1862,9 @@ def _run_dispatch_unit(
             "capture it."
         )
         raise ExecutionPlanningError(msg)
-    axis_names = _value_axis_names(regimes={regime_name: regime})[regime_name]
+    axis_names = _value_axis_names(regimes=frozendict({regime_name: regime}))[
+        regime_name
+    ]
     first = cast("InvariantBinding", graph[bound[0]].invariant_binding)
     n_codes = value_template.shape[axis_names.index(first.state_name)]
     if len(bound) != n_codes:
@@ -2441,7 +2443,7 @@ def _match_leaf_pair_sharding(leaf: ValueND, template_leaf: ValueND) -> ValueND:
 def _publish_kernel_value(
     *,
     value: FloatND,
-    compiled_cores: Mapping[str, PlannedCore],
+    compiled_cores: frozendict[str, PlannedCore],
     assembled_template: ValueTemplate | None = None,
 ) -> FloatND:
     """Publish a period value after asserting its planned placement.
@@ -2548,7 +2550,7 @@ def _fail_if_continuation_publisher_returned_none(
 
 
 def _dated_continuation_templates(
-    *, regimes: Mapping[RegimeName, Regime]
+    *, regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, frozendict[int, ContinuationPayload]]:
     """Inventory every concrete producer schema under its actual date."""
     return frozendict(
@@ -2625,7 +2627,7 @@ def _build_continuation_templates(
 
 def _continuation_templates_for_period(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     templates: Mapping[RegimeName, ContinuationPayload],
     period: int,
 ) -> frozendict[RegimeName, ContinuationPayload]:
@@ -2769,7 +2771,7 @@ def _build_base_state_action_spaces(
 
 def _fail_if_carried_rouwenhorst_nodes_differ(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     spaces: Mapping[RegimeName, StateActionSpace],
 ) -> None:
     """Check resolved nodes where both regimes carry one declared solve law."""
@@ -3323,7 +3325,7 @@ def _classify_dispatch_value_artifacts(
 
 def _rolled_aliases(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     artifacts: Iterable[ValueArtifactAddress],
 ) -> frozendict[ValueArtifactAddress, ValueArtifactAddress]:
     """Map each rolled key to the key of the same buffer one period later.
@@ -3371,7 +3373,7 @@ def _unique_value_artifacts(
 
 def _retained_solution_artifacts(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     persistable_artifact_refs: frozenset[ArtifactRef],
 ) -> tuple[ValueArtifactAddress, ...]:
     """Pin every artifact the selected retention keeps in the public result.
@@ -3404,7 +3406,7 @@ def _retained_solution_artifacts(
 
 def _retained_continuation_leaves(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     persistable_artifact_refs: frozenset[ArtifactRef],
 ) -> tuple[ValueArtifactAddress, ...]:
     """Address every leaf of every continuation payload persistence keeps."""
@@ -3437,7 +3439,7 @@ def _retained_continuation_leaves(
 
 
 def gated_edge_fold_value_reads(
-    *, regimes: Mapping[RegimeName, Regime], period: int
+    *, regimes: frozendict[RegimeName, Regime], period: int
 ) -> tuple[ValueRead, ...]:
     """Declare every same-period value the gated-edge folds of one period read.
 
@@ -3478,7 +3480,7 @@ def _fold_core_key(*, target_name: RegimeName) -> str:
 
 def _folded_edge_keys_at_period(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     period: int,
     solved_regimes: Container[RegimeName],
 ) -> tuple[_EdgeKey, ...]:
@@ -3509,7 +3511,7 @@ def _folded_edge_keys_at_period(
 
 def _gated_edge_fold_dispatches(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
 ) -> dict[_InputDispatch, tuple[ValueArtifactAddress, ...]]:
     """Plan one dispatch per gated-edge fold the induction will evaluate.
 
@@ -3541,7 +3543,7 @@ def _gated_edge_fold_dispatches(
 
 def _regimes_active_at_period(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     period: int,
 ) -> frozenset[RegimeName]:
     """Name the regimes holding a solved value at one period."""
@@ -3552,7 +3554,7 @@ def _regimes_active_at_period(
     )
 
 
-def _model_n_steps(*, regimes: Mapping[RegimeName, Regime]) -> int:
+def _model_n_steps(*, regimes: frozendict[RegimeName, Regime]) -> int:
     """Return the number of periods the model spans, as its regimes record it."""
     return max(
         (regime.solution.reachability.n_steps for regime in regimes.values()),
@@ -5784,7 +5786,7 @@ def _halve_while_gather_materialises(
     triple: _CoreTriple,
     plan: WorkspacePlan[jax.stages.Compiled],
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
     width_ceilings: Mapping[str, int],
     frontier: _LazyCandidateFrontier,
     gather_checks: GatherChecks,
@@ -5908,7 +5910,7 @@ def _halve_while_gather_materialises(
 def _checked_gather_fusion(
     *,
     compiled: jax.stages.Compiled,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     gather_checks: GatherChecks,
     triple: _CoreTriple,
     logger: logging.Logger,
@@ -5948,7 +5950,7 @@ def _checked_gather_fusion(
 def _halvable_axis(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
 ) -> TiledOutputAxis | None:
     """Return the axis halved while a gather materialises, unless its width is fixed."""
     for axis in axes:
@@ -5962,7 +5964,7 @@ def _halvable_axis(
 
 
 def _materialised_gather_fusion(
-    *, compiled: jax.stages.Compiled, widths: Mapping[str, int]
+    *, compiled: jax.stages.Compiled, widths: frozendict[str, int]
 ) -> str | None:
     """Name one reduce fusion reading a gather table another fusion wrote, if any.
 
@@ -6097,7 +6099,7 @@ class _CompiledCandidateLookup:
     compiled_by_width: Mapping[_WidthKey, jax.stages.Compiled]
     out_of_memory_by_width: Mapping[_WidthKey, BaseException]
 
-    def __call__(self, widths: Mapping[str, int]) -> jax.stages.Compiled:
+    def __call__(self, widths: frozendict[str, int]) -> jax.stages.Compiled:
         if _width_key(widths=widths) in self.out_of_memory_by_width:
             raise self.out_of_memory_by_width[_width_key(widths=widths)]
         try:
@@ -6153,7 +6155,7 @@ def _bounded_candidate_source(
     """
     policy = execution.width_search
     selectors: dict[_CoreTriple, BoundedWidthSelector | None] = {}
-    proposals: dict[_CoreTriple, Mapping[str, int]] = {}
+    proposals: dict[_CoreTriple, frozendict[str, int]] = {}
     for triple in triples:
         representative = resolved_programs[candidates_by_triple[triple][0]]
         if triple not in frontier.frontiers:
@@ -6170,7 +6172,7 @@ def _bounded_candidate_source(
             label=_describe_triple(triple=triple),
         )
         selectors[triple] = selector
-        proposals[triple] = cast("Mapping[str, int]", selector.propose())
+        proposals[triple] = cast("frozendict[str, int]", selector.propose())
     return _BoundedCandidateSource(
         frontier=frontier, selectors=selectors, proposals=proposals
     )
@@ -6296,13 +6298,13 @@ class _BoundedCandidateSource:
     frontier: _LazyCandidateFrontier
     selectors: Mapping[_CoreTriple, BoundedWidthSelector | None]
     """The search of each core, or `None` for a core with one admissible width."""
-    proposals: dict[_CoreTriple, Mapping[str, int]]
+    proposals: dict[_CoreTriple, frozendict[str, int]]
     """The width mapping each still-pending core is being offered."""
 
     def __post_init__(self) -> None:
         """Start with no core queued and no single-width core decided."""
-        self._queued: dict[_CoreTriple, Mapping[str, int]] = {}
-        self._single_admitted: dict[_CoreTriple, Mapping[str, int]] = {}
+        self._queued: dict[_CoreTriple, frozendict[str, int]] = {}
+        self._single_admitted: dict[_CoreTriple, frozendict[str, int]] = {}
         self._variants: dict[_CoreTriple, dict[Hashable, bool]] = {}
 
     def pending(self) -> tuple[_CoreTriple, ...]:
@@ -6366,7 +6368,7 @@ class _BoundedCandidateSource:
         self._queued = {}
         return tuple(self.proposals)
 
-    def selected(self, *, triple: _CoreTriple) -> Mapping[str, int] | None:
+    def selected(self, *, triple: _CoreTriple) -> frozendict[str, int] | None:
         """Return the widths this core's search kept, or `None` when it found none."""
         selector = self.selectors[triple]
         if selector is None:
@@ -7045,7 +7047,7 @@ class _CoreFrontier:
     program: MaterializedCoreProgram
     transfer_plan: tuple[ResolvedValueTransfer, ...]
     templates: Mapping[ReferenceName, ShapeDtypePytree]
-    widths: tuple[Mapping[str, int], ...]
+    widths: tuple[frozendict[str, int], ...]
     top_record: ResolvedProducer | None
     """The top-ranked candidate's producer record, for a consumed producer.
 
@@ -7147,7 +7149,7 @@ class _LazyCandidateFrontier:
         self._bind_resolved(triple=triple, resolved=resolved)
 
     def bind_widths(
-        self, *, triple: _CoreTriple, widths: Mapping[str, int]
+        self, *, triple: _CoreTriple, widths: frozendict[str, int]
     ) -> _CoreCandidate:
         """Bind one core at a width mapping the ranked frontier never offered.
 
@@ -7474,7 +7476,7 @@ def _build_structural_blueprint(
     # regime-period builds its state space once and a family ranks its widths
     # once, for this solve's parameters.
     family_width_candidates: dict[
-        tuple[RegimeName, int, str], tuple[Mapping[str, int], ...]
+        tuple[RegimeName, int, str], tuple[frozendict[str, int], ...]
     ] = {}
     for (regime_name, period, core_key), declaration in ordered_programs.items():
         triple = (regime_name, period, core_key)
@@ -7734,8 +7736,8 @@ def _structural_key(
     program_fingerprint: str,
     flat_params: FlatParams,
     ages: TimeAxis,
-    next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     next_edge_to_V_arr: Mapping[_EdgeKey, ValueTemplate],
     base_state_action_spaces: Mapping[RegimeName, StateActionSpace],
     execution: ResolvedExecution,
@@ -7807,7 +7809,7 @@ def _structural_key(
 
 
 def _value_axis_names(
-    *, regimes: Mapping[RegimeName, Regime]
+    *, regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, tuple[StateName, ...]]:
     """Name the axes of every regime's stored value, in stored order."""
     return frozendict(
@@ -8002,11 +8004,17 @@ def _consumed_producer_names(
 ) -> frozenset[str]:
     """Return the programs of one regime-period graph whose outputs are consumed."""
     return consumed_producer_names(
-        graph={
-            core_key: program
-            for (other_regime, other_period, core_key), program in all_programs.items()
-            if (other_regime, other_period) == (regime_name, period)
-        }
+        graph=frozendict(
+            {
+                core_key: program
+                for (
+                    other_regime,
+                    other_period,
+                    core_key,
+                ), program in all_programs.items()
+                if (other_regime, other_period) == (regime_name, period)
+            }
+        )
     )
 
 
@@ -8024,7 +8032,7 @@ def _programs_in_producer_order(
         cells.setdefault((regime_name, period), {})[core_key] = program
     ordered: dict[_CoreTriple, CoreProgram] = {}
     for (regime_name, period), graph in cells.items():
-        for core_key in topological_program_order(graph=graph):
+        for core_key in topological_program_order(graph=frozendict(graph)):
             ordered[(regime_name, period, core_key)] = graph[core_key]
     return ordered
 
@@ -8050,7 +8058,7 @@ def _continuous_value_replica_required(
 def _resolve_program_for_execution(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: Mapping[str, int],
+    tile_widths: frozendict[str, int],
     source_value_template: ValueTemplate,
     source: _CoreTriple,
     require_full_next_value: bool = False,
@@ -8607,7 +8615,7 @@ def _attach_resolved_output_layout(
     *,
     compiled: Callable[..., PytreeValue],
     layout: ResolvedOutputLayout,
-    tile_widths: Mapping[str, int],
+    tile_widths: frozendict[str, int],
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = (),
     internal_input_templates: Mapping[ReferenceName, ShapeDtypePytree] = (
         frozendict({})
@@ -8703,7 +8711,7 @@ def _log_core_plan_record(
     regime: Regime,
     program: ResolvedCoreProgram,
     layout: ResolvedOutputLayout,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     executable: jax.stages.Compiled,
     memory: CompilerMemoryReservation | None,
     inventory: ResidentInventory | None,

@@ -2,7 +2,6 @@
 
 import functools
 import importlib
-from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
@@ -64,7 +63,7 @@ def test_reconstruction_and_ranking_compile_with_dynamic_payloads(
         inner: FloatND,
         outer: FloatND,
         state: FloatND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         period: int,
         age: ScalarFloat | ScalarInt,
     ) -> tuple[FloatND, BoolND]:

@@ -1034,7 +1034,7 @@ class _NestedArgumentBuilder:
         if self.outer_node is None:
             return self.inner(context)
         bound_flat_params = _with_outer_post_decision(
-            flat_params=cast("FlatParams", context.flat_params),
+            flat_params=context.flat_params,
             regime_name=self.outer_node.regime_name,
             outer_post_decision=self.outer_node.outer_post_decision,
             value=self.outer_node.value,
@@ -1294,7 +1294,7 @@ class _NNBEGMPeriodKernel:
         """Return the final policy type assembled by this composite kernel."""
         raise NotImplementedError
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
 
@@ -1315,10 +1315,10 @@ class _NNBEGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1378,10 +1378,10 @@ class _NNBEGMPeriodKernel:
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
         retain_replay: bool,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1391,8 +1391,8 @@ class _NNBEGMPeriodKernel:
         raise NotImplementedError
 
     def _role_cores(
-        self, *, compiled_cores: Mapping[str, Callable[..., PytreeValue]], role: str
-    ) -> Mapping[str, Callable[..., PytreeValue]]:
+        self, *, compiled_cores: frozendict[str, Callable[..., PytreeValue]], role: str
+    ) -> frozendict[str, Callable[..., PytreeValue]]:
         """Select one role's inner cores, each value read without the member axis."""
         cores = _subcores(compiled_cores=compiled_cores, role=role)
         return frozendict(
@@ -1409,10 +1409,10 @@ class _NNBEGMPeriodKernel:
     def _solve_keeper(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1436,10 +1436,10 @@ class _NNBEGMPeriodKernel:
         self,
         *,
         node: FloatND,
-        adjuster_cores: Mapping[str, Callable[..., PytreeValue]],
+        adjuster_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1797,10 +1797,10 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
         retain_replay: bool,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -2066,10 +2066,10 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
         retain_replay: bool,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -2565,7 +2565,7 @@ class _AdaptiveNodeSolver:
     kernel: _AdaptiveNNBEGMPeriodKernel
     """The period kernel whose adjuster branch each node is solved through."""
 
-    adjuster_cores: Mapping[str, Callable[..., PytreeValue]]
+    adjuster_cores: frozendict[str, Callable[..., PytreeValue]]
     """Immutable mapping of the adjuster's compiled core programs."""
 
     cache: dict[float, OuterCandidateResult]
@@ -2578,10 +2578,10 @@ class _AdaptiveNodeSolver:
     state_action_space: StateActionSpace
     """The period's state-action space."""
 
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     """Immutable mapping of next-period regime name to its value array."""
 
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Immutable mapping of next-period regime name to its continuation payload."""
 
     flat_params: FlatParams
@@ -2773,8 +2773,8 @@ def _core_without_member_axis(
 
 
 def _subcores(
-    *, compiled_cores: Mapping[str, Callable[..., PytreeValue]], role: str
-) -> Mapping[str, Callable[..., PytreeValue]]:
+    *, compiled_cores: frozendict[str, Callable[..., PytreeValue]], role: str
+) -> frozendict[str, Callable[..., PytreeValue]]:
     """Select one role's inner cores, stripping the `role:` prefix."""
     token = f"{role}:"
     return frozendict(

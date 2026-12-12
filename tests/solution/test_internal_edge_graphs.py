@@ -233,10 +233,10 @@ class _GraphKernel:
     def __call__[UnusedArgument](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -313,7 +313,7 @@ class _GraphSolver(GridSearch):
         )
         kernel = _GraphKernel(
             programs=programs,
-            order=topological_program_order(graph=programs),
+            order=topological_program_order(graph=frozendict(programs)),
             value_from=self.value_from,
         )
         return SolutionKernels(

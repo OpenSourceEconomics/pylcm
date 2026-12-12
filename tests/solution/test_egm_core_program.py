@@ -123,7 +123,9 @@ def test_the_runtime_call_hands_the_core_exactly_the_builders_arguments() -> Non
         received.append(kwargs)
         return program.function(**kwargs)
 
-    kernel(compiled_cores={"main": recording_core}, **context, logger=_LOGGER)
+    kernel(
+        compiled_cores=frozendict({"main": recording_core}), **context, logger=_LOGGER
+    )
 
     assert len(received) == 1
     assert set(received[0]) == set(materialized.arguments)
@@ -257,7 +259,9 @@ def test_the_kernel_runs_under_jit_from_its_declared_program() -> None:
 
     value, carry = jax.jit(materialized.function)(**materialized.arguments)
     output = kernel(
-        compiled_cores={"main": materialized.function}, **context, logger=_LOGGER
+        compiled_cores=frozendict({"main": materialized.function}),
+        **context,
+        logger=_LOGGER,
     )
 
     np.testing.assert_array_equal(np.asarray(value), np.asarray(output.value))

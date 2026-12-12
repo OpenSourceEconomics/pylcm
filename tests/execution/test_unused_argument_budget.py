@@ -54,7 +54,7 @@ def _shape_only_simulation(*, state: jax.Array, **_static: int) -> jax.Array:
 
 
 def _shape_only_solve(
-    *, next_regime_to_V_arr: Mapping[RegimeName, jax.Array]
+    *, next_regime_to_V_arr: frozendict[RegimeName, jax.Array]
 ) -> jax.Array:
     """A real declared local value read supplies only shape and dtype."""
     value = next_regime_to_V_arr["done"]

@@ -69,7 +69,7 @@ def test_bind_widths_binds_a_width_the_ranked_frontier_never_held(
 ) -> None:
     """A width between two ranked candidates resolves into a bound candidate."""
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
-    candidate = frontier.bind_widths(triple=DEAD_3, widths={"cell": 3})
+    candidate = frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 3}))
     assert candidate[1] == frozendict({"cell": 3})
 
 
@@ -78,8 +78,8 @@ def test_bind_widths_returns_the_bound_candidate_for_a_width_already_bound(
 ) -> None:
     """Asking twice for one width binds one candidate, not two."""
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
-    frontier.bind_widths(triple=DEAD_3, widths={"cell": 5})
-    frontier.bind_widths(triple=DEAD_3, widths={"cell": 5})
+    frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
+    frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 5}))
     assert [candidate[1] for candidate in frontier.candidates_by_triple[DEAD_3]] == [
         frozendict({"cell": 8}),
         frozendict({"cell": 5}),
@@ -92,7 +92,7 @@ def test_bind_widths_refuses_a_width_the_axis_declaration_excludes(
     """A width above the declared extent is refused in the declaration's words."""
     frontier = _captured_frontier(monkeypatch=monkeypatch)["frontier"]
     with pytest.raises(ValueError, match="exceeds its product extent 8"):
-        frontier.bind_widths(triple=DEAD_3, widths={"cell": 9})
+        frontier.bind_widths(triple=DEAD_3, widths=frozendict({"cell": 9}))
 
 
 def _bounded(

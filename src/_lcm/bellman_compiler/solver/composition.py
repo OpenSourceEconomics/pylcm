@@ -25,7 +25,7 @@ import contextlib
 import contextvars
 import dataclasses
 import inspect
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import cast
 
@@ -92,7 +92,7 @@ def solving_on(*, regime: RegimeName, grids: dict[VarName, ValueND]) -> Generato
 def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
     *,
     regime: RegimeName,
-    user_regimes: Mapping[RegimeName, Regime],
+    user_regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
 ) -> str | None:
     """Return why a regime's composition action is not lowered, or None."""
@@ -147,7 +147,7 @@ def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per c
 
 
 def reached_regimes(
-    *, regime: RegimeName, user_regimes: Mapping[RegimeName, Regime]
+    *, regime: RegimeName, user_regimes: frozendict[RegimeName, Regime]
 ) -> tuple[RegimeName, ...]:
     """Return every regime whose problem the composition kernel of `regime` solves."""
     declaration = cast("CompositionAction", user_regimes[regime].composition_action)

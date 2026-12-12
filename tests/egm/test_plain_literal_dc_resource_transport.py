@@ -293,7 +293,7 @@ def _observe_installed_step(
 
 
 class _KernelInputs(OracleContext):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     logger: logging.Logger
 
 

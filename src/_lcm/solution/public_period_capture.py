@@ -192,7 +192,7 @@ def capture_public_entry(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
+    compiled_cores: frozendict[str, PlannedCore],
     admission: Mapping[str, Mapping[str, int | None]],
     next_value_templates: Mapping[RegimeName, ValueTemplate],
 ) -> CapturedEntry | None:
@@ -321,7 +321,7 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
 
 
 def optimized_hlo_records(
-    *, compiled_cores: Mapping[str, PlannedCore]
+    *, compiled_cores: frozendict[str, PlannedCore]
 ) -> dict[str, dict[str, str]]:
     """Require compiler evidence and identify complete optimized HLO modules."""
     options = _hlo.HloPrintOptions.canonical()

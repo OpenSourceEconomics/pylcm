@@ -1,9 +1,8 @@
 """Actual DC consumers recover conditional corners on a two-axis passive stencil."""
 
-from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import NotRequired, TypedDict, Unpack, cast
+from typing import NotRequired, TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -45,7 +44,6 @@ from lcm.typing import (
     Float1D,
     FloatND,
     IntND,
-    RegimeName,
     ScalarFloat,
     ScalarInt,
     UserParams,
@@ -336,10 +334,7 @@ def _with_corner_only_support(
     )
     return {
         **context,
-        "next_regime_to_continuation": cast(
-            "Mapping[RegimeName, ContinuationPayload]",
-            frozendict({**carries, "child": changed}),
-        ),
+        "next_regime_to_continuation": frozendict({**carries, "child": changed}),
     }
 
 

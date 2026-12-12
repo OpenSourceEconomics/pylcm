@@ -406,7 +406,7 @@ def test_original_real_DCEGM_validator_keeps_outcome_and_diagnostic(
                 "inverse_marginal_utility": _wrong_inverse,
             }
         )
-    regimes = {**model.user_regimes, "saving": regime}
+    regimes = frozendict({**model.user_regimes, "saving": regime})
     laws = prepared.prepared_structure.laws
     validate = partial(
         validate_dcegm_regime,

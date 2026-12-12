@@ -119,7 +119,7 @@ def test_scalar_nbegm_native_checked_counts_preserve_ordinary_results() -> None:
         assert count.dtype == jnp.int32
 
     published = kernel(
-        compiled_cores={"main": checked.function},
+        compiled_cores=frozendict({"main": checked.function}),
         **context,
         logger=logging.getLogger(__name__),
     )

@@ -16,7 +16,6 @@ reduction is the unchanged dense one a regime without counts runs.
 """
 
 import dataclasses
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar, Literal, cast
 
@@ -290,7 +289,7 @@ class _LandingCountingReduction:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg,
     ) -> tuple[FloatND, BoolND, IntND] | BoundedResult[ArrayTree]:
         """Return the reduction's value and feasibility, then the landing counts."""

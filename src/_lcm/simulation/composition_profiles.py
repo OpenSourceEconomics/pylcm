@@ -176,13 +176,13 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         arguments = queries.arguments(
             context=CoreBuildContext(
                 state_action_space=context.state_action_space,
-                next_regime_to_V_arr=values.get(period + 1, {}),
-                next_regime_to_continuation={},
+                next_regime_to_V_arr=frozendict(values.get(period + 1, {})),
+                next_regime_to_continuation=frozendict(),
                 flat_params=flat_params,
                 period=period,
                 ages=ages,
-                same_period_regime_to_V_arr=values.get(period, {}),
-                edge_regime_to_V_arr=values.get(period + 1, {}),
+                same_period_regime_to_V_arr=frozendict(values.get(period, {})),
+                edge_regime_to_V_arr=frozendict(values.get(period + 1, {})),
             ),
             fixed_flat_params=plan.fixed_flat_params,
         )

@@ -296,10 +296,12 @@ def test_actual_dc_factory_retains_computed_tiny_passive_corner(
     assert missing.corner_continuation is data.corner_continuation
     changed_context: OracleContext = {
         **context,
-        "next_regime_to_continuation": {
-            **context["next_regime_to_continuation"],
-            "child": replace(child, query_data=missing),
-        },
+        "next_regime_to_continuation": frozendict(
+            {
+                **context["next_regime_to_continuation"],
+                "child": replace(child, query_data=missing),
+            }
+        ),
     }
     observed: list[tuple[np.ndarray, np.ndarray]] = []
     original = continuation_module._aggregate_child_choices

@@ -139,10 +139,10 @@ class _GraphKernel:
     def __call__[AgeAxis, Unused](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., object]],  # noqa: PAN001 - Extension programs publish opaque continuation artifacts.
+        compiled_cores: frozendict[str, Callable[..., object]],  # noqa: PAN001 - Extension programs publish opaque continuation artifacts.
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,  # noqa: ARG002
         period: int,
         ages: AgeAxis,  # noqa: ARG002

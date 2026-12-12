@@ -710,12 +710,16 @@ def _compiled_solve_kernel_hlo(
         )
         resolved = backward_induction._resolve_program_for_execution(
             program=materialized,
-            tile_widths={
-                axis.name: (
-                    cell_width if axis.name == "cell" and cell_width else axis.extent
-                )
-                for axis in materialized.requirements.axes
-            },
+            tile_widths=frozendict(
+                {
+                    axis.name: (
+                        cell_width
+                        if axis.name == "cell" and cell_width
+                        else axis.extent
+                    )
+                    for axis in materialized.requirements.axes
+                }
+            ),
             source_value_template=next_regime_to_V_arr[regime_name],
             source=(regime_name, period, core_key),
         )

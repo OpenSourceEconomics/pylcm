@@ -496,42 +496,19 @@ class CoreBuildContext:
     """Immutable inputs from which a core builds its dynamic argument mapping."""
 
     state_action_space: StateActionSpace | None
-    next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
-    flat_params: Mapping[RegimeName, FlatRegimeParams | FlatEdgeParams]
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
+    flat_params: frozendict[RegimeName, FlatRegimeParams | FlatEdgeParams]
     period: int
     ages: TimeAxis | None
-    edge_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None = None
-    same_period_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None = None
+    edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None
+    same_period_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None
 
     def __post_init__(self) -> None:
-        """Snapshot caller-owned mappings and reject ambiguous period values."""
+        """Reject ambiguous period values."""
         if isinstance(self.period, bool) or not isinstance(self.period, int):
             msg = "A CoreBuildContext period must be an integer."
             raise TypeError(msg)
-        object.__setattr__(
-            self,
-            "next_regime_to_V_arr",
-            frozendict(self.next_regime_to_V_arr),
-        )
-        object.__setattr__(
-            self,
-            "next_regime_to_continuation",
-            frozendict(self.next_regime_to_continuation),
-        )
-        object.__setattr__(self, "flat_params", frozendict(self.flat_params))
-        if self.edge_regime_to_V_arr is not None:
-            object.__setattr__(
-                self,
-                "edge_regime_to_V_arr",
-                frozendict(self.edge_regime_to_V_arr),
-            )
-        if self.same_period_regime_to_V_arr is not None:
-            object.__setattr__(
-                self,
-                "same_period_regime_to_V_arr",
-                frozendict(self.same_period_regime_to_V_arr),
-            )
 
 
 # Builds a core's dynamic argument tree: concrete operands at dispatch, shape
@@ -650,7 +627,7 @@ def _validate_checked_variant(*, program: CoreProgram) -> None:
 
 
 def bind_core_program_fixed_params(
-    *, program: CoreProgram, params: Mapping[QualifiedName, ParamsLeaf]
+    *, program: CoreProgram, params: frozendict[QualifiedName, ParamsLeaf]
 ) -> CoreProgram:
     """Bind the same fixed parameter pool into both stored numerical functions."""
     if not params:
@@ -726,7 +703,7 @@ def core_program_graph(
 
 
 def retained_artifact_payload_type(
-    *, graph: Mapping[str, CoreProgram], key: ArtifactKey
+    *, graph: frozendict[str, CoreProgram], key: ArtifactKey
 ) -> type[ArtifactPayload] | None:
     """Return the unique producer-declared payload type for one retained artifact.
 
@@ -767,7 +744,7 @@ def retained_artifact_payload_type(
 
 
 def _validate_retained_artifact_payload_type_consistency(
-    *, graph: Mapping[str, CoreProgram]
+    *, graph: frozendict[str, CoreProgram]
 ) -> None:
     """Require every retained key to have one exact producer payload type."""
     keys = sorted(
@@ -779,7 +756,7 @@ def _validate_retained_artifact_payload_type_consistency(
 
 def select_programs(
     *,
-    graph: Mapping[str, CoreProgram],
+    graph: frozendict[str, CoreProgram],
     retain_replay: bool,
     selected_artifact_keys: frozenset[ArtifactKey] = frozenset(),
     collect_continuation_read_counts: bool = False,
@@ -813,20 +790,24 @@ def select_programs(
     replaced_value_names = {
         cast("str", graph[name].replaces_program) for name in selected_replay_names
     }
-    selected = {
-        name: program
-        for name, program in graph.items()
-        if program.scope is ProgramScope.ANY
-        or name in selected_replay_names
-        or (
-            program.scope is ProgramScope.VALUES_ONLY
-            and name not in replaced_value_names
-        )
-        or (
-            program.scope is ProgramScope.ARTIFACT
-            and not selected_artifact_keys.isdisjoint(program.retained_artifact_keys)
-        )
-    }
+    selected = frozendict(
+        {
+            name: program
+            for name, program in graph.items()
+            if program.scope is ProgramScope.ANY
+            or name in selected_replay_names
+            or (
+                program.scope is ProgramScope.VALUES_ONLY
+                and name not in replaced_value_names
+            )
+            or (
+                program.scope is ProgramScope.ARTIFACT
+                and not selected_artifact_keys.isdisjoint(
+                    program.retained_artifact_keys
+                )
+            )
+        }
+    )
     if not selected:
         msg = (
             "No core program is dispatched with "
@@ -837,23 +818,25 @@ def select_programs(
         raise ValueError(msg)
     _validate_selected_internal_edges(selected=selected, graph=graph)
     if collect_continuation_read_counts:
-        selected = {
-            name: program
-            if program.checked_variant is None
-            else replace(
-                program,
-                function=program.checked_variant.function,
-                output_roles=program.checked_variant.output_roles,
-                internal_outputs=program.checked_variant.internal_outputs,
-                checked_variant=None,
-            )
-            for name, program in selected.items()
-        }
-    return frozendict(selected)
+        selected = frozendict(
+            {
+                name: program
+                if program.checked_variant is None
+                else replace(
+                    program,
+                    function=program.checked_variant.function,
+                    output_roles=program.checked_variant.output_roles,
+                    internal_outputs=program.checked_variant.internal_outputs,
+                    checked_variant=None,
+                )
+                for name, program in selected.items()
+            }
+        )
+    return selected
 
 
 def _validate_selected_internal_edges(
-    *, selected: Mapping[str, CoreProgram], graph: Mapping[str, CoreProgram]
+    *, selected: frozendict[str, CoreProgram], graph: frozendict[str, CoreProgram]
 ) -> None:
     """Require every kept consumer's producers to survive the same selection.
 
@@ -906,7 +889,7 @@ def _snapshot_and_validate_graph(
     if not isinstance(graph, Mapping):
         msg = "A core-program graph must be a mapping from names to CoreProgram."
         raise TypeError(msg)
-    snapshot = dict(graph)
+    snapshot = frozendict(graph)
     if not snapshot:
         msg = "A period kernel must declare at least one core program."
         raise ValueError(msg)
@@ -927,10 +910,10 @@ def _snapshot_and_validate_graph(
     _validate_replay_replacements(graph=snapshot)
     _validate_retained_artifact_payload_type_consistency(graph=snapshot)
     _validate_internal_edges(graph=snapshot)
-    return frozendict(snapshot)
+    return snapshot
 
 
-def _validate_internal_edges(*, graph: Mapping[str, CoreProgram]) -> None:
+def _validate_internal_edges(*, graph: frozendict[str, CoreProgram]) -> None:
     """Require every internal input to name a declared output and no cycle to form."""
     for name, program in graph.items():
         labels = [spec.label for spec in program.internal_outputs]
@@ -962,7 +945,9 @@ def _validate_internal_edges(*, graph: Mapping[str, CoreProgram]) -> None:
     _topological_program_order(graph=graph)
 
 
-def _topological_program_order(*, graph: Mapping[str, CoreProgram]) -> tuple[str, ...]:
+def _topological_program_order(
+    *, graph: frozendict[str, CoreProgram]
+) -> tuple[str, ...]:
     """Return graph keys so every producer precedes its consumers.
 
     Declaration order breaks ties, so a graph without internal edges keeps the
@@ -991,7 +976,7 @@ def _topological_program_order(*, graph: Mapping[str, CoreProgram]) -> tuple[str
     return tuple(order)
 
 
-def _validate_replay_replacements(*, graph: Mapping[str, CoreProgram]) -> None:
+def _validate_replay_replacements(*, graph: frozendict[str, CoreProgram]) -> None:
     """Require every replay alternative to replace one distinct values program."""
     replacements: dict[str, str] = {}
     for name, program in graph.items():
@@ -1234,7 +1219,7 @@ class ResolvedCoreProgram:
 def resolve_core_program(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: Mapping[str, int] | None = None,
+    tile_widths: frozendict[str, int] | None = None,
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = (),
     abstract_inputs: bool = False,
 ) -> ResolvedCoreProgram:
@@ -1264,7 +1249,7 @@ def resolve_core_program(
 def resolve_core_program_candidates(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: tuple[Mapping[str, int] | None, ...],
+    tile_widths: tuple[frozendict[str, int] | None, ...],
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = (),
     abstract_inputs: bool = False,
 ) -> tuple[ResolvedCoreProgram, ...]:
@@ -1295,7 +1280,7 @@ def resolve_core_program_candidates(
 def _resolve_core_program(
     *,
     program: MaterializedCoreProgram,
-    tile_widths: Mapping[str, int] | None,
+    tile_widths: frozendict[str, int] | None,
     input_transfer_plan: tuple[ResolvedValueTransfer, ...],
     abstract_inputs: bool,
 ) -> ResolvedCoreProgram:

@@ -143,7 +143,7 @@ def _aligned_transfer_plan(
 
 def _compiled_cores(
     *, kernel: _NEGMPeriodKernel, context: OracleContext, width: int
-) -> dict[str, jax.stages.Compiled]:
+) -> frozendict[str, jax.stages.Compiled]:
     """Compile every program of the graph the way the solve loop does.
 
     Programs are visited so every producer precedes its consumers, and each
@@ -184,7 +184,7 @@ def _compiled_cores(
             .lower(**materialized.arguments, **templates, **static_kwargs)
             .compile()
         )
-    return compiled
+    return frozendict(compiled)
 
 
 def _call(

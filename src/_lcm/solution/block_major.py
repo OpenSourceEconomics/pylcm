@@ -163,7 +163,7 @@ class InvariantComponent:
 
 
 def invariant_components(
-    *, regimes: Mapping[RegimeName, Regime], state_name: StateName
+    *, regimes: frozendict[RegimeName, Regime], state_name: StateName
 ) -> tuple[InvariantComponent, ...]:
     """Return one component per code of the blocked state, in grid order.
 
@@ -195,7 +195,7 @@ def invariant_components(
 
 
 def component_regimes(
-    *, regimes: Mapping[RegimeName, Regime], component: InvariantComponent
+    *, regimes: frozendict[RegimeName, Regime], component: InvariantComponent
 ) -> frozendict[RegimeName, Regime]:
     """Return the regimes as one component solves them.
 
@@ -1268,7 +1268,7 @@ def active_component_selection() -> ComponentSelection | None:
 
 def value_layouts(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     state_name: StateName,
     topology: Mapping[RegimeName, _RegimeVTopology],
 ) -> frozendict[_Coordinate, ValueLayout]:

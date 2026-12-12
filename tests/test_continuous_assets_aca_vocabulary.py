@@ -270,7 +270,7 @@ def test_middle_assets_axis_retains_named_coordinates(
 
     def q(
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         pref_type: IntND,
         assets: FloatND,
         aime: FloatND,

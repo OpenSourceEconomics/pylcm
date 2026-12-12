@@ -126,7 +126,7 @@ def _Q_and_F(
     second: IntND,
     row: IntND,
     shift: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     offset: FloatND,
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
@@ -185,7 +185,7 @@ def _feasible_nan_Q_and_F(
     first: IntND,
     second: IntND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     value = jnp.where((row == 0) & (first == 1) & (second == 7), jnp.nan, 0.0)
@@ -223,7 +223,7 @@ def test_feasible_nan_survives_a_large_whole_product_block(*, block_width: int) 
 
 
 def _signed_zero_Q_and_F(
-    *, action: IntND, next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    *, action: IntND, next_regime_to_V_arr: frozendict[RegimeName, FloatND]
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     value = jnp.where(action == 0, -0.0, 0.0)
@@ -264,7 +264,7 @@ def _collective_Q_and_F(
     first: IntND,
     second: IntND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     global_id = first * 3 + second
@@ -339,7 +339,7 @@ def _tied_shares_Q_and_F(
     a: FloatND,
     b: FloatND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del row, next_regime_to_V_arr
     return jnp.stack((a, b)), a + b == 1.0
@@ -463,7 +463,7 @@ def _co_mapped_Q_and_F(
     kind: IntND,
     region: IntND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     carrying_both = next_regime_to_V_arr["carrying_both"][row]
     carrying_kind = next_regime_to_V_arr["carrying_kind"][row]
@@ -731,7 +731,7 @@ def _width_collision_Q_and_F(
     *,
     action: IntND,
     _lcm_action_block_width: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[IntND, BoolND]:
     del _lcm_action_block_width, next_regime_to_V_arr
     return action, jnp.ones((), dtype=bool)
@@ -877,7 +877,7 @@ def _parameter_width_collision_Q_and_F(
     *,
     action: IntND,
     _lcm_action_block_width: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     return _lcm_action_block_width + action, jnp.ones((), dtype=bool)
@@ -1095,7 +1095,7 @@ def _interpolated_Q_and_F(
     *,
     consumption: FloatND,
     wealth: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     """Log consumption plus a continuation interpolated linearly on a wealth grid."""
     v_arr = next_regime_to_V_arr["next"]
@@ -1110,7 +1110,7 @@ def _interpolated_couple_Q_and_F(
     *,
     consumption: FloatND,
     wealth: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     """Two members' values of the interpolated kernel, on a trailing member axis."""
     value, feasible = _interpolated_Q_and_F(

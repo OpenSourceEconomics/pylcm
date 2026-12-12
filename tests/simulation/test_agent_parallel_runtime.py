@@ -77,7 +77,7 @@ def test_real_runtime_abstract_profile_and_repeated_dispatch() -> None:
         arguments={"state": jax.ShapeDtypeStruct((16,), jnp.float32, sharding=layout)},
         period=0,
         n_agents=16,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
     )
     for offset in (0, 10):
         source = jax.device_put(np.arange(16, dtype=np.float32) + offset, layout)

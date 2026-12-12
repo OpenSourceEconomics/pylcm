@@ -116,11 +116,13 @@ def test_a_persisted_continuation_payload_is_retained_leaf_by_leaf() -> None:
         program_metadata=_metadata(model=model),
         persistable_artifact_refs=frozenset({reference}),
     )
-    continuation_specs: dict[RegimeName, ContinuationSpec] = {
-        name: regime.solution.continuation_spec
-        for name, regime in model._regimes.items()
-        if regime.solution.continuation_spec is not None
-    }
+    continuation_specs: frozendict[RegimeName, ContinuationSpec] = frozendict(
+        {
+            name: regime.solution.continuation_spec
+            for name, regime in model._regimes.items()
+            if regime.solution.continuation_spec is not None
+        }
+    )
 
     assert ledger.retained_artifacts >= frozenset(
         ValueArtifactAddress(
@@ -340,11 +342,13 @@ def test_a_program_declaring_no_reads_pins_every_reachable_continuation_leaf() -
         for artifact in pins
         if artifact.kind is ValueArtifactKind.CONTINUATION_LEAF
     }
-    continuation_specs: dict[RegimeName, ContinuationSpec] = {
-        name: r.solution.continuation_spec
-        for name, r in regimes.items()
-        if r.solution.continuation_spec is not None
-    }
+    continuation_specs: frozendict[RegimeName, ContinuationSpec] = frozendict(
+        {
+            name: r.solution.continuation_spec
+            for name, r in regimes.items()
+            if r.solution.continuation_spec is not None
+        }
+    )
 
     assert leaf_pins == {
         (target, path)
@@ -357,7 +361,7 @@ def test_a_program_declaring_no_reads_pins_every_reachable_continuation_leaf() -
 
 def _published_leaf_paths(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     target: RegimeName,
 ) -> tuple[tuple[str, ...], ...]:
     """Return the leaf paths `target`'s continuation publishes, or none."""

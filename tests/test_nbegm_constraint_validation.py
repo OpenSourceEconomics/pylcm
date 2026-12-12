@@ -68,10 +68,10 @@ from tests.test_models.nbegm_medicaid_toy import (
 class _EGMKernelKwargs(TypedDict):
     """The keywords of `_EGMPeriodKernel.__call__` when every carry is an EGM carry."""
 
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: nbegm_module.StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, EGMCarry]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     flat_params: nbegm_module.FlatParams
     period: int
     ages: nbegm_module.TimeAxis

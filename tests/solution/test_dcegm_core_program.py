@@ -244,10 +244,12 @@ def test_the_kernel_publishes_only_the_selected_public_channels() -> None:
     )
 
     values_output = kernel(
-        compiled_cores={"main": main.function}, **context, logger=_LOGGER
+        compiled_cores=frozendict({"main": main.function}), **context, logger=_LOGGER
     )
     replay_output = kernel(
-        compiled_cores={"replay": replay.function}, **context, logger=_LOGGER
+        compiled_cores=frozendict({"replay": replay.function}),
+        **context,
+        logger=_LOGGER,
     )
 
     assert isinstance(values_output, KernelOutput)
@@ -306,7 +308,7 @@ def test_a_replay_lowers_the_dense_program_the_solve_ran(
 
     def record_select(
         *,
-        graph: Mapping[str, CoreProgram],
+        graph: frozendict[str, CoreProgram],
         retain_replay: bool,
         selected_artifact_keys: frozenset[ArtifactKey] = frozenset(),
     ) -> frozendict[str, CoreProgram]:

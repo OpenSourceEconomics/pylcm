@@ -23,7 +23,7 @@ class MarginalLeafArguments:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]:
         arguments = dict(self.inner(context))
         carries = dict(
             cast(

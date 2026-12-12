@@ -1057,10 +1057,10 @@ def test_dc_period_adapter_preserves_source_failure_before_outer_acceptance(
     kernel = built.period_kernels[1]
     assert isinstance(kernel, _DCEGMPeriodKernel)
     result = kernel(
-        compiled_cores={variant: compiled},
+        compiled_cores=frozendict({variant: compiled}),
         state_action_space=context.state_action_space,
-        next_regime_to_V_arr={},
-        next_regime_to_continuation=payloads,
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(payloads),
         flat_params=frozendict({}),
         period=1,
         ages=context.ages,
@@ -1138,10 +1138,10 @@ def test_canonical_native_period_publishes_floor_corner_and_current_values(
     core = kernel.core_programs()["main"].function
     assert hasattr(_core(function=core), "lower")
     result = kernel(
-        compiled_cores={"main": core},
+        compiled_cores=frozendict({"main": core}),
         state_action_space=context.state_action_space,
-        next_regime_to_V_arr={},
-        next_regime_to_continuation=payloads,
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(payloads),
         flat_params=flat_params,
         period=1,
         ages=context.ages,

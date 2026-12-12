@@ -134,7 +134,7 @@ DC-EGM regime.
 
 import functools
 import math
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -253,7 +253,7 @@ def build_egm_step_functions(
     *,
     solver: _BoundDCEGM,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     koopmans_aggregator: EconFunction,
@@ -276,12 +276,12 @@ def build_egm_step_functions(
         frozendict[int, frozendict[RegimeName, Hashable]] | None
     ) = None,
     period_to_user_regimes: (
-        frozendict[int, Mapping[RegimeName, UserRegime]] | None
+        frozendict[int, frozendict[RegimeName, UserRegime]] | None
     ) = None,
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
 ) -> EGMStepBuild:
     """Build per-period DC-EGM kernels and the regime's carry template.
 
@@ -644,7 +644,7 @@ def compute_egm_carry_length(*, solver: DCEGM) -> int:
 def _get_egm_step(
     *,
     solver: _BoundDCEGM,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     utility_name: FunctionName,
@@ -668,8 +668,8 @@ def _get_egm_step(
     asset_row_mode: bool,
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
 ) -> EGMStepFunction[_DCEGMStepOutput]:
     """Build the EGM kernel for one continuation-target configuration.
@@ -1269,7 +1269,7 @@ def _reorder_combo_axes(
 def _build_kernel_pieces(
     *,
     solver: _BoundDCEGM,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     utility_name: FunctionName,
@@ -1290,8 +1290,8 @@ def _build_kernel_pieces(
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
     query_model: DCEGMQueryModel | None = None,
-    dcegm_query_models: Mapping[RegimeName, DCEGMQueryModel] | None = None,
-    nbegm_query_models: Mapping[RegimeName, NBEGMQueryModel] | None = None,
+    dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
+    nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
     source_period: int | None = None,
     asset_row_mode: bool = False,
 ) -> _EgmKernelPieces:

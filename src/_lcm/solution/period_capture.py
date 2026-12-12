@@ -364,7 +364,7 @@ def describe_array_leaves(
 
 
 def computed_next_values(
-    *, next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]
+    *, next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
 ) -> frozendict[RegimeName, FloatND]:
     """Return the next-period values that are arrays, leaving out any template."""
     return frozendict(
@@ -378,7 +378,7 @@ def computed_next_values(
 
 def padded_next_values(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
     templates: Mapping[RegimeName, ValueTemplate],
 ) -> frozendict[RegimeName, ValueTemplate]:
     """Return every template regime's next-period value, or its template if none.
@@ -434,7 +434,7 @@ def capture_kernel_inputs(
     regime_name: RegimeName,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
+    compiled_cores: frozendict[str, PlannedCore],
     next_value_templates: Mapping[RegimeName, ValueTemplate],
 ) -> None:
     """Write this regime-period's kernel inputs if it is the selected target.
@@ -489,7 +489,7 @@ def _period_layouts(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
+    compiled_cores: frozendict[str, PlannedCore],
     next_value_templates: Mapping[RegimeName, ValueTemplate],
 ) -> PeriodLayouts:
     """Collect the layout descriptors of one regime-period."""

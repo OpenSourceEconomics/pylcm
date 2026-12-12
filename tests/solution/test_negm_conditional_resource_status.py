@@ -68,16 +68,18 @@ def _run_child(
     *, kernel: _NEGMPeriodKernel, context: OracleContext
 ) -> FeasibilityKernelOutput:
     output = kernel(
-        compiled_cores={
-            name: partial(
-                program.function,
-                **{
-                    axis.width_keyword: axis.extent
-                    for axis in program.requirements.axes
-                },
-            )
-            for name, program in kernel.core_programs().items()
-        },
+        compiled_cores=frozendict(
+            {
+                name: partial(
+                    program.function,
+                    **{
+                        axis.width_keyword: axis.extent
+                        for axis in program.requirements.axes
+                    },
+                )
+                for name, program in kernel.core_programs().items()
+            }
+        ),
         **context,
         logger=logging.getLogger(__name__),
     )
