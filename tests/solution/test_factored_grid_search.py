@@ -25,7 +25,7 @@ import pytest
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
-from _lcm.bellman_compiler.frontend.context import ModelContext
+from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir import params as ir_params
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
@@ -64,7 +64,7 @@ from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
 from lcm.typing import ContinuousAction, FloatND, RegimeName, UserParams, ValueND
-from tests.conftest import assert_agrees_to_ulp
+from tests.conftest import X64_ENABLED, assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
 
 type ModelAndParams = tuple[Model, UserParams]
@@ -506,7 +506,8 @@ def _well_conditioned(params: UserParams) -> UserParams:
     rounding of `exp` (which differs by an ULP between any two compiled programs) to
     about 1e-5 in the values (the brute-force plan, `GridSearch`'s computation, is
     off by 1e-13). At 0.1 the nodes stay near the grid and the solvers agree to the
-    last places.
+    last places; `test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_
+    conditioning` compares the models at their own `sigma`.
     """
     out = dict(params)
     for regime, values in params.items():
@@ -540,6 +541,56 @@ def test_a_process_grid_from_the_parameters_agrees_with_grid_search(
         got=_values(model=factored_model, params=params),
         expected=_values(model=model, params=params),
     )
+
+
+# Relative to the largest value: ten times the gap the far-off-grid reads open
+# (3e-5 at most), and far below what a wrong node or weight moves a value by.
+_FAR_OFF_GRID_RTOL = 1e-4
+
+
+@pytest.mark.skipif(not X64_ENABLED, reason="extrapolation amplifies fp32 rounding")
+@pytest.mark.parametrize("dist", ["tauchen", "rouwenhorst"])
+@pytest.mark.parametrize("n_regimes", [1, 2])
+def test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_conditioning(
+    *, dist: Literal["tauchen", "rouwenhorst"], n_regimes: int
+) -> None:
+    """The AR(1) models at their own `sigma=1` agree with `GridSearch` to 1e-4.
+
+    There the next wealth lands some 4e5 off its grid (see `_well_conditioned`), and
+    the extrapolation amplifies the one-ULP rounding of `exp` between two compiled
+    programs to about 1e-5 of the values; the bound is set by that conditioning, not
+    by the solvers.
+    """
+    from tests.test_models import processes  # noqa: PLC0415
+
+    def build() -> ModelAndParams:
+        if n_regimes == 2:
+            return processes.get_multi_regime_model(
+                n_periods=6, distribution_type=dist, execution_config=ExecutionConfig()
+            ), processes.get_multi_regime_params(dist)
+        return processes.get_model.__wrapped__(
+            n_periods=4, distribution_type=dist
+        ), processes.get_params(dist)
+
+    model, params = build()
+    with _factored_regimes():
+        factored_model, _ = build()
+    _assert_switched(factored_model)
+    got = _values(model=factored_model, params=params)
+    expected = _values(model=model, params=params)
+    assert got.keys() == expected.keys()
+    scale = max(
+        float(np.max(np.abs(v[np.isfinite(v)]), initial=0.0))
+        for v in map(np.asarray, expected.values())
+    )
+    for key, value in expected.items():
+        np.testing.assert_allclose(
+            np.asarray(got[key]),
+            np.asarray(value),
+            rtol=0.0,
+            atol=_FAR_OFF_GRID_RTOL * scale,
+            err_msg=f"{key}",
+        )
 
 
 @pytest.mark.parametrize(
@@ -822,6 +873,39 @@ def test_declaration_refusals_need_no_second_device(
     assert match in reason
 
 
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (KeyError("a bug in the lowering"), KeyError),
+        (NotRepresentable("a construct it does not represent"), UnsupportedModelError),
+    ],
+)
+def test_only_a_construct_the_lowering_does_not_represent_reads_as_a_refusal(
+    *,
+    raised: Exception,
+    expected: type[Exception],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lowering error propagates as it is; `NotRepresentable` becomes a refusal."""
+
+    def failing(
+        *,
+        ctx: ModelContext,  # noqa: ARG001
+        regime: RegimeName,  # noqa: ARG001
+        periods: Sequence[int],  # noqa: ARG001
+        targets: Sequence[RegimeName],  # noqa: ARG001
+        opts: PlanOptions,  # noqa: ARG001
+        log: Callable[[str], None] | None = None,  # noqa: ARG001
+    ) -> CompiledGroup:
+        raise raised
+
+    monkeypatch.setattr(program, "compile_group", failing)
+    with _factored_regimes():
+        model, params = fm.switching_cost_model()
+    with pytest.raises(expected, match=str(raised).strip("'")):
+        model.solve(params=params, log_level="off")
+
+
 def test_invalid_current_shock_params_are_refused_as_under_grid_search() -> None:
     """A negative standard deviation raises `ShockDeclarationError` under both."""
 
@@ -1008,6 +1092,11 @@ def test_split_terms_sum_to_the_utility_of_each_model(
     whole = _term_irs(case=case, monkeypatch=monkeypatch, disabled=("additive_split",))
     split = _term_irs(case=case, monkeypatch=monkeypatch, disabled=())
     assert split.keys() == whole.keys()
+    if case in _SPLIT_FIRES:
+        # the identity holds trivially where the rule leaves the utility whole
+        assert any(
+            _n_terms(split[key][1]) > _n_terms(whole[key][1]) for key in whole
+        ), f"additive_split did not fire in {case}"
     rng = np.random.default_rng(0)
     for key, (flat, ir_whole) in whole.items():
         _, ir_split = split[key]
@@ -1019,12 +1108,17 @@ def test_split_terms_sum_to_the_utility_of_each_model(
                     for name, var in variables.items()
                 }
                 period = jnp.asarray(key[1][0], jnp.int32)
-                np.testing.assert_allclose(
-                    np.asarray(_terms_sum(ir=ir_split, values=values, period=period)),
-                    np.asarray(_terms_sum(ir=ir_whole, values=values, period=period)),
-                    rtol=1e-12,
-                    atol=1e-12,
-                    equal_nan=True,
+                split_terms = _terms(ir=ir_split, values=values, period=period)
+                whole_terms = _terms(ir=ir_whole, values=values, period=period)
+                # the split sums its terms in another order, so the two sums agree
+                # to the rounding of the largest term
+                assert_agrees_to_ulp(
+                    got=np.asarray(sum(split_terms, start=jnp.asarray(0.0))),
+                    expected=np.asarray(sum(whole_terms, start=jnp.asarray(0.0))),
+                    n_ulp=_N_ULP,
+                    operand_magnitude=float(
+                        np.nanmax(np.abs(np.asarray([*split_terms, *whole_terms])))
+                    ),
                     err_msg=f"{key}",
                 )
 
@@ -1060,16 +1154,25 @@ def _term_irs(
     return irs
 
 
-def _terms_sum(
+# Cases whose utility is a sum the rule splits into several terms.
+_SPLIT_FIRES = frozenset(
+    {"switching_cost", "switching_cost_changed", "switching_cost_function"}
+)
+
+
+def _n_terms(ir: BellmanIR) -> int:
+    return sum(f.kind == "term" for f in ir.factors)
+
+
+def _terms(
     *, ir: BellmanIR, values: Mapping[VarName, ValueND], period: Period
-) -> ValueND:
-    """Return the sum of the IR's term factors at `values`."""
-    terms = [
+) -> list[ValueND]:
+    """Return the IR's term factors at `values`."""
+    return [
         jnp.asarray(f.fn(values=values, period=period))
         for f in ir.factors
         if f.kind == "term" and f.fn is not None
     ]
-    return sum(terms, start=jnp.asarray(0.0))
 
 
 def _random_params(*, flat: FlatParamsView, seed: int) -> FlatParamsView:
@@ -1342,7 +1445,7 @@ def _assert_simulations_agree(
         )
 
 
-@pytest.mark.parametrize("width", [None, 2, 4])
+@pytest.mark.parametrize("width", [None, 2, 3, 4])
 def test_a_smoothed_max_over_an_unread_action_adds_scale_log_n(
     *, width: int | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1351,8 +1454,8 @@ def test_a_smoothed_max_over_an_unread_action_adds_scale_log_n(
     `GridSearch` cannot lower that period, so the reference is the closed form,
     `max_c log c + 0.1 · favourite + scale · log 4` over the affordable consumption
     (the target, `dead`, is worth zero). `width`: the max over `colour` streamed in
-    blocks of that width, each block adding `scale · log(width)` and the fold the
-    rest.
+    blocks of that width, each block adding `scale · log` of its length and the fold
+    the rest; width 3 leaves a last block of one.
     """
     streamed: list[CompiledGroup] = []
     if width is not None:
@@ -1369,7 +1472,7 @@ def test_a_smoothed_max_over_an_unread_action_adds_scale_log_n(
     best = np.array([np.log(consumption[consumption <= w]).max() for w in wealth])
     favourite = 0.1 * np.arange(4.0)
     expected = favourite[:, None] + best + fm.UNREAD_ACTION_SCALE * np.log(4.0)
-    np.testing.assert_allclose(got, expected, rtol=1e-12)
+    assert_agrees_to_ulp(got=got, expected=expected.astype(got.dtype), n_ulp=_N_ULP)
 
 
 def _stream_unread_max(
