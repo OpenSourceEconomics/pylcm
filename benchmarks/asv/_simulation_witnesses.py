@@ -19,12 +19,7 @@ from lcm import LinSpacedGrid, Model
 from lcm.execution import ExecutionConfig
 from lcm.typing import UserInitialConditions, UserParams
 
-from ._gpu_mem import (
-    factored_solver_kwargs,
-    lottery_contraction_kwargs,
-    with_factored_grid_search,
-    with_lottery_contraction,
-)
+from ._gpu_mem import lottery_contraction_kwargs, with_lottery_contraction
 
 _REPOSITORY_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
 if _REPOSITORY_ROOT not in sys.path:
@@ -51,7 +46,6 @@ def multi_regime(
     *,
     execution_config: ExecutionConfig | None = None,
     lottery_contraction: bool = False,
-    factored_grid_search: bool = False,
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     """Build the two-non-terminal-regime shock model and its simulate inputs."""
     base = get_multi_regime_model(
@@ -67,12 +61,8 @@ def multi_regime(
         else regime
         for name, regime in base.user_regimes.items()
     }
-    if lottery_contraction:
-        regimes = with_lottery_contraction(regimes)
-    if factored_grid_search:
-        regimes = with_factored_grid_search(regimes)
     model = Model(
-        regimes=regimes,
+        regimes=with_lottery_contraction(regimes) if lottery_contraction else regimes,
         edges=base.edges,
         regime_id_class=MultiRegimeId,
         ages=base.ages,
@@ -91,7 +81,6 @@ def dissolution(
     *,
     execution_config: ExecutionConfig | None = None,
     lottery_contraction: bool = False,
-    factored_grid_search: bool = False,
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     """Build the collective dissolution model and its simulate inputs."""
     from lcm_examples.collective_regimes import (
@@ -104,11 +93,6 @@ def dissolution(
         **(
             lottery_contraction_kwargs(get_dissolution_model)
             if lottery_contraction
-            else {}
-        ),
-        **(
-            factored_solver_kwargs(get_dissolution_model)
-            if factored_grid_search
             else {}
         ),
     )

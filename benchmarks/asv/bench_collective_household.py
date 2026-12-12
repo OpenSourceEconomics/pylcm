@@ -34,8 +34,8 @@ _WEALTH_N_POINTS = 40
 _CONSUMPTION_N_POINTS = 40
 
 
-def _make_model(*, factored: bool = True):
-    """Build the model and its params; `factored=False` keeps `GridSearch` regimes."""
+def _make_model(*, factored=False):
+    """Build the model and its params; `factored` solves with `FactoredGridSearch`."""
     from lcm_examples import collective_household
 
     model = collective_household.get_model(
@@ -125,9 +125,10 @@ class CollectiveHouseholdSolve:
     # separate ASV-native time_execution/peakmem_execution benchmarks.
     version = "3"
     timeout = 900
+    factored = False
 
     def _build(self):
-        self.model, self.model_params = _make_model()
+        self.model, self.model_params = _make_model(factored=self.factored)
 
     def setup_for_gpu_measurement(self):
         self._build()
@@ -170,6 +171,23 @@ class CollectiveHouseholdSolve:
         return measurements["compilation_time"]
 
     track_compilation_time.unit = "seconds"
+
+
+class CollectiveHouseholdSolveFactored(
+    _gpu_mem.FactoredSolve, CollectiveHouseholdSolve
+):
+    """`CollectiveHouseholdSolve` with `FactoredGridSearch`: the solve only."""
+
+    version = "1"
+
+    def setup_cache(self) -> dict[str, float | list[float]] | None:
+        if not _gpu_mem.has_factored_grid_search():
+            return None
+        return _gpu_mem.measure_combined_with_warm_samples(
+            bench_module="benchmarks.asv.bench_collective_household",
+            bench_class="CollectiveHouseholdSolveFactored",
+            warm_samples=_WARM_SAMPLES,
+        )
 
 
 class _SimulateCohort:

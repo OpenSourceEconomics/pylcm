@@ -182,12 +182,7 @@ def has_factored_grid_search() -> bool:
 
 
 def factored_solver_kwargs(factory: Callable[..., Model] | None) -> dict[str, Solver]:
-    """Return `solver=FactoredGridSearch()` if `factory` accepts a solver, else nothing.
-
-    The benchmarks solve with `FactoredGridSearch`; a historical revision without it
-    (or whose example factory predates the keyword) keeps its `GridSearch` regimes, so
-    the series continues and a PR's table compares the two.
-    """
+    """Return `solver=FactoredGridSearch()` for an example factory that takes it."""
     import inspect
 
     if factory is None or not has_factored_grid_search():
@@ -202,12 +197,10 @@ def factored_solver_kwargs(factory: Callable[..., Model] | None) -> dict[str, So
 def with_factored_grid_search(
     regimes: Mapping[RegimeName, Regime],
 ) -> Mapping[RegimeName, Regime]:
-    """Solve every grid-search regime with `FactoredGridSearch`, where the revision can.
+    """Solve every grid-search regime with `FactoredGridSearch`.
 
     Regimes of another solver (DC-EGM, say) keep it.
     """
-    if not has_factored_grid_search():
-        return regimes
     from lcm.solvers import FactoredGridSearch, GridSearch
 
     return {
@@ -216,6 +209,24 @@ def with_factored_grid_search(
         else regime
         for name, regime in regimes.items()
     }
+
+
+class FactoredSolve:
+    """Mixin for a solve-only series of a model under `FactoredGridSearch`.
+
+    The model's own classes measure `GridSearch`, solve and simulate; the mixin's
+    class measures the solve alone with `FactoredGridSearch`. Its `setup_cache`
+    returns `None` on a revision without the solver, and `setup` then skips, so the
+    series never records a `GridSearch` number under its name.
+    """
+
+    factored = True
+
+    def setup(self, cache: dict[str, float | list[float]] | None) -> None:
+        if cache is None:
+            msg = "this revision has no FactoredGridSearch"
+            raise NotImplementedError(msg)
+        self._measurements = cache
 
 
 def with_lottery_contraction(
