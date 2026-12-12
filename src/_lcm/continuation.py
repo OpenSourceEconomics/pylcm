@@ -6,7 +6,7 @@ with that key; the EGM family publishes the concrete `EGMContinuationSpec`, whic
 adds every layout property a reading parent needs.
 """
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
 from typing import Literal, cast
@@ -314,9 +314,9 @@ def build_query_model_authority(
     interval_ids: tuple[int, ...],
     interval_side_ids: tuple[int, ...],
     evaluator_targets: tuple[tuple[FunctionName, FunctionName], ...],
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_periods: tuple[int, ...],
-    functions_by_period: Mapping[int, Mapping[FunctionName, UserFunction]]
+    functions_by_period: frozendict[int, frozendict[FunctionName, UserFunction]]
     | None = None,
     outer_mode: Literal["none", "finite_max"] = "none",
     outer_capacity: int = 0,
@@ -388,9 +388,9 @@ def _query_bound_evaluator_targets(
 
 def _query_evaluator_contract(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     targets: tuple[tuple[FunctionName, FunctionName], ...],
-    functions_by_period: Mapping[int, Mapping[FunctionName, UserFunction]]
+    functions_by_period: frozendict[int, frozendict[FunctionName, UserFunction]]
     | None = None,
 ) -> tuple[
     tuple[tuple[FunctionName, tuple[ReferenceName, ...]], ...],
@@ -429,9 +429,9 @@ def _query_evaluator_contract(
 def validate_query_evaluator_authority(
     *,
     spec: EGMQuerySpec,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_periods: tuple[int, ...],
-    functions_by_period: Mapping[int, Mapping[FunctionName, UserFunction]]
+    functions_by_period: frozendict[int, frozendict[FunctionName, UserFunction]]
     | None = None,
 ) -> None:
     """Authenticate canonical phase dependencies and exact target-time binding."""
@@ -481,7 +481,7 @@ class ContinuationSpec:
     artifact_key: ArtifactKey
     """Versioned identity under which the kernel publishes this payload."""
 
-    templates_by_period: Mapping[int, ContinuationArtifact] = dataclass_field(
+    templates_by_period: frozendict[int, ContinuationArtifact] = dataclass_field(
         default_factory=lambda: frozendict({})
     )
     """Actual producer-date schemas when demanded operand trees vary by date."""
@@ -493,7 +493,7 @@ class ContinuationSpec:
                 f"not the declared {self.artifact_key}."
             )
             raise ValueError(msg)
-        templates = dict(self.templates_by_period)
+        templates = frozendict(self.templates_by_period)
         for period, template in templates.items():
             if type(period) is not int or period < 0:
                 raise ValueError("A continuation schema needs a nonnegative step.")
@@ -502,7 +502,7 @@ class ContinuationSpec:
                     f"The continuation template at step {period} carries key "
                     f"{template.artifact_key}, not {self.artifact_key}."
                 )
-        object.__setattr__(self, "templates_by_period", frozendict(templates))
+        object.__setattr__(self, "templates_by_period", templates)
 
     def template_at(self, *, period: int) -> ContinuationArtifact:
         """Return the schema of this exact producer, without borrowing a date."""
@@ -514,7 +514,7 @@ class ContinuationSpec:
 
     def stored_value_aliases(
         self,
-    ) -> Mapping[ValueArtifactAddress, ValueArtifactAddress]:
+    ) -> frozendict[ValueArtifactAddress, ValueArtifactAddress]:
         """Declare transported leaves that retain another stored artifact's buffer."""
         return frozendict({})
 

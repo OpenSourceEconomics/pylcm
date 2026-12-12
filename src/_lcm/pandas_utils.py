@@ -29,7 +29,6 @@ from _lcm.params.temporal import (
     validate_temporal_variants,
 )
 from _lcm.processes import _ContinuousStochasticProcess
-from _lcm.processes.joint_normal_lowering import JointStateEntry
 from _lcm.reachability import ModelReachability
 from _lcm.regime_building.collective import (
     NO_ROLE,
@@ -86,6 +85,7 @@ from lcm.typing import (
     Phase,
     ReferenceName,
     UserFunction,
+    UserParams,
     UserParamsNode,
     ValueND,
 )
@@ -104,7 +104,7 @@ type _ParamConsumer = (
 )
 
 
-def has_series(params: Mapping[str, UserParamsNode]) -> bool:
+def has_series(params: UserParams) -> bool:
     """Check if any leaf value in a params mapping is a pd.Series."""
     for value in params.values():
         if isinstance(value, pd.Series):
@@ -210,9 +210,7 @@ def initial_conditions_from_dataframe(  # noqa: C901, PLR0912
         idx = group.index
         discrete_grids = {
             name: grid
-            for name, grid in _state_grids_with_carried_domains(
-                user_regime.states
-            ).items()
+            for name, grid in _state_grids_with_carried_domains(user_regime).items()
             if isinstance(grid, DiscreteGrid)
         }
         discrete_state_names |= discrete_grids.keys()
@@ -464,7 +462,7 @@ def convert_series_in_params(
                     source: frozendict(
                         _convert_edge_params(
                             source=source,
-                            leaves=cast("Mapping[str, UserParamsNode]", leaves),
+                            leaves=cast("UserParams", leaves),
                             declared_transitions=declared_transitions.get(source, ()),
                             ages=ages,
                             user_regimes=user_regimes,
@@ -523,6 +521,7 @@ def convert_series_in_params(
         phase_functions: frozendict[Phase, frozendict[str, _ParamConsumer]] = (
             frozendict({"solve": solve_funcs, "simulate": simulate_funcs})
         )
+        consumers = frozendict(all_funcs)
         converted_regime: dict[str, _ConvertedParamsNode] = {}
         for func_param, value in regime_params.items():
             # Function lookup exists only to infer a Series leaf's indexing axes.
@@ -539,7 +538,7 @@ def convert_series_in_params(
                 parts=parts,
                 param_name=param_name,
                 user_regime=user_regime,
-                all_funcs=all_funcs,
+                all_funcs=consumers,
             )
 
             # Runtime grid/process params are scalar — no AST inspection.
@@ -588,7 +587,7 @@ def _convert_edge_params(
     *,
     source: RegimeName,
     # User leaves, keyed by slot path; the values are heterogeneous.
-    leaves: Mapping[str, UserParamsNode],
+    leaves: UserParams,
     declared_transitions: tuple[Transition, ...],
     ages: TimeAxis,
     user_regimes: frozendict[RegimeName, UserRegime],
@@ -893,12 +892,36 @@ def _joint_variants(
     return (raw,)
 
 
+def _output_variants(
+    *,
+    regime: UserRegime,
+    target: RegimeName,
+    state_name: StateName,
+    phase: Phase | None,
+) -> tuple[UserFunction, ...]:
+    """Visit producers in phase order. Each phase has at most one producer."""
+    phases: tuple[Phase, ...] = ("solve", "simulate") if phase is None else (phase,)
+    outputs: list[UserFunction] = []
+    for current in phases:
+        producer = None
+        for raw in regime.joint_transitions.get(target, {}).values():
+            (joint,) = _joint_variants(raw=raw, phase=current)
+            if state_name in joint.outputs:
+                if producer is not None:
+                    msg = f"Two producers for {target}.{state_name} in {current}."
+                    raise InvalidParamsError(msg)
+                producer = joint.outputs[state_name]
+        if producer is not None and (not outputs or outputs[-1] is not producer):
+            outputs.append(producer)
+    return tuple(outputs)
+
+
 def _resolve_param_consumer(
     *,
     parts: tuple[str, ...],
     param_name: ParameterName,
     user_regime: UserRegime,
-    all_funcs: Mapping[str, _ParamConsumer],
+    all_funcs: frozendict[str, _ParamConsumer],
     phase: Phase | None = None,
 ) -> tuple[UserFunction | None, FunctionName]:
     """Resolve a flattened param path to the callable declaring its Series leaf.
@@ -941,11 +964,8 @@ def _resolve_param_consumer(
         target, public_func_name, _ = parts
         if public_func_name.startswith("next_"):
             state_name = public_func_name.removeprefix("next_")
-            output_variants = tuple(
-                joint.outputs[state_name]
-                for raw in user_regime.joint_transitions.get(target, {}).values()
-                for joint in _joint_variants(raw=raw, phase=phase)
-                if state_name in joint.outputs
+            output_variants = _output_variants(
+                regime=user_regime, target=target, state_name=state_name, phase=phase
             )
             if output_variants:
                 return (
@@ -1128,7 +1148,8 @@ def _convert_param_value(
     if isinstance(value, UserMappingLeaf):
         return UserMappingLeaf({k: recurse(value=v) for k, v in value.data.items()})
     if isinstance(value, UserSequenceLeaf):
-        return UserSequenceLeaf(tuple(recurse(value=v) for v in value.data))
+        entries = value.data
+        return UserSequenceLeaf(tuple(recurse(value=v) for v in entries))
     if isinstance(value, (Array, np.ndarray)) and value.ndim:
         _check_raw_time_array(
             managed=managed, func=func, param_name=param_name, ages=ages, name=name
@@ -1371,7 +1392,7 @@ def _resolve_categoricals(
     if regime_name is not None:
         user_regime = user_regimes[regime_name]
         for grids_mapping in (
-            _state_grids_with_carried_domains(user_regime.states),
+            _state_grids_with_carried_domains(user_regime),
             user_regime.actions,
         ):
             grids.update(
@@ -1839,7 +1860,7 @@ def _collect_state_names(
 
 
 def _state_grids_with_carried_domains(
-    states: Mapping[StateName, JointStateEntry],
+    regime: UserRegime,
 ) -> frozendict[StateName, Grid | AgeSpecializedGrid]:
     """Replace each carried-state declaration by its simulate-phase grid.
 
@@ -1855,7 +1876,7 @@ def _state_grids_with_carried_domains(
             name: cast("Grid", spec.simulate)
             if isinstance(spec, Phased)
             else cast("Grid | AgeSpecializedGrid", spec)
-            for name, spec in states.items()
+            for name, spec in regime.states.items()
             if spec is not None
         }
     )
@@ -1879,7 +1900,7 @@ def _build_discrete_grid_lookup(
     lookup: dict[str, DiscreteGrid] = {}
     for regime_name, user_regime in user_regimes.items():
         for grids_mapping in (
-            _state_grids_with_carried_domains(user_regime.states),
+            _state_grids_with_carried_domains(user_regime),
             user_regime.actions,
         ):
             for var_name, grid in grids_mapping.items():

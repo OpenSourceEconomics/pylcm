@@ -6,7 +6,6 @@ engine-internal continuation builder can both import it without an import cycle.
 """
 
 import inspect
-from collections.abc import Mapping
 
 import numpy as np
 
@@ -48,7 +47,7 @@ class AdditiveShockTransition:
     shock: FunctionName
     """Function giving the shock added to the base, which may read next period's
     draws."""
-    conditioners: Mapping[FunctionName, tuple[int | bool, ...]]
+    conditioners: frozendict[FunctionName, tuple[int | bool, ...]]
     """Every source-side input of the shock, with its finite support.
 
     Supports hold integer codes or booleans, of the type the input takes.
@@ -59,7 +58,8 @@ class AdditiveShockTransition:
         *,
         base: FunctionName,
         shock: FunctionName,
-        conditioners: Mapping[FunctionName, tuple[int | bool, ...]] = frozendict({}),
+        conditioners: dict[FunctionName, tuple[int | bool, ...]]
+        | frozendict[FunctionName, tuple[int | bool, ...]] = frozendict(),
     ) -> None:
         self.base = base
         self.shock = shock

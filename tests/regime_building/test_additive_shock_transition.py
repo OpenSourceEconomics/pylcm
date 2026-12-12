@@ -190,7 +190,9 @@ def _model(
         AdditiveShockTransition(
             base="before_bill",
             shock="negative_cost",
-            conditioners={"is_poor": (0, 1)} if conditioners is None else conditioners,
+            conditioners={"is_poor": (0, 1)}
+            if conditioners is None
+            else frozendict(conditioners),
         )
         if additive
         else _next_wealth

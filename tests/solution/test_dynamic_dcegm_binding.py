@@ -368,7 +368,7 @@ def test_dc_query_preparation_preserves_target_period_specialization(
     assert helper.resolve(0) is not helper.resolve(1)
     pools = {
         period: cast(
-            "Mapping[FunctionName, UserFunction]",
+            "frozendict[FunctionName, UserFunction]",
             resolve_periodized_nodes(mapping=model.functions, period=period),
         )
         for period in (0, 1)
@@ -390,18 +390,18 @@ def test_dc_query_preparation_preserves_target_period_specialization(
         spec=model.authority,
         functions=pools[0],
         target_periods=(0, 1),
-        functions_by_period=pools,
+        functions_by_period=frozendict(pools),
     )
     substituted = {
         **pools,
-        1: {**pools[1], "floor_helper": pools[0]["floor_helper"]},
+        1: frozendict({**pools[1], "floor_helper": pools[0]["floor_helper"]}),
     }
     with pytest.raises(TypeError, match="dependencies"):
         continuation.validate_query_evaluator_authority(
             spec=model.authority,
             functions=pools[0],
             target_periods=(0, 1),
-            functions_by_period=substituted,
+            functions_by_period=frozendict(substituted),
         )
 
 

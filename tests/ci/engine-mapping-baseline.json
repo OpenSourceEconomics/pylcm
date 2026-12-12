@@ -1,5 +1,4 @@
 {
- "src/_lcm/additive_shock_transition.py": 2,
  "src/_lcm/bellman_compiler/ir/params.py": 4,
  "src/_lcm/certainty_equivalent.py": 11,
  "src/_lcm/composition_actions.py": 6,
@@ -9,7 +8,6 @@
  "src/_lcm/constraints/materialize.py": 3,
  "src/_lcm/constraints/processed.py": 2,
  "src/_lcm/constraints/routes.py": 2,
- "src/_lcm/continuation.py": 11,
  "src/_lcm/current_iid.py": 34,
  "src/_lcm/current_iid_node_adapter.py": 6,
  "src/_lcm/docs/render_solver_tables.py": 2,
@@ -35,7 +33,6 @@
  "src/_lcm/input_validation.py": 2,
  "src/_lcm/off_grid.py": 7,
  "src/_lcm/outside_values.py": 10,
- "src/_lcm/pandas_utils.py": 4,
  "src/_lcm/params/mapping_leaf.py": 3,
  "src/_lcm/params/numeric_roles.py": 5,
  "src/_lcm/params/processing.py": 10,

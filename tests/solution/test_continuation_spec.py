@@ -130,7 +130,7 @@ def test_period_continuation_schema_uses_the_actual_producer_date() -> None:
     spec = ContinuationSpec(
         template=first,
         artifact_key=EGM_CONTINUATION,
-        templates_by_period=declarations,
+        templates_by_period=frozendict(declarations),
     )
     declarations[1] = terminal
     assert spec.template_at(period=1) is first
@@ -154,7 +154,9 @@ def test_period_continuation_schema_requires_its_declared_artifact_key() -> None
         ContinuationSpec(
             template=_template(),
             artifact_key=EGM_CONTINUATION,
-            templates_by_period={
-                1: _WrongKeyContinuation(artifact_key=declared),
-            },
+            templates_by_period=frozendict(
+                {
+                    1: _WrongKeyContinuation(artifact_key=declared),
+                }
+            ),
         )

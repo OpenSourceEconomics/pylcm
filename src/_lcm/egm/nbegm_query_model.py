@@ -148,7 +148,7 @@ def _derive_inner_models(
             interval_side_ids=spec.interval_side_ids,
             evaluator_targets=spec.evaluator_targets,
             functions=first,
-            functions_by_period=pools,
+            functions_by_period=frozendict(pools),
             target_periods=periods,
             row_topology=spec.row_topology,
             interval_source_identity=spec.interval_source_identity,
