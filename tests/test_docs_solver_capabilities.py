@@ -96,8 +96,10 @@ def test_public_capabilities_share_one_dependency_safe_type() -> None:
     )
 
 
-def test_member_axis_contract_is_solver_api_version_five() -> None:
-    """A plugin must target the contract in which every value carries its members.
+def test_solver_api_version_is_six() -> None:
+    """A plugin must target the contract in which kernels name their program order.
+
+    Every value carries its members, and a solver hands over frozendicts.
 
     The solution schema and the archive format are those of that contract too.
     """
@@ -105,7 +107,7 @@ def test_member_axis_contract_is_solver_api_version_five() -> None:
         solver_api.SOLVER_API_VERSION,
         solver_api.SOLUTION_SCHEMA_VERSION,
         solver_api.SOLUTION_FORMAT_VERSION,
-    ) == (5, 4, 4)
+    ) == (6, 4, 4)
 
 
 def test_solver_requires_explicit_capability_metadata() -> None:

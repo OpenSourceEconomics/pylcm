@@ -16,7 +16,7 @@ adapter or automatic migration across versions is not implied.
 A solver derives from `Solver` and implements the `capabilities` property and
 `build_period_kernels` method. The shipped solvers are frozen dataclasses because they
 carry numerical configuration; a solver with no configuration needs no fields. Solver
-API version 5 requires both declarations. Between them, a solver and its kernels answer
+API version 6 requires both declarations. Between them, a solver and its kernels answer
 the following questions.
 
 - **What can this configuration execute?** `capabilities` returns frozen

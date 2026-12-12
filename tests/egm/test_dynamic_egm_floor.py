@@ -862,11 +862,13 @@ def test_dynamic_egm_parent_requires_its_installed_reader_declaration(
         if damage == "drop":
             replacement = None
         elif damage == "foreign_target":
-            replacement = {0: {"done": offered}}
+            replacement = frozendict({0: frozendict({"done": offered})})
         elif damage == "foreign_period":
-            replacement = {1: {"saving": offered}}
+            replacement = frozendict({1: frozendict({"saving": offered})})
         else:
-            replacement = {0: {"saving": ContinuationCapabilities(value=True)}}
+            replacement = frozendict(
+                {0: frozendict({"saving": ContinuationCapabilities(value=True)})}
+            )
         return replace(built, continuation_reader_capabilities=replacement)
 
     monkeypatch.setattr(_BoundEGM, "build_period_kernels", damaged_build)
