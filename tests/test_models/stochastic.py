@@ -121,6 +121,11 @@ def next_partner(
     return probs_array[period, labor_supply, partner]
 
 
+def retired_labor_supply() -> DiscreteAction:
+    """A retiree supplies no labor, so `next_partner` reads the `retire` branch."""
+    return LaborSupply.retire
+
+
 # Smaller grids than the base mortality model to keep solve time manageable with the
 # additional stochastic states (health, partner).
 WEALTH_GRID = LinSpacedGrid(start=1, stop=100, n_points=100, off_grid="extrapolate")
@@ -160,7 +165,7 @@ retirement = _base_retirement.replace(
         "wealth": next_wealth,
     },
     actions={"consumption": CONSUMPTION_GRID},
-    functions={"utility": utility_retirement},
+    functions={"utility": utility_retirement, "labor_supply": retired_labor_supply},
 )
 
 
@@ -276,9 +281,6 @@ def get_params(
         },
         "retirement": {
             "next_wealth": {"interest_rate": interest_rate, "labor_income": 0.0},
-            "next_partner": {
-                "labor_supply": LaborSupply.retire,
-                "probs_array": probs_array,
-            },
+            "next_partner": {"probs_array": probs_array},
         },
     }

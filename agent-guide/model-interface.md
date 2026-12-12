@@ -79,6 +79,12 @@ Model(
   evaluated at every source age with outgoing edges, including single-destination ages,
   where it must put unit mass on that destination; its parameter slots do not depend
   on the horizon. Ordinary scalar probability cells require `StochasticTransition`.
+- An argument of a regime function, constraint, state law, joint transition, composition
+  action function or regime law that names a state or action only other regimes declare
+  raises `ModelInitializationError` at model build (naming regime, function, argument
+  and owning regimes), also when `fixed_params` supplies it. Gate predicates and route
+  projections are exempt: they run on the target's grid, so such a name is an edge
+  parameter there.
 - Edge parameters belong to the edges: the parameter path of an edge-declared callable
   is its declaration path under `params["edges"]` — `[source][arg]` for a law over all
   targets, `[source][target][arg]` for a per-target cell (gated or not), and

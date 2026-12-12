@@ -108,6 +108,10 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
     user_regime: UserRegime,
     law: RegimeLaw,
     other_regime_state_names: frozenset[StateName] = frozenset(),
+    regime_name: RegimeName | None = None,
+    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (
+        MappingProxyType({})
+    ),
     declared_variables: frozenset[ReferenceName] = frozenset(),
     current_iid_helpers: frozenset[FunctionName] = frozenset(),
     composition_action_function_paths: Mapping[
@@ -121,7 +125,9 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
 
     Discover parameters from function signatures via `dags.tree`. Parameters
     are function arguments that are not states, actions, regime functions,
-    `next_<state>` outputs, or special variables (`period`, `age`, `CE`).
+    `next_<state>` outputs, or special variables (`period`, `age`, `CE`). An
+    argument naming a state or action that only other regimes declare is
+    refused rather than made a parameter.
 
     `next_<state>` is reserved vocabulary for a transition's output, so an
     argument of that shape is never a parameter — not even when this regime
@@ -159,6 +165,10 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
             model. Their `next_<state>` forms are withheld from the parameter
             namespace so that a law reading one is adjudicated as a transition
             value rather than silently rebound to a parameter.
+        regime_name: The regime's name, for error messages.
+        variable_owners: The regimes declaring each state or action of the model
+            (see `create_variable_owners`). An argument of the regime's own
+            callables naming one that only other regimes declare is refused.
         declared_variables: Names the regime declares before demand prunes any
             (see `create_edge_vocabulary`). A function nothing demands keeps
             reading a pruned state or action as a variable, never as a parameter.
@@ -293,21 +303,17 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
 
     # A bound law field is addressed through its function's namespace only, so
     # it shadows no state or action of the same spelling.
+    argument_params = {
+        name: {
+            param: annotation
+            for param, annotation in params.items()
+            if param
+            not in getattr(template_functions.get(name), "_lcm_law_arguments", {})
+        }
+        for name, params in function_params.items()
+    }
     _validate_no_shadowing(
-        function_params={
-            **{
-                name: {
-                    param: annotation
-                    for param, annotation in params.items()
-                    if param
-                    not in getattr(
-                        template_functions.get(name), "_lcm_law_arguments", {}
-                    )
-                }
-                for name, params in function_params.items()
-            },
-            **{k: {} for k in per_target_params},
-        },
+        function_params={**argument_params, **{k: {} for k in per_target_params}},
         user_regime=user_regime,
     )
 
@@ -347,6 +353,13 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
             reserved=frozenset(function_params) | frozenset(per_target_params),
             demanded_paths=composition_action_function_paths,
         )
+    )
+    # The pseudo-function entries added since `argument_params` was taken are
+    # library-owned slots, not arguments a user callable reads.
+    _fail_if_an_argument_names_another_regimes_variable(
+        regime_name=regime_name,
+        branches={**argument_params, **per_target_params},
+        variable_owners=variable_owners,
     )
 
     return MappingProxyType(
@@ -553,6 +566,26 @@ def create_edge_vocabulary(
     )
 
 
+def create_variable_owners(
+    *, user_regimes: Mapping[RegimeName, UserRegime]
+) -> MappingProxyType[ReferenceName, tuple[RegimeName, ...]]:
+    """Return the regimes declaring each state or action of the model.
+
+    Args:
+        user_regimes: User-form regimes, keyed by name.
+
+    Returns:
+        Immutable mapping of each state or action name to the names of the
+        regimes declaring it, in model order.
+
+    """
+    owners: dict[ReferenceName, list[RegimeName]] = {}
+    for regime_name, regime in user_regimes.items():
+        for name in dict.fromkeys((*regime.states, *regime.actions)):
+            owners.setdefault(name, []).append(regime_name)
+    return MappingProxyType({name: tuple(names) for name, names in owners.items()})
+
+
 def _physical_edge_names(
     *, regime: UserRegime, shocks: Mapping[ShockGroupName, ShockGroup]
 ) -> frozenset[ReferenceName]:
@@ -623,6 +656,9 @@ def create_edge_params_template(
     declared_transitions: tuple[Transition, ...],
     demanded_laws: tuple[_LawNode, ...],
     vocabulary_by_regime: Mapping[RegimeName, EdgeVocabulary],
+    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]] = (
+        MappingProxyType({})
+    ),
 ) -> EdgeParamsTemplate:
     """Create a source regime's branch of the `edges` parameter template.
 
@@ -640,12 +676,13 @@ def create_edge_params_template(
     a fixed zero prunes. A law runs on the source regime's grid and reads its
     variables. A gate predicate and a projection run on the target regime's grid and
     read its states, `period` and `age`; a name only the source declares is one of
-    their parameters. None of
-    the engine-bound names is a parameter. The vocabulary holds what a regime
-    declares even where no demanded law reads it, so a variable that only a case
-    no age selects reads is never mistaken for a parameter. Only the law's cases
-    decide whether it reads parameters both over all targets and per target; a
-    gate is not one of its cases.
+    their parameters. A law's argument naming a state or action that only other
+    regimes declare is refused, since the law has no such value on the source's
+    grid. None of the engine-bound names is a parameter. The vocabulary holds
+    what a regime declares even where no demanded law reads it, so a variable
+    that only a case no age selects reads is never mistaken for a parameter.
+    Only the law's cases decide whether it reads parameters both over all
+    targets and per target; a gate is not one of its cases.
 
     Args:
         source: The source regime's name.
@@ -654,11 +691,15 @@ def create_edge_params_template(
         demanded_laws: The source's declared laws at its demanded periods, one
             phase side each. Their callables decide each slot's numeric role.
         vocabulary_by_regime: The edge vocabulary of each regime of the model.
+        variable_owners: The regimes declaring each state or action of the model
+            (see `create_variable_owners`).
 
     Returns:
         The nested template, empty for a source whose edges declare no parameter.
 
     Raises:
+        ModelInitializationError: If a law reads a state or action that only
+            other regimes declare.
         InvalidNameError: If one path is both a parameter and a branch, e.g. a
             law over all targets reading an argument named like a target whose
             cell has parameters.
@@ -697,6 +738,15 @@ def create_edge_params_template(
             params_by_path.append((path, params))
             if gate is None:
                 law_params_by_path.append((path, params))
+                _fail_if_an_argument_names_another_regimes_variable(
+                    regime_name=source,
+                    branches=params,
+                    variable_owners=variable_owners,
+                    reader=(
+                        f"The regime law of '{source}' (at "
+                        f"{user_path(path=(EDGES, source, *path))})"
+                    ),
+                )
             else:
                 # A gate or a projection is demanded wherever its edge is.
                 for param_name, annotation in params.items():
@@ -2149,6 +2199,60 @@ def _regime_transition_entries(
             }
         )
     return MappingProxyType({"next_regime": cast("UserFunction | Phased", transition)})
+
+
+def _fail_if_an_argument_names_another_regimes_variable(
+    *,
+    regime_name: RegimeName | None,
+    branches: Mapping[str, _TemplateNode | Mapping[str, str]],
+    variable_owners: Mapping[ReferenceName, tuple[RegimeName, ...]],
+    reader: str | None = None,
+    path: tuple[str, ...] = (),
+) -> None:
+    """Raise if a discovered parameter names another regime's state or action.
+
+    A regime's callables run on its own grid, where another regime's states and
+    actions have no value; the argument would silently become a parameter.
+    Gate predicates and route projections run on their target's grid and are
+    not passed here.
+
+    Args:
+        regime_name: The regime whose callables read the arguments.
+        branches: Discovered parameters, nested below the path of the callable
+            that reads them.
+        variable_owners: The regimes declaring each state or action of the model.
+        reader: How the error introduces the callable; its qualified name in
+            the regime when omitted.
+        path: Path of `branches` below the regime's parameters.
+
+    """
+    for key, node in branches.items():
+        if isinstance(node, Mapping):
+            _fail_if_an_argument_names_another_regimes_variable(
+                regime_name=regime_name,
+                branches=node,
+                variable_owners=variable_owners,
+                reader=reader,
+                path=(*path, key),
+            )
+            continue
+        owners = [
+            owner for owner in variable_owners.get(key, ()) if owner != regime_name
+        ]
+        if not owners:
+            continue
+        introduction = (
+            f"Function '{qname_from_tree_path(path)}' of regime '{regime_name}'"
+            if reader is None
+            else reader
+        )
+        raise ModelInitializationError(
+            f"{introduction} reads '{key}', a state or action of regime(s) "
+            f"{owners} only. A regime's functions, constraints and laws run on its "
+            f"own states and actions, so the argument would silently become a "
+            f"parameter. Declare '{key}' in '{regime_name}' as a state, an action "
+            "or a function, or rename the argument if it is a parameter."
+        )
 
 
 def _validate_no_shadowing(

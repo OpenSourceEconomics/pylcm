@@ -6,7 +6,15 @@ other regime's state names are not: a gate argument that happens to share a name
 with some unrelated regime's state is an ordinary parameter of this edge, and
 resolving it against a model-wide union of state names removes it from the
 template — leaving a model whose gate reads a value nothing can supply.
+
+The exemption belongs to the gate and its projections alone. A regime function, a
+constraint, a state law or a regime law runs on its own regime's grid, so an argument
+naming a state or action that only another regime declares is refused at model
+creation rather than turned into a parameter.
 """
+
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -26,8 +34,19 @@ from lcm import (
     categorical,
     fixed_transition,
 )
+from lcm.exceptions import ModelInitializationError
 from lcm.transition import StochasticTransition
-from lcm.typing import BoolND, ContinuousState, DiscreteAction, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    FunctionName,
+    RegimeName,
+    ScalarInt,
+    UserFunction,
+    UserParams,
+)
 
 AGES = AgeGrid(start=40, inclusive_stop=50, step="5Y")
 X = LinSpacedGrid(start=0.0, stop=2.0, n_points=2)
@@ -85,7 +104,14 @@ def _gate(*, x: ContinuousState, marriage_bonus: float) -> BoolND:
     return x > marriage_bonus
 
 
-def _build_model(*, with_bystander: bool) -> Model:
+def _build_model(
+    *,
+    with_bystander: bool,
+    replaced: Mapping[RegimeName, Regime] = MappingProxyType({}),
+    law: Callable[..., FloatND] = _certain_target,
+    projection: UserFunction = _identity_x,
+    fixed_params: UserParams = MappingProxyType({}),
+) -> Model:
     regimes = {
         "source": Regime(
             states={"x": X},
@@ -107,22 +133,21 @@ def _build_model(*, with_bystander: bool) -> Model:
             states={"marriage_bonus": BONUS_GRID},
             functions={"utility": _utility_bystander},
         )
+    regimes.update(replaced)
     return Model(
         regimes=regimes,
         ages=AGES,
         edges={
             "source": Transition(
                 targets={"target": 40, "fallback": 40},
-                law=ByAge(
-                    cases={40: {"target": StochasticTransition(func=_certain_target)}}
-                ),
+                law=ByAge(cases={40: {"target": StochasticTransition(func=law)}}),
                 gates={
                     "target": Gate(
                         predicate=_gate,
                         routes={
                             "only": MemberRoute(
                                 fallback=ProjectedRegimeValue(
-                                    regime="fallback", projection={"x": _identity_x}
+                                    regime="fallback", projection={"x": projection}
                                 )
                             )
                         },
@@ -137,6 +162,7 @@ def _build_model(*, with_bystander: bool) -> Model:
             if with_bystander
             else {40: "source"}
         ),
+        fixed_params=fixed_params,
     )
 
 
@@ -190,3 +216,130 @@ def test_the_edge_gate_parameter_is_solvable() -> None:
     solution = model.solve(params=params, log_level="debug").values
 
     assert set(solution[1]) == {"target", "fallback", "bystander"}
+
+
+def _project_x_with_bonus(*, x: ContinuousState, marriage_bonus: float) -> FloatND:
+    """A projection reading a name only the bystander declares as a state."""
+    return x + marriage_bonus
+
+
+def test_a_projection_may_read_another_regimes_state_name_as_a_parameter() -> None:
+    """A route projection runs on its target's grid, like the gate.
+
+    `marriage_bonus` is the bystander's state; read by a projection, it is an edge
+    parameter at the projection's declaration path.
+    """
+    template = _build_model(
+        with_bystander=True, projection=_project_x_with_bonus
+    ).get_params_template()
+
+    node = template["edges"]
+    for key in ("source", "target", "routes", "only", "fallback", "x"):
+        assert isinstance(node, dict)
+        node = node[key]
+    assert node == {"marriage_bonus": "float"}
+
+
+def _utility_source_reading_bonus(
+    *, x: ContinuousState, work: DiscreteAction, marriage_bonus: float
+) -> FloatND:
+    return x * work + marriage_bonus
+
+
+def _next_x_reading_bonus(*, x: ContinuousState, marriage_bonus: float) -> FloatND:
+    return x + 0.0 * marriage_bonus
+
+
+def _x_above_bonus(*, x: ContinuousState, marriage_bonus: float) -> BoolND:
+    return x >= marriage_bonus
+
+
+def _utility_target_reading_work(
+    *, x: ContinuousState, work: DiscreteAction
+) -> FloatND:
+    return x * work
+
+
+def _source_reading_bonus(reader: str) -> Regime:
+    """The source regime with one callable that reads `marriage_bonus`."""
+    source = Regime(
+        states={"x": X},
+        state_transitions={"x": fixed_transition("x")},
+        actions={"work": DiscreteGrid(category_class=Work)},
+        functions={"utility": _utility_source},
+    )
+    if reader == "function":
+        return source.replace(functions={"utility": _utility_source_reading_bonus})
+    if reader == "state law":
+        return source.replace(state_transitions={"x": _next_x_reading_bonus})
+    return source.replace(constraints={"x_above_bonus": _x_above_bonus})
+
+
+@pytest.mark.parametrize(
+    ("reader", "function_name"),
+    [
+        ("function", "utility"),
+        ("state law", "next_x"),
+        ("constraint", "x_above_bonus"),
+    ],
+)
+def test_a_function_reading_another_regimes_state_is_refused(
+    *, reader: str, function_name: FunctionName
+) -> None:
+    """`marriage_bonus` is the bystander's state, so the source may not read it."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            rf"'{function_name}' of regime 'source' reads 'marriage_bonus', a "
+            r"state or action of regime\(s\) \['bystander'\]"
+        ),
+    ):
+        _build_model(
+            with_bystander=True, replaced={"source": _source_reading_bonus(reader)}
+        )
+
+
+def test_a_function_reading_another_regimes_action_is_refused() -> None:
+    """`work` is the source's action, so the target's utility may not read it."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"'utility' of regime 'target' reads 'work', a state or action of "
+            r"regime\(s\) \['source'\]"
+        ),
+    ):
+        _build_model(
+            with_bystander=False,
+            replaced={
+                "target": Regime(
+                    states={"x": X},
+                    functions={"utility": _utility_target_reading_work},
+                )
+            },
+        )
+
+
+def test_reading_another_regimes_state_is_refused_when_fixed() -> None:
+    """Supplying the name through `fixed_params` does not make the read legal."""
+    with pytest.raises(ModelInitializationError, match=r"reads 'marriage_bonus'"):
+        _build_model(
+            with_bystander=True,
+            replaced={"source": _source_reading_bonus("function")},
+            fixed_params={"source": {"utility": {"marriage_bonus": 1.0}}},
+        )
+
+
+def _certain_target_reading_bonus(*, age: FloatND, marriage_bonus: float) -> FloatND:
+    return jnp.ones_like(age, dtype=float) + 0.0 * marriage_bonus
+
+
+def test_a_regime_law_reading_another_regimes_state_is_refused() -> None:
+    """A regime law runs on its source's grid, unlike the gate on the same edge."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"regime law of 'source' .* reads 'marriage_bonus', a state or action "
+            r"of regime\(s\) \['bystander'\]"
+        ),
+    ):
+        _build_model(with_bystander=True, law=_certain_target_reading_bonus)
