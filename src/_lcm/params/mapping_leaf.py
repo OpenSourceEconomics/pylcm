@@ -1,6 +1,6 @@
 """A Mapping wrapper that is a JAX pytree but not itself a Mapping."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import jax
@@ -8,18 +8,23 @@ import jax
 lazy from _lcm.utils.containers import ensure_containers_are_immutable
 
 if TYPE_CHECKING:
+    from _lcm.solution.nbegm import _ConstantKeyMapping
     from _lcm.typing import PytreeChild
-    from lcm.typing import UserParamsLeaf
+    from lcm.typing import UserParamsNode
 else:
     # `_lcm.typing` and `lcm.typing` import this module, so their aliases are not
     # importable here at runtime; the claw admits any value in these slots.
     type PytreeChild = object
-    type UserParamsLeaf = object
+    type UserParamsNode = object
 
 # A value a leaf wraps on construction: a user params leaf, a child JAX hands
 # `unflatten`, or a nested mapping or sequence of those, which construction freezes.
 type LeafEntry = (
-    UserParamsLeaf | PytreeChild | Mapping[str, LeafEntry] | Sequence[LeafEntry]
+    UserParamsNode
+    | PytreeChild
+    | dict[str, LeafEntry]
+    | frozendict[str, LeafEntry]
+    | Sequence[LeafEntry]
 )
 
 
@@ -42,9 +47,9 @@ class UserMappingLeaf:
     __slots__ = ("data",)
 
     if TYPE_CHECKING:
-        data: Mapping[str, LeafEntry]
+        data: frozendict[str, LeafEntry] | _ConstantKeyMapping
 
-    def __init__(self, data: Mapping[str, LeafEntry]) -> None:
+    def __init__(self, data: dict[str, LeafEntry] | frozendict[str, LeafEntry]) -> None:
         self.data = ensure_containers_are_immutable(data)
 
     def __repr__(self) -> str:
@@ -75,26 +80,7 @@ class MappingLeaf(UserMappingLeaf):
     __slots__ = ()
 
 
-def _user_flatten(
-    leaf: UserMappingLeaf,
-) -> tuple[tuple[LeafEntry, ...], tuple[str, ...]]:
-    keys = tuple(sorted(leaf.data.keys()))
-    return tuple(leaf.data[k] for k in keys), keys
-
-
-# keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _user_unflatten(
-    keys: tuple[str, ...], values: Sequence[LeafEntry]
-) -> UserMappingLeaf:
-    return UserMappingLeaf(dict(zip(keys, values, strict=True)))
-
-
-# keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _canonical_unflatten(
-    keys: tuple[str, ...], values: Sequence[LeafEntry]
-) -> MappingLeaf:
-    return MappingLeaf(dict(zip(keys, values, strict=True)))
-
-
-jax.tree_util.register_pytree_node(UserMappingLeaf, _user_flatten, _user_unflatten)
-jax.tree_util.register_pytree_node(MappingLeaf, _user_flatten, _canonical_unflatten)
+# Keep the entire frozen payload as one child. JAX supplies key paths and
+# reconstructs the native dictionary without a parallel sequence of keys.
+jax.tree_util.register_dataclass(UserMappingLeaf, data_fields=("data",), meta_fields=())
+jax.tree_util.register_dataclass(MappingLeaf, data_fields=("data",), meta_fields=())

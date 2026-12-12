@@ -499,7 +499,7 @@ def _increment_with_optional(*, state: jax.Array, optional: PytreeValue) -> jax.
 @pytest.mark.parametrize(
     "empty",
     [{}, frozendict({}), (), {"nested": ({}, [], None)}, None],
-    ids=["dict", "mappingproxy", "tuple", "nested", "none"],
+    ids=["dict", "frozendict", "tuple", "nested", "none"],
 )
 def test_empty_agent_subtrees_keep_real_array_extent(*, empty: PytreeValue) -> None:
     """Leafless optional inputs survive device mapping and local remainder tiles."""

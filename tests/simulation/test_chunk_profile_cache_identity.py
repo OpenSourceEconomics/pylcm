@@ -479,9 +479,8 @@ def test_restore_resets_the_profile_cache(monkeypatch: pytest.MonkeyPatch) -> No
     `lcm/model.py`) always rebuilds `_simulate_runtime_regimes` from scratch,
     so it always constructs a fresh `SimulationRuntime` with a fresh
     `profile_cache_token`, regardless of whether the surrounding state
-    round-trips through `pickle` byte-for-byte. Drive that exact boundary
-    directly rather than the full pickle machinery, which has a pre-existing,
-    unrelated `mappingproxy` limitation for this model's `fixed_params`.
+    round-trips through `pickle` byte-for-byte. Exercise the restore
+    boundary directly to isolate cache invalidation from serialization.
     """
     model = _budgeted_model()
     calls = _count_builds(monkeypatch)

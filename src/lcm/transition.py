@@ -296,8 +296,8 @@ def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable: ...
 def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable:
     """Copy edge and law mappings, including phase variants, preserving callables.
 
-    A mapping proxy may still view a caller-owned dictionary, so it also needs
-    a copy. Transition and ByAge declarations own their containers at construction.
+    Even read-only views can reflect later changes to caller-owned data.
+    Transition and ByAge declarations own their containers at construction.
     """
     if isinstance(value, Mapping):
         return frozendict(

@@ -1177,7 +1177,7 @@ def test_trusted_frozen_dependencies_bind_their_semantic_state(
         "grid-class",
         "numpy-dtype-class",
         "partial-class",
-        "mapping-proxy",
+        "frozendict",
         "inspect-empty",
         "constraint-class",
         "dags-exception-class",
@@ -2446,19 +2446,17 @@ def test_named_output_annotation_values_remain_strict(
         fingerprints._semantic_fingerprint(_with_output_annotation(annotation))
 
 
-class _MappingProxyNominalTwin:
+class _FrozenDictNominalTwin:
     pass
 
 
-_MappingProxyNominalTwin.__module__ = "builtins"
-_MappingProxyNominalTwin.__qualname__ = "mappingproxy"
+_FrozenDictNominalTwin.__module__ = "builtins"
+_FrozenDictNominalTwin.__qualname__ = "frozendict"
 
 
-def test_nominal_mappingproxy_class_is_not_builtin_authority() -> None:
+def test_nominal_frozendict_class_is_not_builtin_authority() -> None:
     with pytest.raises(TypeError, match="direct class dependency"):
-        fingerprints._semantic_fingerprint(
-            _dependency_closure(_MappingProxyNominalTwin)
-        )
+        fingerprints._semantic_fingerprint(_dependency_closure(_FrozenDictNominalTwin))
 
 
 def test_original_query_node_kind_keeps_economic_status_distinct() -> None:

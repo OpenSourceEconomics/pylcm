@@ -22,7 +22,7 @@ def test_construction_from_dict() -> None:
     assert leaf.data == {"a": 1, "b": 2}
 
 
-def test_construction_from_mapping_proxy_type() -> None:
+def test_construction_from_frozendict() -> None:
     leaf = MappingLeaf(frozendict({"a": 1}))
     assert isinstance(leaf.data, frozendict)
     assert leaf.data == {"a": 1}
@@ -67,6 +67,16 @@ def test_jax_tree_leaves() -> None:
     assert len(leaves) == 2
     assert float(leaves[0]) == 1.0
     assert float(leaves[1]) == 2.0
+
+
+def test_mapping_leaf_keeps_named_jax_paths() -> None:
+    for wrapper in (UserMappingLeaf, MappingLeaf):
+        leaf = wrapper({"b": jnp.array(2.0), "a": jnp.array(1.0)})
+        paths = {
+            jax.tree_util.keystr(path): float(value)
+            for path, value in jax.tree_util.tree_leaves_with_path(leaf)
+        }
+        assert paths == {".data['a']": 1.0, ".data['b']": 2.0}
 
 
 def test_jax_tree_map_roundtrip() -> None:
@@ -128,7 +138,7 @@ def test_as_leaf_mapping() -> None:
     assert result.data == {"a": 1}
 
 
-def test_as_leaf_mapping_proxy() -> None:
+def test_as_leaf_frozendict() -> None:
     """`as_leaf` of a `frozendict` returns the boundary `UserMappingLeaf`."""
     result = as_leaf(frozendict({"a": 1}))
     assert isinstance(result, UserMappingLeaf)

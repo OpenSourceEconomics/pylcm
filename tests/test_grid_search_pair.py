@@ -510,7 +510,7 @@ def test_executed_float_dtype_rejects_published_arrays_of_another_precision() ->
         )
 
 
-def test_block_result_descends_mapping_proxy_trees() -> None:
+def test_block_result_descends_frozendict_trees() -> None:
     class PendingLeaf:
         def __init__(self) -> None:
             self.calls = 0
