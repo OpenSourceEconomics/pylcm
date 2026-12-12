@@ -181,7 +181,9 @@ class ShockRegistry:
         return frozendict(inputs)
 
     @property
-    def helper_inputs_by_regime(self) -> Mapping[RegimeName, frozenset[FunctionName]]:
+    def helper_inputs_by_regime(
+        self,
+    ) -> frozendict[RegimeName, frozenset[FunctionName]]:
         """Retain only helpers transitively read by a declared law."""
         helpers: dict[RegimeName, frozenset[FunctionName]] = {}
         for (regime, _, _), binding in self.bindings.items():

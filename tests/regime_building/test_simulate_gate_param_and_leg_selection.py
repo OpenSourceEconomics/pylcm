@@ -35,7 +35,6 @@ import pytest
 from _lcm.engine import Regime as EngineRegime
 from _lcm.regime_building.collective import NO_ROLE
 from _lcm.regime_building.Q_and_F import SAME_PERIOD_V_ARG
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     _call_vmapped_with_accepted_kwargs,
     route_gated_edges,
@@ -59,7 +58,7 @@ from lcm import (
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import InvalidInitialConditionsError
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -133,7 +132,7 @@ def _make_f3_regimes() -> dict[str, Regime]:
     }
 
 
-def _make_f3_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _make_f3_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """`src` routes into the stateless target, falling back to a stateless regime."""
     return {
         "src": Transition(

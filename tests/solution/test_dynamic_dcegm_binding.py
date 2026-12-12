@@ -238,10 +238,10 @@ def _capture_processor(
 
     def validate(
         *,
-        user_regimes: Mapping[RegimeName, Regime],
+        user_regimes: frozendict[RegimeName, Regime],
         laws: RegimeLaws,
         ages: TimeAxis,
-        active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+        active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
     ) -> None:
         validation_error = None
         try:

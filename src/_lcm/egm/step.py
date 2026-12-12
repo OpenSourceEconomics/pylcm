@@ -468,7 +468,9 @@ def build_egm_step_functions(
                                 tree=model.functions, period=step + 1
                             ),
                             periodized_tree_signature(
-                                tree={"koopmans_aggregator": model.koopmans_aggregator},
+                                tree=frozendict(
+                                    {"koopmans_aggregator": model.koopmans_aggregator}
+                                ),
                                 period=step + 1,
                             ),
                         )

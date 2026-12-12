@@ -1181,7 +1181,7 @@ def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:
         )
 
 
-def _period_by_age(ages: TimeAxis) -> Mapping[AgeLabel, int]:
+def _period_by_age(ages: TimeAxis) -> frozendict[AgeLabel, int]:
     """Map each exact coordinate of `ages` to its first step."""
     period_by_age: dict[AgeLabel, int] = {}
     for period, age in enumerate(ages.exact_values):

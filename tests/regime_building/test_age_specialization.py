@@ -31,8 +31,8 @@ from tests.mock_regime import MockRegime
 
 def test_tree_signature_helper_is_invariant_to_key_insertion_order() -> None:
     """`_tree_signature` sorts keys, so insertion order cannot affect the result."""
-    tree_a = {"b": "second", "a": "first"}
-    tree_b = {"a": "first", "b": "second"}
+    tree_a = frozendict({"b": "second", "a": "first"})
+    tree_b = frozendict({"a": "first", "b": "second"})
 
     assert _tree_signature(tree=tree_a, leaf_signature=str) == _tree_signature(
         tree=tree_b, leaf_signature=str
@@ -41,7 +41,7 @@ def test_tree_signature_helper_is_invariant_to_key_insertion_order() -> None:
 
 def test_tree_signature_helper_recurses_regardless_of_leaf_signature() -> None:
     """A different `leaf_signature` still descends into nested mappings."""
-    nested = {"outer": {"inner": "value"}}
+    nested = frozendict({"outer": frozendict({"inner": "value"})})
 
     assert _tree_signature(tree=nested, leaf_signature=lambda leaf: len(str(leaf))) == (
         ("outer", (("inner", len("value")),)),

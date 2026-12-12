@@ -55,7 +55,7 @@ from _lcm.typing import (
 )
 from lcm.ages import AgeGrid
 from lcm.collective import Gate
-from lcm.transition import Transition, TransitionLaw
+from lcm.transition import Transition, TransitionLaw, snapshot_transition_containers
 from lcm.tuning import _array_ulp_gap
 from lcm.typing import (
     FloatND,
@@ -777,29 +777,40 @@ class ApplyValueTransferKwargs(TypedDict, closed=True):
 
 
 def bind_laws(
-    declared: Mapping[RegimeName, RegimeLawDeclaration | Transition],
+    declared: Mapping[RegimeName, TransitionLaw | Transition | None],
 ) -> RegimeLaws:
     """Bind each regime's declared law the way `Model(edges=...)` binds it.
 
     `declared` maps every regime to its law between regimes, `None` for a terminal
-    regime, or to a `Transition` whose gates travel with it.
+    regime, or to a `Transition` whose gates travel with it. Like `Model`, the
+    law's mappings are frozen first.
     """
     return frozendict(
         {
             name: (
                 bind_regime_law(
-                    law.law,
-                    gated_edges={
-                        target: gated_edge_from_gate(gate)
-                        for target, gate in law.gates.items()
-                    },
+                    _frozen_law(law.law),
+                    gated_edges=frozendict(
+                        {
+                            target: gated_edge_from_gate(gate)
+                            for target, gate in law.gates.items()
+                        }
+                    ),
                 )
                 if isinstance(law, Transition)
-                else bind_regime_law(law)
+                else bind_regime_law(_frozen_law(law))
             )
             for name, law in declared.items()
         }
     )
+
+
+def _frozen_law(law: TransitionLaw | None) -> RegimeLawDeclaration:
+    """A declared law with its mappings frozen, as `Model` holds it."""
+    # The snapshot turns every per-target mapping into a `frozendict`.
+    if law is None:
+        return None
+    return cast("RegimeLawDeclaration", snapshot_transition_containers(law))
 
 
 def build_prepared_structure(
@@ -821,8 +832,10 @@ def build_prepared_structure(
     schedules = resolve_regime_schedules(laws=laws, ages=ages)
     lowered = lower_demanded_transitions(
         schedules=schedules,
-        declared_transitions={name: law.transition for name, law in laws.items()},
-        code_by_name={name: code for code, name in enumerate(laws)},
+        declared_transitions=frozendict(
+            {name: law.transition for name, law in laws.items()}
+        ),
+        code_by_name=frozendict({name: code for code, name in enumerate(laws)}),
     )
     # Lowering keeps the law; source-owned gates stay attached.
     bound = frozendict(
@@ -847,27 +860,31 @@ def build_prepared_structure(
         support_by_phase=schedules.support_by_phase,
         gated_source_periods=gated_source_periods(schedules=schedules),
         # The bound laws stand in for the declarations a `Model` would hold.
-        declared_transitions={
-            name: (
-                Transition(
-                    targets=dict.fromkeys(laws, 0),
-                    law=cast("TransitionLaw", law.transition),
-                    gates={
-                        target: Gate(
-                            predicate=edge.gate,
-                            routes=edge.legs,
-                            off_grid=edge.off_grid,
-                        )
-                        for target, edge in law.gated_edges.items()
-                    },
-                ),
-            )
-            for name, law in bound.items()
-            if not law.terminal
-        },
+        declared_transitions=frozendict(
+            {
+                name: (
+                    Transition(
+                        targets=dict.fromkeys(laws, 0),
+                        law=cast("TransitionLaw", law.transition),
+                        gates={
+                            target: Gate(
+                                predicate=edge.gate,
+                                routes=edge.legs,
+                                off_grid=edge.off_grid,
+                            )
+                            for target, edge in law.gated_edges.items()
+                        },
+                    ),
+                )
+                for name, law in bound.items()
+                if not law.terminal
+            }
+        ),
         demanded_edge_laws=demanded_declared_laws(
             schedules=schedules,
-            declared_transitions={name: law.transition for name, law in laws.items()},
+            declared_transitions=frozendict(
+                {name: law.transition for name, law in laws.items()}
+            ),
         ),
         declared_edge_vocabulary=create_edge_vocabulary(user_regimes=user_regimes),
     )

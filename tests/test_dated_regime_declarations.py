@@ -236,10 +236,13 @@ _LAWS = {
     "regime_name": lambda: "retired",
     "choose": lambda: DeterministicTransition(func=_code),
     "markov_transition": lambda: StochasticTransition(func=_probs),
-    "per_target_dict": lambda: {
-        "working": StochasticTransition(func=_probs),
-        "retired": StochasticTransition(func=_probs),
-    },
+    # Frozen, as `Model` holds a per-target law.
+    "per_target_dict": lambda: frozendict(
+        {
+            "working": StochasticTransition(func=_probs),
+            "retired": StochasticTransition(func=_probs),
+        }
+    ),
 }
 
 
@@ -278,7 +281,7 @@ def test_law_accepts_a_top_level_phased_of_plain_laws(*, law_form: str) -> None:
     law = bind_regime_law(transition)
     validate_regimes(
         regimes={"regime": Regime(functions={"utility": lambda: 0.0})},
-        laws={"regime": law},
+        laws=frozendict({"regime": law}),
     )
     assert law.transition is transition
 

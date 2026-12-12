@@ -451,9 +451,9 @@ def _decision_programs(
 
 def attach_gated_simulation_programs(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
-) -> dict[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Attach the two planned gated families after every edge is resolved."""
     attached = dict(regimes)
     n_steps = (
@@ -549,7 +549,7 @@ def attach_gated_simulation_programs(
                 ),
             ),
         )
-    return attached
+    return frozendict(attached)
 
 
 # Payload consumer routes whose forward reads chunk admission profiles: the finite

@@ -530,7 +530,7 @@ def test_mock_regime_get_all_functions_matches_real_regime() -> None:
     law = bind_regime_law(next_regime)
     real = finalize_regimes(
         user_regimes=frozendict({"regime": UserRegime(**kwargs)}),
-        laws={"regime": law},
+        laws=frozendict({"regime": law}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),

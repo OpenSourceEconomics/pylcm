@@ -285,8 +285,8 @@ def prune_broadcast_variables(
     broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction,
     ages: TimeAxis | None = None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     discrete_names: frozenset[str] = frozenset(),
 ) -> tuple[
     frozendict[RegimeName, UserRegime],
@@ -413,9 +413,11 @@ def compute_kept_variables(
     candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
     ages: TimeAxis | None = None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ]
     | None = None,
     discrete_names: frozenset[str] = frozenset(),
 ) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
@@ -538,7 +540,7 @@ def split_post_decision_states(
     laws: RegimeLaws,
     koopmans_aggregator: UserFunction,
     ages: TimeAxis | None = None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> tuple[
     frozendict[RegimeName, UserRegime],
     frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
@@ -578,9 +580,9 @@ def split_post_decision_states(
         for name, regime in user_regimes.items()
     }
     targets_by_source = _reachable_targets(user_regimes=user_regimes, laws=laws)
-    every_state_kept = {
-        name: frozenset(regime.states) for name, regime in user_regimes.items()
-    }
+    every_state_kept = frozendict(
+        {name: frozenset(regime.states) for name, regime in user_regimes.items()}
+    )
     post_decision_states: dict[RegimeName, dict[StateName, _IIDProcess]] = {}
     for name, regime in user_regimes.items():
         candidates = {
@@ -858,9 +860,11 @@ def _joint_phase_closure(
     kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     all_regime_names: frozenset[RegimeName],
     ages: TimeAxis | None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ]
     | None,
     phase_order: tuple[PhaseName, ...] = ("solution", "simulation"),
     discrete_names: frozenset[str] = frozenset(),
@@ -912,9 +916,11 @@ def _phase_fixed_point(
     phase_name: PhaseName,
     all_regime_names: frozenset[RegimeName],
     ages: TimeAxis | None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ]
     | None,
     discrete_names: frozenset[str] = frozenset(),
 ) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
@@ -944,13 +950,18 @@ def _phase_fixed_point(
     grown = dict(kept)
     while True:
         changed = False
+        # A sweep reads the kept-sets as they stood when it began, so no regime
+        # sees another's growth from the same sweep.
         handed_to = (
-            grown
+            frozendict(grown)
             if targets_by_phase is None
-            else {
-                name: names & frozenset(getattr(specs[name], phase_name).grid_states)
-                for name, names in grown.items()
-            }
+            else frozendict(
+                {
+                    name: names
+                    & frozenset(getattr(specs[name], phase_name).grid_states)
+                    for name, names in grown.items()
+                }
+            )
         )
         for regime_name, user_regime in user_regimes.items():
             open_candidates = candidates[regime_name] - grown[regime_name]
@@ -997,31 +1008,33 @@ def _phase_fixed_point(
 
 def _without_joint_outputs(
     *,
-    kept: dict[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     phase_slice: RegimePhaseSpec,
-) -> dict[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Drop from each target the states a joint transition of the source produces.
 
     A joint transition owns its output cells toward its target, so the source's
     ordinary law for such a state never runs on that edge and hands nothing over.
     """
-    return {
-        target: names
-        - frozenset(
-            output
-            for kernel in phase_slice.joint_transitions.get(target, {}).values()
-            for output in kernel.outputs
-        )
-        for target, names in kept.items()
-    }
+    return frozendict(
+        {
+            target: names
+            - frozenset(
+                output
+                for kernel in phase_slice.joint_transitions.get(target, {}).values()
+                for output in kernel.outputs
+            )
+            for target, names in kept.items()
+        }
+    )
 
 
 def _representative_periods(
     *,
     regime_name: RegimeName,
     phase_name: PhaseName,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
 ) -> tuple[int, ...] | None:
     """Return the periods whose first one a phase slice is resolved at.
 
@@ -1173,7 +1186,7 @@ def _needed_names(
     phase_name: PhaseName,
     koopmans_aggregator: UserFunction | None,
     candidate_targets: frozenset[RegimeName],
-    kept: dict[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     ages: TimeAxis | None,
     active_periods: tuple[int, ...] | None,
     discrete_names: frozenset[str],
@@ -1386,7 +1399,7 @@ def _law_roots(
     *,
     phase_slice: RegimePhaseSpec,
     candidate_targets: frozenset[RegimeName],
-    kept: dict[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
 ) -> frozendict[str, UserFunction]:
     """Key the laws of motion that rescue a state as pruning roots.
 

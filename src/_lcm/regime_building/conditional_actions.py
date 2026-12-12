@@ -215,8 +215,8 @@ def bind_specialized_annotations(
     *,
     user_regimes: frozendict[RegimeName, UserRegime],
     ages: TimeAxis | None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> frozendict[RegimeName, UserRegime]:
     """Re-sign conditional-action pins whose readers are built per age or period.
 

@@ -307,7 +307,7 @@ def test_finalized_specialization_rejects_a_missing_broadcastable_function() -> 
     with pytest.raises(RegimeInitializationError, match="resources 'resources'"):
         finalize_regimes(
             user_regimes=frozendict({"working": regime}),
-            laws={"working": _NON_TERMINAL_LAW},
+            laws=frozendict({"working": _NON_TERMINAL_LAW}),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
@@ -347,7 +347,7 @@ def test_composed_resources_are_injected_only_at_model_finalization() -> None:
 
     finalized = finalize_regimes(
         user_regimes=frozendict({"working": regime}),
-        laws={"working": _NON_TERMINAL_LAW},
+        laws=frozendict({"working": _NON_TERMINAL_LAW}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
@@ -382,7 +382,7 @@ def test_composition_exclusion_reports_the_complete_rule() -> None:
     ):
         finalize_regimes(
             user_regimes=frozendict({"working": regime}),
-            laws={"working": _NON_TERMINAL_LAW},
+            laws=frozendict({"working": _NON_TERMINAL_LAW}),
             derived_categoricals={},
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),

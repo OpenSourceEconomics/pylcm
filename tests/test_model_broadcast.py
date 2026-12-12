@@ -179,7 +179,7 @@ def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     regimes = {"work": work, "dead": dead}
     laws, _ = bind_edge_laws(
         edges={"work": {"dead": 0}},
-        regimes=regimes,
+        regimes=frozendict(regimes),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
     )
     model_slots: ModelSlots = {

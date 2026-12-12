@@ -99,7 +99,7 @@ def _finalized_regime(**kwargs: Unpack[RegimeReplacement]) -> UserRegime:
     regime = UserRegime(**kwargs)
     return finalize_regimes(
         user_regimes=frozendict({"regime": regime}),
-        laws={"regime": _NON_TERMINAL_LAW},
+        laws=frozendict({"regime": _NON_TERMINAL_LAW}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),

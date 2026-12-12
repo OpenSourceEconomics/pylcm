@@ -230,7 +230,7 @@ def test_plain_callable_cell_is_rejected() -> None:
     with pytest.raises(RegimeInitializationError, match=r"StochasticTransition"):
         validate_regime_law(
             _build_regime(),
-            law=bind_regime_law({"work": _probability_one}),
+            law=bind_regime_law(frozendict({"work": _probability_one})),
         )
 
 
@@ -240,7 +240,7 @@ def test_empty_granular_dict_is_rejected() -> None:
     with pytest.raises(
         RegimeInitializationError, match=r"without outgoing edges.*is terminal"
     ):
-        validate_regime_law(_build_regime(), law=bind_regime_law({}))
+        validate_regime_law(_build_regime(), law=bind_regime_law(frozendict()))
 
 
 def test_unknown_target_in_granular_dict_raises() -> None:

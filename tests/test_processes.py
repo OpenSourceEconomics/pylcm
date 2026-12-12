@@ -2043,7 +2043,9 @@ def test_tauchen_on_nodes_conditioned_transition_rule(
     operation = _get_weights_func_for_process(
         name="income",
         grid=process,
-        grids={"income": process, "risk": DiscreteGrid(category_class=_QuadratureRisk)},
+        grids=frozendict(
+            {"income": process, "risk": DiscreteGrid(category_class=_QuadratureRisk)}
+        ),
     )
     expected = _reference_on_nodes_rule(
         nodes=nodes, rho=1.0, sigma=sigma, mu=0.2, rule=rule

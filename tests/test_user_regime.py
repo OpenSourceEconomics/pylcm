@@ -620,7 +620,7 @@ def _finalize(regime: UserRegime, *, law: RegimeLawDeclaration) -> UserRegime:
     """Run the completeness validation the model applies to a regime and its law."""
     return finalize_regimes(
         user_regimes=frozendict({"regime": regime}),
-        laws={"regime": bind_regime_law(law)},
+        laws=frozendict({"regime": bind_regime_law(law)}),
         derived_categoricals={},
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),

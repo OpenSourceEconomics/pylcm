@@ -524,7 +524,7 @@ def test_simulation_side_markers_resolve_at_an_age_the_regime_is_visited() -> No
             )
         )
     }
-    laws, _ = bind_edge_laws(edges=CHAIN_EDGES, regimes=regimes, ages=ages)
+    laws, _ = bind_edge_laws(edges=CHAIN_EDGES, regimes=frozendict(regimes), ages=ages)
 
     # `unread` stays a candidate after the solution slice, so the simulation
     # slice, whose utility is only built from age 1, is walked too.
@@ -534,8 +534,12 @@ def test_simulation_side_markers_resolve_at_an_age_the_regime_is_visited() -> No
         candidates=frozendict({"work": frozenset({"skill", "unread"})}),
         koopmans_aggregator=None,
         ages=ages,
-        active_periods_by_regime={"work": (0, 1), "retired": (1,), "dead": (2,)},
-        visited_periods_by_regime={"work": (1,), "retired": (1,), "dead": (2,)},
+        active_periods_by_regime=frozendict(
+            {"work": (0, 1), "retired": (1,), "dead": (2,)}
+        ),
+        visited_periods_by_regime=frozendict(
+            {"work": (1,), "retired": (1,), "dead": (2,)}
+        ),
     )
 
     assert kept["work"] == {"wealth", "consumption", "skill"}
@@ -545,7 +549,7 @@ def test_the_closure_keeps_a_handed_over_state_without_age_information() -> None
     regimes = _work_retired_dead()
     laws, _ = bind_edge_laws(
         edges=CHAIN_EDGES,
-        regimes=regimes,
+        regimes=frozendict(regimes),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
     )
 

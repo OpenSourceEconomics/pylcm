@@ -63,7 +63,7 @@ def _enter_between_nodes() -> ScalarFloat:
 class _TransitionPlanKwargs(TypedDict):
     source_regime_name: processing.RegimeName
     transitions: processing.TransitionFunctionsMapping
-    processed_functions: processing.Mapping[str, processing.UserFunction]
+    processed_functions: frozendict[str, processing.UserFunction]
     all_grids: frozendict[
         processing.RegimeName,
         frozendict[processing.StateOrActionName, processing.Grid],
@@ -75,12 +75,12 @@ class _TransitionPlanKwargs(TypedDict):
     support_index_processes: frozenset[
         tuple[processing.RegimeName, processing.ProcessName]
     ]
-    joint_transitions: processing.Mapping[
-        processing.RegimeName, processing.Mapping[str, processing.JointTransition]
+    joint_transitions: frozendict[
+        processing.RegimeName, frozendict[str, processing.JointTransition]
     ]
     phase_name: processing.PhaseName
     original_lottery_layouts: NotRequired[
-        processing.Mapping[str, processing.OriginalLotteryLayout]
+        frozendict[str, processing.OriginalLotteryLayout]
     ]
     source_draws: NotRequired[
         frozenset[tuple[processing.RegimeName, processing.ProcessName]]

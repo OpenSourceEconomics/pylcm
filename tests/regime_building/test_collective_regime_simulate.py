@@ -20,7 +20,6 @@ from _lcm.regime_building.processing import process_regimes
 from _lcm.regime_building.transition_support import (
     _SupportedDeterministicTransition,
 )
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.simulate import simulate
 from _lcm.solution.backward_induction import solve
 from _lcm.typing import FlatRegimeParams, PeriodToRegimeToVArr, RegimeNamesToIds
@@ -52,7 +51,7 @@ from lcm.solver_api import (
     SolutionResult,
     ValueStore,
 )
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -98,7 +97,7 @@ def _identity_wage(wage: ContinuousState) -> ContinuousState:
 def _solve_and_process(
     *,
     regimes_dict: dict[str, Regime],
-    laws: dict[RegimeName, RegimeLawDeclaration | Transition],
+    laws: dict[RegimeName, TransitionLaw | Transition | None],
     ages: AgeGrid,
     regime_names: list[RegimeName],
 ) -> tuple[frozendict[RegimeName, EngineRegime], RegimeNamesToIds]:
@@ -170,7 +169,7 @@ def _next_couple_regime() -> ScalarInt:
 _WAGE_GRID_2 = LinSpacedGrid(start=8.0, stop=40.0, n_points=2)
 
 
-def _couple_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _couple_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """Return the law of every regime of `_make_couple_regimes`.
 
     `None` marks a terminal regime.
@@ -378,7 +377,7 @@ def _u_married_m(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
     return wage - 0.25 * work  # {1, 2} without work
 
 
-def _consent_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _consent_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """Return the law of every regime of `_make_consent_regimes`.
 
     `None` marks a terminal regime.
@@ -636,7 +635,7 @@ def _married_dissolution_transition() -> Transition:
     )
 
 
-def _dissolution_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _dissolution_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """Return the law of every regime of `_make_dissolution_regimes`.
 
     `None` marks a terminal regime. Each nonterminal law but `married`'s picks
@@ -991,7 +990,7 @@ def _low_wage(wage: ContinuousState) -> BoolND:
 
 
 def _consent_discrete_axis_laws() -> dict[
-    RegimeName, RegimeLawDeclaration | Transition
+    RegimeName, TransitionLaw | Transition | None
 ]:
     """Return the law of every regime of the discrete-target-axis gate miniature.
 
@@ -1404,7 +1403,7 @@ def _u_solo_terminal(wage: ContinuousState) -> FloatND:
     return wage
 
 
-def _solo_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _solo_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """Return the law of every regime of `_make_solo_regimes`.
 
     `None` marks a terminal regime.

@@ -14,7 +14,6 @@ from _lcm.reachability import (
     build_phase_reachability,
 )
 from _lcm.regime_building.fixed_regime_support import prune_fixed_regime_support
-from _lcm.regime_law import bind_regime_law
 from lcm import (
     AgeGrid,
     LinSpacedGrid,
@@ -26,6 +25,7 @@ from lcm import (
     categorical,
 )
 from lcm.typing import ScalarFloat, ScalarInt, UserParams
+from tests.conftest import bind_laws
 
 type SourceText = str
 
@@ -404,8 +404,8 @@ def test_fixed_probability_support_uses_exact_zero(
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": probability_value},
     )
     transition = reduced.laws["source"].transition
@@ -473,8 +473,8 @@ def test_fixed_probability_retains_runtime_dependencies_without_evaluating(
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": 0.0},
     )
     transition = reduced.laws["source"].transition
@@ -500,8 +500,8 @@ def test_fixed_probability_can_follow_constant_function_ancestors() -> None:
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"source": {"helper": {"probability": 0.0}}},
     )
     transition = reduced.laws["source"].transition
@@ -523,8 +523,8 @@ def test_fixed_series_probability_retains_coordinate_dependent_support() -> None
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={
             "probability": pd.Series([0.0, 1.0], index=pd.Index([0, 1], name="age"))
         },
@@ -564,8 +564,8 @@ def test_fixed_probability_phase_support_and_handoff_laws_are_independent() -> N
         ),
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={
             "perceived_probability": 0.0,
             "realized_probability": 1.0,
@@ -602,8 +602,8 @@ def test_fixed_zero_mass_row_stays_available_to_probability_validation() -> None
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": 0.0},
     )
     assert not reduced.laws["source"].terminal
@@ -631,8 +631,8 @@ def test_shared_probability_cell_follows_each_phases_helper_dag() -> None:
         },
     )
     reduced = prune_fixed_regime_support(
-        user_regimes={"source": regime},
-        laws={"source": bind_regime_law(law)},
+        user_regimes=frozendict({"source": regime}),
+        laws=bind_laws({"source": law}),
         fixed_params={"probability": 0.0},
     )
     transition = reduced.laws["source"].transition

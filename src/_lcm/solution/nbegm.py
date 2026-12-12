@@ -1135,13 +1135,15 @@ class NBEGM(OneMarginSolver):
                                         period=period + 1,
                                     ),
                                     periodized_tree_signature(
-                                        tree={
-                                            "koopmans_aggregator": (
-                                                _nbegm_child_koopmans(
-                                                    plan=plans[period], target=child
+                                        tree=frozendict(
+                                            {
+                                                "koopmans_aggregator": (
+                                                    _nbegm_child_koopmans(
+                                                        plan=plans[period], target=child
+                                                    )
                                                 )
-                                            )
-                                        },
+                                            }
+                                        ),
                                         period=period + 1,
                                     ),
                                 )
@@ -1501,13 +1503,15 @@ class NBEGM(OneMarginSolver):
                                         period=period + 1,
                                     ),
                                     periodized_tree_signature(
-                                        tree={
-                                            "koopmans_aggregator": (
-                                                _nbegm_child_koopmans(
-                                                    plan=plan, target=target
+                                        tree=frozendict(
+                                            {
+                                                "koopmans_aggregator": (
+                                                    _nbegm_child_koopmans(
+                                                        plan=plan, target=target
+                                                    )
                                                 )
-                                            )
-                                        },
+                                            }
+                                        ),
                                         period=period + 1,
                                     ),
                                 )

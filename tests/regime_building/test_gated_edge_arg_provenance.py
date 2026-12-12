@@ -69,7 +69,6 @@ from _lcm.regime_building.Q_and_F import (
     SAME_PERIOD_V_ARG,
     evaluate_projected_readers,
 )
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     bind_provenance_params,
     route_gated_edges,
@@ -103,7 +102,7 @@ from lcm import (
 from lcm.ages import AgeGrid
 from lcm.exceptions import ModelInitializationError
 from lcm.koopmans_aggregation import LinearAggregator
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -154,12 +153,12 @@ def _u_identity(x: ContinuousState) -> FloatND:
 
 # A topology's regimes and the law `Model(edges=...)` binds for each.
 type _Spec = tuple[
-    dict[str, Regime], dict[RegimeName, RegimeLawDeclaration | Transition]
+    dict[str, Regime], dict[RegimeName, TransitionLaw | Transition | None]
 ]
 
 
 def _split(
-    bound: Mapping[str, tuple[Regime, RegimeLawDeclaration | Transition]],
+    bound: Mapping[str, tuple[Regime, TransitionLaw | Transition | None]],
 ) -> _Spec:
     """Separate each regime from its law between regimes (`None` if terminal)."""
     return (
@@ -171,7 +170,7 @@ def _split(
 def _process(
     *,
     regimes_dict: Mapping[str, Regime],
-    laws: Mapping[RegimeName, RegimeLawDeclaration | Transition],
+    laws: Mapping[RegimeName, TransitionLaw | Transition | None],
     ages: AgeGrid,
 ) -> tuple[frozendict[RegimeName, InternalRegime], RegimeNamesToIds]:
     """Finalize and process the regimes under their bound laws."""

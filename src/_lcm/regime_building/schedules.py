@@ -96,7 +96,7 @@ type PhaseLaw = (
     | DeterministicTransition
     | StochasticTransition
     | UserFunction
-    | Mapping[RegimeName, ProbabilityCell]
+    | frozendict[RegimeName, ProbabilityCell]
 )
 # A law at one source age: one law for both phases, or a `Phased` pair.
 type CaseLaw = PhaseLaw | Phased[PhaseLaw, PhaseLaw]
@@ -107,7 +107,7 @@ type RegimeTransitionLaw = CaseLaw | ByAge | None
 # a probability vector, a vector `StochasticTransition`, or a per-target mapping
 # of probability cells.
 type EnginePhaseLaw = (
-    UserFunction | StochasticTransition | Mapping[RegimeName, ProbabilityCell]
+    UserFunction | StochasticTransition | frozendict[RegimeName, ProbabilityCell]
 )
 # A law in the engine vocabulary: one law for both phases, or a `Phased` pair.
 type EngineLaw = EnginePhaseLaw | Phased[EnginePhaseLaw, EnginePhaseLaw]
@@ -312,10 +312,10 @@ def declaration_view(transition: RegimeTransitionLaw) -> EngineLaw | None:
 
 def resolve_regime_schedules(
     *,
-    laws: Mapping[RegimeName, RegimeLaw],
+    laws: frozendict[RegimeName, RegimeLaw],
     ages: TimeAxis,
-    source_ages_by_phase: Mapping[
-        PhaseKey, Mapping[RegimeName, Mapping[RegimeName, frozenset[UserAge]]]
+    source_ages_by_phase: frozendict[
+        PhaseKey, frozendict[RegimeName, frozendict[RegimeName, frozenset[UserAge]]]
     ]
     | None = None,
 ) -> RegimeSchedules:
@@ -364,7 +364,7 @@ def resolve_regime_schedules(
                 for step, law in law_by_period.items()
                 if ages.exact_values[step] in edge_ages
             }
-        coverage[name] = tuple(law_by_period)
+        coverage[name] = tuple(step for step in all_periods if step in law_by_period)
         side_by_phase: dict[PhaseKey, dict[int, PhaseLaw]] = {
             phase: {
                 step: _phase_side(law=law, side=side)
@@ -427,8 +427,8 @@ def resolve_regime_schedules(
 def lower_demanded_transitions(
     *,
     schedules: RegimeSchedules,
-    declared_transitions: Mapping[RegimeName, RegimeTransitionLaw],
-    code_by_name: Mapping[str, int],
+    declared_transitions: frozendict[RegimeName, RegimeTransitionLaw],
+    code_by_name: frozendict[str, int],
     n_stages: int = 1,
 ) -> frozendict[RegimeName, EngineLaw | None]:
     """Lower each regime's law over the periods demand requires, only.
@@ -469,9 +469,9 @@ def lower_demanded_transitions(
                 ),
             )
         if n_stages > 1:
-            law_by_period = {
-                period // n_stages: law for period, law in law_by_period.items()
-            }
+            law_by_period = frozendict(
+                {period // n_stages: law for period, law in law_by_period.items()}
+            )
             solve_periods = tuple(period // n_stages for period in solve_periods)
             simulate_periods = tuple(period // n_stages for period in simulate_periods)
         lowered[name] = _lower(
@@ -486,7 +486,7 @@ def lower_demanded_transitions(
 def demanded_declared_laws(
     *,
     schedules: RegimeSchedules,
-    declared_transitions: Mapping[RegimeName, RegimeTransitionLaw],
+    declared_transitions: frozendict[RegimeName, RegimeTransitionLaw],
 ) -> frozendict[RegimeName, tuple[PhaseLaw, ...]]:
     """Each nonterminal regime's declared laws at the periods lowering reads.
 
@@ -516,7 +516,7 @@ def _lowering_inputs(
     schedules: RegimeSchedules,
     name: RegimeName,
     declared: CaseLaw | ByAge,
-) -> tuple[Mapping[int, CaseLaw], tuple[int, ...]]:
+) -> tuple[frozendict[int, CaseLaw], tuple[int, ...]]:
     """A regime's per-period laws and the periods its solve side is lowered over.
 
     A regime without valued periods keeps one declared law, at one period.
@@ -527,18 +527,20 @@ def _lowering_inputs(
         return law_by_period, solve_periods
     if not law_by_period:
         # A declared nonterminal law is a case law or a schedule of them.
-        law_by_period = {
-            0: cast(
-                "CaseLaw",
-                declared.laws[0] if isinstance(declared, ByAge) else declared,
-            )
-        }
+        law_by_period = frozendict(
+            {
+                0: cast(
+                    "CaseLaw",
+                    declared.laws[0] if isinstance(declared, ByAge) else declared,
+                )
+            }
+        )
     return law_by_period, (min(law_by_period),)
 
 
 def _demanded_sides(
     *,
-    law_by_period: Mapping[int, CaseLaw],
+    law_by_period: frozendict[int, CaseLaw],
     solve_periods: tuple[int, ...],
     simulate_periods: tuple[int, ...],
 ) -> tuple[PhaseLaw, ...]:
@@ -574,8 +576,12 @@ def _law_functions(law: PhaseLaw | ProbabilityCell) -> tuple[UserFunction, ...]:
     """The user callables a regime law evaluates to select targets."""
     if isinstance(law, Phased):
         return (*_law_functions(law.solve), *_law_functions(law.simulate))
-    if isinstance(law, Mapping):
-        return tuple(func for cell in law.values() for func in _law_functions(cell))
+    if isinstance(law, frozendict):
+        # Sorted by target: the order only decides which of two conflicting
+        # annotations an error message names first.
+        return tuple(
+            func for target in sorted(law) for func in _law_functions(law[target])
+        )
     if isinstance(law, DeterministicTransition | StochasticTransition):
         return (law.func,)
     return ()
@@ -587,21 +593,27 @@ def _annotation_name(annotation: AnnotationForm) -> str:
 
 def _lower(
     *,
-    law_by_period: Mapping[int, CaseLaw],
+    law_by_period: frozendict[int, CaseLaw],
     solve_periods: tuple[int, ...],
     simulate_periods: tuple[int, ...],
-    code_by_name: Mapping[str, int],
+    code_by_name: frozendict[str, int],
 ) -> EngineLaw:
     """One engine law from the per-period laws at the given periods."""
-    solve_side: dict[int, PhaseLaw] = {
-        period: _phase_side(law=law_by_period[period], side="solve")
-        for period in solve_periods
-    }
-    simulate_side: dict[int, PhaseLaw] = {
-        period: _phase_side(law=law_by_period[period], side="simulate")
-        for period in simulate_periods
-    }
-    solve_law = _lower_side(law_by_period=solve_side, code_by_name=code_by_name)
+    solve_side: frozendict[int, PhaseLaw] = frozendict(
+        {
+            period: _phase_side(law=law_by_period[period], side="solve")
+            for period in solve_periods
+        }
+    )
+    simulate_side: frozendict[int, PhaseLaw] = frozendict(
+        {
+            period: _phase_side(law=law_by_period[period], side="simulate")
+            for period in simulate_periods
+        }
+    )
+    solve_law = _lower_side(
+        law_by_period=solve_side, periods=solve_periods, code_by_name=code_by_name
+    )
     # A schedule without phase variation lowers to one shared engine law.
     if all(
         law is _phase_side(law=law_by_period[period], side="solve")
@@ -610,7 +622,11 @@ def _lower(
         return solve_law
     return Phased(
         solve=solve_law,
-        simulate=_lower_side(law_by_period=simulate_side, code_by_name=code_by_name),
+        simulate=_lower_side(
+            law_by_period=simulate_side,
+            periods=simulate_periods,
+            code_by_name=code_by_name,
+        ),
     )
 
 
@@ -620,10 +636,10 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     terminal_regimes: frozenset[RegimeName],
     ages: TimeAxis,
-    policy_reads_by_phase: Mapping[
-        str, Mapping[tuple[int, RegimeName, str], tuple[tuple[RegimeName, str], ...]]
+    policy_reads_by_phase: frozendict[
+        str, frozendict[tuple[int, RegimeName, str], tuple[tuple[RegimeName, str], ...]]
     ] = frozendict({}),
-    composition_targets_by_period: Mapping[
+    composition_targets_by_period: frozendict[
         tuple[int, RegimeName], tuple[RegimeName, ...]
     ] = frozendict({}),
 ) -> RegimeSchedules:
@@ -838,7 +854,7 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
         )
         kinds = _read_kinds(
             reads=reads,
-            gated=schedules.gated_edges_by_regime.get(name, {}),
+            gated=schedules.gated_edges_by_regime.get(name, frozendict()),
             targets=targets,
             pair=f"({ages.exact_values[period]}, '{name}')",
             here=here,
@@ -908,7 +924,7 @@ def gated_source_periods(
 
 def _restricted(
     *,
-    by_regime: Mapping[RegimeName, Mapping[int, tuple[str, ...]]],
+    by_regime: frozendict[RegimeName, frozendict[int, tuple[str, ...]]],
     keep: set[tuple[int, RegimeName]],
 ) -> frozendict[RegimeName, frozendict[int, tuple[str, ...]]]:
     """Keep each regime's per-period entries only at the pairs in `keep`."""
@@ -923,7 +939,7 @@ def _restricted(
 def _read_kinds(
     *,
     reads: tuple[RegimeName, ...],
-    gated: Mapping[RegimeName, GatedEdge],
+    gated: frozendict[RegimeName, GatedEdge],
     targets: tuple[RegimeName, ...],
     pair: str,
     here: str,
@@ -959,16 +975,16 @@ def _unavailable_message(
 
 def _fallbacks(
     *,
-    gated_edges: Mapping[RegimeName, GatedEdge],
+    gated_edges: frozendict[RegimeName, GatedEdge],
     targets: tuple[RegimeName, ...],
     side: Side,
 ) -> tuple[RegimeName, ...]:
     """The gate-closed regimes of the reached gated `targets`, for one phase side."""
     return tuple(
         (route.solve_fallback if side == "solve" else route.simulate_fallback).regime
-        for target, edge in gated_edges.items()
-        if target in targets
-        for route in edge.legs.values()
+        for target in targets
+        if target in gated_edges
+        for route in gated_edges[target].legs.values()  # noqa: MOR002 - feeds the demand worklist and the read-kind lookup, whose results are sets
     )
 
 
@@ -1369,7 +1385,8 @@ def _edge_support(
     period: int,
     ages: TimeAxis,
     regime_names: frozenset[RegimeName],
-    source_ages: Mapping[RegimeName, Mapping[RegimeName, frozenset[UserAge]]] | None,
+    source_ages: frozendict[RegimeName, frozendict[RegimeName, frozenset[UserAge]]]
+    | None,
 ) -> tuple[str, ...]:
     """The targets one phase side of a law declares that an edge admits.
 
@@ -1395,7 +1412,7 @@ def _declared_support(
         law, _SupportedDeterministicTransition | _SupportedStochasticTransition
     ):
         support = tuple(law.targets)
-    elif isinstance(law, Mapping):
+    elif isinstance(law, frozendict):
         support = tuple(law)
     else:
         support = ()
@@ -1415,25 +1432,33 @@ def _fail_if_unknown_targets(
 
 
 def _lower_side(
-    *, law_by_period: Mapping[int, PhaseLaw], code_by_name: Mapping[str, int]
+    *,
+    law_by_period: frozendict[int, PhaseLaw],
+    periods: tuple[int, ...],
+    code_by_name: frozendict[str, int],
 ) -> EnginePhaseLaw:
-    """One phase's law as a single period-independent engine law."""
-    distinct = _distinct(law_by_period.values())
+    """One phase's law as a single period-independent engine law.
+
+    `periods` are the keys of `law_by_period` in time order.
+    """
+    distinct = _distinct(law_by_period[period] for period in periods)
     if len(distinct) == 1:
         return _plain_law(law=distinct[0], code_by_name=code_by_name)
     return _union_phase_law(
         laws=distinct,
         code_by_name=code_by_name,
-        mask={
-            id(law): tuple(p for p, x in law_by_period.items() if x is law)
-            for law in distinct
-        },
+        mask=frozendict(
+            {
+                id(law): tuple(p for p in periods if law_by_period[p] is law)
+                for law in distinct
+            }
+        ),
         law_by_period=law_by_period,
     )
 
 
 def _plain_law(
-    *, law: PhaseLaw, code_by_name: Mapping[str, int] | None
+    *, law: PhaseLaw, code_by_name: frozendict[str, int] | None
 ) -> EnginePhaseLaw:
     """A single nonterminal law in the engine vocabulary.
 
@@ -1452,8 +1477,8 @@ def _plain_law(
 def _union_law(
     *,
     laws: tuple[CaseLaw, ...],
-    code_by_name: Mapping[str, int] | None,
-    mask: Mapping[int, tuple[int, ...]] | None,
+    code_by_name: frozendict[str, int] | None,
+    mask: frozendict[int, tuple[int, ...]] | None,
 ) -> EngineLaw:
     """Several laws as one, each phase side separately where any is `Phased`."""
     phase_laws = tuple(law for law in laws if not isinstance(law, Phased))
@@ -1475,13 +1500,13 @@ def _union_law(
 def _union_phase_law(
     *,
     laws: tuple[PhaseLaw, ...],
-    code_by_name: Mapping[str, int] | None,
-    mask: Mapping[int, tuple[int, ...]] | None,
-    law_by_period: Mapping[int, PhaseLaw] | None = None,
+    code_by_name: frozendict[str, int] | None,
+    mask: frozendict[int, tuple[int, ...]] | None,
+    law_by_period: frozendict[int, PhaseLaw] | None = None,
 ) -> EnginePhaseLaw:
     """One phase's laws as one: dispatch deterministic laws, merge stochastic cells."""
     stochastic = [
-        law for law in laws if isinstance(law, Mapping | StochasticTransition)
+        law for law in laws if isinstance(law, frozendict | StochasticTransition)
     ]
     if not stochastic:
         return _deterministic_dispatch(
@@ -1497,8 +1522,8 @@ def _union_phase_law(
 def _deterministic_dispatch(
     *,
     laws: tuple[PhaseLaw, ...],
-    code_by_name: Mapping[str, int] | None,
-    law_by_period: Mapping[int, PhaseLaw] | None,
+    code_by_name: frozendict[str, int] | None,
+    law_by_period: frozendict[int, PhaseLaw] | None,
 ) -> EnginePhaseLaw:
     cases = tuple(_plain_law(law=law, code_by_name=code_by_name) for law in laws)
     if law_by_period is None:
@@ -1518,7 +1543,7 @@ def _dispatch(
     *,
     cases: tuple[UserFunction, ...],
     laws: tuple[PhaseLaw, ...],
-    law_by_period: Mapping[int, PhaseLaw],
+    law_by_period: frozendict[int, PhaseLaw],
     role: OutputRole,
     kind: str,
 ) -> Callable[..., FloatND | IntND]:
@@ -1538,11 +1563,11 @@ def _dispatch(
 def _vector_union(
     *,
     laws: tuple[PhaseLaw, ...],
-    code_by_name: Mapping[str, int] | None,
-    law_by_period: Mapping[int, PhaseLaw] | None,
+    code_by_name: frozendict[str, int] | None,
+    law_by_period: frozendict[int, PhaseLaw] | None,
 ) -> StochasticTransition:
     """Several vector laws and exits as one vector `StochasticTransition`."""
-    if any(isinstance(law, Mapping) for law in laws):
+    if any(isinstance(law, frozendict) for law in laws):
         raise ModelInitializationError(
             "A schedule mixes a vector `StochasticTransition` with a per-target "
             "mapping. Use one form for every case: write the vector law's "
@@ -1571,7 +1596,7 @@ def _vector_union(
 
 
 def _vector_case(
-    *, law: PhaseLaw, n_regimes: int, code_by_name: Mapping[str, int]
+    *, law: PhaseLaw, n_regimes: int, code_by_name: frozendict[str, int]
 ) -> UserFunction:
     if isinstance(law, StochasticTransition):
         return law.func
@@ -1589,8 +1614,8 @@ def _vector_case(
 def _mapping_union(
     *,
     laws: tuple[PhaseLaw, ...],
-    code_by_name: Mapping[str, int] | None,
-    mask: Mapping[int, tuple[int, ...]] | None,
+    code_by_name: frozendict[str, int] | None,
+    mask: frozendict[int, tuple[int, ...]] | None,
 ) -> frozendict[RegimeName, ProbabilityCell]:
     """Per-target mappings and exits merged; each target keeps one cell."""
     cells_by_target: dict[RegimeName, list[tuple[PhaseLaw, ProbabilityCell]]] = {}
@@ -1691,10 +1716,10 @@ def _masked_cell(
 
 
 def _law_cells(
-    *, law: PhaseLaw, code_by_name: Mapping[str, int] | None
-) -> Mapping[RegimeName, ProbabilityCell]:
+    *, law: PhaseLaw, code_by_name: frozendict[str, int] | None
+) -> frozendict[RegimeName, ProbabilityCell]:
     # A per-target law arrives as the author declared it.
-    if isinstance(law, Mapping):
+    if isinstance(law, frozendict):
         return law
     if isinstance(law, str):
         return frozendict(
@@ -1735,7 +1760,7 @@ def _law_targets(law: PhaseLaw) -> tuple[str, ...]:
     return ()
 
 
-def _code(*, name: str, code_by_name: Mapping[str, int]) -> int:
+def _code(*, name: str, code_by_name: frozendict[str, int]) -> int:
     if name not in code_by_name:
         raise ModelInitializationError(
             f"A regime transition names unknown target regime {name!r}; regimes "

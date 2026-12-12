@@ -29,7 +29,7 @@ from _lcm.regime_building.canonicalize import (
 )
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.phases import PhasedRegimeSpec, normalize_all_regime_phases
-from _lcm.regime_law import RegimeLawDeclaration, RegimeLaws
+from _lcm.regime_law import RegimeLaws
 from lcm import (
     DiscreteGrid,
     LinearAggregator,
@@ -42,13 +42,14 @@ from lcm import (
 )
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
+from lcm.transition import TransitionLaw
 from lcm.typing import FloatND, RegimeName, ScalarInt
 from tests.conftest import bind_laws
 from tests.regime_building._canonicalize import canonicalize_regimes
 
 
 class _RegimeOverrides(RegimeReplacement, total=False):
-    law: RegimeLawDeclaration
+    law: TransitionLaw | None
 
 
 @categorical(ordered=True)
@@ -86,11 +87,11 @@ def _base_regime_kwargs() -> RegimeReplacement:
 
 
 # A regime together with the law `Model(edges=...)` would bind for it.
-type _Declared = tuple[UserRegime, RegimeLawDeclaration]
+type _Declared = tuple[UserRegime, TransitionLaw | None]
 
 
 def _regime(
-    *, law: RegimeLawDeclaration = _next_regime, **overrides: Unpack[RegimeReplacement]
+    *, law: TransitionLaw | None = _next_regime, **overrides: Unpack[RegimeReplacement]
 ) -> _Declared:
     spec: RegimeReplacement = _base_regime_kwargs()
     spec.update(overrides)

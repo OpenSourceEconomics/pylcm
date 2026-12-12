@@ -85,7 +85,7 @@ def _normalized(
         user_regimes=finalized,
         phased_specs=phased,
         ages=ages,
-        active_periods_by_regime=active_periods_by_regime,
+        active_periods_by_regime=frozendict(active_periods_by_regime),
     )
 
 

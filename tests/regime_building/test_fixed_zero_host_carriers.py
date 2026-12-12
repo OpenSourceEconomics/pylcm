@@ -137,10 +137,12 @@ def test_only_an_exact_zero_removes_a_fixed_host_cell(
     *, value: _Probability, pruned: bool
 ) -> None:
     """The retained cells, in authored order, are exactly the unproven ones."""
-    law = {
-        "sink": StochasticTransition(func=_one),
-        "unused": StochasticTransition(func=_constant(value)),  # ty: ignore[invalid-argument-type] -- a host carrier on purpose
-    }
+    law = frozendict(
+        {
+            "sink": StochasticTransition(func=_one),
+            "unused": StochasticTransition(func=_constant(value)),  # ty: ignore[invalid-argument-type] -- a host carrier on purpose
+        }
+    )
 
     retained = _prune_cells(
         law=law,

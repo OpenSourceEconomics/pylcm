@@ -437,7 +437,7 @@ def _conditioned_row_at(
     weights = _get_weights_func_for_process(
         name="income",
         grid=process,
-        grids={"uncertainty": DiscreteGrid(category_class=Uncertainty)},
+        grids=frozendict({"uncertainty": DiscreteGrid(category_class=Uncertainty)}),
     )
     return np.asarray(
         weights(income=jnp.asarray(from_value), uncertainty=jnp.int32(code))

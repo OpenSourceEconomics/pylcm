@@ -1033,7 +1033,7 @@ def test_dynamic_egm_unreached_demand_keeps_raw_capability_requirement() -> None
     ):
         _fail_if_a_continuation_demand_is_unmet(
             demands=(("parent", "saving", EGM_CONTINUATION),),
-            canonical_regimes=regimes,
+            canonical_regimes=frozendict(regimes),
             user_regimes=model.user_regimes,
         )
 

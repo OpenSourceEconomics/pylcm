@@ -116,7 +116,7 @@ def build_regimes_and_template(
     fixed_params: UserParams,
     params_already_consumed: frozenset[str],
     prepared_structure: PreparedModelStructure,
-    phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]],
+    phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]],
     execution: ResolvedExecution | None = None,
 ) -> tuple[frozendict[RegimeName, Regime], ParamsTemplate]:
     """Build canonical regimes and params template in a single pass.
@@ -188,7 +188,7 @@ def _build_regimes_and_template_with_fixed_params(
     fixed_params: UserParams,
     params_already_consumed: frozenset[str],
     prepared_structure: PreparedModelStructure,
-    phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]],
+    phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]],
     execution: ResolvedExecution | None = None,
 ) -> tuple[frozendict[RegimeName, Regime], ParamsTemplate]:
     """Build canonical regimes and template, then partial in fixed params.
@@ -287,12 +287,12 @@ def _normalize_fixed_parameters(
     fixed_params: UserParams,
     params_already_consumed: frozenset[str],
     raw_params_template: ParamsTemplate,
-    metadata: Mapping[RegimeName, RegimeParameterMetadata],
+    metadata: frozendict[RegimeName, RegimeParameterMetadata],
     ages: TimeAxis,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     prepared_structure: PreparedModelStructure,
-    phase_transitions: Mapping[Phase, Mapping[RegimeName, Transition]],
+    phase_transitions: frozendict[Phase, frozendict[RegimeName, Transition]],
 ) -> NormalizedFixedParameters:
     """Use the existing fixed resolver, clock conversion, casts and expansion."""
     fixed_flat_params = _resolve_fixed_params(
@@ -339,10 +339,10 @@ def _normalize_fixed_parameters(
 
 def _validate_borrowing_bound_routes(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> None:
     """Validate floor identities before admitting a numerical solver route."""
     for regime_name, user_regime in user_regimes.items():
@@ -415,26 +415,32 @@ def _validate_callable_borrowing_solver(
 
 def validate_model_inputs(
     *,
-    current_iid_helpers: Mapping[RegimeName, frozenset[FunctionName]] = frozendict({}),
-    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+    current_iid_helpers: frozendict[RegimeName, frozenset[FunctionName]] = frozendict(
+        {}
+    ),
+    current_iid_state_inputs: frozendict[RegimeName, frozenset[StateName]] = frozendict(
         {}
     ),
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_id_class: type[DataclassInstance],
-    broadcast_variables: Mapping[RegimeName, frozenset[str]],
+    broadcast_variables: frozendict[RegimeName, frozenset[str]],
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]],
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    removed_edge_reads: Mapping[
-        RegimeName, Mapping[str, tuple[RegimeName, ...]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ],
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    removed_edge_reads: frozendict[
+        RegimeName, frozendict[str, tuple[RegimeName, ...]]
     ] = frozendict({}),
-    declared_function_regimes: Mapping[RegimeName, UserRegime] | None = None,
-    generated_function_names: Mapping[RegimeName, frozenset[FunctionName]] = frozendict(
+    declared_function_regimes: frozendict[RegimeName, UserRegime] | None = None,
+    generated_function_names: frozendict[
+        RegimeName, frozenset[FunctionName]
+    ] = frozendict({}),
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]] = frozendict(
         {}
     ),
-    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]] = frozendict({}),
     shock_node_states: frozenset[StateName] = frozenset(),
 ) -> None:
     """Validate model constructor inputs.
@@ -531,8 +537,7 @@ def validate_model_inputs(
     error_messages.extend(path_segment_name_errors(kind="Regime", names=user_regimes))
 
     # Assume all items in regimes are lcm.Regime instances beyond this point
-    terminal_regimes = [name for name in user_regimes if laws[name].terminal]
-    if len(terminal_regimes) < 1:
+    if not any(laws[name].terminal for name in user_regimes):
         error_messages.append("lcm.Model must have at least one terminal regime.")
 
     regime_id_fields = sorted(get_category_codes(regime_id_class))
@@ -584,15 +589,15 @@ def validate_model_inputs(
 
 def _validate_function_usage(
     *,
-    current_iid_helpers: Mapping[RegimeName, frozenset[FunctionName]],
-    user_regimes: Mapping[RegimeName, UserRegime],
-    declared_regimes: Mapping[RegimeName, UserRegime],
-    generated_function_names: Mapping[RegimeName, frozenset[FunctionName]],
+    current_iid_helpers: frozendict[RegimeName, frozenset[FunctionName]],
+    user_regimes: frozendict[RegimeName, UserRegime],
+    declared_regimes: frozendict[RegimeName, UserRegime],
+    generated_function_names: frozendict[RegimeName, frozenset[FunctionName]],
     laws: RegimeLaws,
-    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]],
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
 ) -> None:
     """Require every declared function to be read or retained for reporting.
 
@@ -600,7 +605,7 @@ def _validate_function_usage(
     edge law before horizon-dependent lowering removes dormant cases.
     """
     reads = _declared_edge_function_reads(
-        regime_names=tuple(user_regimes), declared_transitions=declared_transitions
+        regime_names=frozenset(user_regimes), declared_transitions=declared_transitions
     )
 
     errors: list[str] = []
@@ -685,8 +690,8 @@ def _validate_function_usage(
 
 def _declared_edge_function_reads(
     *,
-    regime_names: tuple[RegimeName, ...],
-    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]],
+    regime_names: frozenset[RegimeName],
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
 ) -> dict[RegimeName, set[FunctionName]]:
     """Collect reads where each declared edge callable is evaluated."""
     reads: dict[RegimeName, set[FunctionName]] = {name: set() for name in regime_names}
@@ -699,7 +704,10 @@ def _declared_edge_function_reads(
 
 
 def _reserved_age_errors(
-    *, user_regimes: Mapping[RegimeName, UserRegime], laws: RegimeLaws, ages: TimeAxis
+    *,
+    user_regimes: frozendict[RegimeName, UserRegime],
+    laws: RegimeLaws,
+    ages: TimeAxis,
 ) -> tuple[str, ...]:
     """Prevent unresolved ages from becoming runtime parameters in period mode."""
     errors: list[str] = []
@@ -746,8 +754,8 @@ def _representative_for_validation(
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> frozendict[RegimeName, UserRegime]:
     """Resolve age markers to their representatives, for solver-contract validation.
 
@@ -772,7 +780,7 @@ def _representative_for_validation(
 
 
 def _model_wide_conditioning_names(
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> frozenset[StateName]:
     """Every conditioning state read by any state-conditioned process in the model.
 
@@ -802,18 +810,20 @@ def _model_wide_conditioning_names(
 
 def _validate_all_variables_used(
     *,
-    current_iid_state_inputs: Mapping[RegimeName, frozenset[StateName]] = frozendict(
+    current_iid_state_inputs: frozendict[RegimeName, frozenset[StateName]] = frozendict(
         {}
     ),
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    broadcast_variables: Mapping[RegimeName, frozenset[str]],
+    broadcast_variables: frozendict[RegimeName, frozenset[str]],
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]],
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    removed_edge_reads: Mapping[
-        RegimeName, Mapping[str, tuple[RegimeName, ...]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ],
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    removed_edge_reads: frozendict[
+        RegimeName, frozendict[str, tuple[RegimeName, ...]]
     ] = frozendict({}),
 ) -> tuple[str, ...]:
     """Validate that all states and actions are used somewhere in each regime.
@@ -1018,7 +1028,9 @@ def _validate_all_variables_used(
                 + _removed_edge_explanation(
                     regime_name=regime_name,
                     unused=unused_variables,
-                    removed_edge_reads=removed_edge_reads.get(regime_name, {}),
+                    removed_edge_reads=removed_edge_reads.get(
+                        regime_name, frozendict()
+                    ),
                 )
             )
 
@@ -1054,7 +1066,7 @@ def _removed_edge_explanation(
     *,
     regime_name: RegimeName,
     unused: list[str],
-    removed_edge_reads: Mapping[str, tuple[RegimeName, ...]],
+    removed_edge_reads: frozendict[str, tuple[RegimeName, ...]],
 ) -> str:
     """Name the removed fixed-zero edges an unused variable was read across."""
     return "".join(
@@ -1131,10 +1143,10 @@ def _is_solve_proved_post_decision_lower_bound(
 
 def _validate_constraint_phase_invariance(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     ages: TimeAxis,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> tuple[str, ...]:
     """Reject a constraint whose dependency ancestry contains a phase-varying node.
 
@@ -1323,14 +1335,14 @@ def _remove_fixed_params_from_template(
 
 def _trim_fixed_params(
     *,
-    branch: Mapping[str, RegimeParamsTemplateNode],
+    branch: frozendict[str, RegimeParamsTemplateNode],
     prefix: tuple[str, ...],
     fixed: FlatRegimeParams,
 ) -> frozendict[str, RegimeParamsTemplateNode]:
     """Copy `branch` without the leaves whose qualified name is in `fixed`."""
     trimmed: dict[str, RegimeParamsTemplateNode] = {}
     for key, value in branch.items():
-        if isinstance(value, Mapping):
+        if isinstance(value, frozendict):
             inner = _trim_fixed_params(
                 branch=value,
                 prefix=(*prefix, key),
@@ -1562,7 +1574,7 @@ def _check_leaf(*, value: ParamsLeaf, path: str) -> None:
             _check_leaf(value=cast("ParamsLeaf", v), path=f"{path}.{k}")
         return
     if isinstance(value, SequenceLeaf):
-        for i, v in enumerate(value.data):
+        for i, v in enumerate(value.data):  # noqa: MOR004 - `SequenceLeaf.data` is a sequence
             _check_leaf(value=cast("ParamsLeaf", v), path=f"{path}[{i}]")
         return
     if isinstance(value, Array):

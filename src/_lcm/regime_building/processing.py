@@ -35,7 +35,11 @@ from jax import numpy as jnp
 lazy from dags import get_ancestors
 
 from _lcm.additive_shock_transition import AdditiveShockTransition
-from _lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
+from _lcm.certainty_equivalent import (
+    CertaintyEquivalent,
+    LinearExpectation,
+    MemberCertaintyEquivalents,
+)
 from _lcm.coarse_transition import _CoarseTransitionCell
 from _lcm.composition_actions import CompositionActionFunctionDemand
 from _lcm.constraints.dispositions import (
@@ -427,7 +431,7 @@ class PreparedModelStructure:
     composition_action_function_demand: CompositionActionFunctionDemand | None = None
     """Exact phase callback paths demanded by Full/Participating policy contexts."""
 
-    current_iid_bindings: Mapping[
+    current_iid_bindings: frozendict[
         tuple[RegimeName, Phase, ShockGroupName], ShockBinding
     ] = frozendict({})
     """Current-phase innovation bindings supplied by model authority."""
@@ -494,23 +498,25 @@ def prepare_model_structure(
     laws: RegimeLaws,
     ages: TimeAxis,
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
-    support_by_phase: Mapping[
-        str, Mapping[RegimeName, Mapping[int, tuple[RegimeName, ...]]]
+    support_by_phase: frozendict[
+        str, frozendict[RegimeName, frozendict[int, tuple[RegimeName, ...]]]
     ],
     gated_source_periods: frozendict[tuple[RegimeName, RegimeName], tuple[int, ...]],
-    declared_transitions: Mapping[RegimeName, tuple[Transition, ...]],
-    demanded_edge_laws: Mapping[RegimeName, tuple[PhaseLaw, ...]],
-    declared_edge_vocabulary: Mapping[RegimeName, EdgeVocabulary],
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = frozendict({}),
-    query_periods_by_phase: Mapping[
-        str, Mapping[RegimeName, tuple[int, ...]]
+    declared_transitions: frozendict[RegimeName, tuple[Transition, ...]],
+    demanded_edge_laws: frozendict[RegimeName, tuple[PhaseLaw, ...]],
+    declared_edge_vocabulary: frozendict[RegimeName, EdgeVocabulary],
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    original_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] = frozendict(
+        {}
+    ),
+    query_periods_by_phase: frozendict[
+        str, frozendict[RegimeName, tuple[int, ...]]
     ] = frozendict({}),
     composition_action_function_demand: CompositionActionFunctionDemand | None = None,
-    post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     | None = None,
-    broadcast_variables: Mapping[RegimeName, frozenset[StateOrActionName]]
+    broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]]
     | None = None,
 ) -> PreparedModelStructure:
     """Prepare normalized declarations and static phase graphs once.
@@ -525,19 +531,21 @@ def prepare_model_structure(
     per regime, the state names merged in from `Model(states=...)`.
     """
     raw_phase_specs = normalize_all_regime_phases(user_regimes=user_regimes, laws=laws)
-    simulation_context_periods = {
-        name: tuple(
-            sorted(
-                set(
-                    (visited_periods_by_regime or active_periods_by_regime).get(
-                        name, ()
+    simulation_context_periods = frozendict(
+        {
+            name: tuple(
+                sorted(
+                    set(
+                        (visited_periods_by_regime or active_periods_by_regime).get(
+                            name, ()
+                        )
                     )
+                    | set(query_periods_by_phase.get("simulation", {}).get(name, ()))
                 )
-                | set(query_periods_by_phase.get("simulation", {}).get(name, ()))
             )
-        )
-        for name in user_regimes
-    }
+            for name in user_regimes
+        }
+    )
     age_normalization = normalize_age_specialization(
         user_regimes=user_regimes,
         phased_specs=raw_phase_specs,
@@ -722,14 +730,18 @@ def prepare_regime_builder(
         solution_reachability=reachability.solution,
         simulation_reachability=reachability.simulation,
     )
-    solve_nested_transitions = {
-        regime_name: _extract_phase_transitions(phase_slice=spec.solution)
-        for regime_name, spec in specs.items()
-    }
-    simulate_nested_transitions = {
-        regime_name: _extract_phase_transitions(phase_slice=spec.simulation)
-        for regime_name, spec in specs.items()
-    }
+    solve_nested_transitions = frozendict(
+        {
+            regime_name: _extract_phase_transitions(phase_slice=spec.solution)
+            for regime_name, spec in specs.items()
+        }
+    )
+    simulate_nested_transitions = frozendict(
+        {
+            regime_name: _extract_phase_transitions(phase_slice=spec.simulation)
+            for regime_name, spec in specs.items()
+        }
+    )
     _fail_if_collective_regime_targets_unsupported(
         user_regimes=user_regimes,
         laws=laws,
@@ -1173,7 +1185,7 @@ def _without_undemanded_composition_action_helpers(
 
 def _ordinary_query_helper_roots(
     *, regime_name: RegimeName, user_regime: FinalizedUserRegime, laws: RegimeLaws
-) -> Mapping[Phase, tuple[UserFunction, ...]]:
+) -> frozendict[Phase, tuple[UserFunction, ...]]:
     """Protect helpers read by valuation, reports, laws and incoming edge callbacks."""
     return frozendict(
         {
@@ -1191,7 +1203,7 @@ def _ordinary_query_helper_roots(
 
 def _value_template_bytes(
     *,
-    state_grids: Mapping[StateName, Grid],
+    state_grids: frozendict[StateName, Grid],
 ) -> int:
     """Return the bytes of a regime's value template, the planner's footprint weight.
 
@@ -1266,7 +1278,7 @@ class _PreparedCanonicalSolution:
 
     solution: _PreparedSolutionPhase
     invariant_bindings: tuple[StateName, ...]
-    gated_continuations: Mapping[RegimeName, GatedContinuationSchedule]
+    gated_continuations: frozendict[RegimeName, GatedContinuationSchedule]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1292,7 +1304,7 @@ class _CanonicalRegimeBuilder:
     ages: TimeAxis
     """The AgeGrid for the model."""
 
-    current_iid_bindings: Mapping[
+    current_iid_bindings: frozendict[
         tuple[RegimeName, Phase, ShockGroupName], ShockBinding
     ] = frozendict({})
     """Model-owned innovation declarations by consumer and phase."""
@@ -1379,12 +1391,12 @@ class _CanonicalRegimeBuilder:
     regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]]
     """Immutable mapping of regime names to the periods in which they are active."""
 
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None
     original_periods_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Actual original occupants, distinct from stored Full and final actors."""
     """Actual Full roots; query-only contexts are retained without publication."""
 
-    query_periods_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]]
+    query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]]
     """Additional actual Q/F periods for each query phase."""
 
     representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime]
@@ -1427,8 +1439,8 @@ class _CanonicalRegimeBuilder:
         self,
         *,
         regime_name: RegimeName,
-        gated_continuations_by_source: Mapping[
-            RegimeName, Mapping[RegimeName, GatedContinuationSchedule]
+        gated_continuations_by_source: frozendict[
+            RegimeName, frozendict[RegimeName, GatedContinuationSchedule]
         ],
         scalar_query_models: frozendict[RegimeName, ScalarEGMQueryModel] | None,
         dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None,
@@ -1687,8 +1699,8 @@ class _CanonicalRegimeBuilder:
     def __call__(
         self,
         *,
-        gated_continuations_by_source: Mapping[
-            RegimeName, Mapping[RegimeName, GatedContinuationSchedule]
+        gated_continuations_by_source: frozendict[
+            RegimeName, frozendict[RegimeName, GatedContinuationSchedule]
         ],
     ) -> frozendict[RegimeName, Regime]:
         """Build every regime's canonical form, gated continuations included.
@@ -1750,20 +1762,21 @@ class _CanonicalRegimeBuilder:
             law.gated_edges for law in self.laws.values()
         ):
             return _with_declared_continuation_reads(
-                canonical_regimes=canonical_regimes, solution_builds=solution_builds
+                canonical_regimes=frozendict(canonical_regimes),
+                solution_builds=frozendict(solution_builds),
             )
         return self._finish_model_reads(
-            canonical_regimes=canonical_regimes,
-            solution_builds=solution_builds,
-            simulation_builds=simulation_builds,
+            canonical_regimes=frozendict(canonical_regimes),
+            solution_builds=frozendict(solution_builds),
+            simulation_builds=frozendict(simulation_builds),
         )
 
     def _finish_model_reads(
         self,
         *,
-        canonical_regimes: dict[RegimeName, Regime],
-        solution_builds: Mapping[RegimeName, _SolutionBuild],
-        simulation_builds: Mapping[RegimeName, _SimulationBuild],
+        canonical_regimes: frozendict[RegimeName, Regime],
+        solution_builds: frozendict[RegimeName, _SolutionBuild],
+        simulation_builds: frozendict[RegimeName, _SimulationBuild],
     ) -> frozendict[RegimeName, Regime]:
         """Install the original identity/read/composition_action declarations."""
         declared = _with_declared_continuation_reads(
@@ -2248,8 +2261,8 @@ def _nbegm_finite_query_spec(
 def _with_nbegm_nested_role_models(
     *,
     model: NBEGMQueryModel,
-    functions_by_period: Mapping[int, EconFunctionsMapping],
-    declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
+    functions_by_period: frozendict[int, EconFunctionsMapping],
+    declarations_by_period: frozendict[int, frozendict[FunctionName, UserFunction]],
 ) -> NBEGMQueryModel:
     """Attach only the actual nested role models selected by canonical authority."""
     if model.authority.finite_outer is not None:
@@ -2284,7 +2297,7 @@ def _nbegm_query_function_pools(
     EconFunction,
     tuple[int, ...],
     frozendict[int, EconFunctionsMapping],
-    dict[int, Mapping[FunctionName, UserFunction]],
+    frozendict[int, frozendict[FunctionName, UserFunction]],
 ]:
     """Process each declaration once and resolve its canonical active-period pools."""
     template = processor.regime_to_params_template[name]
@@ -2319,13 +2332,15 @@ def _nbegm_query_function_pools(
             for period in periods
         }
     )
-    declarations_by_period = {
-        period: cast(
-            "Mapping[FunctionName, UserFunction]",
-            resolve_periodized_nodes(mapping=phase.functions, period=period),
-        )
-        for period in periods
-    }
+    declarations_by_period = frozendict(
+        {
+            period: cast(
+                "frozendict[FunctionName, UserFunction]",
+                resolve_periodized_nodes(mapping=phase.functions, period=period),
+            )
+            for period in periods
+        }
+    )
     return functions, aggregator, periods, by_period, declarations_by_period
 
 
@@ -2433,8 +2448,8 @@ def _nbegm_evaluated_query_predicates(
 
 def _with_declared_continuation_reads(
     *,
-    canonical_regimes: dict[RegimeName, Regime],
-    solution_builds: Mapping[RegimeName, _SolutionBuild],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    solution_builds: frozendict[RegimeName, _SolutionBuild],
 ) -> frozendict[RegimeName, Regime]:
     """Let every continuation source declare the leaves it reads.
 
@@ -2461,8 +2476,9 @@ def _with_declared_continuation_reads(
         if build.solver.required_continuation_keys
     }
     if not demanding:
-        return frozendict(canonical_regimes)
+        return canonical_regimes
     published_specs = _published_continuation_specs(canonical_regimes=canonical_regimes)
+    declared_regimes = dict(canonical_regimes)
     for regime_name, build in demanding.items():
         declared = build.solver.declare_continuation_reads(
             kernels=build.kernels,
@@ -2482,13 +2498,13 @@ def _with_declared_continuation_reads(
             regime_name=regime_name, solver=build.solver, kernels=build.kernels
         )
         regime = canonical_regimes[regime_name]
-        canonical_regimes[regime_name] = dataclass_replace(
+        declared_regimes[regime_name] = dataclass_replace(
             regime,
             solution=dataclass_replace(
                 regime.solution, period_kernels=declared.period_kernels
             ),
         )
-    return frozendict(canonical_regimes)
+    return frozendict(declared_regimes)
 
 
 def _fail_if_a_declaration_moved_more_than_the_kernels(
@@ -2630,7 +2646,7 @@ def _fail_if_declaring_kernels_carry_an_engine_produced_continuation(
 
 
 def _gated_continuation_specs(
-    *, canonical_regimes: Mapping[RegimeName, Regime], ages: TimeAxis
+    *, canonical_regimes: frozendict[RegimeName, Regime], ages: TimeAxis
 ) -> frozendict[RegimeName, frozendict[RegimeName, GatedContinuationSchedule]]:
     """Read each gated source's per-target continuation spec off its edges.
 
@@ -2695,8 +2711,8 @@ def _gated_continuation_specs(
 
 def _attach_gated_edge_folds(
     *,
-    canonical_regimes: Mapping[RegimeName, Regime],
-    gated_source_periods: Mapping[tuple[RegimeName, RegimeName], tuple[int, ...]],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    gated_source_periods: frozendict[tuple[RegimeName, RegimeName], tuple[int, ...]],
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
@@ -3144,7 +3160,7 @@ def _fail_if_collective_regime_targets_unsupported(
     *,
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    nested_transitions_by_regime: Mapping[RegimeName, _TransitionBundles],
+    nested_transitions_by_regime: frozendict[RegimeName, _TransitionBundles],
 ) -> None:
     """Reject regime transitions mixing collective and mismatched members.
 
@@ -3207,7 +3223,7 @@ def _fail_if_gated_edges_invalid(
     representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
-    gated_source_periods: Mapping[tuple[RegimeName, RegimeName], tuple[int, ...]],
+    gated_source_periods: frozendict[tuple[RegimeName, RegimeName], tuple[int, ...]],
 ) -> None:
     """Validate every `gated_edges` declaration against the other regimes.
 
@@ -3691,9 +3707,9 @@ def _state_handoff_errors(
     *,
     phase_name: PhaseName,
     phase_reachability: PhaseReachability,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
     ages: TimeAxis,
-    broadcast_variables: Mapping[RegimeName, frozenset[StateOrActionName]],
+    broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]],
 ) -> tuple[str, ...]:
     """Return errors for target states without a valid retained-edge handoff.
 
@@ -3825,8 +3841,8 @@ def _state_handoff_errors(
 def _fail_if_a_law_reads_a_draw_the_edge_lacks(
     *,
     source_regime_name: RegimeName,
-    reads_by_law: Mapping[str, frozenset[str]],
-    state_grids: Mapping[RegimeName, Mapping[StateName, Grid]],
+    reads_by_law: frozendict[str, frozenset[str]],
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     source_draws: Collection[tuple[RegimeName, StateName]],
 ) -> None:
     """Refuse a state law that reads `next_<state>` where the edge has none.
@@ -3898,7 +3914,7 @@ def _rouwenhorst_node_mismatch_error(
 
 def _solve_laws_agree(
     *,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
     source: RegimeName,
     target: RegimeName,
     state_name: StateName,
@@ -4002,7 +4018,7 @@ def _has_valid_state_handoff(
 
 
 def _published_continuation_specs(
-    *, canonical_regimes: Mapping[RegimeName, Regime]
+    *, canonical_regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, ContinuationSpec]:
     """Return the continuation each regime publishes, keyed by regime name."""
     return frozendict(
@@ -4039,7 +4055,7 @@ def _continuation_demands(
 def _fail_if_a_continuation_demand_is_unmet(
     *,
     demands: tuple[tuple[RegimeName, RegimeName, ArtifactKey], ...],
-    canonical_regimes: Mapping[RegimeName, Regime],
+    canonical_regimes: frozendict[RegimeName, Regime],
     user_regimes: frozendict[RegimeName, UserRegime],
 ) -> None:
     """Refuse a model whose continuation target cannot serve its parent.
@@ -4333,7 +4349,7 @@ def _solver_with_query_authority(
 def _prepare_solution_phase(
     *,
     query_periods: tuple[int, ...] = (),
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
     user_regimes: frozendict[RegimeName, UserRegime],
@@ -4364,9 +4380,7 @@ def _prepare_solution_phase(
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
-    certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
-    | None,
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     solver: Solver,
     continuation_demanded: bool,
     has_taste_shocks: bool,
@@ -4376,8 +4390,8 @@ def _prepare_solution_phase(
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
     action_partitions: int = 1,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
-    gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
+    post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
+    gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
     ),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
@@ -4475,7 +4489,7 @@ def _prepare_solution_phase(
 def _prepare_numerical_solution_phase(
     *,
     query_periods: tuple[int, ...] = (),
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
     user_regimes: frozendict[RegimeName, UserRegime],
@@ -4506,9 +4520,7 @@ def _prepare_numerical_solution_phase(
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
-    certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
-    | None,
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     solver: Solver,
     continuation_demanded: bool,
     has_taste_shocks: bool,
@@ -4518,8 +4530,8 @@ def _prepare_numerical_solution_phase(
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
     action_partitions: int = 1,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
-    gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
+    post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
+    gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
     ),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
@@ -5171,7 +5183,7 @@ def _finish_solution_phase(
 def _simulated_periods(
     *,
     phase_reachability: PhaseReachability,
-    regimes_to_active_periods: Mapping[RegimeName, tuple[int, ...]],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
 ) -> frozendict[RegimeName, tuple[int, ...]]:
     """Per regime, the active periods at which the simulate graph holds it."""
     return frozendict(
@@ -5190,7 +5202,7 @@ def _is_zero_node_regime(
     *,
     law: RegimeLaw,
     regime_name: RegimeName,
-    regimes_to_active_periods: Mapping[RegimeName, tuple[int, ...]],
+    regimes_to_active_periods: frozendict[RegimeName, tuple[int, ...]],
 ) -> bool:
     """Whether `regime_name` is nonterminal and no required problem solves it."""
     return not law.terminal and not regimes_to_active_periods[regime_name]
@@ -5451,7 +5463,7 @@ class _TerminalCarryPeriodKernel:
 def _supplied_edge_kwargs(
     *,
     edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None,
-) -> frozendict[ReferenceName, Mapping[RegimeName, FloatND]]:
+) -> frozendict[ReferenceName, frozendict[RegimeName, FloatND]]:
     """Relay the optional edge argument only when the caller supplied it.
 
     The solve loop passes `edge_regime_to_V_arr` to a source with gated edges
@@ -5460,7 +5472,7 @@ def _supplied_edge_kwargs(
     does not declare it is called exactly as the solve loop would have called
     it directly.
     """
-    kwargs: dict[ReferenceName, Mapping[RegimeName, FloatND]] = {}
+    kwargs: dict[ReferenceName, frozendict[RegimeName, FloatND]] = {}
     if edge_regime_to_V_arr is not None:
         kwargs["edge_regime_to_V_arr"] = edge_regime_to_V_arr
     return frozendict(kwargs)
@@ -5746,7 +5758,7 @@ def _share_finite_nbegm_policy_floor(
 
 def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     *,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     query_periods: tuple[int, ...] = (),
     acting_periods: tuple[int, ...] = (),
     spec: PhasedRegimeSpec,
@@ -5783,13 +5795,11 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     replay_unsupported: bool,
     has_taste_shocks: bool,
     solver: Solver,
-    certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
-    | None,
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
-    gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
+    post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
+    gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
     ),
     invariant_bindings: tuple[StateName, ...] = (),
@@ -5889,9 +5899,10 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         sorted(set(simulated_periods[regime_name]) | set(query_periods))
     )
     carried_only = spec.carried_only_state_names
-    decision_functions = dict(spec.simulation.functions) | {
-        name: spec.solution.functions[name] for name in carried_only
-    }
+    decision_functions = frozendict(
+        dict(spec.simulation.functions)
+        | {name: spec.solution.functions[name] for name in carried_only}
+    )
     flat_param_names = _engine_flat_param_names(
         regime_params_template=regime_params_template,
         granular_param_expansions=granular_param_expansions,
@@ -6758,9 +6769,9 @@ class _PhaseFunctionPartition:
 def _partition_phase_functions(
     *,
     nested_transitions: _TransitionBundles,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
-    state_transitions: Mapping[StateName, _PhaseStateTransition],
+    state_transitions: frozendict[StateName, _PhaseStateTransition],
     variables: Variables,
 ) -> _PhaseFunctionPartition:
     """Split a phase's functions into the four groups processed differently.
@@ -6856,21 +6867,21 @@ def _partition_phase_functions(
 def _process_regime_core(
     *,
     source_regime_name: RegimeName,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
     evaluated_constraint_names: frozenset[FunctionName],
     koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None,
     objective_aggregator: UserFunction | None,
-    state_transitions: Mapping[StateName, _PhaseStateTransition],
-    markov_draw_laws: Mapping[StateName, StochasticTransition],
-    joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition]],
+    state_transitions: frozendict[StateName, _PhaseStateTransition],
+    markov_draw_laws: frozendict[StateName, StochasticTransition],
+    joint_transitions: frozendict[RegimeName, frozendict[str, JointTransition]],
     nested_transitions: _TransitionBundles,
     all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
     variables: Variables,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
+    post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
     phase_reachability: PhaseReachability,
     phase_name: PhaseName,
     scalar_query_model: ScalarEGMQueryModel
@@ -7167,7 +7178,7 @@ def _process_regime_core(
     # persisted, because the target has no axis to store it on.
     reads_by_law = _reads_by_target_law(
         flat_nested_transitions=flat_nested_transitions,
-        functions=processed_functions,
+        functions=frozendict(processed_functions),
         continuation_targets=continuation_targets,
     )
     source_draw_grids = _source_draws_read_by_target_laws(
@@ -7175,16 +7186,18 @@ def _process_regime_core(
         reads_by_law=reads_by_law,
         # `state_grids` only enumerates the source's states; the law comes from
         # `all_grids`, which carries the active phase's declaration of each one.
-        source_random_grids={
-            state: all_grids[source_regime_name][state]
-            for state, grid in state_grids[source_regime_name].items()
-            if (
-                state in carried_processes
-                and isinstance(grid, _ContinuousStochasticProcess)
-            )
-            or state in markov_draw_laws
-        }
-        | dict(post_decision_shocks),
+        source_random_grids=frozendict(
+            {
+                state: all_grids[source_regime_name][state]
+                for state, grid in state_grids[source_regime_name].items()
+                if (
+                    state in carried_processes
+                    and isinstance(grid, _ContinuousStochasticProcess)
+                )
+                or state in markov_draw_laws
+            }
+            | dict(post_decision_shocks)
+        ),
         state_grids=state_grids,
     )
     _fail_if_a_law_reads_a_draw_the_edge_lacks(
@@ -7255,7 +7268,7 @@ def _process_regime_core(
     transition_plans = _build_transition_plans(
         source_regime_name=source_regime_name,
         transitions=transitions,
-        processed_functions=processed_functions,
+        processed_functions=frozendict(processed_functions),
         all_grids=all_grids,
         entered_processes=frozenset(entered_process_grids),
         explicit_entry_processes=frozenset(split_entry_process_grids),
@@ -7264,7 +7277,7 @@ def _process_regime_core(
         ),
         joint_transitions=joint_transitions,
         phase_name=phase_name,
-        original_lottery_layouts=original_lottery_layouts,
+        original_lottery_layouts=frozendict(original_lottery_layouts),
         source_draws=frozenset(source_draw_grids),
         post_decision_shocks=post_decision_shocks,
     )
@@ -7331,10 +7344,10 @@ def _process_regime_core(
 
 def _process_joint_transitions(
     *,
-    joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition]],
+    joint_transitions: frozendict[RegimeName, frozendict[str, JointTransition]],
     processed_functions: dict[str, EconFunction],
     regime_params_template: RegimeParamsTemplate,
-    flat_grids: Mapping[str, Grid],
+    flat_grids: frozendict[str, Grid],
 ) -> tuple[str, ...]:
     """Compile joint kernels into target-local DAG nodes and output laws.
 
@@ -7350,7 +7363,7 @@ def _process_joint_transitions(
             node_annotation = _joint_node_annotation(
                 kernel_name=kernel_name,
                 kernel=kernel,
-                functions=processed_functions,
+                functions=frozendict(processed_functions),
             )
 
             support_provider = (
@@ -7394,10 +7407,10 @@ def _process_joint_transitions(
 
 def _source_draws_read_by_target_laws(
     *,
-    flat_nested_transitions: Mapping[str, UserFunction],
-    reads_by_law: Mapping[str, frozenset[str]],
-    source_random_grids: Mapping[StateName, Grid],
-    state_grids: Mapping[RegimeName, Mapping[StateName, Grid]],
+    flat_nested_transitions: frozendict[str, UserFunction],
+    reads_by_law: frozendict[str, frozenset[str]],
+    source_random_grids: frozendict[StateName, Grid],
+    state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
 ) -> frozendict[tuple[RegimeName, StateName], Grid]:
     """Find the source's random states whose draw a law toward a non-carrier reads.
 
@@ -7429,11 +7442,11 @@ def _source_draws_read_by_target_laws(
 def _add_source_draw_functions(
     *,
     processed_functions: dict[str, EconFunction],
-    source_draw_grids: Mapping[tuple[RegimeName, StateName], Grid],
-    source_grids: Mapping[StateOrActionName, Grid],
-    markov_draw_laws: Mapping[StateName, StochasticTransition],
+    source_draw_grids: frozendict[tuple[RegimeName, StateName], Grid],
+    source_grids: frozendict[StateOrActionName, Grid],
+    markov_draw_laws: frozendict[StateName, StochasticTransition],
     regime_params_template: RegimeParamsTemplate,
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
+    post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
 ) -> tuple[str, ...]:
     """Add each transition-local draw's node axis, support and weights.
 
@@ -7487,8 +7500,8 @@ def _add_source_draw_functions(
 
 def _reads_by_target_law(
     *,
-    flat_nested_transitions: Mapping[str, UserFunction],
-    functions: Mapping[str, UserFunction],
+    flat_nested_transitions: frozendict[str, UserFunction],
+    functions: frozendict[str, UserFunction],
     continuation_targets: Collection[RegimeName],
 ) -> frozendict[str, frozenset[str]]:
     """Collect the names each law toward a continuation target reads.
@@ -7505,7 +7518,7 @@ def _reads_by_target_law(
 
 
 def _names_read_by(
-    *, roots: Iterable[UserFunction], functions: Mapping[str, UserFunction]
+    *, roots: Iterable[UserFunction], functions: frozendict[str, UserFunction]
 ) -> frozenset[str]:
     """Collect every argument name `roots` read, through `functions`."""
     reads: set[str] = set()
@@ -7567,7 +7580,7 @@ def _joint_node_annotation(
     *,
     kernel_name: str,
     kernel: JointTransition,
-    functions: Mapping[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> str:
     """Return the common annotation under which the output DAG reads a node.
 
@@ -7633,16 +7646,16 @@ def _build_transition_plans(
     *,
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
-    processed_functions: Mapping[str, UserFunction],
+    processed_functions: frozendict[str, UserFunction],
     all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
     entered_processes: frozenset[tuple[RegimeName, ProcessName]],
     explicit_entry_processes: frozenset[tuple[RegimeName, ProcessName]],
     support_index_processes: frozenset[tuple[RegimeName, ProcessName]],
-    joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition]],
+    joint_transitions: frozendict[RegimeName, frozendict[str, JointTransition]],
     phase_name: PhaseName,
-    original_lottery_layouts: Mapping[str, OriginalLotteryLayout] = frozendict({}),
+    original_lottery_layouts: frozendict[str, OriginalLotteryLayout] = frozendict({}),
     source_draws: frozenset[tuple[RegimeName, ProcessName]] = frozenset(),
-    post_decision_shocks: Mapping[StateName, _IIDProcess] = frozendict({}),
+    post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
 ) -> TargetTransitionPlans:
     """Lower ordinary and joint declarations into complete target-edge plans.
 
@@ -7877,7 +7890,7 @@ def _build_transition_plans(
 
 def _process_next_regime_cells(
     *,
-    next_regime_cells_by_target: Mapping[
+    next_regime_cells_by_target: frozendict[
         RegimeName, UserFunction | _CoarseTransitionCell
     ],
     edge_params_template: EdgeParamsTemplate,
@@ -7972,12 +7985,12 @@ def _build_validation_regime_transition_probs(
     enable_jit: bool,
 ) -> RegimeTransitionFunction:
     """Build a validation function that retains every declared target cell."""
-    if not isinstance(declared_regime_transition, Mapping):
+    if not isinstance(declared_regime_transition, frozendict):
         return compute_regime_transition_probs
 
     _, declared_cells = _process_next_regime_cells(
         next_regime_cells_by_target=cast(
-            "Mapping[RegimeName, UserFunction | _CoarseTransitionCell]",
+            "frozendict[RegimeName, UserFunction | _CoarseTransitionCell]",
             declared_regime_transition,
         ),
         edge_params_template=edge_params_template,
@@ -8046,7 +8059,7 @@ def _wrap_transitions(
 
 def _get_stochastic_transition_names(
     *,
-    state_transitions: Mapping[StateName, _PhaseStateTransition],
+    state_transitions: frozendict[StateName, _PhaseStateTransition],
     variables: Variables,
 ) -> frozenset[TransitionFunctionName]:
     """Compute stochastic transition names from one phase's state transitions.
@@ -8144,9 +8157,9 @@ def _rename_params_to_qnames(
 
     # Per-target keys are qnames (`<target>__<func>`) addressing a nested
     # template branch; walk the tree path instead of subscripting directly.
-    branch: Mapping[str, RegimeParamsTemplateNode] = regime_params_template
+    branch: frozendict[str, RegimeParamsTemplateNode] = regime_params_template
     for part in tree_path_from_qname(names_key if names_key is not None else param_key):
-        branch = cast("Mapping[str, RegimeParamsTemplateNode]", branch[part])
+        branch = cast("frozendict[str, RegimeParamsTemplateNode]", branch[part])
     # Rename only the parameters this law actually reads. The template branch of a
     # `Phased` state transition holds the union of both phases' parameters, so a law
     # that takes none of its own must not be stamped with one the other phase
@@ -8217,7 +8230,7 @@ def _granular_param_expansions(
     *,
     nested_transitions_by_phase: tuple[_TransitionBundles, ...],
     regime_params_template: RegimeParamsTemplate,
-    declaration_param_expansions: Mapping[FunctionName, tuple[str, ...]],
+    declaration_param_expansions: frozendict[FunctionName, tuple[str, ...]],
 ) -> frozendict[FunctionName, tuple[str, ...]]:
     """Map each coarse-template law key to its granular qname prefixes.
 
@@ -8250,7 +8263,7 @@ def _granular_param_expansions(
 def _declaration_param_expansions(
     *,
     source_regime_name: RegimeName,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
     all_regime_names: frozenset[RegimeName],
     regime_params_template: RegimeParamsTemplate,
 ) -> frozendict[FunctionName, tuple[str, ...]]:
@@ -8323,7 +8336,7 @@ def _fail_if_a_markov_law_names_a_continuous_state(
     *,
     func_name: TransitionFunctionName,
     grid: Grid,
-    state_transitions: Mapping[StateName, _PhaseStateTransition],
+    state_transitions: frozendict[StateName, _PhaseStateTransition],
     source_regime_name: RegimeName,
 ) -> None:
     """Reject a `StochasticTransition` law written for a state with a continuous grid.
@@ -8423,7 +8436,7 @@ def _process_family(grid: _ContinuousStochasticProcess) -> Family:
 def _validate_conditioning_codes_agree_across_regimes(
     *,
     on: StateName,
-    all_grids: Mapping[RegimeName, Mapping[StateOrActionName, Grid]],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
 ) -> None:
     """Require one category-to-code map for the conditioning state, model-wide.
 
@@ -8507,8 +8520,8 @@ def _validate_conditioned_grid_is_fixed(
 
 def _validate_all_conditioned_processes(
     *,
-    all_grids: Mapping[RegimeName, Mapping[StateOrActionName, Grid]],
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
 ) -> None:
     """Check every state-conditioned declaration in the model.
 
@@ -8542,8 +8555,8 @@ def _validate_all_conditioned_processes(
 
 def _validate_simulation_conditioning_codes(
     *,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
-    all_grids: Mapping[RegimeName, Mapping[StateOrActionName, Grid]],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
 ) -> None:
     """Require model-wide conditioning codes for state-conditioned simulation laws.
 
@@ -8567,7 +8580,7 @@ def _validate_conditioned_process(
     name: ProcessName,
     grid: _ContinuousStochasticProcess,
     sc: StateConditioned,
-    grids: Mapping[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[DiscreteGrid, Family]:
     """Structural checks on one state-conditioned declaration.
 
@@ -8597,7 +8610,7 @@ def _get_conditioned_weights_func(
     name: ProcessName,
     grid: _ContinuousStochasticProcess,
     sc: StateConditioned,
-    grids: Mapping[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> Callable[..., FloatND]:
     """Build the direct-CDF weights function for a state-conditioned process.
 
@@ -8652,7 +8665,7 @@ def _get_weights_func_for_process(
     *,
     name: str,
     grid: _ContinuousStochasticProcess,
-    grids: Mapping[StateOrActionName, Grid] = frozendict({}),
+    grids: frozendict[StateOrActionName, Grid] = frozendict({}),
     clip_coordinate: bool = False,
     source_grid: Grid | None = None,
 ) -> Callable[..., FloatND]:
@@ -9733,7 +9746,7 @@ def _co_map_state_names(
 
 def _counts_raise_landings(
     *,
-    gated_continuations: Mapping[RegimeName, GatedContinuationSchedule],
+    gated_continuations: frozendict[RegimeName, GatedContinuationSchedule],
 ) -> bool:
     """Return whether the source counts its raise-rule landings inside the kernel.
 
@@ -9775,7 +9788,7 @@ def _lottery_contraction_source(
 
 def _current_shock_names(
     *,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding],
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding],
     has_composition_action: bool = True,
 ) -> frozenset[ReferenceName]:
     """Return the regime's current shocks a query binds after building its tables.
@@ -9887,9 +9900,7 @@ def _build_Q_and_F_per_period(
     flat_param_names: frozenset[QualifiedName],
     koopmans_aggregator: EconFunction,
     objective_aggregator: EconFunction | None = None,
-    certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
-    | None,
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     period_to_regime_v_interp: (
         frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
@@ -9897,7 +9908,7 @@ def _build_Q_and_F_per_period(
     members: tuple[str, ...],
     continuation_functions: EconFunctionsMapping | None = None,
     grid_schedule: AgeGridSchedule | None = None,
-    gated_continuations: Mapping[RegimeName, GatedContinuationSchedule] = (
+    gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
     ),
     count_raise_landings: bool = False,

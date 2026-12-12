@@ -7,7 +7,6 @@ can go, or how a gated target routes, reads it from the law keyed by source
 regime name.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -40,7 +39,7 @@ type DecomposedTransition = (
     | StochasticTransition
     | Phased
     | ByAge
-    | Mapping[RegimeName, StochasticTransition | UserFunction | Phased]
+    | frozendict[RegimeName, StochasticTransition | UserFunction | Phased]
     | None
 )
 
@@ -88,7 +87,7 @@ class RegimeLaw:
         return _engine_view(self.transition)
 
 
-type RegimeLaws = Mapping[RegimeName, RegimeLaw]
+type RegimeLaws = frozendict[RegimeName, RegimeLaw]
 
 type RegimeLawDeclaration = (
     RegimeName
@@ -97,7 +96,7 @@ type RegimeLawDeclaration = (
     | UserFunction
     | StochasticTransition
     | Phased
-    | Mapping[RegimeName, StochasticTransition | UserFunction | Phased]
+    | frozendict[RegimeName, StochasticTransition | UserFunction | Phased]
     | None
 )
 
@@ -107,7 +106,7 @@ type RegimeLawDeclaration = (
 def bind_regime_law(
     transition: RegimeLawDeclaration,
     *,
-    gated_edges: Mapping[RegimeName, GatedEdge] = frozendict({}),
+    gated_edges: frozendict[RegimeName, GatedEdge] = frozendict({}),
 ) -> RegimeLaw:
     """Validate a source's law and attach the gated edges that apply to it.
 
@@ -165,7 +164,7 @@ def _named_targets(transition: RegimeTransitionLaw) -> frozenset[RegimeName] | N
         transition, _SupportedDeterministicTransition | _SupportedStochasticTransition
     ):
         return frozenset(transition.targets)
-    return frozenset(transition) if isinstance(transition, Mapping) else None
+    return frozenset(transition) if isinstance(transition, frozendict) else None
 
 
 def _engine_view(transition: RegimeTransitionLaw) -> DecomposedTransition:

@@ -520,7 +520,7 @@ class _ClosureArguments(TypedDict, closed=True):
     kept: frozendict[RegimeName, frozenset[StateOrActionName]]
     all_regime_names: frozenset[RegimeName]
     ages: AgeGrid
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]]
     visited_periods_by_regime: None
     targets_by_phase: None
 

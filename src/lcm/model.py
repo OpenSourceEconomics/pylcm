@@ -1762,14 +1762,16 @@ class Model:
             visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             removed_edge_reads=prepared_graph.removed_edge_reads,
             declared_function_regimes=declared_function_regimes,
-            generated_function_names={
-                regime_name: frozenset(
-                    name
-                    for name, split in self._fixed_component_splits.items()
-                    if regime_name in split.grids
-                )
-                for regime_name in self._user_regimes
-            },
+            generated_function_names=frozendict(
+                {
+                    regime_name: frozenset(
+                        name
+                        for name, split in self._fixed_component_splits.items()
+                        if regime_name in split.grids
+                    )
+                    for regime_name in self._user_regimes
+                }
+            ),
             declared_transitions=self._declared_transitions,
             shock_node_states=self._node_state_names,
         )
@@ -1834,10 +1836,12 @@ class Model:
             post_decision_shocks=post_decision_shock_processes,
             # The pruning candidates combine state and action names. Only the
             # model state slot establishes a state's diagnostic provenance.
-            broadcast_variables={
-                regime_name: names.intersection(factored_states)
-                for regime_name, names in broadcast_variables.items()
-            },
+            broadcast_variables=frozendict(
+                {
+                    regime_name: names.intersection(factored_states)
+                    for regime_name, names in broadcast_variables.items()
+                }
+            ),
         )
         self._query_periods_by_phase = prepared_structure.query_periods_by_phase
         self.reachability = dataclasses.replace(

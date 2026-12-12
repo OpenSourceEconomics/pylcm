@@ -63,7 +63,7 @@ type StateDeclaration = (
 
 def bind_fixed_process_laws(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     fixed_params: UserParams,
 ) -> tuple[frozendict[RegimeName, UserRegime], UserParams, frozenset[str]]:
     """Bake `fixed_params` entries naming a process's law into that process.
@@ -99,7 +99,7 @@ def bind_fixed_process_laws(
     bound_regimes = {
         regime_name: _bind_regime(
             user_regime=user_regime,
-            regime_values=bound_values.get(regime_name, {}),
+            regime_values=bound_values.get(regime_name, frozendict()),
         )
         for regime_name, user_regime in user_regimes.items()
     }
@@ -121,9 +121,11 @@ def bind_fixed_process_laws(
 
 def _resolve_process_law_params(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    params_flat: Mapping[QualifiedName, UserParamsLeaf],
-) -> tuple[dict[RegimeName, dict[StateName, dict[str, float]]], set[str]]:
+    user_regimes: frozendict[RegimeName, UserRegime],
+    params_flat: frozendict[QualifiedName, UserParamsLeaf],
+) -> tuple[
+    frozendict[RegimeName, frozendict[StateName, frozendict[str, float]]], set[str]
+]:
     """Resolve every runtime process parameter against the user's `fixed_params`.
 
     The slots come from the regimes as declared, before any binding: binding only
@@ -170,9 +172,11 @@ def _resolve_process_law_params(
                     slot_owner[regime_name, slot] = (state_name, param_name)
                     consumed.add(candidates[0])
 
+    collected = frozendict({k: frozendict(v) for k, v in raw.items()})
+    owners = frozendict(slot_owner)
     # A varying leaf is rejected before the boundary cast, which speaks to the
     # dtype contract rather than to the process's own one-number-per-field law.
-    _fail_if_any_process_law_field_varies(raw=raw, slot_owner=slot_owner)
+    _fail_if_any_process_law_field_varies(raw=collected, slot_owner=owners)
 
     # The same boundary cast every other fixed parameter goes through, so a
     # process law has one dtype and leaf-type contract rather than a second one.
@@ -180,13 +184,10 @@ def _resolve_process_law_params(
     # Every slot is a law coefficient, so an integer becomes a float here, before
     # any integer range check could apply to it.
     canonical = cast_params_to_canonical_dtypes(
-        cast(
-            "FlatParams",
-            frozendict({k: frozendict(v) for k, v in raw.items()}),
-        ),
+        cast("FlatParams", collected),
         roles={
             qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
-            for regime_name, slot in slot_owner
+            for regime_name, slot in owners
         },
     )
 
@@ -194,14 +195,21 @@ def _resolve_process_law_params(
     for regime_name, regime_slots in canonical.items():
         # The cast input holds regime levels only, so no edge level comes back.
         for slot, value in cast("FlatRegimeParams", regime_slots).items():
-            state_name, param_name = slot_owner[regime_name, slot]
+            state_name, param_name = owners[regime_name, slot]
             resolved.setdefault(regime_name, {}).setdefault(state_name, {})[
                 param_name
             ] = _as_process_field(
                 value=value,
                 qname=qname_from_tree_path((regime_name, state_name, param_name)),
             )
-    return resolved, consumed
+    return frozendict(
+        {
+            regime_name: frozendict(
+                {state: frozendict(fields) for state, fields in by_state.items()}
+            )
+            for regime_name, by_state in resolved.items()
+        }
+    ), consumed
 
 
 def _processes_in(declaration: StateDeclaration) -> list[_ContinuousStochasticProcess]:
@@ -229,8 +237,8 @@ def _processes_in(declaration: StateDeclaration) -> list[_ContinuousStochasticPr
 
 def _fail_if_any_process_law_field_varies(
     *,
-    raw: Mapping[RegimeName, Mapping[QualifiedName, UserParamsLeaf]],
-    slot_owner: Mapping[tuple[RegimeName, str], tuple[StateName, str]],
+    raw: frozendict[RegimeName, frozendict[QualifiedName, UserParamsLeaf]],
+    slot_owner: frozendict[tuple[RegimeName, str], tuple[StateName, str]],
 ) -> None:
     """Reject every process law field that was given more than one number.
 
@@ -310,7 +318,7 @@ def _as_process_field(*, value: ParamsLeaf, qname: QualifiedName) -> float:
 def _bind_regime(
     *,
     user_regime: UserRegime,
-    regime_values: Mapping[StateName, Mapping[str, float]],
+    regime_values: frozendict[StateName, frozendict[str, float]],
 ) -> UserRegime:
     """Return one regime with every resolved process law baked into its grids.
 
@@ -335,14 +343,14 @@ def _bind_regime(
 
 @overload
 def _bind_declaration(
-    *, declaration: StateEntry, values: Mapping[str, float]
+    *, declaration: StateEntry, values: frozendict[str, float]
 ) -> StateEntry: ...
 @overload
 def _bind_declaration(
-    *, declaration: StateDeclaration, values: Mapping[str, float]
+    *, declaration: StateDeclaration, values: frozendict[str, float]
 ) -> StateDeclaration: ...
 def _bind_declaration(
-    *, declaration: StateDeclaration, values: Mapping[str, float]
+    *, declaration: StateDeclaration, values: frozendict[str, float]
 ) -> StateDeclaration:
     """Bind a state declaration, which may be `Phased` over two grids.
 
@@ -394,7 +402,7 @@ def _drop_flat_keys(*, params: UserParams, drop: set[str]) -> UserParams:
 
 
 def _prune_flat_keys(
-    *, branch: Mapping[str, UserParamsNode], prefix: tuple[str, ...], drop: set[str]
+    *, branch: UserParams, prefix: tuple[str, ...], drop: set[str]
 ) -> dict[str, UserParamsNode]:
     """Copy `branch` without the leaves whose qualified name is in `drop`."""
     kept: dict[str, UserParamsNode] = {}

@@ -131,7 +131,7 @@ if TYPE_CHECKING:
     from _lcm.regime_building.V import VInterpolationInfo
     from _lcm.regime_law import RegimeLaw
 
-    type RegimeLawsMapping = Mapping[RegimeName, RegimeLaw]
+    type RegimeLawsMapping = frozendict[RegimeName, RegimeLaw]
 
     type UserRegimesMapping = frozendict[RegimeName, FinalizedUserRegime]
     type RegimeToVInterpolationInfo = frozendict[RegimeName, VInterpolationInfo]
@@ -143,7 +143,7 @@ else:
     # which re-exports `Solver` from this module. ty reads the precise types
     # above; the beartype claw checks only the outer container at runtime.
     UserRegimesMapping = frozendict
-    RegimeLawsMapping = Mapping
+    RegimeLawsMapping = frozendict
     RegimeToVInterpolationInfo = frozendict
 
 

@@ -241,11 +241,13 @@ def _observable_route() -> tuple[
     arguments: Mapping[str, PytreeValue] = frozendict(
         {
             "choice": jnp.asarray([0.0, 1.0, 2.0]),
-            "next_regime_to_V_arr": {"target": jnp.asarray([10.0])},
-            "edge_reference_regime_to_V_arr": {"outside": jnp.asarray([40.0])},
-            "edge_reference_regime_to_params": {
-                "outside": {"offset": jnp.asarray(50.0)}
-            },
+            "next_regime_to_V_arr": frozendict({"target": jnp.asarray([10.0])}),
+            "edge_reference_regime_to_V_arr": frozendict(
+                {"outside": jnp.asarray([40.0])}
+            ),
+            "edge_reference_regime_to_params": frozendict(
+                {"outside": frozendict({"offset": jnp.asarray(50.0)})}
+            ),
         }
     )
     declaration = CoreProgram(

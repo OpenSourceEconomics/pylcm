@@ -32,7 +32,6 @@ from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.engine import Regime as EngineRegime
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.processing import process_regimes
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     route_gated_edges,
     substitute_gated_edge_continuations,
@@ -60,7 +59,7 @@ from lcm import (
 )
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.result import SimulationResult
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -408,7 +407,7 @@ def _make_regimes(*, carrying_fallback: bool) -> dict[str, Regime]:
 
 def _make_laws(
     *, carrying_fallback: bool
-) -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+) -> dict[RegimeName, TransitionLaw | Transition | None]:
     """Build each household regime's transition law.
 
     `married` is a `Transition` that dissolves through a gate whose wife's leg

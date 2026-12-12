@@ -339,7 +339,9 @@ def test_regime_declares_phased_sees_nested_joint_transition_variants() -> None:
             }
         },
     )
-    law = bind_regime_law({"target": StochasticTransition(func=_certain_target)})
+    law = bind_regime_law(
+        frozendict({"target": StochasticTransition(func=_certain_target)})
+    )
 
     assert regime_declares_phased(regime, law=law)
 
@@ -351,7 +353,9 @@ def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
         functions={"utility": lambda: jnp.asarray(0.0)},
         joint_transitions={"target": {"match": Phased(solve=kernel, simulate=kernel)}},
     )
-    law = bind_regime_law({"target": StochasticTransition(func=_certain_target)})
+    law = bind_regime_law(
+        frozendict({"target": StochasticTransition(func=_certain_target)})
+    )
 
     assert not regime_declares_phased(regime, law=law)
 

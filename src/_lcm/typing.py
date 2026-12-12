@@ -470,19 +470,25 @@ type SimulationPolicy = (
 # Sparse over regimes: the inner mapping carries an entry only for regimes
 # whose kernels publish a simulation policy. Regimes that publish none are
 # absent — callers must not assume the full regime keyset.
+# Both are `Mapping`s, not `frozendict`s: a stored solution is a read-through
+# view (`_ViewPeriods` in `_lcm.solution.host_values`) and a user may supply one.
 if TYPE_CHECKING:
     # Value function arrays by period and regime.
-    type PeriodToRegimeToVArr = Mapping[int, Mapping[RegimeName, FloatND]]
-    type PeriodToRegimeToSimulationPolicy = Mapping[
-        int, Mapping[RegimeName, SimulationPolicy]
+    type PeriodToRegimeToVArr = Mapping[  # noqa: EMA001 - a read-through view or a user's mapping
+        int,
+        Mapping[RegimeName, FloatND],  # noqa: EMA001 - a read-through view or a user's mapping
+    ]
+    type PeriodToRegimeToSimulationPolicy = Mapping[  # noqa: EMA001 - a read-through view or a user's mapping
+        int,
+        Mapping[RegimeName, SimulationPolicy],  # noqa: EMA001 - a read-through view or a user's mapping
     ]
 else:
     # A stored solution is a read-through view whose entries are read on lookup,
     # and a supplied one is checked entry by entry with its own messages, so the
     # claw checks the outer container and reads no entry: naming the inner
     # mapping's entries would make it look one up.
-    type PeriodToRegimeToVArr = Mapping[int, object]
-    type PeriodToRegimeToSimulationPolicy = Mapping[int, object]
+    type PeriodToRegimeToVArr = Mapping[int, object]  # noqa: EMA001 - a read-through view or a user's mapping
+    type PeriodToRegimeToSimulationPolicy = Mapping[int, object]  # noqa: EMA001 - a read-through view or a user's mapping
 
 
 @runtime_checkable

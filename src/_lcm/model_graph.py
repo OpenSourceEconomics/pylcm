@@ -91,6 +91,15 @@ from lcm.typing import (
 )
 
 type ResolvedEdges = frozendict[RegimeName, frozendict[RegimeName, frozenset[UserAge]]]
+# One phase's destinations per source as `Model(edges=...)` declares them, each
+# `Transition` replaced by its targets, before `_resolve_edges` validates them: a
+# direct caller passes plain `dict`s.
+type _DeclaredPhaseDestinations = (
+    Mapping[RegimeName, _DeclaredDestinations | Phased]  # noqa: EMA001 - raw `Model(edges=...)` phase, validated by `_resolve_edges`
+)
+type _DeclaredDestinations = (
+    Mapping[RegimeName, AgeSelector | PeriodSelector]  # noqa: EMA001 - raw `Model(edges=...)` destinations, validated by `_resolve_edges`
+)
 type Edge = tuple[UserAge, RegimeName, RegimeName]
 
 _PHASE_SIDES: tuple[Side, ...] = ("solve", "simulate")
@@ -242,7 +251,7 @@ def naming_cells_without_edges(
 
 def _fail_if_a_law_sets_a_state_no_target_carries(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     edges: GraphEdges,
 ) -> None:
     """Refuse a law for a state that neither its regime nor any target carries.
@@ -294,7 +303,7 @@ def prepare_graph(
         laws=laws, edges=edges, ages=ages, regime_order=regime_order
     )
     declarations = frozendict({name: law.transition for name, law in bound.items()})
-    source_ages = {"solution": edges.solve, "simulation": edges.simulate}
+    source_ages = frozendict({"solution": edges.solve, "simulation": edges.simulate})
     fixed_support = prune_fixed_regime_support(
         user_regimes=regimes,
         laws=bound,
@@ -340,20 +349,22 @@ def prepare_graph(
 
 def _composition_policy_demand(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     schedules: RegimeSchedules,
     ages: TimeAxis,
 ) -> tuple[
-    Mapping[
-        str, Mapping[tuple[int, RegimeName, str], tuple[tuple[RegimeName, str], ...]]
+    frozendict[
+        str, frozendict[tuple[int, RegimeName, str], tuple[tuple[RegimeName, str], ...]]
     ],
-    Mapping[tuple[int, RegimeName], tuple[RegimeName, ...]],
+    frozendict[tuple[int, RegimeName], tuple[RegimeName, ...]],
 ]:
     """Declare typed reads without pretending a policy query is a Full value."""
-    reads = {"solution": {}, "simulation": {}}
-    actors = {}
+    reads: dict[
+        str, dict[tuple[int, RegimeName, str], tuple[tuple[RegimeName, str], ...]]
+    ] = {"solution": {}, "simulation": {}}
+    actors: dict[tuple[int, RegimeName], tuple[RegimeName, ...]] = {}
     if all(regime.composition_action is None for regime in regimes.values()):
-        return reads, actors
+        return frozendict(), frozendict()
     for phase, side in (("solution", "solve"), ("simulation", "simulate")):
         for source, regime in regimes.items():
             declaration = composition_action_for_phase(
@@ -371,7 +382,10 @@ def _composition_policy_demand(
                     reads[phase][period, source, kind] = required
                     if phase == "simulation" and kind == "Full":
                         actors[period, source] = final
-    return reads, actors
+    return (
+        frozendict({phase: frozendict(by_node) for phase, by_node in reads.items()}),
+        frozendict(actors),
+    )
 
 
 def _composition_action_reads(
@@ -401,7 +415,7 @@ def _composition_action_reads(
 
 def demanded_composition_action_function_paths(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     schedules: RegimeSchedules,
     ages: TimeAxis,
 ) -> CompositionActionFunctionDemand:
@@ -443,7 +457,7 @@ def demanded_composition_action_function_paths(
 
 def _validate_composition_action_availability(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     demanded: RegimeSchedules,
     available: RegimeSchedules,
     ages: TimeAxis,
@@ -457,9 +471,10 @@ def _validate_composition_action_availability(
             declaration = regime.composition_action
             if declaration is None:
                 continue
+            # One destination per member, checked by the regime validation.
             contexts = [
-                ("destination", target.regime)
-                for target in declaration.destinations.values()
+                ("destination", declaration.destinations[member].regime)
+                for member in regime.members
             ]
             if isinstance(declaration.rule, Consent):
                 contexts.append(("counterparty", declaration.rule.counterparty.regime))
@@ -543,7 +558,7 @@ def _validate_graph_coordinate_kind(
 def bind_edge_laws(
     *,
     edges: DeclaredModelEdges,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
 ) -> tuple[RegimeLaws, GraphEdges]:
     """Bind each regime's law from `Model(edges=...)` and resolve its support.
@@ -570,41 +585,45 @@ def bind_edge_laws(
     _validate_graph_coordinate_kind(edges=edges, ages=ages)
     # Not validated yet: `_resolve_edges` refuses a phase that is not a mapping of
     # sources, and a source that maps to anything but a `Transition` or a target.
-    as_written: dict[Side, DeclaredModelEdges] = (
+    as_written: frozendict[Side, DeclaredModelEdges] = frozendict(
         {"solve": edges.solve, "simulate": edges.simulate}
         if isinstance(edges, Phased)
         else {"solve": edges, "simulate": edges}
     )
     declared = cast(
-        "dict[Side, PhaseEdges]",
+        "frozendict[Side, PhaseEdges]",
         _with_roles_as_gates(declared=as_written, regimes=regimes),
     )
-    structural = {
+    structural: dict[Side, _DeclaredPhaseDestinations] = {
         side: (
-            {
-                source: (
-                    _transition_targets(
-                        source=source,
-                        transition=decl,
-                        ages=ages,
-                        fallback_phases=(
-                            (side,) if isinstance(edges, Phased) else _PHASE_SIDES
-                        ),
+            frozendict(
+                {
+                    source: (
+                        _transition_targets(
+                            source=source,
+                            transition=decl,
+                            ages=ages,
+                            fallback_phases=(
+                                (side,) if isinstance(edges, Phased) else _PHASE_SIDES
+                            ),
+                        )
+                        if isinstance(decl, Transition)
+                        else decl
                     )
-                    if isinstance(decl, Transition)
-                    else decl
-                )
-                for source, decl in phase.items()
-            }
+                    for source, decl in phase.items()
+                }
+            )
             if isinstance(phase, Mapping)
             else phase
         )
         for side, phase in declared.items()
     }
-    resolved: dict[Side, ResolvedEdges] = {
-        side: _resolve_edges(edges=structural[side], regimes=regimes, ages=ages)
-        for side in _PHASE_SIDES
-    }
+    resolved: frozendict[Side, ResolvedEdges] = frozendict(
+        {
+            side: _resolve_edges(edges=structural[side], regimes=regimes, ages=ages)
+            for side in _PHASE_SIDES
+        }
+    )
     _fail_if_a_role_names_no_target(declared=as_written, resolved=resolved)
     bound: dict[RegimeName, RegimeTransitionLaw] = {}
     for name in regimes:
@@ -615,18 +634,18 @@ def bind_edge_laws(
                 laws_by_side[side] = _transition_laws(
                     source=name,
                     transition=declaration,
-                    resolved=resolved[side].get(name, {}),
+                    resolved=resolved[side].get(name, frozendict()),
                     ages=ages,
                     side=side,
                 )
             else:
                 laws_by_side[side] = _single_destination_laws(
                     source=name,
-                    resolved=resolved[side].get(name, {}),
+                    resolved=resolved[side].get(name, frozendict()),
                     ages=ages,
                     side=side,
                 )
-        bound[name] = _combined_law(laws_by_side=laws_by_side, ages=ages)
+        bound[name] = _combined_law(laws_by_side=frozendict(laws_by_side), ages=ages)
     laws = frozendict(
         {
             name: bind_regime_law(
@@ -689,7 +708,7 @@ def role_gate_is_open() -> BoolND:
 
 
 def complete_role_fallbacks(
-    *, laws: RegimeLaws, regimes: Mapping[RegimeName, Regime]
+    *, laws: RegimeLaws, regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, RegimeLaw]:
     """Project each role gate's fallback onto its target's states by the identity.
 
@@ -744,7 +763,7 @@ def _transition_targets(
     transition: Transition,
     ages: TimeAxis,
     fallback_phases: tuple[Side, ...],
-) -> Mapping[RegimeName, AgeSelector | PeriodSelector]:
+) -> frozendict[RegimeName, AgeSelector | PeriodSelector]:
     """Return a `Transition`'s destinations and their source-time selectors.
 
     Supplied `targets` of a law over all targets are returned as declared.
@@ -762,8 +781,9 @@ def _transition_targets(
     )
     if derived is None:
         # `Transition` requires `targets` for a law that names no target.
+        # `Transition` freezes the `targets` it is given.
         return cast(
-            "Mapping[RegimeName, AgeSelector | PeriodSelector]", transition.targets
+            "frozendict[RegimeName, AgeSelector | PeriodSelector]", transition.targets
         )
     if transition.targets is not None:
         period_by_age = _period_by_age(ages)
@@ -772,17 +792,19 @@ def _transition_targets(
         last = (
             {ages.exact_values[-1]} if stage == stages_per_period(ages) - 1 else set()
         )
-        supplied = {
-            target: _selected_source_ages(
-                selector=selector,
-                edge=f"'{source}' → '{target}'",
-                ages=ages,
-                period_by_age=period_by_age,
-                stage=stage,
-            )
-            - last
-            for target, selector in transition.targets.items()
-        }
+        supplied = frozendict(
+            {
+                target: _selected_source_ages(
+                    selector=selector,
+                    edge=f"'{source}' → '{target}'",
+                    ages=ages,
+                    period_by_age=period_by_age,
+                    stage=stage,
+                )
+                - last
+                for target, selector in transition.targets.items()
+            }
+        )
         if supplied != derived:
             raise ModelInitializationError(
                 f"`Transition.targets` of '{source}' disagree with the targets its "
@@ -815,7 +837,7 @@ def _derived_target_ages(
         by_period = (
             side.resolve(ages=ages).law_by_period
             if isinstance(side, ByAge)
-            else dict.fromkeys(non_final, side)
+            else frozendict.fromkeys(non_final, side)
         )
         for step, case in by_period.items():
             if step not in non_final:
@@ -847,14 +869,14 @@ def _case_targets(case: CaseLaw) -> tuple[RegimeName, ...] | None:
     for side in (case.solve, case.simulate) if isinstance(case, Phased) else (case,):
         if isinstance(side, str):
             names.append(side)
-        elif isinstance(side, Mapping):
+        elif isinstance(side, frozendict):
             names.extend(side)
         else:
             return None
     return tuple(names)
 
 
-def _spelled_targets(targets: Mapping[RegimeName, frozenset[UserAge]]) -> str:
+def _spelled_targets(targets: frozendict[RegimeName, frozenset[UserAge]]) -> str:
     """Spell destinations and their source ages for an error message."""
     return (
         "{"
@@ -869,19 +891,23 @@ def _spelled_targets(targets: Mapping[RegimeName, frozenset[UserAge]]) -> str:
 def _declared_gated_edges(
     *,
     source: RegimeName,
-    declared: Mapping[Side, PhaseEdges],
-    resolved: Mapping[Side, ResolvedEdges],
+    declared: frozendict[Side, PhaseEdges],
+    resolved: frozendict[Side, ResolvedEdges],
 ) -> frozendict[RegimeName, GatedEdge]:
     """Return the gated edges a source declares, one per gated target.
 
     A gate holds for its target in both phases. A target reached in both
     phases is gated in both or in neither, and both gates are the same.
     """
-    gates_by_side: dict[Side, Mapping[RegimeName, Gate]] = {}
+    gates_by_side: dict[Side, frozendict[RegimeName, Gate]] = {}
     for side in _PHASE_SIDES:
         declaration = declared[side].get(source)
-        gates = declaration.gates if isinstance(declaration, Transition) else {}
-        reached = resolved[side].get(source, {})
+        gates = (
+            frozendict(declaration.gates)
+            if isinstance(declaration, Transition)
+            else frozendict()
+        )
+        reached = resolved[side].get(source, frozendict())
         unreached = sorted(set(gates) - set(reached))
         if unreached:
             raise ModelInitializationError(
@@ -912,8 +938,10 @@ def _declared_gated_edges(
 
 
 def _with_roles_as_gates(
-    *, declared: Mapping[Side, DeclaredModelEdges], regimes: Mapping[RegimeName, Regime]
-) -> dict[Side, DeclaredModelEdges]:
+    *,
+    declared: frozendict[Side, DeclaredModelEdges],
+    regimes: frozendict[RegimeName, Regime],
+) -> frozendict[Side, DeclaredModelEdges]:
     """Lower every `Transition.roles` entry into the always-open gate it stands for.
 
     The gate opens onto the target in the declared role. Its fallback is the
@@ -928,24 +956,26 @@ def _with_roles_as_gates(
         if not isinstance(phase, Mapping):
             lowered[side] = phase
             continue
-        lowered[side] = {
-            source: (
-                _role_lowered_transition(
-                    source=source, transition=decl, regimes=regimes, gates=gates
+        lowered[side] = frozendict(
+            {
+                source: (
+                    _role_lowered_transition(
+                        source=source, transition=decl, regimes=regimes, gates=gates
+                    )
+                    if isinstance(decl, Transition) and decl.roles
+                    else decl
                 )
-                if isinstance(decl, Transition) and decl.roles
-                else decl
-            )
-            for source, decl in phase.items()
-        }
-    return lowered
+                for source, decl in phase.items()
+            }
+        )
+    return frozendict(lowered)
 
 
 def _role_lowered_transition(
     *,
     source: RegimeName,
     transition: Transition,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     gates: dict[tuple[RegimeName, RegimeName, str], Gate],
 ) -> Transition:
     """Return `transition` with its roles declared as gates, the gates memoized."""
@@ -981,7 +1011,7 @@ def _fail_if_role_invalid(
     target: RegimeName,
     role: str,
     transition: Transition,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
 ) -> None:
     """Refuse a role its source, its target or the transition cannot carry.
 
@@ -1022,8 +1052,8 @@ def _fail_if_role_invalid(
 
 def _fail_if_a_role_names_no_target(
     *,
-    declared: Mapping[Side, DeclaredModelEdges],
-    resolved: Mapping[Side, ResolvedEdges],
+    declared: frozendict[Side, DeclaredModelEdges],
+    resolved: frozendict[Side, ResolvedEdges],
 ) -> None:
     """Refuse a `Transition.roles` key its phase's edges never reach."""
     for side, phase in declared.items():
@@ -1057,12 +1087,16 @@ def _identity_fallback_route(
 
 
 def _targets_by_period(
-    *, resolved: Mapping[RegimeName, frozenset[UserAge]], ages: TimeAxis
+    *, resolved: frozendict[RegimeName, frozenset[UserAge]], ages: TimeAxis
 ) -> frozendict[int, tuple[RegimeName, ...]]:
-    """Return the destinations of each non-final source period that has any."""
+    """Return the destinations of each non-final source period that has any.
+
+    The destinations are sorted: a period with one is read by position, and
+    several are only listed in an error message.
+    """
     targets = {
         period: tuple(
-            target for target, selected in resolved.items() if age in selected
+            sorted(target for target, selected in resolved.items() if age in selected)
         )
         for period, age in enumerate(ages.exact_values[:-1])
     }
@@ -1072,7 +1106,7 @@ def _targets_by_period(
 def _single_destination_laws(
     *,
     source: RegimeName,
-    resolved: Mapping[RegimeName, frozenset[UserAge]],
+    resolved: frozendict[RegimeName, frozenset[UserAge]],
     ages: TimeAxis,
     side: Side,
 ) -> frozendict[int, PhaseLaw]:
@@ -1094,7 +1128,7 @@ def _transition_laws(
     *,
     source: RegimeName,
     transition: Transition,
-    resolved: Mapping[RegimeName, frozenset[UserAge]],
+    resolved: frozendict[RegimeName, frozenset[UserAge]],
     ages: TimeAxis,
     side: Side,
 ) -> frozendict[int, PhaseLaw]:
@@ -1106,7 +1140,7 @@ def _transition_laws(
     selected = (
         law.resolve(ages=ages).law_by_period
         if isinstance(law, ByAge)
-        else dict.fromkeys(targets_by_period, law)
+        else frozendict.fromkeys(targets_by_period, law)
     )
     laws: dict[int, PhaseLaw] = {}
     for period, targets in targets_by_period.items():
@@ -1129,7 +1163,7 @@ def _transition_laws(
 
 
 def _combined_law(
-    *, laws_by_side: Mapping[Side, Mapping[int, PhaseLaw]], ages: TimeAxis
+    *, laws_by_side: frozendict[Side, frozendict[int, PhaseLaw]], ages: TimeAxis
 ) -> RegimeTransitionLaw:
     """Combine per-phase, per-period laws into one regime law.
 
@@ -1176,7 +1210,7 @@ def _lottery_if_paired(*, law: PhaseLaw, other: PhaseLaw) -> PhaseLaw:
     The graph is the law of a lone edge; across phases it takes the form of the
     other phase's per-target probability mapping so the two sides match.
     """
-    if isinstance(law, str) and isinstance(other, Mapping):
+    if isinstance(law, str) and isinstance(other, frozendict):
         return frozendict(
             {law: StochasticTransition(func=_ProbabilityConstant(value=1.0))}
         )
@@ -1216,7 +1250,7 @@ def bind_graph_support(
         kernels = (
             transition.resolve(ages=ages).law_by_period
             if isinstance(transition, ByAge)
-            else dict.fromkeys(range(step_count(ages)), transition)
+            else frozendict.fromkeys(range(step_count(ages)), transition)
         )
         _fail_if_kernel_extends_graph(kernels=kernels, source=source, edges=edges)
         cases: list[tuple[AgeSelector, CaseLaw]] = []
@@ -1258,7 +1292,9 @@ def bind_graph_support(
                 )
                 # Ordinary broadcast kernels must retain identity across phases.
                 # Gated targets additionally resolve phase-specific fallbacks.
-                phase_key = side if isinstance(law, Mapping) and fallbacks else "shared"
+                phase_key = (
+                    side if isinstance(law, frozendict) and fallbacks else "shared"
+                )
                 key = (id(law), targets[side], phase_key)
                 if key not in cache:
                     cache[key] = _bind_law(
@@ -1276,7 +1312,7 @@ def bind_graph_support(
                     # can reach every target of the source's edges.
                     named = (
                         law
-                        if isinstance(law, Mapping)
+                        if isinstance(law, frozendict)
                         else getattr(edges, side).get(source, {})
                     )
                     missing = tuple(
@@ -1294,7 +1330,7 @@ def bind_graph_support(
                                 )
                             ),
                             law_over_all_targets=(
-                                not isinstance(law, Mapping)
+                                not isinstance(law, frozendict)
                                 and (previous is None or previous.law_over_all_targets)
                             ),
                         )
@@ -1346,7 +1382,9 @@ def fixed_zero_edge_reasons(
             if not isinstance(transition, ByAge):
                 continue
             kept = after.support_by_phase[phase].get(source, {})
-            for period, law in transition.resolve(ages=ages).law_by_period.items():
+            for period, case in transition.resolve(ages=ages).law_by_period.items():
+                # `ByAge` freezes its cases, so each is a case law.
+                law = cast("CaseLaw", case)
                 removed |= {
                     (ages.exact_values[period], source, target): (
                         "fixed_zero_probability"
@@ -1367,10 +1405,8 @@ def fixed_zero_edge_reasons(
 
 def _resolve_edges(
     *,
-    edges: Mapping[
-        RegimeName, Mapping[RegimeName, AgeSelector | PeriodSelector] | Phased
-    ],
-    regimes: Mapping[RegimeName, Regime],
+    edges: _DeclaredPhaseDestinations,
+    regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
 ) -> ResolvedEdges:
     if not isinstance(edges, Mapping):
@@ -1421,7 +1457,7 @@ def _selected_source_ages(
     selector: AgeSelector | PeriodSelector,
     edge: str,
     ages: TimeAxis,
-    period_by_age: Mapping[AgeLabel, int],
+    period_by_age: frozendict[AgeLabel, int],
     stage: int,
 ) -> frozenset[UserAge]:
     """Resolve one edge's selector to the source ages at which it can fire.
@@ -1463,7 +1499,7 @@ def _bind_law(
 ) -> PhaseLaw:
     if not targets:
         return _absent_law(law=law, n_regimes=len(regime_names))
-    if isinstance(law, Mapping):
+    if isinstance(law, frozendict):
         return _bind_cells(
             law=law,
             targets=targets,
@@ -1494,7 +1530,7 @@ def _bind_law(
 
 def _fail_if_kernel_extends_graph(
     *,
-    kernels: Mapping[int, AgeCaseLaw | CaseLaw],
+    kernels: frozendict[int, AgeCaseLaw | CaseLaw],
     source: RegimeName,
     edges: GraphEdges,
 ) -> None:
@@ -1502,7 +1538,7 @@ def _fail_if_kernel_extends_graph(
     for kernel in kernels.values():
         for side in ("solve", "simulate"):
             law = getattr(kernel, side) if isinstance(kernel, Phased) else kernel
-            if isinstance(law, Mapping):
+            if isinstance(law, frozendict):
                 allowed = set(getattr(edges, side).get(source, {}))
                 if not allowed:
                     continue
@@ -1520,7 +1556,7 @@ def _fail_if_kernel_extends_graph(
 
 def _absent_law(*, law: PhaseLaw, n_regimes: int) -> PhaseLaw:
     """Preserve kernel grammar for a phase with no source-age support."""
-    if isinstance(law, Mapping | str):
+    if isinstance(law, frozendict | str):
         return law
     if isinstance(law, StochasticTransition):
         return _SupportedStochasticTransition(
@@ -1533,7 +1569,7 @@ def _absent_law(*, law: PhaseLaw, n_regimes: int) -> PhaseLaw:
 
 def _bind_cells(
     *,
-    law: Mapping[RegimeName, ProbabilityCell],
+    law: frozendict[RegimeName, ProbabilityCell],
     targets: tuple[RegimeName, ...],
     fallbacks: tuple[RegimeName, ...],
     source: RegimeName,
@@ -1562,7 +1598,7 @@ def _bind_cells(
 
 def _gate_fallbacks(
     *,
-    gated_edges: Mapping[RegimeName, GatedEdge],
+    gated_edges: frozendict[RegimeName, GatedEdge],
     targets: tuple[RegimeName, ...],
     side: Side,
 ) -> tuple[RegimeName, ...]:

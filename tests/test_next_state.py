@@ -116,7 +116,7 @@ def test_get_next_state_function_with_simulate_target() -> None:
             entered_processes=frozenset(),
             explicit_entry_processes=frozenset(),
             support_index_processes=frozenset(),
-            joint_transitions={},
+            joint_transitions=frozendict(),
             phase_name="simulation",
         ),
     )
