@@ -91,19 +91,20 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     if not ctx.schedule.stream:
         msg = f"max step {step.id} is not streamed"
         raise ValueError(msg)
-    width = ctx.schedule.stream[1]
     tables = [as_table(env[i]) for i in step.inputs]
     a = step.reduces[0]
+    n = ctx.ir.vars[a].size
+    width = min(ctx.schedule.stream[1], n)
     semiring = ctx.ir.semiring_of(a)
 
-    # each block adds scale * log(width) for an unread streamed action; folding the
-    # n / width blocks by the semiring adds the rest of scale * log(n)
-    sizes = frozendict(
-        {x: width if x == a else ctx.ir.vars[x].size for x in step.reduces}
-    )
-
-    def part(b: LoopIndex) -> tb.Table:
-        here = frozendict({a: (b * width, width)})
+    def part(*, start: LoopIndex, block: int) -> tb.Table:
+        """The max over the `block` points of `a` from `start`."""
+        # each block adds scale * log(block) for an unread streamed action; folding
+        # the blocks by the semiring adds the rest of scale * log(n)
+        sizes = frozendict(
+            {x: block if x == a else ctx.ir.vars[x].size for x in step.reduces}
+        )
+        here = frozendict({a: (start, block)})
         blk = [as_table(slice_table(obj=t, blocks=here)) for t in tables]
         added = tb.add(tables=blk, order=ctx.order)
         r = _with_unread(
@@ -115,21 +116,28 @@ def _stream(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         f = r.feas if r.feas is not None else jnp.ones(value_of(r).shape, bool)
         return tb.Table(r.value, r.axes, f)
 
-    init = part(0)
+    init = part(start=0, block=width)
 
     # keyword-only-exempt: library-callback=jax.lax.fori_loop
     def body(
         b: LoopIndex, carry: tuple[ValueND, ValueND | None]
     ) -> tuple[ValueND, ValueND | None]:
         acc = tb.combine(
-            a=tb.Table(carry[0], init.axes, carry[1]), b=part(b), semiring=semiring
+            a=tb.Table(carry[0], init.axes, carry[1]),
+            b=part(start=b * width, block=width),
+            semiring=semiring,
         )
         return value_of(acc), acc.feas
 
-    v, f = jax.lax.fori_loop(
-        1, ctx.ir.vars[a].size // width, body, (value_of(init), init.feas)
-    )
-    return tb.Table(v, init.axes, f)
+    full = n // width
+    v, f = jax.lax.fori_loop(1, full, body, (value_of(init), init.feas))
+    acc = tb.Table(v, init.axes, f)
+    if n % width:
+        # a width that does not divide the action leaves a shorter last block
+        acc = tb.combine(
+            a=acc, b=part(start=full * width, block=n % width), semiring=semiring
+        )
+    return acc
 
 
 register(

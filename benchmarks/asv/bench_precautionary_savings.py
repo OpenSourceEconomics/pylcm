@@ -18,9 +18,9 @@ def _make_model(
     wealth_grid_type="lin",
     wealth_n_points=10,
     consumption_n_points=10,
-    factored: bool = True,
+    factored=False,
 ):
-    """Build the model and its params; `factored=False` keeps `GridSearch` regimes."""
+    """Build the model and its params; `factored` solves with `FactoredGridSearch`."""
     from lcm_examples import precautionary_savings
 
     # Historical revisions the paired harness builds have only `get_model`.
@@ -77,11 +77,13 @@ class PrecautionarySavingsSolve:
     # separate ASV-native time_execution/peakmem_execution benchmarks.
     version = "3"
     timeout = 600
+    factored = False
 
     def _build(self):
         self.model, self.model_params = _make_model(
             wealth_n_points=500,
             consumption_n_points=500,
+            factored=self.factored,
         )
 
     def setup_for_gpu_measurement(self):
@@ -119,6 +121,23 @@ class PrecautionarySavingsSolve:
         return measurements["compilation_time"]
 
     track_compilation_time.unit = "seconds"
+
+
+class PrecautionarySavingsSolveFactored(
+    _gpu_mem.FactoredSolve, PrecautionarySavingsSolve
+):
+    """`PrecautionarySavingsSolve` with `FactoredGridSearch`: the solve only."""
+
+    version = "1"
+
+    def setup_cache(self):
+        if not _gpu_mem.has_factored_grid_search():
+            return None
+        return _gpu_mem.measure_combined_with_warm_samples(
+            bench_module="benchmarks.asv.bench_precautionary_savings",
+            bench_class="PrecautionarySavingsSolveFactored",
+            warm_samples=_WARM_SAMPLES,
+        )
 
 
 class PrecautionarySavingsSimulate:

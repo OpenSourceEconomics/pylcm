@@ -79,11 +79,16 @@ _RESULTS_DIR = Path(".asv/results")
 _CLASS_DISPLAY = {
     "AcaBaseline": "ACA (reduced)",
     "AcaBaselineDebugLog": "ACA (reduced, debug logging)",
+    "AcaBaselineSolveFactored": "ACA (reduced) - FactoredGridSearch Solve",
     "MahlerYum": "Mahler-Yum",
     "MahlerYumGpuPeakMem": "Mahler-Yum",
     "MahlerYumBudgetedGpu": "Mahler-Yum",
     "MahlerYumBudgetedGpuPeakMem": "Mahler-Yum",
+    "MahlerYumBudgetedGpuSolveFactored": "Mahler-Yum - FactoredGridSearch Solve",
     "PrecautionarySavingsSolve": "Precautionary Savings - Solve",
+    "PrecautionarySavingsSolveFactored": (
+        "Precautionary Savings - FactoredGridSearch Solve"
+    ),
     "PrecautionarySavingsSimulate": "Precautionary Savings - Simulate",
     "PrecautionarySavingsSimulateGpuPeakMem": "Precautionary Savings - Simulate",
     "PrecautionarySavingsSimulateWithSolve": (
@@ -100,6 +105,9 @@ _CLASS_DISPLAY = {
     ),
     "IskhakovEtAl2017Solve": "Iskhakov et al. (2017) - GridSearch Solve",
     "IskhakovEtAl2017SolveGpuPeakMem": ("Iskhakov et al. (2017) - GridSearch Solve"),
+    "IskhakovEtAl2017SolveFactored": (
+        "Iskhakov et al. (2017) - FactoredGridSearch Solve"
+    ),
     "IskhakovEtAl2017DCEGMSolve": "Iskhakov et al. (2017) - DC-EGM Solve",
     "IskhakovEtAl2017Simulate": "Iskhakov et al. (2017) - GridSearch Simulate",
     "IskhakovEtAl2017SimulateGpuPeakMem": (
@@ -111,6 +119,9 @@ _CLASS_DISPLAY = {
     ),
     "CollectiveHouseholdConstruct": "Collective Household - Construct",
     "CollectiveHouseholdSolve": "Collective Household - Solve",
+    "CollectiveHouseholdSolveFactored": (
+        "Collective Household - FactoredGridSearch Solve"
+    ),
     "CollectiveHouseholdSimulate": "Collective Household - Simulate",
     "CollectiveHouseholdSimulateGpuPeakMem": "Collective Household - Simulate",
     "ReferenceChainSolve": "Reference Chain - Solve",
@@ -164,6 +175,18 @@ _CLASS_METHOD_DISPLAY = {
     ),
     ("MahlerYumBudgetedGpu", "track_compilation_time"): (
         "cold solve + simulate (first run, includes compilation)"
+    ),
+    ("MahlerYumBudgetedGpuSolveFactored", "time_execution"): (
+        "warm solve (reuses compiled code)"
+    ),
+    ("MahlerYumBudgetedGpuSolveFactored", "track_compilation_time"): (
+        "cold solve (first run, includes compilation)"
+    ),
+    ("AcaBaselineSolveFactored", "time_execution"): (
+        "warm solve (reuses compiled code)"
+    ),
+    ("AcaBaselineSolveFactored", "track_compilation_time"): (
+        "cold solve (first run, includes compilation)"
     ),
 }
 
