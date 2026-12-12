@@ -432,13 +432,15 @@ def _simulation_chunk_profile_key(
       that leaves every covered shape untouched (extremely unlikely given how
       regimes are constructed) would not be distinguished by this key.
     """
-    version = 6  # bump when any component below changes meaning
+    version = 7  # bump when any component below changes meaning
     key_version = ("chunk-profile-key", version)
     program_identity = (
         tuple(sorted(regimes)),
-        tuple(
-            (name, tuple(sorted(regime.active_periods)))
-            for name, regime in regimes.items()
+        frozendict(
+            {
+                name: tuple(sorted(regime.active_periods))
+                for name, regime in regimes.items()
+            }
         ),
         _hashable_metadata(regime_names_to_ids),
         step_count(ages),
@@ -448,9 +450,11 @@ def _simulation_chunk_profile_key(
         current_iid_override_schema,
         _abstract_value_key(value=call_inputs.flat_params),
         _abstract_value_key(
-            value=tuple(
-                (space.states, space.actions)
-                for space in call_inputs.base_state_action_spaces.values()
+            value=frozendict(
+                {
+                    name: (space.states, space.actions)
+                    for name, space in call_inputs.base_state_action_spaces.items()
+                }
             )
         ),
         _abstract_value_key(value=values),
@@ -653,7 +657,7 @@ def _independent_outer_candidates(
         extent = min(scale * agent_width, population)
         candidates[-(-extent // alignment) * alignment] = None
         if extent >= population:
-            return tuple(candidates)
+            return tuple(candidates)  # noqa: MOR002 - a dict used as an ordered set; its order is the doubling frontier this loop computes
         scale *= 2
 
 

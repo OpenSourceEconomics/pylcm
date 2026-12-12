@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,59 @@ FINDINGS = (
         [(1, "MOR004", "enumerate")],
         id="enumerate",
     ),
+    pytest.param(
+        "t = tuple((n, f(v)) for n, v in arguments.items())\n",
+        [(1, "MOR002", "tuple")],
+        id="generator-over-items",
+    ),
+    pytest.param(
+        "t = list(\n    k for k in m.keys() if k\n)\n",
+        [(2, "MOR002", "list")],
+        id="generator-over-keys",
+    ),
+    pytest.param(
+        "t = [f(v) for v in m.values()]\n",
+        [(1, "MOR002", "list")],
+        id="list-comprehension-over-values",
+    ),
+    pytest.param(
+        "for s, law in laws.items():\n    pass\nnames = tuple(laws)\n",
+        [(3, "MOR002", "tuple")],
+        id="bare-mapping-with-a-view-in-scope",
+    ),
+    pytest.param(
+        "def f(*, m: Mapping[str, int]) -> list[str]:\n    return list(m)\n",
+        [(2, "MOR002", "list")],
+        id="bare-mapping-annotated",
+    ),
+    pytest.param(
+        "def f(*, m: frozendict[str, int]) -> tuple[str, ...]:\n"
+        "    return tuple(g(k) for k in m)\n",
+        [(2, "MOR002", "tuple")],
+        id="generator-over-bare-mapping",
+    ),
+    pytest.param(
+        "m = {'a': 1}\nt = [k for k in m]\n",
+        [(2, "MOR002", "list")],
+        id="list-comprehension-over-assigned-dict",
+    ),
+    pytest.param(
+        "class A:\n    grids: Mapping[str, int]\n\n"
+        "    def f(self) -> tuple[str, ...]:\n        return tuple(self.grids)\n",
+        [(5, "MOR002", "tuple")],
+        id="bare-mapping-field",
+    ),
+    pytest.param(
+        "def f(*, m: dict[str, int]) -> None:\n    for i, k in enumerate(m):\n"
+        "        pass\n",
+        [(2, "MOR004", "enumerate")],
+        id="enumerate-bare-mapping",
+    ),
+    pytest.param(
+        "def f(*, m: dict[str, int]) -> None:\n    g(*m)\n",
+        [(2, "MOR001", "splat")],
+        id="splat-bare-mapping",
+    ),
 )
 
 ORDER_FREE = (
@@ -45,6 +99,47 @@ ORDER_FREE = (
     pytest.param("for v in m.values():\n    pass\n", id="loop"),
     pytest.param("t = jnp.sum(x)\n", id="array-without-view"),
     pytest.param("t = f(*names)\n", id="splat-of-a-sequence"),
+    pytest.param("s = frozenset(v for v in m.values())\n", id="frozenset-generator"),
+    pytest.param("s = {v for v in m.values()}\n", id="set-comprehension"),
+    pytest.param("d = {k: f(v) for k, v in m.items()}\n", id="dict-comprehension"),
+    pytest.param(
+        "d = frozendict({k: f(v) for k, v in m.items()})\n",
+        id="frozendict-comprehension",
+    ),
+    pytest.param("t = tuple(sorted(m.items()))\n", id="sorted-view"),
+    pytest.param("m = {}\nt = tuple(sorted(m))\n", id="sorted-bare-mapping"),
+    pytest.param("ok = any(f(v) for v in m.values())\n", id="any"),
+    pytest.param("ok = all([f(v) for v in m.values()])\n", id="all-of-a-list"),
+    pytest.param("s = sum(f(k) for k in m.keys())\n", id="sum"),
+    pytest.param(
+        "def f(*, m: Mapping[str, int]) -> dict[str, int]:\n    out = {}\n"
+        "    for k in m:\n        out[k] = g(m[k])\n    return out\n",
+        id="loop-filling-a-mapping",
+    ),
+    pytest.param(
+        "def f(*, m: Mapping[str, int]) -> Array:\n"
+        "    return jnp.stack([m[n] for n in names])\n",
+        id="mapping-read-by-names-inside-an-array",
+    ),
+    pytest.param(
+        "def f(m):\n    return m.items()\n\n\ndef g(m):\n    return tuple(m)\n",
+        id="evidence-stays-in-its-function",
+    ),
+    pytest.param(
+        "def f(*, m: Sequence[str]) -> tuple[str, ...]:\n    return tuple(m)\n",
+        id="annotated-sequence",
+    ),
+    pytest.param(
+        "def f(value):\n    if isinstance(value, Mapping):\n"
+        "        return {k: f(v) for k, v in value.items()}\n"
+        "    return tuple(f(v) for v in value)\n",
+        id="spelling-narrowed-by-isinstance",
+    ),
+    pytest.param(
+        "def f(*, m: dict[str, int]) -> None:\n    for k in tuple(m):\n"
+        "        del m[k]\n",
+        id="loop-over-a-snapshot",
+    ),
 )
 
 NOQA_SUPPRESSIONS = (
@@ -130,6 +225,34 @@ def test_find_mapping_order_violations_asks_for_the_reason_of_a_bare_noqa(
 
     assert violation.detail.endswith(
         "; `# noqa: MOR002` needs a reason: `# noqa: MOR002 - <why>`"
+    )
+
+
+def test_find_mapping_order_violations_checks_iteration_only_where_opted_in(
+    tmp_path: Path,
+) -> None:
+    """A file `iteration_files` does not match gets the view rules alone."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="a = tuple(m.values())\nb = tuple(f(v) for v in m.values())\n"
+        "c = tuple(m)\nd = jnp.stack([v for v in m.values()])\n",
+    )
+
+    opted_out = find_mapping_order_violations(
+        paths=[source], iteration_files=re.compile("elsewhere")
+    )
+    opted_in = find_mapping_order_violations(
+        paths=[source], iteration_files=re.compile("module")
+    )
+
+    assert (_summarize(opted_out), _summarize(opted_in)) == (
+        [(1, "MOR002", "tuple"), (4, "MOR003", "array")],
+        [
+            (1, "MOR002", "tuple"),
+            (2, "MOR002", "tuple"),
+            (3, "MOR002", "tuple"),
+            (4, "MOR003", "array"),
+        ],
     )
 
 

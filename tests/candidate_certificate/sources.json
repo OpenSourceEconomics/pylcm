@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "c2861674c046aa0b05379fc68926c444547e0a68fe49f2a11e099e3d72d81d04",
+  "source_inventory_sha256": "29fda0287c84e4c5a5826ecae625a8c6eacdebe3850465c840a458a87cf5e299",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -374,7 +374,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_admission.py",
-      "sha256": "f5a73ade8a324a055a31137f7bb1f6b943a4fab2136f6a0ce0c50ce4c49a2f18"
+      "sha256": "26ee20f8d73e0868c4354f365db041347668bcac2501b034e4d8f952859e98c8"
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
@@ -438,7 +438,7 @@
     },
     {
       "path": "src/_lcm/simulation/host_operations.py",
-      "sha256": "f00facfafc4866f29c0b44b60bb1ac4d3e86fa56b744b268afce2d5499ce4100"
+      "sha256": "a811b943a29127be4676f0ac0c20f8204a1e2768b53113feb10242d5d1f76a58"
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
@@ -586,7 +586,7 @@
     },
     {
       "path": "src/_lcm/solution/fingerprint.py",
-      "sha256": "9eb3f745dff7299dac7ade6e16bb341725600865d69fd95adf9e61e18d5c636e"
+      "sha256": "c5e595d5b0b771979bbe1b8b36411f60f93faedd1c33c282ff7ee507f31ce747"
     },
     {
       "path": "src/_lcm/solution/grid_search.py",

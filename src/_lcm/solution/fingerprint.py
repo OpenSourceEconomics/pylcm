@@ -331,7 +331,7 @@ _JAX_NUMERIC_PYTHON_FUNCTIONS = tuple(
 ) + tuple(
     (value, value.__code__)
     for ufunc in _JAX_NUMPY_UFUNCS
-    for value in cast(
+    for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
         "Mapping[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if isinstance(value, types.FunctionType)
@@ -355,7 +355,7 @@ _JAX_NUMERIC_PJIT_FUNCTIONS = tuple(
 ) + tuple(
     (value, vars(value).get("_fun"), getattr(vars(value).get("_fun"), "__code__", None))
     for ufunc in _JAX_NUMPY_UFUNCS
-    for value in cast(
+    for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
         "Mapping[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if type(value) is _JAX_PJIT_FUNCTION_TYPE
@@ -368,7 +368,7 @@ _JAX_NUMERIC_SCALAR_TYPES = tuple(
 _JAX_PUBLIC_NUMERIC_TYPE_OBJECTS = tuple(
     value for value in _JAX_PUBLIC_NUMERIC_VALUES if isinstance(value, type)
 )
-_NUMPY_UFUNCS = tuple(value for value in vars(np).values() if type(value) is np.ufunc)
+_NUMPY_UFUNCS = tuple(value for value in vars(np).values() if type(value) is np.ufunc)  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
 # Capture public extension objects, not objects merely claiming a NumPy name.
 # Their C dispatch machinery is version-sealed like ufuncs; the exposed Python
 # implementation must retain the identity and executable bytes captured here.
@@ -384,7 +384,7 @@ _NUMPY_ARRAY_FUNCTION_DISPATCHERS = tuple(
 )
 _NUMPY_SCALAR_TYPES = tuple(
     value
-    for value in vars(np).values()
+    for value in vars(np).values()  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
     if isinstance(value, type) and issubclass(value, np.generic)
 )
 _NUMPY_SCALAR_CATEGORIES = (
@@ -401,7 +401,7 @@ _NUMPY_SCALAR_CATEGORIES = (
 )
 _NUMPY_PUBLIC_TYPE_OBJECTS = tuple(
     value
-    for name, value in vars(np).items()
+    for name, value in vars(np).items()  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
     if not name.startswith("_") and isinstance(value, type)
 )
 

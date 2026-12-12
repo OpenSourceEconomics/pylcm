@@ -601,8 +601,8 @@ def _operation_key(
     return _lowering_key(
         program_identity=_program_identity(function),
         arguments=arguments,
-        specialization_key=tuple(
-            (name, _static_identity(value)) for name, value in static_arguments.items()
+        specialization_key=frozendict(
+            {name: _static_identity(value) for name, value in static_arguments.items()}
         ),
         layout_key=("simulation_host_operation", agent_outputs, output_sharding),
         placement_key=devices,
@@ -644,7 +644,8 @@ def _program_identity(function: Callable[..., PytreeValue]) -> Hashable:
         _program_identity(cast("Callable[..., PytreeValue]", function.func)),
         tuple(_bound_identity(value) for value in function.args),
         tuple(
-            (name, _bound_identity(value)) for name, value in function.keywords.items()
+            (name, _bound_identity(value))
+            for name, value in function.keywords.items()  # noqa: MOR002 - keyword insertion order is observable by the wrapped function, as the docstring states
         ),
     )
 
