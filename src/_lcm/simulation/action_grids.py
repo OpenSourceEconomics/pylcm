@@ -47,8 +47,8 @@ class PreflightActionGrids:
         if key not in self.bindings:
             flat = self.memory.run(
                 function=self.build,
-                arguments={"grids": grids},
-                static_arguments={"action_names": action_names},
+                arguments=frozendict({"grids": grids}),
+                static_arguments=frozendict({"action_names": action_names}),
             )
             self.bindings[key] = (grids, flat)
             self.memory.publish(tree=(grids, flat))

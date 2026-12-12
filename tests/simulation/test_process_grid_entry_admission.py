@@ -47,9 +47,7 @@ from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 
 
 class _ProcessStage(TypedDict):
-    parameters: process_grids.Mapping[
-        process_grids.ParameterName, process_grids.ProcessValue
-    ]
+    parameters: frozendict[process_grids.ParameterName, process_grids.ProcessValue]
     n_points: int
     required: process_grids.jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]

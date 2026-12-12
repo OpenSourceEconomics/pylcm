@@ -115,16 +115,18 @@ def test_runtime_places_shared_operands_on_agent_devices(*, prewarm: bool) -> No
     state = jax.device_put(jnp.arange(6, dtype=float), agent_sharding)
     action_grid = jax.device_put(jnp.arange(6, dtype=float), devices[0])
     reference = jax.device_put(jnp.full(6, 4.0), shared_sharding)
-    arguments = {
-        "state": state,
-        "action_grid": action_grid,
-        "params": frozendict(
-            {"weights": jax.device_put(jnp.arange(1, 7, dtype=float), devices[0])}
-        ),
-        "age": jax.device_put(jnp.asarray(2.0), devices[0]),
-        "period": jax.device_put(jnp.int32(1), devices[0]),
-        "reference": frozendict({"done": reference}),
-    }
+    arguments = frozendict(
+        {
+            "state": state,
+            "action_grid": action_grid,
+            "params": frozendict(
+                {"weights": jax.device_put(jnp.arange(1, 7, dtype=float), devices[0])}
+            ),
+            "age": jax.device_put(jnp.asarray(2.0), devices[0]),
+            "period": jax.device_put(jnp.int32(1), devices[0]),
+            "reference": frozendict({"done": reference}),
+        }
+    )
     runtime = SimulationRuntime(
         execution=ResolvedExecution(
             device_ids=(1, 2, 3),
@@ -172,12 +174,14 @@ def test_operand_placement_preserves_agents_and_addressed_values(
     keys = jax.device_put(jax.random.split(jax.random.key(0), 6), devices[0])
     value = jax.device_put(jnp.arange(6.0), devices[0])
     placed = place_simulation_arguments(
-        arguments={
-            "state": state,
-            "key": keys,
-            "action_grid": jax.device_put(jnp.arange(6.0), devices[0]),
-            "reference": {"done": value, "scale": 2.0},
-        },
+        arguments=frozendict(
+            {
+                "state": state,
+                "key": keys,
+                "action_grid": jax.device_put(jnp.arange(6.0), devices[0]),
+                "reference": {"done": value, "scale": 2.0},
+            }
+        ),
         agent_arg_names=("state", "key"),
         value_reads=_program().requirements.value_reads,
         devices=agent_devices,
@@ -221,7 +225,7 @@ def test_shared_operand_copy_checks_source_destination_and_scratch_first(
     monkeypatch.setattr(jax, "device_put", _refuse_operand_copy)
     with pytest.raises(ExecutionPlanningError, match="budget"):
         place_simulation_arguments(
-            arguments={"action_grid": source},
+            arguments=frozendict({"action_grid": source}),
             agent_arg_names=(),
             value_reads=(),
             devices=(devices[3], devices[1], devices[2]),
@@ -254,14 +258,16 @@ def test_abstract_materialization_preserves_container_order_and_value_reads(
     )
     weights = jax.ShapeDtypeStruct((6,), float, sharding=shared)
     scalar = jax.ShapeDtypeStruct((), float, sharding=shared, weak_type=True)
-    arguments = {
-        "state": jax.ShapeDtypeStruct((6,), float, sharding=agent),
-        "action_grid": weights,
-        "params": {"zeta": scalar, "weights": weights, "alpha": scalar},
-        "age": scalar,
-        "period": jax.ShapeDtypeStruct((), jnp.int32, sharding=shared),
-        "reference": {"done": protected},
-    }
+    arguments = frozendict(
+        {
+            "state": jax.ShapeDtypeStruct((6,), float, sharding=agent),
+            "action_grid": weights,
+            "params": {"zeta": scalar, "weights": weights, "alpha": scalar},
+            "age": scalar,
+            "period": jax.ShapeDtypeStruct((), jnp.int32, sharding=shared),
+            "reference": {"done": protected},
+        }
+    )
     runtime = SimulationRuntime(
         execution=ResolvedExecution(
             device_ids=(1, 2, 3),
@@ -336,7 +342,7 @@ def test_replay_payload_placement_preserves_abstract_and_protected_arrays(
             jax._src.core.EvalTrace, "process_primitive", _refuse_operand_copy
         )
         placed_replay = place_simulation_arguments(
-            arguments={"payload": abstract_replay},
+            arguments=frozendict({"payload": abstract_replay}),
             agent_arg_names=(),
             value_reads=(replay_read,),
             devices=agent_devices,
@@ -348,7 +354,7 @@ def test_replay_payload_placement_preserves_abstract_and_protected_arrays(
         for a, b in zip(placed_replay.arrays, abstract_replay.arrays, strict=True)
     )
     concrete_replay = place_simulation_arguments(
-        arguments={"payload": replay},
+        arguments=frozendict({"payload": replay}),
         agent_arg_names=(),
         value_reads=(replay_read,),
         devices=agent_devices,

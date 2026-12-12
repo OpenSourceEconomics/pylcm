@@ -182,10 +182,12 @@ class PreparedReplayReader:
             for key, payload in self.snapshot.artifacts.items()
         }
         nodes = place_simulation_arguments(
-            arguments={
-                "state_nodes": self.context.state_nodes,
-                "action_nodes": self.context.action_nodes,
-            },
+            arguments=frozendict(
+                {
+                    "state_nodes": self.context.state_nodes,
+                    "action_nodes": self.context.action_nodes,
+                }
+            ),
             agent_arg_names=(),
             value_reads=(),
             devices=devices,

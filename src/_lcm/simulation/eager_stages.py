@@ -5,7 +5,7 @@ compiler report and existing workspace planner. This module holds no array cache
 or independent memory policy.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from typing import cast
 
 import jax
@@ -49,7 +49,7 @@ def _abstract_stage_operand(
 def run_eager_stage[T: PytreeValue](
     *,
     function: Callable[..., T],
-    arguments: Mapping[ReferenceName, _OperandValue],
+    arguments: frozendict[ReferenceName, _OperandValue],
     static_arguments: frozendict[ReferenceName, StaticArgument],
     operations: ProfiledSimulationOperations,
     devices: tuple[jax.Device, ...],
@@ -76,8 +76,8 @@ def run_eager_stage[T: PytreeValue](
     )
     argument_buffers = measure_buffer_footprint(tree=placed)
     live = union_buffer_footprints(footprints=(live_footprint(), argument_buffers))
-    abstract: Mapping[ReferenceName, ShapeDtypePytree] = jax.tree.map(
-        _abstract_stage_operand, dict(placed)
+    abstract: frozendict[ReferenceName, ShapeDtypePytree] = frozendict(
+        jax.tree.map(_abstract_stage_operand, dict(placed))
     )
     compiler_key = _lowering_key(
         program_identity=program_identity,

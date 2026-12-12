@@ -218,7 +218,7 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
         residency: SimulationDispatchContext | None = None,
@@ -275,12 +275,12 @@ class SimulationRuntime:
         *,
         key: Hashable,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
     ) -> (
         tuple[
             CompiledSimulationProgram,
-            Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+            frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         ]
         | None
     ):
@@ -312,7 +312,8 @@ class SimulationRuntime:
         if not isinstance(built, Mapping):
             return None
         placed = place_simulation_arguments(
-            arguments=built,
+            # A solver's argument builder may return any mapping; freeze a copy here.
+            arguments=frozendict(built),
             agent_arg_names=route.agent_arg_names,
             value_reads=route.requirements.value_reads,
             devices=self.agent_devices,
@@ -354,7 +355,7 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
     ) -> CompiledSimulationProgram:
@@ -378,7 +379,7 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
         residency: SimulationDispatchContext | None = None,
@@ -418,7 +419,7 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
         widths: frozendict[str, int],
@@ -446,7 +447,7 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
         widths: frozendict[str, int],
@@ -515,8 +516,8 @@ class SimulationRuntime:
             )
             require_transfer_headroom(
                 live=live,
-                destination_bytes={},
-                scratch_bytes={},
+                destination_bytes=frozendict({}),
+                scratch_bytes=frozendict({}),
                 budget_bytes=budget,
                 devices=residency.budget_devices,
                 budget_note=self.execution.device_memory_cap_note(),
@@ -678,7 +679,7 @@ class _PreparedRoute:
 
 
 def _operand_signature(
-    *, arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    *, arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
 ) -> Hashable | None:
     """Return one argument tree's complete abstract identity.
 
@@ -700,7 +701,7 @@ def _operand_signature(
 def _prepared_route_key(
     *,
     program: CoreProgram,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
     period: int,
     n_agents: int,
 ) -> Hashable | None:
@@ -763,7 +764,7 @@ def _materialize_abstract(
     *,
     runtime: SimulationRuntime,
     program: CoreProgram,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
     period: int,
     n_agents: int,
 ) -> MaterializedCoreProgram:
@@ -859,9 +860,9 @@ def _agent_slice_bytes(*, leaf: jax.Array | HostArray | jax.ShapeDtypeStruct) ->
 def _dispatch_widths(
     *,
     program: MaterializedCoreProgram,
-    configured: Mapping[str, int],
+    configured: frozendict[str, int],
     residency: SimulationDispatchContext | None,
-    width_ceilings: Mapping[str, int] = frozendict({}),
+    width_ceilings: frozendict[str, int] = frozendict({}),
 ) -> frozendict[str, int]:
     """Resolve explicit, budgeted, or derived inner simulation widths.
 
@@ -944,7 +945,7 @@ def _simulation_memory(
 
 
 def _require_abstract_arguments(
-    *, arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    *, arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
 ) -> None:
     """Require shape-only leaves with explicit layouts before abstract lowering."""
     if any(
@@ -963,7 +964,7 @@ class _SimulationResidentBytes:
     """Call-owned inventory outside this candidate's compiler-counted operands."""
 
     live: DeviceBufferFootprint
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     devices: tuple[jax.Device, ...]
 
     def __call__(self, compiled: CompiledSimulationProgram) -> int:
@@ -988,7 +989,7 @@ def execute_simulation_program(
     programs: SimulationPrograms,
     family: str,
     period: int,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
     n_agents: int,
 ) -> PytreeValue:
     """Dispatch one family's published program for the current period.
@@ -1047,7 +1048,7 @@ class _SimulationCandidateCompiler:
         if not self.enable_jit:
             function, _, static_kwargs = self._bound(widths)
             return CompiledSimulationProgram(
-                executable=function, static_kwargs=frozendict(static_kwargs)
+                executable=function, static_kwargs=static_kwargs
             )
         return CompiledSimulationProgram(
             executable=self.lower(widths).compile(), static_kwargs=frozendict({})
@@ -1081,7 +1082,9 @@ class _SimulationCandidateCompiler:
 
     def _bound(
         self, widths: frozendict[str, int]
-    ) -> tuple[Callable[..., PytreeValue], Mapping[str, ArgumentTree], dict[str, int]]:
+    ) -> tuple[
+        Callable[..., PytreeValue], frozendict[str, ArgumentTree], frozendict[str, int]
+    ]:
         """Return the callable, its dynamic arguments and its static keywords."""
         if (
             self.shard_agents
@@ -1098,7 +1101,7 @@ class _SimulationCandidateCompiler:
         if self.program.disposition is CoreExecutionDisposition.HOST_DRIVEN:
             function = self.program.function
             arguments = self.program.arguments
-            static_kwargs = {AGENT_WIDTH_KEYWORD: self.agent_width}
+            static_kwargs = frozendict({AGENT_WIDTH_KEYWORD: self.agent_width})
         else:
             transfers = tuple(
                 resolve_value_transfer(
@@ -1122,8 +1125,9 @@ class _SimulationCandidateCompiler:
             )
             function = resolved.function
             arguments = resolved.arguments
-            static_kwargs = dict(resolved.static_kwargs)
-            static_kwargs.setdefault(AGENT_WIDTH_KEYWORD, self.agent_width)
+            static_kwargs = resolved.static_kwargs
+            if AGENT_WIDTH_KEYWORD not in static_kwargs:
+                static_kwargs = static_kwargs | {AGENT_WIDTH_KEYWORD: self.agent_width}
         if self.shard_agents and len(self.agent_devices) > 1:
             # Read the declaration through any keyword binding the model layer
             # wrapped around the body -- a regime's fixed params arrive as a
@@ -1148,7 +1152,7 @@ class _SimulationCandidateCompiler:
                 )
                 # The wrapper binds only widths and immutable layout metadata;
                 # caller arrays remain dynamic inputs of the existing executable.
-                static_kwargs = {}
+                static_kwargs = frozendict()
         return function, arguments, static_kwargs
 
 
@@ -1170,7 +1174,7 @@ def _with_agent_extent(*, program: CoreProgram, n_agents: int) -> CoreProgram:
 
 
 def _build_context(
-    *, arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree], period: int
+    *, arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree], period: int
 ) -> SimulationBuildContext:
     """Carry complete invocation operands without retaining a simulated population."""
     return SimulationBuildContext(

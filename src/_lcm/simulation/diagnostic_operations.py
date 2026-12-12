@@ -50,12 +50,14 @@ def profiled_transition_counts(
     """Return host counts after admitting the exact current diagnostic operation."""
     return memory.run(
         function=transition_counts,
-        arguments={
-            "prev_regime_ids": prev_regime_ids,
-            "new_regime_ids": new_regime_ids,
-        },
+        arguments=frozendict(
+            {
+                "prev_regime_ids": prev_regime_ids,
+                "new_regime_ids": new_regime_ids,
+            }
+        ),
         agent_arg_names=("prev_regime_ids", "new_regime_ids"),
-        static_arguments={"sorted_ids": sorted_ids},
+        static_arguments=frozendict({"sorted_ids": sorted_ids}),
     ).tolist()
 
 

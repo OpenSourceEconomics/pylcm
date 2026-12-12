@@ -979,12 +979,12 @@ _FINITE_BUDGET_MUTATIONS = {
     "finite_budget:canonical_next_values_omitted": (
         "src/_lcm/simulation/program_arguments.py",
         (
-            '        "age": age,\n        "next_regime_to_V_arr": next'
-            "_values,\n        **references,"
+            '            "age": age,\n            "next_regime_to_V_arr": next'
+            "_values,\n            **references,"
         ),
         (
-            '        "age": age,\n        "next_regime_to_V_arr": {},\n'
-            "        **references,"
+            '            "age": age,\n            "next_regime_to_V_arr": {},\n'
+            "            **references,"
         ),
     ),
 }

@@ -6,7 +6,6 @@ They may conservatively overlap a stage's reported input/output storage. Consequ
 selection means widest fitting this bound, not a measured allocator optimum.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import jax
@@ -184,7 +183,7 @@ class SimulationChunkPlan:
 def _required_bytes(
     *,
     profile: SimulationChunkProfile,
-    resident: Mapping[jax.Device, int],
+    resident: frozendict[jax.Device, int],
     devices: tuple[jax.Device, ...],
 ) -> frozendict[jax.Device, int]:
     """Sum device owners before comparing each stage's compiler reservation."""

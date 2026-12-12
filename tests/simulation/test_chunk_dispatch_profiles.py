@@ -124,11 +124,13 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     )
     merge = runtime.operations.prepare_abstract(
         function=_advance_states_for_agents,
-        arguments={
-            "states_per_regime": before,
-            "next_states_per_regime": updates,
-            "agent_indices": jax.ShapeDtypeStruct((2,), jnp.bool_, sharding=layout),
-        },
+        arguments=frozendict(
+            {
+                "states_per_regime": before,
+                "next_states_per_regime": updates,
+                "agent_indices": jax.ShapeDtypeStruct((2,), jnp.bool_, sharding=layout),
+            }
+        ),
         agent_arg_names=(
             "states_per_regime",
             "next_states_per_regime",
@@ -168,7 +170,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
         values=engine_view.values,
         ages=model.ages,
         n_agents=2,
-        widths={"agent": 2},
+        widths=frozendict({"agent": 2}),
         columns=columns,
         ordinary_key=jax.ShapeDtypeStruct((), jax.random.key(0).dtype, sharding=layout),
         taste_key=None,
@@ -189,7 +191,7 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
         ages=base.ages,
         regime_id_class=_LifecycleRegimeId,
         execution_config=ExecutionConfig(
-            axis_widths={"agent": 2}, device_memory_bytes=2**32
+            axis_widths=frozendict({"agent": 2}), device_memory_bytes=2**32
         ),
         initial_nodes=initial_nodes_of(model=base),
     )

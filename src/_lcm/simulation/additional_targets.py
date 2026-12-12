@@ -1,7 +1,7 @@
 """Optional `additional_targets` computation for `SimulationResult.to_dataframe`."""
 
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 import jax.numpy as jnp
@@ -334,7 +334,7 @@ def _one_value_per_row(
 def _fail_if_targets_depend_on_age_specialized(
     *,
     targets: Sequence[FunctionName],
-    functions_pool: Mapping[str, UserFunction],
+    functions_pool: frozendict[str, UserFunction],
     regime: Regime,
 ) -> None:
     """Reject targets whose DAG reads a policy-specialized function.
@@ -374,9 +374,9 @@ def _build_functions_pool(regime: Regime) -> frozendict[str, UserFunction]:
 
 def _create_target_function(
     *,
-    functions_pool: Mapping[str, UserFunction],
+    functions_pool: frozendict[str, UserFunction],
     targets: Sequence[FunctionName],
-) -> Callable[..., Mapping[FunctionName, FloatND | IntND | BoolND]]:
+) -> Callable[..., frozendict[FunctionName, FloatND | IntND | BoolND]]:
     """Create combined function for computing targets, keyed by target name."""
     return concatenate_functions(
         functions=functions_pool,

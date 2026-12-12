@@ -155,8 +155,8 @@ def test_transfer_headroom_covers_source_destination_and_scratch(budget: int) ->
     def acquire() -> None:
         residency.require_transfer_headroom(
             live=live,
-            destination_bytes={device: 100},
-            scratch_bytes={device: 100},
+            destination_bytes=frozendict({device: 100}),
+            scratch_bytes=frozendict({device: 100}),
             budget_bytes=budget,
             devices=(device,),
         )
@@ -180,8 +180,8 @@ def test_transfer_checks_retained_source_devices_without_a_core() -> None:
             live=residency.DeviceBufferFootprint(
                 spans=frozendict({source: ((100, 400),)})
             ),
-            destination_bytes={destination: 50},
-            scratch_bytes={destination: 50},
+            destination_bytes=frozendict({destination: 50}),
+            scratch_bytes=frozendict({destination: 50}),
             budget_bytes=200,
             devices=(source, destination),
         )
@@ -198,8 +198,8 @@ def test_transfer_costs_cannot_create_fictitious_headroom(
     with pytest.raises(ExecutionPlanningError):
         residency.require_transfer_headroom(
             live=residency.DeviceBufferFootprint(spans=frozendict({})),
-            destination_bytes={device: destination},
-            scratch_bytes={device: scratch},
+            destination_bytes=frozendict({device: destination}),
+            scratch_bytes=frozendict({device: scratch}),
             budget_bytes=budget,
             devices=(device,),
         )

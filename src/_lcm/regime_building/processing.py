@@ -415,7 +415,7 @@ class PreparedModelStructure:
 
     value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None
     """Actual stored Full periods; query-only contexts publish no value bank."""
-    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] = frozendict({})
+    original_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] = frozendict({})
     """Physical entry cohorts, before any same-period composition action routes them."""
 
     query_periods_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]] = (
@@ -1379,7 +1379,7 @@ class _CanonicalRegimeBuilder:
     """Immutable mapping of regime names to the periods in which they are active."""
 
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None
-    original_periods_by_regime: Mapping[RegimeName, tuple[int, ...]]
+    original_periods_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Actual original occupants, distinct from stored Full and final actors."""
     """Actual Full roots; query-only contexts are retained without publication."""
 
@@ -1779,9 +1779,9 @@ class _CanonicalRegimeBuilder:
             contexts=solution_contexts,
             value_periods_by_regime=self.value_periods_by_regime,
         )
-        simulation_contexts = {
-            name: build.context for name, build in simulation_builds.items()
-        }
+        simulation_contexts = frozendict(
+            {name: build.context for name, build in simulation_builds.items()}
+        )
         return install_composition_simulation_queries(
             canonical_regimes=declared,
             contexts=simulation_contexts,
@@ -10362,13 +10362,15 @@ def _build_next_state_vmapped(
             function=next_state,
             agent_arg_names=vmap_variables,
             output_roles=transition_output_roles(
-                target_next_state_names={
-                    target: [
-                        output.next_state_name
-                        for output in transition_plans[target].outputs.values()
-                    ]
-                    for target in period_transitions
-                }
+                target_next_state_names=frozendict(
+                    {
+                        target: [
+                            output.next_state_name
+                            for output in transition_plans[target].outputs.values()
+                        ]
+                        for target in period_transitions
+                    }
+                )
             ),
         )
 

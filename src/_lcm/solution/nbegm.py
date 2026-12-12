@@ -1791,7 +1791,7 @@ def _bind_nbegm_feasibility_literals(
             return jnp.asarray(value, dtype=dtype)
         return materializer.evaluate_validation(
             function=functools.partial(jnp.asarray, value, dtype=dtype),
-            arguments={},
+            arguments=frozendict({}),
         )
 
     return tuple(
@@ -3798,7 +3798,8 @@ def _budget_affinity_check(
         _liquid_affinity_samples(context=context, liquid_state_name=liquid_state_name)
         if materializer is None
         else materializer.evaluate_validation(
-            function=_liquid_affinity_grid_samples, arguments={"grid": liquid_grid}
+            function=_liquid_affinity_grid_samples,
+            arguments=frozendict({"grid": liquid_grid}),
         )
     )
     return _deferred_probe(
@@ -6620,7 +6621,7 @@ def _ride_along_jump_config(
             if materializer is None
             else materializer.evaluate_validation(
                 function=functools.partial(jnp.asarray, index, dtype=jnp.int32),
-                arguments={},
+                arguments=frozendict({}),
             )
         )
         for index, is_jump in enumerate(jump_flags)
@@ -6634,7 +6635,7 @@ def _ride_along_jump_config(
             if materializer is None
             else materializer.evaluate_validation(
                 function=functools.partial(jnp.asarray, jump_flags, dtype=bool),
-                arguments={},
+                arguments=frozendict({}),
             )
         ),
         n_jumps,
@@ -9053,7 +9054,8 @@ def _build_nbegm_envelope_core(
         newton_action_ceiling(savings_grid)
         if materializer is None
         else materializer.evaluate_validation(
-            function=newton_action_ceiling, arguments={"scale_grid": savings_grid}
+            function=newton_action_ceiling,
+            arguments=frozendict({"scale_grid": savings_grid}),
         )
     )
     action_lower = (
@@ -9063,7 +9065,7 @@ def _build_nbegm_envelope_core(
             function=functools.partial(
                 jnp.asarray, NEWTON_ACTION_FLOOR, dtype=action_upper.dtype
             ),
-            arguments={},
+            arguments=frozendict({}),
         )
     )
 
@@ -10846,7 +10848,7 @@ def _build_ride_along_carry_template(
                 n_breakpoints=n_breakpoints,
                 carry_policy=carry_policy,
             ),
-            arguments={"liquid_grid": liquid_grid},
+            arguments=frozendict({"liquid_grid": liquid_grid}),
         )
     row = jnp.concatenate(
         [liquid_grid, jnp.repeat(liquid_grid[-1:], 2 * n_breakpoints)]

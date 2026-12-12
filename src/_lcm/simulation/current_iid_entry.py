@@ -125,7 +125,7 @@ class _SuppliedGroup:
 class SuppliedEntryFrames:
     """Call-local supplied bank and parameters; no PRNG root or recovered draws."""
 
-    entries: Mapping[ShockName, ShockOverride]
+    entries: frozendict[ShockName, ShockOverride]
     flat_params: FlatParams
 
     @property
@@ -190,24 +190,28 @@ class SuppliedEntryFrames:
             arguments, _ = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
-                arguments={
-                    "arguments": initial_states,
-                    "values": {},
-                    "indices": np.asarray(original, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32),
-                    "age_values": ages.values,
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": initial_states,
+                        "values": {},
+                        "indices": np.asarray(original, dtype=np.int32),
+                        "periods": np.asarray(periods, dtype=np.int32),
+                        "age_values": ages.values,
+                    }
+                ),
             )
             source_physical, _ = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
-                arguments={
-                    "arguments": local,
-                    "values": {},
-                    "indices": np.asarray(positions, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32)[indices],
-                    "age_values": ages.values,
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": local,
+                        "values": {},
+                        "indices": np.asarray(positions, dtype=np.int32),
+                        "periods": np.asarray(periods, dtype=np.int32)[indices],
+                        "age_values": ages.values,
+                    }
+                ),
             )
             bindings = query_producing_bindings(queries=queries)
             names = tuple(
@@ -227,13 +231,17 @@ class SuppliedEntryFrames:
                 _, values = run_simulation_operation(
                     memory=memory,
                     function=_gather_entry_values,
-                    arguments={
-                        "arguments": {},
-                        "values": {name: self.entries[name].values for name in names},
-                        "indices": np.asarray(original, dtype=np.int32),
-                        "periods": np.asarray(periods, dtype=np.int32),
-                        "age_values": ages.values,
-                    },
+                    arguments=frozendict(
+                        {
+                            "arguments": {},
+                            "values": {
+                                name: self.entries[name].values for name in names
+                            },
+                            "indices": np.asarray(original, dtype=np.int32),
+                            "periods": np.asarray(periods, dtype=np.int32),
+                            "age_values": ages.values,
+                        }
+                    ),
                 )
                 kinds = tuple(
                     "base"
@@ -265,30 +273,34 @@ class SuppliedEntryFrames:
                 valid = run_simulation_producer(
                     memory=memory,
                     function=operation,
-                    arguments={
-                        "arguments": arguments,
-                        "source_physical": {
-                            name: source_physical[name] for name in local
-                        },
-                        "values": values,
-                        "group_params": cast(
-                            "PytreeValue",
-                            {
-                                group: self.flat_params.get(group, {})
-                                for group in groups
+                    arguments=frozendict(
+                        {
+                            "arguments": arguments,
+                            "source_physical": {
+                                name: source_physical[name] for name in local
                             },
-                        ),
-                        "query_arguments": queries.frame_arguments(
-                            source_state_names=frozenset(regime.simulation.state_names),
-                            flat_params=self.flat_params,
-                            fixed_flat_params=fixed,
-                            ages=ages,
-                        ),
-                        "key": create_simulation_key(seed=self.seed, memory=memory)
-                        if isinstance(self, SeededEntryFrames)
-                        else None,
-                        "rows": words,
-                    },
+                            "values": values,
+                            "group_params": cast(
+                                "PytreeValue",
+                                {
+                                    group: self.flat_params.get(group, {})
+                                    for group in groups
+                                },
+                            ),
+                            "query_arguments": queries.frame_arguments(
+                                source_state_names=frozenset(
+                                    regime.simulation.state_names
+                                ),
+                                flat_params=self.flat_params,
+                                fixed_flat_params=fixed,
+                                ages=ages,
+                            ),
+                            "key": create_simulation_key(seed=self.seed, memory=memory)
+                            if isinstance(self, SeededEntryFrames)
+                            else None,
+                            "rows": words,
+                        }
+                    ),
                 )
             except KeyError as error:
                 raise UnsupportedOperationError(
@@ -351,13 +363,15 @@ class SuppliedEntryFrames:
             gathered = run_simulation_operation(
                 memory=memory,
                 function=_gather_entry_values,
-                arguments={
-                    "arguments": arguments,
-                    "values": {name: entries[name].values for name in names},
-                    "indices": np.asarray(indices, dtype=np.int32),
-                    "periods": np.asarray(periods, dtype=np.int32),
-                    "age_values": ages.values,
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": arguments,
+                        "values": {name: entries[name].values for name in names},
+                        "indices": np.asarray(indices, dtype=np.int32),
+                        "periods": np.asarray(periods, dtype=np.int32),
+                        "age_values": ages.values,
+                    }
+                ),
             )
             kinds = tuple(
                 "base" if isinstance(entries[name], BaseInnovations) else "physical"
@@ -379,11 +393,15 @@ class SuppliedEntryFrames:
             physical, valid = run_simulation_producer(
                 memory=memory,
                 function=operation,
-                arguments={
-                    "arguments": gathered[0],
-                    "values": gathered[1],
-                    "params": cast("PytreeValue", self.flat_params.get(group_name, {})),
-                },
+                arguments=frozendict(
+                    {
+                        "arguments": gathered[0],
+                        "values": gathered[1],
+                        "params": cast(
+                            "PytreeValue", self.flat_params.get(group_name, {})
+                        ),
+                    }
+                ),
             )
             if not bool(np.all(np.asarray(valid))):
                 raise ShockDeclarationError(
@@ -462,13 +480,17 @@ class SeededEntryFrames(SuppliedEntryFrames):
         gathered = run_simulation_operation(
             memory=memory,
             function=_gather_entry_values,
-            arguments={
-                "arguments": {name: initial_states[name] for name in plan.state_inputs},
-                "values": {},
-                "indices": np.asarray(indices, dtype=np.int32),
-                "periods": np.asarray(periods, dtype=np.int32),
-                "age_values": ages.values,
-            },
+            arguments=frozendict(
+                {
+                    "arguments": {
+                        name: initial_states[name] for name in plan.state_inputs
+                    },
+                    "values": {},
+                    "indices": np.asarray(indices, dtype=np.int32),
+                    "periods": np.asarray(periods, dtype=np.int32),
+                    "age_values": ages.values,
+                }
+            ),
         )[0]
         local_periods = np.asarray(periods, dtype=np.int32)[np.asarray(indices)]
         values, kinds = _entry_overrides(
@@ -498,16 +520,21 @@ class SeededEntryFrames(SuppliedEntryFrames):
         physical, valid = run_simulation_producer(
             memory=memory,
             function=operation,
-            arguments={
-                "key": create_simulation_key(seed=self.seed, memory=memory),
-                "arguments": gathered,
-                "rows": words,
-                "values": values,
-                "group_params": cast(
-                    "PytreeValue",
-                    {name: self.flat_params.get(name, {}) for name in plan.bindings},
-                ),
-            },
+            arguments=frozendict(
+                {
+                    "key": create_simulation_key(seed=self.seed, memory=memory),
+                    "arguments": gathered,
+                    "rows": words,
+                    "values": values,
+                    "group_params": cast(
+                        "PytreeValue",
+                        {
+                            name: self.flat_params.get(name, {})
+                            for name in plan.bindings
+                        },
+                    ),
+                }
+            ),
         )
         if not bool(np.all(np.asarray(valid))):
             raise ShockDeclarationError(

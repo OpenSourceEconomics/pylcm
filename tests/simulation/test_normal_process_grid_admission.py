@@ -50,9 +50,7 @@ class _HostCompilation(TypedDict):
 
 
 class _ProcessStage(TypedDict):
-    parameters: process_grids.Mapping[
-        process_grids.ParameterName, process_grids.ProcessValue
-    ]
+    parameters: frozendict[process_grids.ParameterName, process_grids.ProcessValue]
     n_points: int
     required: process_grids.jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -261,7 +259,9 @@ def test_normal_support_matches_eager_bytes_across_generated_parameters(
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     for operands in parameters:
         eager = np.asarray(spec.compute_gridpoints(**operands))
-        actual = np.asarray(owner(spec=spec, parameters=operands, required=required))
+        actual = np.asarray(
+            owner(spec=spec, parameters=frozendict(operands), required=required)
+        )
         assert np.isfinite(eager).all()
         assert actual.dtype == eager.dtype
         assert actual.tobytes() == eager.tobytes()
@@ -271,10 +271,12 @@ def test_normal_support_matches_eager_bytes_across_generated_parameters(
 @pytest.mark.parametrize("fixed", [3, 3.0])
 def test_normal_fixed_scale_preserves_weak_dtype_promotion(fixed: float) -> None:
     """A fixed weak float multiplies a strong float32 scale at its eager precision."""
-    parameters = {
-        "mu": jnp.asarray(0.0, dtype=jnp.float32),
-        "sigma": jnp.asarray(0.1, dtype=jnp.float32),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(0.0, dtype=jnp.float32),
+            "sigma": jnp.asarray(0.1, dtype=jnp.float32),
+        }
+    )
     spec = NormalIIDProcess(n_points=5, gauss_hermite=False, n_std=fixed)
     eager = np.asarray(spec.compute_gridpoints(**spec.params, **parameters))
     actual = np.asarray(
@@ -292,7 +294,7 @@ def test_normal_fixed_scale_preserves_weak_dtype_promotion(fixed: float) -> None
 def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
     """An integer-written fixed scalar shares its float twin's binding; signed zero
     keeps its own."""
-    parameters = {"sigma": jnp.asarray(0.1)}
+    parameters = frozendict({"sigma": jnp.asarray(0.1)})
     owner = _owner(parameters=parameters)
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     for mu, n_std in ((0.0, 3), (0.0, 3.0), (-0.0, 3.0)):
@@ -317,7 +319,9 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
     for scale in (weak, strong):
         operands = mixed | {"n_std": scale}
         eager = np.asarray(spec.compute_gridpoints(**operands))
-        actual = np.asarray(owner(spec=spec, parameters=operands, required=required))
+        actual = np.asarray(
+            owner(spec=spec, parameters=frozendict(operands), required=required)
+        )
         assert actual.dtype == eager.dtype
         assert actual.tobytes() == eager.tobytes()
         dtypes.append(actual.dtype)
@@ -353,11 +357,13 @@ def test_normal_stages_retain_operands_and_prior_outputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every preceding scalar remains charged through the next stage's admission."""
-    parameters = {
-        "mu": jnp.asarray(2.0),
-        "sigma": jnp.asarray(1.0),
-        "n_std": jnp.asarray(2.0),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(2.0),
+            "sigma": jnp.asarray(1.0),
+            "n_std": jnp.asarray(2.0),
+        }
+    )
     owner = _owner(parameters=parameters)
     produced: list[ValueND] = []
     monkeypatch.setattr(
@@ -386,11 +392,13 @@ def test_normal_refused_stage_releases_temporary_owners(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A refused fourth stage releases all placed parameters and completed scalars."""
-    parameters = {
-        "mu": jnp.asarray(2.0),
-        "sigma": jnp.asarray(1.0),
-        "n_std": jnp.asarray(2.0),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(2.0),
+            "sigma": jnp.asarray(1.0),
+            "n_std": jnp.asarray(2.0),
+        }
+    )
     owner = _owner(parameters=parameters)
     stages: list[str] = []
     profiled: list[jax.stages.Compiled] = []
@@ -419,18 +427,20 @@ def test_normal_refused_stage_releases_temporary_owners(
 
 def test_normal_support_reuses_sealed_bindings_and_rejects_changed_operands() -> None:
     """A sealed owner reuses its exact support and rejects new parameter contents."""
-    parameters = {
-        "mu": jnp.asarray(2.0),
-        "sigma": jnp.asarray(1.0),
-        "n_std": jnp.asarray(2.0),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(2.0),
+            "sigma": jnp.asarray(1.0),
+            "n_std": jnp.asarray(2.0),
+        }
+    )
     owner = _owner(parameters=parameters)
     spec = NormalIIDProcess(n_points=5, gauss_hermite=False)
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     result = owner(spec=spec, parameters=parameters, required=required)
     owner.seal()
     assert owner(spec=spec, parameters=parameters, required=required) is result
-    copied = {name: value.copy() for name, value in parameters.items()}
+    copied = frozendict({name: value.copy() for name, value in parameters.items()})
     assert owner(spec=spec, parameters=copied, required=required) is result
     with pytest.raises(ExecutionPlanningError, match="changed after entry"):
         owner(

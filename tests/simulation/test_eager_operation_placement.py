@@ -46,7 +46,7 @@ def test_run_simulation_operation_reads_points_committed_to_one_device() -> None
     count = run_simulation_operation(
         memory=None,
         function=_count_below_last_point,
-        arguments={"values": values, "points": points, "agents": agents},
+        arguments=frozendict({"values": values, "points": points, "agents": agents}),
     )
     assert int(count) == 4
 
@@ -61,7 +61,7 @@ def test_run_simulation_producer_reads_points_committed_to_one_device() -> None:
     count = run_simulation_producer(
         memory=None,
         function=_count_below_last_point,
-        arguments={"values": values, "points": points, "agents": agents},
+        arguments=frozendict({"values": values, "points": points, "agents": agents}),
     )
     assert int(count) == 4
 
@@ -74,7 +74,7 @@ def test_run_simulation_operation_keeps_sharded_outputs_sharded() -> None:
     shifted = run_simulation_operation(
         memory=None,
         function=lambda *, values, offset: values + offset,
-        arguments={"values": values, "offset": offset},
+        arguments=frozendict({"values": values, "offset": offset}),
     )
     np.testing.assert_array_equal(np.asarray(shifted), np.arange(6.0) + 10.0)
     assert shifted.sharding.is_equivalent_to(sharding, ndim=1)
@@ -93,7 +93,7 @@ def test_run_simulation_operation_reuses_the_replica_of_a_live_operand() -> None
         run_simulation_operation(
             memory=None,
             function=_return_points,
-            arguments={"values": values, "points": points},
+            arguments=frozendict({"values": values, "points": points}),
         )
         for _ in range(2)
     )
@@ -108,7 +108,7 @@ def test_run_simulation_operation_replica_does_not_keep_its_operand_alive() -> N
     run_simulation_operation(
         memory=None,
         function=_return_points,
-        arguments={"values": values, "points": points},
+        arguments=frozendict({"values": values, "points": points}),
     )
     operand = weakref.ref(points)
     del points
@@ -124,6 +124,6 @@ def test_run_simulation_operation_passes_uncommitted_operands_through() -> None:
     returned = run_simulation_operation(
         memory=None,
         function=_return_points,
-        arguments={"values": values, "points": points},
+        arguments=frozendict({"values": values, "points": points}),
     )
     assert returned is points

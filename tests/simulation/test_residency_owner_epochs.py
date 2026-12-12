@@ -349,8 +349,8 @@ def test_refusal_precedes_any_allocation() -> None:
     with pytest.raises(ExecutionPlanningError, match="before allocation"):
         residency.require_transfer_headroom(
             live=memory.budget_snapshot(),
-            destination_bytes={device: 64},
-            scratch_bytes={},
+            destination_bytes=frozendict({device: 64}),
+            scratch_bytes=frozendict({}),
             budget_bytes=memory.budget_bytes,
             devices=memory.devices,
         )

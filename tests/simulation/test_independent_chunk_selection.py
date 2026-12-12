@@ -61,7 +61,7 @@ def _selector(
         "runtime": SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=100,
-                axis_widths=pins,
+                axis_widths=frozendict(pins),
                 axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
@@ -69,7 +69,7 @@ def _selector(
         "population": population,
         "original_population": population,
         "regimes": frozendict({}),
-        "resident": {device: 5},
+        "resident": frozendict({device: 5}),
         "devices": (device,),
     }.items():
         object.__setattr__(profiler, name, value)
@@ -275,7 +275,7 @@ def test_singleton_anchor_retains_agent_pin_without_manufacturing_axis() -> None
         population=3, alignment=1, agent_width=1
     ) == (1, 2, 3)
     choices = admission._independent_anchor_widths(
-        axes=(), configured={"agent": 1}, ceilings={}
+        axes=(), configured=frozendict({"agent": 1}), ceilings=frozendict({})
     )
     assert choices == ({"agent": 1},)
 
@@ -299,14 +299,16 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     for width in (64, 128, 256):
         prepared = operations.prepare_abstract(
             function=_lookup_values_from_indices,
-            arguments={
-                "flat_indices": jax.ShapeDtypeStruct(
-                    (width,), jnp.int32, sharding=layout
-                ),
-                "grids": (
-                    jax.ShapeDtypeStruct(grid.shape, grid.dtype, sharding=layout),
-                ),
-            },
+            arguments=frozendict(
+                {
+                    "flat_indices": jax.ShapeDtypeStruct(
+                        (width,), jnp.int32, sharding=layout
+                    ),
+                    "grids": (
+                        jax.ShapeDtypeStruct(grid.shape, grid.dtype, sharding=layout),
+                    ),
+                }
+            ),
             agent_arg_names=("flat_indices",),
             devices=(device,),
         )
@@ -344,7 +346,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
         "runtime": SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=totals[64],
-                axis_widths={"agent": 64},
+                axis_widths=frozendict({"agent": 64}),
                 axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
@@ -491,7 +493,7 @@ class _UnpinnedTile:
             "population": population,
             "original_population": population,
             "regimes": frozendict({}),
-            "resident": {device: 5},
+            "resident": frozendict({device: 5}),
             "devices": (device,),
         }.items():
             object.__setattr__(self.profiler, name, value)

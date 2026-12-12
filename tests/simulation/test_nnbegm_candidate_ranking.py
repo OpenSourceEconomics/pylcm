@@ -237,7 +237,9 @@ def _synthetic_replay(
         optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
-        states={**states, "outer_state": jnp.zeros_like(jnp.asarray(state))},
+        states=frozendict(
+            {**states, "outer_state": jnp.zeros_like(jnp.asarray(state))}
+        ),
         flat_params=frozendict({}),
         period=0,
         age=jnp.int32(20),

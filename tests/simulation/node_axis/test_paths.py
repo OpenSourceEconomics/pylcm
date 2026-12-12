@@ -589,7 +589,10 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     function, raw_arguments = _shock_producer_case(name=producer)
     devices = (jax.devices()[0],)
     arguments = place_simulation_arguments(
-        arguments=raw_arguments, agent_arg_names=(), value_reads=(), devices=devices
+        arguments=frozendict(raw_arguments),
+        agent_arg_names=(),
+        value_reads=(),
+        devices=devices,
     )
     owner = ProfiledSimulationOperations()
 

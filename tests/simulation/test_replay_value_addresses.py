@@ -98,7 +98,7 @@ def test_replay_payload_preserves_nested_leaf_identity_and_container_structure()
     owner = PeriodSimulationReads(
         period=2,
         devices=(jax.devices()[0],),
-        reads_by_unit={"couple": reads},
+        reads_by_unit=frozendict({"couple": reads}),
         release_enabled=True,
     )
     placed = place_replay_payload(

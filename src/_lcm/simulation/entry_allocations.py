@@ -13,7 +13,7 @@ Artifact and arbitrary lazy materializers require separate allocation profiles.
 
 import dataclasses
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -43,6 +43,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.solution_copies import copy_solution_leaf
+from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.typing import (
     FlatEdgeParams,
     FlatParams,
@@ -52,9 +53,8 @@ from _lcm.typing import (
     PytreeByPeriod,
     PytreeValue,
     RegimeName,
-    SimulationPolicy,
 )
-from lcm.typing import Float1D, FloatND, Int1D
+from lcm.typing import Float1D, Int1D
 lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
 lazy from _lcm.egm.validation_materialization import (
     _validation_bound_disagrees,
@@ -88,9 +88,9 @@ lazy from lcm.exceptions import ExecutionPlanningError
 if TYPE_CHECKING:
     type _ResolvedInputs = (
         tuple[
-            Mapping[int, Mapping[RegimeName, FloatND]] | None,
-            Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None,
-            Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None,
+            StoredValues | None,
+            StoredPolicies | None,
+            frozendict[int, frozendict[RegimeName, PreparedReplayReader]] | None,
         ]
         | tuple[()]
     )
@@ -149,7 +149,7 @@ class SimulationEntryAllocations:
     _validation_stage_roots: FootprintTree = dataclasses.field(default=(), init=False)
     """The complete active original recipe environment before each stage."""
 
-    solve_parameter_views: Mapping[RegimeName, FlatParams] = dataclasses.field(
+    solve_parameter_views: frozendict[RegimeName, FlatParams] = dataclasses.field(
         default_factory=lambda: frozendict({}), init=False
     )
     """Call-owned root-consumer params shared by query lowering and dispatch."""
@@ -224,7 +224,7 @@ class SimulationEntryAllocations:
         )
 
     def place_solve_parameters(
-        self, *, flat_params: FlatParams, regimes: Mapping[RegimeName, Regime]
+        self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
     ) -> FlatParams:
         """Admit replicated parameters on each consuming solve regime's devices.
 
@@ -269,7 +269,7 @@ class SimulationEntryAllocations:
                 )
             live = self.snapshot()
             arguments = place_simulation_arguments(
-                arguments={"solve_params": parameters},
+                arguments=frozendict({"solve_params": parameters}),
                 agent_arg_names=(),
                 value_reads=(),
                 devices=devices,
@@ -290,7 +290,7 @@ class SimulationEntryAllocations:
         return flat
 
     def _place_query_solve_parameters(
-        self, *, flat_params: FlatParams, regimes: Mapping[RegimeName, Regime]
+        self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
     ) -> None:
         """Admit only actual query consumers' copies, retaining every source."""
         views: dict[RegimeName, FlatParams] = {}
@@ -333,7 +333,7 @@ class SimulationEntryAllocations:
                     continue
                 live = self.snapshot()
                 copied = place_simulation_arguments(
-                    arguments={"query_solve_params": values},
+                    arguments=frozendict({"query_solve_params": values}),
                     agent_arg_names=(),
                     value_reads=(),
                     devices=devices,
@@ -354,8 +354,8 @@ class SimulationEntryAllocations:
         *,
         views: dict[RegimeName, FlatParams],
         owner: RegimeName,
-        parameters: Mapping[str, FlatRegimeParams | FlatEdgeParams],
-        edges: Mapping[RegimeName, FlatRegimeParams],
+        parameters: dict[str, FlatRegimeParams | FlatEdgeParams],
+        edges: dict[RegimeName, FlatRegimeParams],
     ) -> FlatParams:
         """Record one consumer's parameters as they stand and return them."""
         view = cast(
@@ -426,12 +426,12 @@ class SimulationEntryAllocations:
             if not spec.is_fully_specified:
                 result = self.produce(
                     function=partial(_grid_placeholder, n_points=count),
-                    arguments={},
+                    arguments=frozendict({}),
                 )
             else:
                 result = self.process_grid_resolver(
                     spec=spec,
-                    parameters={},
+                    parameters=frozendict({}),
                     required=jax.sharding.make_single_device_sharding(self.devices[0]),
                 )
         else:
@@ -445,7 +445,7 @@ class SimulationEntryAllocations:
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
     ) -> T:
         """Replay original pure callback stages with their real captures retained."""
         # This is the existing exact referenced-binding walk, not a module scan.
@@ -461,14 +461,18 @@ class SimulationEntryAllocations:
             for stage, operands, outputs in recipe.stages:
                 result = run_eager_stage(
                     function=stage,
-                    arguments={
-                        "parameters": {
-                            f"operand_{i}": _read_process_operand(
-                                operand=operand, environment=environment
+                    arguments=frozendict(
+                        {
+                            "parameters": frozendict(
+                                {
+                                    f"operand_{i}": _read_process_operand(
+                                        operand=operand, environment=environment
+                                    )
+                                    for i, operand in enumerate(operands)
+                                }
                             )
-                            for i, operand in enumerate(operands)
                         }
-                    },
+                    ),
                     static_arguments=frozendict({}),
                     operations=self.operations,
                     devices=self.devices,
@@ -502,11 +506,16 @@ class SimulationEntryAllocations:
             if any(not isinstance(value, jax.Array) for value in leaves):
                 leaves = run_eager_stage(
                     function=validation_identity,
-                    arguments={
-                        "parameters": {
-                            f"operand_{i}": value for i, value in enumerate(leaves)
+                    arguments=frozendict(
+                        {
+                            "parameters": frozendict(
+                                {
+                                    f"operand_{i}": value
+                                    for i, value in enumerate(leaves)
+                                }
+                            )
                         }
-                    },
+                    ),
                     static_arguments=frozendict({}),
                     operations=self.operations,
                     devices=self.devices,
@@ -532,7 +541,7 @@ class SimulationEntryAllocations:
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
     ) -> T:
         """Materialize a pure array factory under the complete current inventory.
 
@@ -611,8 +620,8 @@ class SimulationEntryAllocations:
                 "jax.Array",
                 self.operations.dispatch(
                     function=_pad_initial_leaf,
-                    arguments={"array": array},
-                    static_arguments={"pad": pad},
+                    arguments=frozendict({"array": array}),
+                    static_arguments=frozendict({"pad": pad}),
                     agent_arg_names=(),
                     devices=(self.devices[0],),
                     live_footprint=self.snapshot,

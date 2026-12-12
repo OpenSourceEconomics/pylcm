@@ -173,10 +173,10 @@ class SimulationResult:
         flat_params: FlatParams,
         step_to_regime_to_V_arr: _PeriodValuesBoundary,
         ages: TimeAxis,
-        simulation_output_dtypes: Mapping[str, pd.CategoricalDtype],
+        simulation_output_dtypes: frozendict[str, pd.CategoricalDtype],
         agent_batch_size: int | None = None,
         nested_policy_regimes: frozenset[RegimeName] = frozenset(),
-        randomness: Mapping[str, str] = frozendict({}),
+        randomness: frozendict[str, str] = frozendict({}),
     ) -> None:
         self._raw_results = raw_results
         self._regimes = regimes

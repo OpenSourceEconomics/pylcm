@@ -570,10 +570,10 @@ class _PickledModel(TypedDict):
     _post_decision_state_names: NotRequired[frozenset[str]]
     _shock_timing: NotRequired[Mapping[RegimeName, ShockTiming]]
     _post_decision_shocks: NotRequired[
-        Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
+        frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     ]
     _process_code_reads: NotRequired[
-        Mapping[RegimeName, Mapping[StateName, _ContinuousStochasticProcess]]
+        frozendict[RegimeName, frozendict[StateName, _ContinuousStochasticProcess]]
     ]
     pruned_variables: frozendict[RegimeName, frozenset[str]]
     _user_regimes: frozendict[RegimeName, FinalizedUserRegime]
@@ -1136,10 +1136,10 @@ class Model:
     """
     _shock_timing: Mapping[RegimeName, ShockTiming]
     """Per regime, which shocks carry an axis and which are integrated out."""
-    _post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]]
+    _post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     """Each regime's post-decision shocks, retained for path validation."""
-    _process_code_reads: Mapping[
-        RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
+    _process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ]
     """Per regime, the processes whose node position `<name>_code` its readers take."""
 
@@ -5724,7 +5724,9 @@ class Model:
                 states=frozendict({name: jnp.asarray(s) for name, s in states.items()}),
                 canonical_states=space.states,
                 action_names=space.action_names,
-                action_dtypes={n: jnp.asarray(g).dtype for n, g in grids.items()},
+                action_dtypes=frozendict(
+                    {n: jnp.asarray(g).dtype for n, g in grids.items()}
+                ),
                 next_regime_to_V_arr=next_V,
                 flat_params=regime_kernel_params(flat_params, regime_name=regime_name),
                 period=period,
@@ -5788,13 +5790,13 @@ class Model:
                         arguments=decision_arguments(
                             active_agents=np.ones(n_rows, dtype=np.bool_),
                             states=space.states,
-                            discrete_actions={
-                                n: grids[n] for n in space.discrete_actions
-                            },
-                            continuous_actions={
-                                n: grids[n] for n in space.continuous_actions
-                            },
-                            taste_keys={},
+                            discrete_actions=frozendict(
+                                {n: grids[n] for n in space.discrete_actions}
+                            ),
+                            continuous_actions=frozendict(
+                                {n: grids[n] for n in space.continuous_actions}
+                            ),
+                            taste_keys=frozendict({}),
                             next_values=next_V,
                             references=references,
                             params=regime_kernel_params(
@@ -5840,10 +5842,12 @@ class Model:
             n_query_rows=n_query_rows,
             regime=regime,
             states=space.states,
-            regime_params={
-                **regime.resolved_fixed_params,
-                **regime_kernel_params(flat_params, regime_name=regime_name),
-            },
+            regime_params=frozendict(
+                {
+                    **regime.resolved_fixed_params,
+                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                }
+            ),
             regime_name=regime_name,
             period=period,
         )
@@ -5857,7 +5861,9 @@ class Model:
                 "tuple[FloatND | IntND, ...]",
                 allocations.operations.dispatch(
                     function=_lookup_values_from_indices,
-                    arguments={"flat_indices": indices, "grids": lookup_grids},
+                    arguments=frozendict(
+                        {"flat_indices": indices, "grids": lookup_grids}
+                    ),
                     # The one row of a stateless query is not divisible across
                     # agent devices, so it is decoded replicated.
                     agent_arg_names=("flat_indices",) if space.states else (),
@@ -7339,8 +7345,8 @@ def _require_value_placement_headroom(
             scratch_bytes[device] = scratch_bytes.get(device, 0) + byte_count
     require_transfer_headroom(
         live=live,
-        destination_bytes=destination_bytes,
-        scratch_bytes=scratch_bytes,
+        destination_bytes=frozendict(destination_bytes),
+        scratch_bytes=frozendict(scratch_bytes),
         budget_bytes=budget_bytes,
         devices=resolve_budget_devices(execution_devices=devices, live=live),
         budget_note=budget_note,
@@ -7362,8 +7368,8 @@ def _fail_if_a_queried_state_has_no_feasible_action(
     has_actions: bool,
     n_query_rows: int | None,
     regime: Regime,
-    states: Mapping[StateName, FloatND | IntND],
-    regime_params: Mapping[QualifiedName, ParamsLeaf],
+    states: frozendict[StateName, FloatND | IntND],
+    regime_params: frozendict[QualifiedName, ParamsLeaf],
     regime_name: RegimeName,
     period: int,
 ) -> None:
@@ -7447,8 +7453,8 @@ def _admit_trimmed_lookup_rows(
             "jax.Array",
             allocations.operations.dispatch(
                 function=_leading_rows,
-                arguments={"array": array},
-                static_arguments={"n_rows": n_rows},
+                arguments=frozendict({"array": array}),
+                static_arguments=frozendict({"n_rows": n_rows}),
                 agent_arg_names=("array",),
                 devices=unit.runtime.agent_devices,
                 live_footprint=functools.partial(

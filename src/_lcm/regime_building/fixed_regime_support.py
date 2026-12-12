@@ -515,7 +515,9 @@ def _evaluate_fixed_function(
         value = (
             func(**arguments)
             if materializer is None
-            else materializer.evaluate_validation(function=func, arguments=arguments)
+            else materializer.evaluate_validation(
+                function=func, arguments=frozendict(arguments)
+            )
         )
     except Exception as error:
         if materializer is not None and isinstance(error, ExecutionPlanningError):

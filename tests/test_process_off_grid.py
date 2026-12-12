@@ -119,7 +119,7 @@ def test_policy_read_beyond_the_top_node_blends_rows_by_the_rule(
     selections = _row_selections(
         regime=regime,
         names=("income",),
-        states={"income": jnp.array([2.25])},
+        states=frozendict({"income": jnp.array([2.25])}),
     )
     coefficients = [float(np.asarray(c)[0]) for _, c in selections]
     np.testing.assert_allclose(coefficients, expected, rtol=0, atol=1e-6)

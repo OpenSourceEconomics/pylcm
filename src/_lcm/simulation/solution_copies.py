@@ -64,8 +64,8 @@ def copy_solution_leaf(
     )
     require_transfer_headroom(
         live=live,
-        destination_bytes={},
-        scratch_bytes={},
+        destination_bytes=frozendict({}),
+        scratch_bytes=frozendict({}),
         budget_bytes=budget_bytes,
         devices=all_devices,
     )

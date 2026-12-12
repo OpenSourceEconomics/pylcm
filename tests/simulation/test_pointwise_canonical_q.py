@@ -155,14 +155,16 @@ def test_pointwise_canonical_q_at_the_grid_argmax_action_reproduces_its_value() 
         program=regime.simulation.programs.decision[period],
         period=period,
         n_agents=len(wealth),
-        arguments={
-            "wealth": wealth,
-            **action_grids,
-            "next_regime_to_V_arr": next_regime_to_V_arr,
-            **flat_params,
-            "period": jnp.int32(period),
-            "age": age,
-        },
+        arguments=frozendict(
+            {
+                "wealth": wealth,
+                **action_grids,
+                "next_regime_to_V_arr": next_regime_to_V_arr,
+                **flat_params,
+                "period": jnp.int32(period),
+                "age": age,
+            }
+        ),
     )
     grid_indices, grid_values = cast("tuple[IntND, FloatND]", dispatched)
     grid_actions = key_by_names(

@@ -86,7 +86,7 @@ type _BuilderInput = (
     | tuple[int, ...]
     | tuple[PostDecisionBoundSpec, ...]
     | CurrentIIDPlan
-    | Mapping[
+    | frozendict[
         str,
         EconFunction
         | ConstraintFunction
@@ -137,13 +137,13 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
         live_footprint: Callable[[], DeviceBufferFootprint],
         budget_devices: tuple[jax.Device, ...],
         budget_bytes: int,
-        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> PytreeValue:
         """Place once, inspect current residency, and execute the admitted code."""
@@ -178,15 +178,15 @@ class ProfiledSimulationOperations:
         )
         require_transfer_headroom(
             live=live,
-            destination_bytes={},
-            scratch_bytes={},
+            destination_bytes=frozendict({}),
+            scratch_bytes=frozendict({}),
             budget_bytes=budget_bytes,
             devices=budget_devices,
         )
         external = resident_bytes_by_device(
             live=live, arguments=argument_buffers, devices=devices
         )
-        abstract = jax.tree.map(_abstract_operand, dict(placed))
+        abstract = frozendict(jax.tree.map(_abstract_operand, dict(placed)))
         key = _operation_key(
             function=function,
             arguments=abstract,
@@ -217,10 +217,10 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
-        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> _ProfiledOperation:
         """Profile already-placed shape descriptors without allocating or admitting.
@@ -249,7 +249,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
         wave: CompilationWave,
@@ -292,7 +292,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...],
         output_sharding: jax.sharding.Sharding | None,
         budget_bytes: int,
@@ -329,7 +329,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...],
         output_sharding: jax.sharding.Sharding | None = None,
     ) -> _ProfiledOperation:
@@ -381,8 +381,8 @@ class ProfiledSimulationOperations:
         *,
         key: Hashable,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
-        static_arguments: Mapping[ReferenceName, StaticArgument],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
+        static_arguments: frozendict[ReferenceName, StaticArgument],
         output_sharding: jax.sharding.Sharding | None = None,
     ) -> _ProfiledOperation:
         """Compile an abstract signature once, without holding the cache lock."""
@@ -436,11 +436,11 @@ class _OperationCompiler:
     owner: ProfiledSimulationOperations
     key: Hashable
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, ShapeDtypePytree]
     static_arguments: frozendict[ReferenceName, StaticArgument]
     output_sharding: jax.sharding.Sharding | None
 
-    def __call__(self, widths: Mapping[str, int]) -> _ProfiledOperation:
+    def __call__(self, widths: frozendict[str, int]) -> _ProfiledOperation:
         """Compile the single, axis-free host operation."""
         if widths:
             raise ExecutionPlanningError(
@@ -458,10 +458,10 @@ class _OperationCompiler:
 def _abstract_operation(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
     agent_arg_names: tuple[ReferenceName, ...],
     devices: tuple[jax.Device, ...],
-    static_arguments: Mapping[str, StaticArgument],
+    static_arguments: frozendict[str, StaticArgument],
     agent_outputs: bool,
 ) -> tuple[
     Hashable,
@@ -506,8 +506,8 @@ def _abstract_operation(
 def _lower_operation(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, ShapeDtypePytree],
-    static_arguments: Mapping[ReferenceName, StaticArgument],
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
+    static_arguments: frozendict[ReferenceName, StaticArgument],
     output_sharding: jax.sharding.Sharding | None,
 ) -> jax.stages.Lowered:
     """Trace and lower one pure operation over abstract operands."""
@@ -570,8 +570,8 @@ def _validated_operation_function(
 def _validated_static_arguments(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    static_arguments: Mapping[str, StaticArgument],
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
+    static_arguments: frozendict[str, StaticArgument],
     agent_outputs: bool,
 ) -> frozendict[ReferenceName, StaticArgument]:
     """Use one pure-function and immutable-binding contract for both entry paths."""
@@ -591,8 +591,8 @@ def _validated_static_arguments(
 def _operation_key(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, ShapeDtypePytree],
-    static_arguments: Mapping[ReferenceName, StaticArgument],
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
+    static_arguments: frozendict[ReferenceName, StaticArgument],
     agent_outputs: bool,
     devices: tuple[jax.Device, ...],
     output_sharding: jax.sharding.Sharding | None = None,
@@ -612,7 +612,7 @@ def _operation_key(
 def _producer_key(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
     devices: tuple[jax.Device, ...],
     output_sharding: jax.sharding.Sharding | None,
 ) -> Hashable:

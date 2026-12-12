@@ -1452,7 +1452,7 @@ def test_budgeted_public_solve_admits_every_off_grid_count(
     def _recording_admit(
         *,
         function: partial[IntND],
-        arguments: Mapping[str, EconFunctionArg | EconFunctionKwargs],
+        arguments: frozendict[str, EconFunctionArg | EconFunctionKwargs],
         memory: SimulationMemory,
     ) -> IntND:
         # The regime-probability law shares this admission; record the counts.
@@ -1578,7 +1578,7 @@ def test_budgeted_off_grid_count_narrows_its_block_until_admitted(
     def _refuse_wide_blocks(
         *,
         function: partial[IntND],
-        arguments: Mapping[str, EconFunctionArg | EconFunctionKwargs],
+        arguments: frozendict[str, EconFunctionArg | EconFunctionKwargs],
         memory: SimulationMemory,
     ) -> IntND:
         # The regime-probability law shares this admission; only counts are blocked.
@@ -2032,7 +2032,7 @@ def test_off_grid_counter_maps_only_complete_dependency_axes(
     def observe(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         result = original(function=function, arguments=arguments, memory=memory)

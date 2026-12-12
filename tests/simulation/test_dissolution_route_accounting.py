@@ -11,7 +11,7 @@ of that period and the setup of the next one, where it is read.
 """
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Literal
 
 import jax
@@ -149,9 +149,9 @@ def _record_entry_operations(
         *,
         memory: SimulationMemory | None,
         function: Callable[..., T],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> T:
         result = original_run(

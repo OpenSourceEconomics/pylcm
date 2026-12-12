@@ -160,7 +160,7 @@ def test_run_passes_projected_live_callback_to_host_operations(
     scope = _scope(devices=(gpu,), inputs=live)
     dispatch = Mock(return_value=None)
     monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", dispatch)
-    scope.run(function=_no_op, arguments={})
+    scope.run(function=_no_op, arguments=frozendict({}))
     callback = dispatch.call_args.kwargs["live_footprint"]
     assert callback().spans == {gpu: ((0, 30),)}
     assert scope.snapshot().spans == live.spans
@@ -174,7 +174,7 @@ def test_host_operation_refuses_execution_outside_projection_budget() -> None:
     with pytest.raises(ExecutionPlanningError, match="omits executing devices"):
         ProfiledSimulationOperations().dispatch(
             function=_no_op,
-            arguments={},
+            arguments=frozendict({}),
             agent_arg_names=(),
             devices=(cpu,),
             live_footprint=live,

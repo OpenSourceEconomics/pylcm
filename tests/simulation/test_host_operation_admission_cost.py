@@ -162,7 +162,7 @@ def test_every_budgeted_helper_admits_through_the_axis_free_plan(  # noqa: C901,
         regime: Regime,
         family: str,
         period: int,
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         n_agents: int,
         memory: SimulationMemory | None,
         roots: PytreeValue,
@@ -556,7 +556,7 @@ def test_the_charge_never_falls_below_a_fresh_measurement_of_the_live_owners(
 # ------------------------------------------------------------------ operand charging
 
 
-def _placement_arguments(*, device: jax.Device) -> Mapping[str, PytreeValue]:
+def _placement_arguments(*, device: jax.Device) -> frozendict[str, PytreeValue]:
     """Mix an already-placed array with leaves placement still has to move."""
     return frozendict(
         {
@@ -572,12 +572,12 @@ def _placement_arguments(*, device: jax.Device) -> Mapping[str, PytreeValue]:
 
 def _place(
     *,
-    arguments: Mapping[str, PytreeValue],
+    arguments: frozendict[str, PytreeValue],
     device: jax.Device,
     budget_bytes: int,
     live: DeviceBufferFootprint,
     argument_footprint: DeviceBufferFootprint | None = None,
-) -> Mapping[str, PytreeValue]:
+) -> frozendict[str, PytreeValue]:
     """Place the same operands under the two spellings of the live inventory."""
     return place_simulation_arguments(
         arguments=arguments,

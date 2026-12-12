@@ -141,7 +141,7 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
         states=frozendict({"wealth": resources}),
         canonical_states=frozendict({"wealth": resources}),
         action_names=("consumption",),
-        action_dtypes={"consumption": resources.dtype},
+        action_dtypes=frozendict({"consumption": resources.dtype}),
         next_regime_to_V_arr=frozendict({}),
         flat_params=frozendict({}),
         period=0,

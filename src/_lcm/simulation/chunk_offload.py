@@ -64,7 +64,7 @@ def _copy_reservation[T](
     host_device: jax.Device,
     host_excluded: bool,
     devices: tuple[jax.Device, ...],
-) -> tuple[dict[jax.Device, int], dict[jax.Device, int], bool]:
+) -> tuple[frozendict[jax.Device, int], frozendict[jax.Device, int], bool]:
     """Reserve destinations and source-shard scratch for each actual copied leaf."""
     leaves = jax.tree.leaves(tree)
     destination: dict[jax.Device, int] = {}
@@ -86,4 +86,4 @@ def _copy_reservation[T](
             destination[host_device] = destination.get(host_device, 0) + leaf.nbytes
         for shard in leaf.addressable_shards:
             scratch[shard.device] = scratch.get(shard.device, 0) + shard.data.nbytes
-    return destination, scratch, copies_needed
+    return frozendict(destination), frozendict(scratch), copies_needed

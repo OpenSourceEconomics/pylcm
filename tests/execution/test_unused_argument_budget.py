@@ -121,7 +121,7 @@ def test_simulation_refuses_a_shape_only_live_input_over_budget(
     generous = _simulation_runtime(budget=_GENEROUS_BYTES)
     output = generous.dispatch(
         program=program,
-        arguments={"state": source},
+        arguments=frozendict({"state": source}),
         period=0,
         n_agents=source.size,
         residency=context,
@@ -145,7 +145,7 @@ def test_simulation_refuses_a_shape_only_live_input_over_budget(
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
         insufficient.dispatch(
             program=program,
-            arguments={"state": source},
+            arguments=frozendict({"state": source}),
             period=0,
             n_agents=source.size,
             residency=context,

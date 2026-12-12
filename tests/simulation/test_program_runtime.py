@@ -369,7 +369,7 @@ def test_agent_tiles_preserve_every_output(
     state = jnp.arange(n_agents, dtype=float)
     output = _runtime(width=width, enable_jit=enable_jit).dispatch(
         program=_program(),
-        arguments={"state": state},
+        arguments=frozendict({"state": state}),
         period=0,
         n_agents=n_agents,
     )
@@ -402,7 +402,7 @@ def test_unbudgeted_simulation_uses_the_agent_specific_inner_width(
     monkeypatch.setattr(runtime_module, "plan_workspace", observe)
     output = _runtime(width=None).dispatch(
         program=_program(),
-        arguments={"state": jnp.arange(n_agents, dtype=float)},
+        arguments=frozendict({"state": jnp.arange(n_agents, dtype=float)}),
         period=0,
         n_agents=n_agents,
     )
@@ -437,7 +437,7 @@ def test_dispatch_invokes_the_argument_builder_once() -> None:
         program=dataclasses.replace(
             _program(), argument_builder=_RecordingArguments(calls=calls)
         ),
-        arguments={"state": jnp.arange(7.0)},
+        arguments=frozendict({"state": jnp.arange(7.0)}),
         period=0,
         n_agents=7,
     )
@@ -450,13 +450,13 @@ def test_prepared_program_dispatch_uses_the_cached_executable() -> None:
     program = _program()
     first = runtime.prepare(
         program=program,
-        arguments={"state": jnp.arange(7.0)},
+        arguments=frozendict({"state": jnp.arange(7.0)}),
         period=0,
         n_agents=7,
     )
     second = runtime.prepare(
         program=program,
-        arguments={"state": jnp.arange(7.0) + 10},
+        arguments=frozendict({"state": jnp.arange(7.0) + 10}),
         period=1,
         n_agents=7,
     )
@@ -493,7 +493,7 @@ def test_dispatch_executes_the_exact_planner_selection(
     monkeypatch.setattr(runtime_module, "plan_workspace", select)
     output = _runtime(enable_jit=enable_jit).dispatch(
         program=_program(),
-        arguments={"state": jnp.arange(7.0)},
+        arguments=frozendict({"state": jnp.arange(7.0)}),
         period=0,
         n_agents=7,
     )
@@ -513,7 +513,7 @@ def test_compiler_specialization_metadata_separates_cache_entries() -> None:
             program=dataclasses.replace(
                 program, compiler_options=(("scan_unroll", unroll),)
             ),
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
@@ -548,7 +548,7 @@ def test_independent_program_keys_compile_concurrently(
                 program=dataclasses.replace(
                     program, compiler_options=(("scan_unroll", option),)
                 ),
-                arguments={"state": jnp.arange(7.0)},
+                arguments=frozendict({"state": jnp.arange(7.0)}),
                 period=0,
                 n_agents=7,
             )
@@ -581,7 +581,7 @@ def test_concurrent_duplicate_program_keys_compile_once(
         barrier.wait()
         return runtime.prepare(
             program=program,
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
@@ -621,12 +621,15 @@ def test_a_failed_candidate_can_be_retried(
     with pytest.raises(RuntimeError, match="candidate compilation failed"):
         runtime.prepare(
             program=program,
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
     output = runtime.dispatch(
-        program=program, arguments={"state": jnp.arange(7.0)}, period=0, n_agents=7
+        program=program,
+        arguments=frozendict({"state": jnp.arange(7.0)}),
+        period=0,
+        n_agents=7,
     )
     assert (runtime.in_flight, np.asarray(output).tolist()) == ({}, list(range(1, 8)))
 
@@ -638,7 +641,7 @@ def test_simulation_budget_refuses_unaccounted_forward_residency() -> None:
     ):
         _runtime(budget=1_000_000).prepare(
             program=_program(),
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )

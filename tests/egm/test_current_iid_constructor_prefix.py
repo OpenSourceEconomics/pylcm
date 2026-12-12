@@ -44,7 +44,8 @@ def test_passive_canonical_jit_does_not_admit_executable_validator_early_stage(
     try:
         with pytest.raises(ExecutionPlanningError, match="JAX_EARLY"):
             owner.evaluate_validation(
-                function=_original_log1p_declaration, arguments={"value": value}
+                function=_original_log1p_declaration,
+                arguments=frozendict({"value": value}),
             )
         assert not owner.operations.cache
         assert not owner._pending

@@ -1,6 +1,5 @@
 """Own exact shared inputs once, then place only each chunk's narrow operands."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 import jax
@@ -30,7 +29,7 @@ class SimulationCallInputs:
 
     devices: tuple[jax.Device, ...]
     flat_params: FlatParams
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace]
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace]
 
     @property
     def array_roots(
@@ -71,7 +70,7 @@ def prepare_simulation_call_inputs(
     """
     devices = simulation_agent_devices(regimes=regimes, device_ids=device_ids)
     shared = place_simulation_arguments(
-        arguments={"params": flat_params},
+        arguments=frozendict({"params": flat_params}),
         agent_arg_names=(),
         value_reads=(),
         devices=devices,
@@ -113,13 +112,13 @@ class SimulationChunkInputs:
     """Seeded member roles in agent layout."""
     starting_periods: Int1D
     """Entry periods in agent layout."""
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace]
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace]
     """Parameters-completed spaces shared across the chunk's periods."""
 
 
 def prepare_simulation_chunk_inputs(
     *,
-    initial_states: Mapping[StateOrActionName, Float1D | IntND],
+    initial_states: frozendict[StateOrActionName, Float1D | IntND],
     initial_regime_ids: Int1D,
     initial_own_member: Int1D,
     starting_periods: Int1D,
@@ -151,11 +150,13 @@ def prepare_simulation_chunk_inputs(
     if memory is not None:
         memory.hold(tree=flat_params)
     agent_inputs = place_simulation_arguments(
-        arguments={
-            "regime_ids": initial_regime_ids,
-            "roles": initial_own_member,
-            "starting_periods": starting_periods,
-        },
+        arguments=frozendict(
+            {
+                "regime_ids": initial_regime_ids,
+                "roles": initial_own_member,
+                "starting_periods": starting_periods,
+            }
+        ),
         agent_arg_names=("regime_ids", "roles", "starting_periods"),
         value_reads=(),
         devices=devices,

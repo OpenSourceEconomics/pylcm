@@ -2130,7 +2130,7 @@ def test_invalid_placed_replay_payload_is_rejected_before_reader_construction(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[0],),
-        reads_by_unit={"active": prepared.reads()},
+        reads_by_unit=frozendict({"active": prepared.reads()}),
         release_enabled=True,
     )
     monkeypatch.setattr(

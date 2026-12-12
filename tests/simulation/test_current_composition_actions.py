@@ -133,24 +133,32 @@ def test_opposing_routes_read_original_membership_and_coordinates(
     ids, _, states, moved, paid = route_original_agents(
         original_regime_ids=jnp.asarray([0, 1, 0], dtype=jnp.int32),
         original_roles=jnp.full(3, -1, dtype=jnp.int32),
-        original_states={
-            "source": {"x": jnp.asarray([10.0, 11.0, 12.0])},
-            "target": {"y": jnp.asarray([20.0, 21.0, 22.0])},
-        },
-        decisions={
-            "source": jnp.asarray([1, 0, 0], dtype=jnp.int32),
-            "target": jnp.asarray([0, 1, 0], dtype=jnp.int32),
-        },
-        projections={
-            "outward": {"y": jnp.asarray([110.0, 111.0, 112.0])},
-            "inward": {"x": jnp.asarray([220.0, 221.0, 222.0])},
-        },
-        adjustments={
-            "outward": jnp.full(3, -0.25),
-            "inward": jnp.full(3, -0.5),
-        },
+        original_states=frozendict(
+            {
+                "source": {"x": jnp.asarray([10.0, 11.0, 12.0])},
+                "target": {"y": jnp.asarray([20.0, 21.0, 22.0])},
+            }
+        ),
+        decisions=frozendict(
+            {
+                "source": jnp.asarray([1, 0, 0], dtype=jnp.int32),
+                "target": jnp.asarray([0, 1, 0], dtype=jnp.int32),
+            }
+        ),
+        projections=frozendict(
+            {
+                "outward": {"y": jnp.asarray([110.0, 111.0, 112.0])},
+                "inward": {"x": jnp.asarray([220.0, 221.0, 222.0])},
+            }
+        ),
+        adjustments=frozendict(
+            {
+                "outward": jnp.full(3, -0.25),
+                "inward": jnp.full(3, -0.5),
+            }
+        ),
         routes=routes[::-1] if reverse else routes,
-        regime_ids={"source": 0, "target": 1},
+        regime_ids=frozendict({"source": 0, "target": 1}),
     )
     np.testing.assert_array_equal(ids, [1, 0, 0])
     np.testing.assert_array_equal(states["source"]["x"], [10, 221, 12])
@@ -827,15 +835,17 @@ def test_composition_chunk_profile_inventories_native_queries_and_frames() -> No
         base_spaces=spaces,
         values=solution.values,
         ages=model._time,
-        initial_conditions={
-            "age": jnp.zeros(3, dtype=jnp.int32),
-            "regime_id": jnp.zeros(3, dtype=jnp.int32),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.zeros(3, dtype=jnp.int32),
+                "regime_id": jnp.zeros(3, dtype=jnp.int32),
+            }
+        ),
         regime_names_to_ids=model.regime_names_to_ids,
         n_agents=3,
         population=3,
         original_population=3,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
         independent_taste=False,
         log_level="off",
     )

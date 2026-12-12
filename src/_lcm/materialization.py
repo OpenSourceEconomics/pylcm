@@ -4,7 +4,7 @@ No budget, cache or alternative allocation policy is defined here. The entry
 owner already admits host uploads and compiler-profiled pure array producers.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -33,7 +33,7 @@ class DatedGenerationMaterializer(CanonicalArrayWriter, Protocol):
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
     ) -> T:
         """Admit each original eager primitive, retaining callback captures."""
         ...
@@ -42,7 +42,7 @@ class DatedGenerationMaterializer(CanonicalArrayWriter, Protocol):
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
     ) -> T:
         """Admit the enclosing executable before dispatch; retain its ready leaves."""
         ...

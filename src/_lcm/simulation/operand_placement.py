@@ -32,12 +32,17 @@ type _ProcessParameter = ValueND | HostArray | np.generic | int | float | comple
 
 # A placement operand as callers hand it over: a core-program argument tree, or a
 # process-grid parameter, alone or in its parameter mapping.
-type _OperandValue = ArgumentTree | _ProcessParameter | Mapping[str, _ProcessParameter]
+type _OperandValue = (
+    ArgumentTree | _ProcessParameter | frozendict[str, _ProcessParameter]
+)
 
 if TYPE_CHECKING:
     # An operand tree as the placement walk descends and rebuilds it.
     type _Operand = (
-        _OperandValue | tuple[_Operand, ...] | list[_Operand] | Mapping[str, _Operand]
+        _OperandValue
+        | tuple[_Operand, ...]
+        | list[_Operand]
+        | frozendict[str, _Operand]
     )
 else:
     # beartype cannot build a check for a recursive alias over other recursive
@@ -57,7 +62,7 @@ class AgentArgumentNames(Protocol):
 
 def place_simulation_arguments[T: _OperandValue](
     *,
-    arguments: Mapping[str, T],
+    arguments: frozendict[str, T],
     agent_arg_names: tuple[ReferenceName, ...],
     value_reads: tuple[ValueRead, ...],
     devices: tuple[jax.Device, ...],
@@ -139,7 +144,7 @@ def place_simulation_arguments[T: _OperandValue](
 
 def _require_operand_headroom(
     *,
-    arguments: Mapping[str, _Operand],
+    arguments: frozendict[str, _Operand],
     agent_arg_names: tuple[ReferenceName, ...],
     agent_sharding: jax.sharding.Sharding,
     shared_sharding: jax.sharding.Sharding,
@@ -181,8 +186,8 @@ def _require_operand_headroom(
                 scratch_bytes[device] = scratch_bytes.get(device, 0) + byte_count
     require_transfer_headroom(
         live=live,
-        destination_bytes=destination_bytes,
-        scratch_bytes=scratch_bytes,
+        destination_bytes=frozendict(destination_bytes),
+        scratch_bytes=frozendict(scratch_bytes),
         budget_bytes=budget_bytes,
         devices=budget_devices,
     )

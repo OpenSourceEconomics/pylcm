@@ -1,7 +1,5 @@
 """Address destination taste draws by original agent row and period."""
 
-from collections.abc import Mapping
-
 import jax
 import numpy as np
 from jaxtyping import Key, UInt32
@@ -45,11 +43,13 @@ def create_taste_shock_key(
     return run_simulation_operation(
         memory=memory,
         function=_create_simulation_key,
-        arguments={"seed": seed if memory is None else np.int64(seed)},
-        static_arguments={
-            "impl": "threefry2x32",
-            "seed_offset": jax.config.jax_random_seed_offset,
-        },
+        arguments=frozendict({"seed": seed if memory is None else np.int64(seed)}),
+        static_arguments=frozendict(
+            {
+                "impl": "threefry2x32",
+                "seed_offset": jax.config.jax_random_seed_offset,
+            }
+        ),
     )
 
 
@@ -95,14 +95,16 @@ def generate_taste_shock_keys(
     return run_simulation_operation(
         memory=memory,
         function=draw_taste_shock_keys,
-        arguments={
-            "key": key,
-            "address_words": np.asarray(address_words, dtype=np.uint32),
-            "agent_start": encode_agent_row(row=start),
-            "last_real_agent": encode_agent_row(row=original_n_agents - 1),
-            "period": np.uint32(period),
-        },
-        static_arguments={"agent_count": agent_slice.stop - start},
+        arguments=frozendict(
+            {
+                "key": key,
+                "address_words": np.asarray(address_words, dtype=np.uint32),
+                "agent_start": encode_agent_row(row=start),
+                "last_real_agent": encode_agent_row(row=original_n_agents - 1),
+                "period": np.uint32(period),
+            }
+        ),
+        static_arguments=frozendict({"agent_count": agent_slice.stop - start}),
         agent_outputs=True,
     )
 
@@ -110,7 +112,9 @@ def generate_taste_shock_keys(
 def build_taste_stream_addresses(
     *,
     ages: TimeAxis,
-    discrete_actions_by_regime: Mapping[RegimeName, Mapping[ActionName, DiscreteGrid]],
+    discrete_actions_by_regime: frozendict[
+        RegimeName, frozendict[ActionName, DiscreteGrid]
+    ],
 ) -> frozendict[tuple[int, RegimeName], tuple[int, ...]]:
     """Name each destination's taste stream independently of mutable action grids."""
     return frozendict(

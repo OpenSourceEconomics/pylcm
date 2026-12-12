@@ -306,7 +306,7 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
     def observe_admit(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         admitted.append(memory)
@@ -386,7 +386,7 @@ def test_public_compact_width_retry_precedes_dispatch(
     def observe_admit(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         width = widths_by_function.get(id(function))

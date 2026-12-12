@@ -743,10 +743,12 @@ def resolve_phase_process_grids(
         resolved[name] = process_grid_resolver(
             spec=spec,
             required=required,
-            parameters={
-                param: cast("ScalarFloat", all_params[f"{name}__{param}"])
-                for param in spec.params_to_pass_at_runtime
-            },
+            parameters=frozendict(
+                {
+                    param: cast("ScalarFloat", all_params[f"{name}__{param}"])
+                    for param in spec.params_to_pass_at_runtime
+                }
+            ),
         )
     return frozendict(resolved)
 

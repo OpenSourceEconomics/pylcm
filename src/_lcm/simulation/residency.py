@@ -22,7 +22,6 @@ not an owner: the existing owner managers keep the arrays alive for their declar
 lifetime, and no pointer survives the call that measured it.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import jax
@@ -175,8 +174,8 @@ def resident_bytes_by_device(
 def require_transfer_headroom(
     *,
     live: DeviceBufferFootprint,
-    destination_bytes: Mapping[jax.Device, int],
-    scratch_bytes: Mapping[jax.Device, int],
+    destination_bytes: frozendict[jax.Device, int],
+    scratch_bytes: frozendict[jax.Device, int],
     budget_bytes: int,
     devices: tuple[jax.Device, ...],
     budget_note: str = "",

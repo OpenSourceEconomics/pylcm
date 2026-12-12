@@ -890,14 +890,16 @@ def _call_vmapped_with_accepted_kwargs(
     )
     if agent_devices:
         placed = place_simulation_arguments(
-            arguments={
-                **batched,
-                **{
-                    name: value
-                    for name, value in static.items()
-                    if name != SAME_PERIOD_V_ARG
-                },
-            },
+            arguments=frozendict(
+                {
+                    **batched,
+                    **{
+                        name: value
+                        for name, value in static.items()
+                        if name != SAME_PERIOD_V_ARG
+                    },
+                }
+            ),
             agent_arg_names=tuple(batched),
             value_reads=(),
             devices=agent_devices,

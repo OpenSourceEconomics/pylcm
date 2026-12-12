@@ -5,7 +5,7 @@ import math
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from functools import partialmethod
 from pathlib import Path
 from typing import Literal, Never, NotRequired, TypedDict, Unpack
@@ -56,7 +56,7 @@ from tests.simulation.test_process_grid_entry_admission import (
 
 
 class _ProduceArguments(TypedDict):
-    parameters: Mapping[ParameterName, process_grids.ProcessValue]
+    parameters: frozendict[ParameterName, process_grids.ProcessValue]
     n_points: int
     required: jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -75,8 +75,8 @@ class _TraceArguments(TypedDict):
 class _CompileCandidateArguments(TypedDict):
     key: Hashable
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, ShapeDtypePytree]
-    static_arguments: Mapping[ReferenceName, host_operations.StaticArgument]
+    arguments: frozendict[ReferenceName, ShapeDtypePytree]
+    static_arguments: frozendict[ReferenceName, host_operations.StaticArgument]
     output_sharding: NotRequired[jax.sharding.Sharding | None]
 
 
@@ -93,9 +93,9 @@ from tests.simulation.test_process_grid_entry_admission import _COMPOSITE_CASES
 target = jax.devices()[2]
 required = jax.sharding.make_single_device_sharding(target)
 for spec, parameters in _COMPOSITE_CASES[1:]:
-    runtime = {
+    runtime = frozendict({
         name: jax.numpy.asarray(value) for name, value in parameters.items()
-    }
+    })
     expected = np.asarray(spec.compute_gridpoints(**runtime))
     owner = process_grids.SimulationProcessGrids(
         live_footprint=lambda runtime=runtime: measure_buffer_footprint(tree=runtime),
@@ -167,14 +167,18 @@ def test_runtime_process_support_matches_eager_bytes_with_fixed_or_runtime_param
     resolved_spec = dataclasses.replace(
         spec, **{name: parameters[name] for name in fixed_names}
     )
-    runtime = {
-        name: jax.numpy.asarray(
-            value,
-            dtype=(process_grids.canonical_float_dtype() if strong_runtime else None),
-        )
-        for name, value in parameters.items()
-        if name not in fixed_names
-    }
+    runtime = frozendict(
+        {
+            name: jax.numpy.asarray(
+                value,
+                dtype=(
+                    process_grids.canonical_float_dtype() if strong_runtime else None
+                ),
+            )
+            for name, value in parameters.items()
+            if name not in fixed_names
+        }
+    )
     eager = np.asarray(
         resolved_spec.compute_gridpoints(**resolved_spec.params, **runtime)
     )
@@ -221,12 +225,14 @@ def test_integer_written_process_support_preserves_eager_bytes(
     *, spec: _ContinuousStochasticProcess, runtime: dict[str, int]
 ) -> None:
     """Integer-written laws bind as floats and keep the eager support bytes."""
-    placed_runtime = {
-        name: jax.numpy.asarray(
-            float(value), dtype=process_grids.canonical_float_dtype()
-        )
-        for name, value in runtime.items()
-    }
+    placed_runtime = frozendict(
+        {
+            name: jax.numpy.asarray(
+                float(value), dtype=process_grids.canonical_float_dtype()
+            )
+            for name, value in runtime.items()
+        }
+    )
     eager = np.asarray(spec.compute_gridpoints(**spec.params, **placed_runtime))
     actual = np.asarray(
         _owner(parameters=placed_runtime)(
@@ -435,9 +441,9 @@ def test_staged_process_graph_is_preflighted_before_dispatch(
     with pytest.raises(ExecutionPlanningError, match="unsupported stage 'sin'"):
         owner(
             spec=spec,
-            parameters={
-                name: jax.numpy.asarray(value) for name, value in parameters.items()
-            },
+            parameters=frozendict(
+                {name: jax.numpy.asarray(value) for name, value in parameters.items()}
+            ),
             required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
         )
 
@@ -499,9 +505,9 @@ def test_nested_process_graph_rewiring_is_refused_before_dispatch(
     try:
         owner(
             spec=spec,
-            parameters={
-                name: jax.numpy.asarray(value) for name, value in parameters.items()
-            },
+            parameters=frozendict(
+                {name: jax.numpy.asarray(value) for name, value in parameters.items()}
+            ),
             required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
         )
     except ExecutionPlanningError as caught:
@@ -546,7 +552,9 @@ def test_process_stages_retain_intermediates_and_place_host_constants(
 ) -> None:
     """Each stage sees prior outputs, and GH constants enter placed execution."""
     spec, parameters = _RUNTIME_CASES[case_index]
-    runtime = {name: jax.numpy.asarray(value) for name, value in parameters.items()}
+    runtime = frozendict(
+        {name: jax.numpy.asarray(value) for name, value in parameters.items()}
+    )
     owner = _owner(parameters=runtime)
     produced: list[jax.Array] = []
     host_constants: list[np.ndarray] = []
@@ -581,7 +589,9 @@ def test_refused_process_stage_releases_all_intermediate_roots(
 ) -> None:
     """A later stage failure releases every completed scalar and vector root."""
     spec, parameters = _RUNTIME_CASES[4]
-    runtime = {name: jax.numpy.asarray(value) for name, value in parameters.items()}
+    runtime = frozendict(
+        {name: jax.numpy.asarray(value) for name, value in parameters.items()}
+    )
     owner = _owner(parameters=runtime)
     original = process_grids.SimulationProcessGrids._produce
     attempts = 0
@@ -642,7 +652,9 @@ def test_given_node_supports_preserve_distinct_axes(*, runtime: bool) -> None:
             rho=None if runtime else 1.0,
             sigma=None if runtime else 0.1,
         )
-        actual = owner(spec=process, parameters=parameters, required=required)
+        actual = owner(
+            spec=process, parameters=frozendict(parameters), required=required
+        )
         np.testing.assert_array_equal(actual, jax.numpy.asarray(nodes))
 
 
@@ -655,7 +667,7 @@ def test_given_node_support_refuses_insufficient_placement_budget() -> None:
     )
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     with pytest.raises(ExecutionPlanningError):
-        owner(spec=process, parameters={}, required=required)
+        owner(spec=process, parameters=frozendict({}), required=required)
     assert not owner.grids
 
 
@@ -708,7 +720,7 @@ def test_given_node_supports_keep_signed_zero_at_every_reuse_layer(
             )
             process = TauchenAR1Process.on_nodes(nodes=np.array(nodes), sigma=0.1)
             actual = owners[min(index, len(owners) - 1)](
-                spec=process, parameters=params, required=required
+                spec=process, parameters=frozendict(params), required=required
             )
             observed.append(
                 _array_identity(actual) == _array_identity(jax.numpy.asarray(nodes))
@@ -727,7 +739,7 @@ def test_given_node_trace_identity_includes_active_float_dtype() -> None:
     try:
         for x64 in (False, True):
             jax.config.update("jax_enable_x64", val=x64)
-            params: dict[str, jax.Array] = {}
+            params: frozendict[str, jax.Array] = frozendict({})
             process = TauchenAR1Process.on_nodes(
                 nodes=np.array(nodes), rho=1, sigma=1, mu=0
             )
@@ -735,7 +747,7 @@ def test_given_node_trace_identity_includes_active_float_dtype() -> None:
             try:
                 actual = owner(
                     spec=process,
-                    parameters=params,
+                    parameters=frozendict(params),
                     required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
                 )
                 observed.append(

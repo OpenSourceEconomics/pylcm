@@ -87,13 +87,9 @@ class JointSupportInputs(TypedDict):
 class JointOperationInputs[T: PytreeValue](TypedDict):
     memory: operation_module.SimulationMemory | None
     function: operation_module.Callable[..., T]
-    arguments: operation_module.Mapping[
-        operation_module.ReferenceName, operation_module.PytreeValue
-    ]
+    arguments: frozendict[operation_module.ReferenceName, operation_module.PytreeValue]
     agent_arg_names: NotRequired[tuple[operation_module.ReferenceName, ...]]
-    static_arguments: NotRequired[
-        operation_module.Mapping[str, operation_module.StaticArgument]
-    ]
+    static_arguments: NotRequired[frozendict[str, operation_module.StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 

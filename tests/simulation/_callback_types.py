@@ -34,7 +34,7 @@ from lcm.typing import ReferenceName
 
 class RuntimePreparation(TypedDict):
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
     widths: frozendict[str, int]
@@ -42,7 +42,7 @@ class RuntimePreparation(TypedDict):
 
 class RuntimeDispatch(TypedDict):
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
     residency: NotRequired[SimulationDispatchContext | None]
@@ -66,7 +66,7 @@ class WorkspacePlanning[Compiled](TypedDict):
 
 
 class OperandPlacement[Operand: _OperandValue](TypedDict):
-    arguments: Mapping[ReferenceName, Operand]
+    arguments: frozendict[ReferenceName, Operand]
     agent_arg_names: tuple[ReferenceName, ...]
     value_reads: tuple[ValueRead, ...]
     devices: tuple[jax.Device, ...]
@@ -77,7 +77,7 @@ class OperandPlacement[Operand: _OperandValue](TypedDict):
 
 
 class SimulationChunkInputs(TypedDict):
-    initial_states: dict[
+    initial_states: frozendict[
         simulation.StateOrActionName, simulation.Float1D | simulation.IntND
     ]
     initial_regime_ids: simulation.Int1D
@@ -109,38 +109,28 @@ class SimulationChunkInputs(TypedDict):
     call_inputs: NotRequired[simulation.SimulationCallInputs | None]
     taste_shock_seed: NotRequired[int | None]
     taste_addresses: NotRequired[
-        simulation.Mapping[tuple[int, simulation.RegimeName], tuple[int, ...]]
+        frozendict[tuple[int, simulation.RegimeName], tuple[int, ...]]
     ]
     process_grid_resolver: NotRequired[simulation.ProcessGridResolver | None]
 
 
 class ChunkProfileInputs(TypedDict):
     runtime: chunk_profiles.SimulationRuntime
-    regimes: chunk_profiles.Mapping[chunk_profiles.RegimeName, chunk_profiles.Regime]
+    regimes: frozendict[chunk_profiles.RegimeName, chunk_profiles.Regime]
     flat_params: chunk_profiles.FlatParams
-    base_spaces: chunk_profiles.Mapping[str, chunk_profiles.StateActionSpace]
-    values: chunk_profiles.Mapping[
-        int, chunk_profiles.Mapping[str, chunk_profiles.jax.Array]
-    ]
+    base_spaces: frozendict[str, chunk_profiles.StateActionSpace]
+    values: chunk_profiles.DeclaredValues
     ages: chunk_profiles.TimeAxis
-    initial_conditions: chunk_profiles.Mapping[str, chunk_profiles.jax.Array]
+    initial_conditions: chunk_profiles.InitialConditions
     regime_names_to_ids: chunk_profiles.RegimeNamesToIds
     n_agents: int
     population: int
     original_population: int
-    widths: chunk_profiles.Mapping[str, int]
+    widths: frozendict[str, int]
     independent_taste: bool
     log_level: chunk_profiles.LogLevel
     runtime_checks: NotRequired[bool]
-    policies: NotRequired[
-        chunk_profiles.Mapping[
-            int,
-            chunk_profiles.Mapping[
-                chunk_profiles.RegimeName, chunk_profiles.SimulationPolicy
-            ],
-        ]
-        | None
-    ]
+    policies: NotRequired[chunk_profiles.StoredPolicies | None]
     max_compilation_workers: NotRequired[int | None]
     group_sizes: NotRequired[tuple[int, ...] | None]
     current_iid_override_schema: NotRequired[chunk_profiles.CurrentIIDOverrideSchema]
@@ -148,27 +138,17 @@ class ChunkProfileInputs(TypedDict):
 
 class ChunkProfileKeyInputs(TypedDict):
     runtime: chunk_admission.SimulationRuntime
-    regimes: chunk_admission.Mapping[chunk_admission.RegimeName, chunk_admission.Regime]
+    regimes: frozendict[chunk_admission.RegimeName, chunk_admission.Regime]
     call_inputs: chunk_admission.SimulationCallInputs
-    values: chunk_admission.Mapping[
-        int, chunk_admission.Mapping[str, chunk_admission.jax.Array]
-    ]
-    policies: (
-        chunk_admission.Mapping[
-            int,
-            chunk_admission.Mapping[
-                chunk_admission.RegimeName, chunk_admission.SimulationPolicy
-            ],
-        ]
-        | None
-    )
+    values: chunk_admission.DeclaredValues
+    policies: chunk_admission.StoredPolicies | None
     ages: chunk_admission.TimeAxis
-    initial_conditions: chunk_admission.Mapping[str, chunk_admission.jax.Array]
+    initial_conditions: chunk_admission.InitialConditions
     regime_names_to_ids: chunk_admission.RegimeNamesToIds
     n_agents: int
     population: int
     original_population: int
-    widths: chunk_admission.Mapping[str, int]
+    widths: frozendict[str, int]
     independent_taste: bool
     log_level: chunk_admission.LogLevel
     runtime_checks: NotRequired[bool]
@@ -178,17 +158,13 @@ class ChunkProfileKeyInputs(TypedDict):
 
 class HostDispatch(TypedDict):
     function: host_operations.Callable[..., host_operations.PytreeValue]
-    arguments: host_operations.Mapping[
-        host_operations.ReferenceName, host_operations.PytreeValue
-    ]
+    arguments: frozendict[host_operations.ReferenceName, host_operations.PytreeValue]
     agent_arg_names: tuple[host_operations.ReferenceName, ...]
     devices: tuple[host_operations.jax.Device, ...]
     live_footprint: host_operations.Callable[[], host_operations.DeviceBufferFootprint]
     budget_devices: tuple[host_operations.jax.Device, ...]
     budget_bytes: int
-    static_arguments: NotRequired[
-        host_operations.Mapping[str, host_operations.StaticArgument]
-    ]
+    static_arguments: NotRequired[frozendict[str, host_operations.StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 
@@ -196,7 +172,7 @@ class InventoryCompiled(TypedDict):
     name: str
     executable: inventory.jax.stages.Compiled
     memory: inventory.CompilerMemoryReservation
-    arguments: inventory.Mapping[inventory.ReferenceName, inventory.ShapeDtypePytree]
+    arguments: frozendict[inventory.ReferenceName, inventory.ShapeDtypePytree]
     devices: NotRequired[tuple[inventory.jax.Device, ...] | None]
 
 
@@ -210,25 +186,15 @@ class EntryCapture(TypedDict):
 class ChunkPreparation(TypedDict):
     regimes: frozendict[chunk_admission.RegimeName, chunk_admission.Regime]
     flat_params: chunk_admission.FlatParams
-    values: chunk_admission.Mapping[
-        int, chunk_admission.Mapping[str, chunk_admission.jax.Array]
-    ]
+    values: chunk_admission.StoredValues
     ages: chunk_admission.TimeAxis
-    initial_conditions: chunk_admission.Mapping[str, chunk_admission.jax.Array]
+    initial_conditions: chunk_admission.InitialConditions
     regime_names_to_ids: chunk_admission.RegimeNamesToIds
     original_population: int
     retained_footprint: chunk_admission.DeviceBufferFootprint
     independent_taste: bool
     log_level: chunk_admission.LogLevel
-    policies: NotRequired[
-        chunk_admission.Mapping[
-            int,
-            chunk_admission.Mapping[
-                chunk_admission.RegimeName, chunk_admission.SimulationPolicy
-            ],
-        ]
-        | None
-    ]
+    policies: NotRequired[chunk_admission.StoredPolicies | None]
     process_grid_resolver: NotRequired[chunk_admission.ProcessGridResolver | None]
     max_compilation_workers: NotRequired[int | None]
     group_sizes: NotRequired[tuple[int, ...] | None]
@@ -244,7 +210,7 @@ type ChunkPreparationResult = chunk_admission.PreparedSimulationChunks
 
 class ProducerAdmission(TypedDict):
     function: host_operations.Callable[..., host_operations.PytreeValue]
-    arguments: host_operations.Mapping[
+    arguments: frozendict[
         host_operations.ReferenceName, host_operations.ShapeDtypePytree
     ]
     devices: tuple[host_operations.jax.Device, ...]

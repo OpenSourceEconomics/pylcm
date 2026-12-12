@@ -245,16 +245,18 @@ def test_agent_partitions_or_scalar_integrity_across_devices(
     ), "The agent sharding owner needs explicit mixed scalar output roles."
     devices = _devices(count=2, reverse=reverse)
     mesh = _mesh(devices=devices)
-    arguments = {
-        "floor": jax.device_put(
-            jnp.asarray([1.0, jnp.nan, 2.0, jnp.nan]),
-            jax.NamedSharding(mesh, jax.P("X")),
-        ),
-        "active": jax.device_put(
-            jnp.asarray([True, False, True, active_last]),
-            jax.NamedSharding(mesh, jax.P("X")),
-        ),
-    }
+    arguments = frozendict(
+        {
+            "floor": jax.device_put(
+                jnp.asarray([1.0, jnp.nan, 2.0, jnp.nan]),
+                jax.NamedSharding(mesh, jax.P("X")),
+            ),
+            "active": jax.device_put(
+                jnp.asarray([True, False, True, active_last]),
+                jax.NamedSharding(mesh, jax.P("X")),
+            ),
+        }
+    )
     tiled = _AgentTiled(
         func=_bounded_cell,
         agent_arg_names=("floor", "active"),
@@ -264,7 +266,7 @@ def test_agent_partitions_or_scalar_integrity_across_devices(
         function=tiled,
         agent_arg_names=tiled.agent_shard_arg_names,
         arguments=arguments,
-        static_kwargs={AGENT_WIDTH_KEYWORD: width},
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: width}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
         output_roles=(
@@ -321,17 +323,19 @@ def test_local_tiles_match_vmap_and_keep_shards(
     keys = jax.random.split(jax.random.key(31), n_agents)
     # Same extent as the population is NOT a declaration of agent dependence.
     grid = np.linspace(1, 2, n_agents, dtype=np.float32)
-    arguments = {
-        "state": jax.device_put(states, jax.NamedSharding(mesh, jax.P("X"))),
-        "key": jax.device_put(keys, jax.NamedSharding(mesh, jax.P("X"))),
-        "grid": jax.device_put(grid, jax.NamedSharding(mesh, jax.P())),
-    }
+    arguments = frozendict(
+        {
+            "state": jax.device_put(states, jax.NamedSharding(mesh, jax.P("X"))),
+            "key": jax.device_put(keys, jax.NamedSharding(mesh, jax.P("X"))),
+            "grid": jax.device_put(grid, jax.NamedSharding(mesh, jax.P())),
+        }
+    )
     tiled = _AgentTiled(func=_cell, agent_arg_names=("state", "key"))
     adapted = shard_agent_function(
         function=tiled,
         agent_arg_names=tiled.agent_shard_arg_names,
         arguments=arguments,
-        static_kwargs={AGENT_WIDTH_KEYWORD: width},
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: width}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -374,8 +378,8 @@ def test_wrapper_does_not_capture_call_owned_arrays() -> None:
     wrapper = shard_agent_function(
         function=tiled,
         agent_arg_names=("state",),
-        arguments={"state": array},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"state": array}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -401,8 +405,8 @@ def test_global_keys_survive_padding_and_device_partition(*, n_agents: int) -> N
     adapted = shard_agent_function(
         function=tiled,
         agent_arg_names=("key",),
-        arguments={"key": placed},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"key": placed}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -418,8 +422,10 @@ def test_refuses_unaligned_or_missing_agent_axis(*, bad_shape: tuple[int, ...]) 
         shard_agent_function(
             function=tiled,
             agent_arg_names=("state",),
-            arguments={"state": jax.ShapeDtypeStruct(bad_shape, jnp.float32)},
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {"state": jax.ShapeDtypeStruct(bad_shape, jnp.float32)}
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )
@@ -438,8 +444,8 @@ def test_refuses_output_that_drops_the_agent_axis() -> None:
     adapted = shard_agent_function(
         function=invalid,
         agent_arg_names=("state",),
-        arguments={"state": array},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"state": array}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -454,14 +460,16 @@ def test_foreign_replica_mesh_and_eliminated_inputs(*, constant: bool) -> None:
     solve_mesh = jax.make_mesh(
         (8,), ("solve_assets",), (jax.sharding.AxisType.Auto,), devices=devices
     )
-    arguments = {
-        "state": jax.device_put(
-            np.arange(56, dtype=np.float32), jax.NamedSharding(mesh, jax.P("X"))
-        ),
-        "grid": jax.device_put(
-            np.arange(8, dtype=np.float32), jax.NamedSharding(solve_mesh, jax.P())
-        ),
-    }
+    arguments = frozendict(
+        {
+            "state": jax.device_put(
+                np.arange(56, dtype=np.float32), jax.NamedSharding(mesh, jax.P("X"))
+            ),
+            "grid": jax.device_put(
+                np.arange(8, dtype=np.float32), jax.NamedSharding(solve_mesh, jax.P())
+            ),
+        }
+    )
 
     def cell(*, state: jax.Array, grid: jax.Array) -> jax.Array:
         return jnp.float32(4) if constant else jnp.sum(state + grid)
@@ -471,7 +479,7 @@ def test_foreign_replica_mesh_and_eliminated_inputs(*, constant: bool) -> None:
         function=tiled,
         agent_arg_names=("state",),
         arguments=arguments,
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -506,8 +514,8 @@ def test_empty_agent_subtrees_keep_real_array_extent(*, empty: PytreeValue) -> N
     adapted = shard_agent_function(
         function=tiled,
         agent_arg_names=tiled.agent_shard_arg_names,
-        arguments={"state": state, "optional": empty},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"state": state, "optional": empty}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -525,11 +533,13 @@ def test_empty_agent_subtrees_cannot_borrow_shared_array_extent() -> None:
         shard_agent_function(
             function=_increment_with_optional,
             agent_arg_names=("optional",),
-            arguments={
-                "optional": {"nested": ({}, [], None)},
-                "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-            },
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {
+                    "optional": {"nested": ({}, [], None)},
+                    "state": jax.ShapeDtypeStruct((16,), jnp.float32),
+                }
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )
@@ -541,11 +551,13 @@ def test_empty_agent_subtrees_do_not_supply_missing_argument() -> None:
         shard_agent_function(
             function=_increment_with_optional,
             agent_arg_names=("state", "optional", "missing"),
-            arguments={
-                "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-                "optional": {},
-            },
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {
+                    "state": jax.ShapeDtypeStruct((16,), jnp.float32),
+                    "optional": {},
+                }
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )
@@ -569,11 +581,13 @@ def test_empty_agent_subtrees_do_not_hide_invalid_leaf(
         shard_agent_function(
             function=_increment_with_optional,
             agent_arg_names=("state", "optional"),
-            arguments={
-                "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-                "optional": {"empty": {}, "invalid": bad_leaf},
-            },
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {
+                    "state": jax.ShapeDtypeStruct((16,), jnp.float32),
+                    "optional": {"empty": {}, "invalid": bad_leaf},
+                }
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )

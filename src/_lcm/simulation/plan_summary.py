@@ -11,7 +11,6 @@ admission decision.
 
 import dataclasses
 import math
-from collections.abc import Mapping
 
 import jax
 
@@ -40,7 +39,7 @@ class SimulationPlanSummary:
     agent_backend: str
     """Platform of the agent devices (e.g. `"cpu"`, `"gpu"`); `""` if none."""
 
-    axis_widths_by_regime: Mapping[RegimeName, Mapping[str, int]]
+    axis_widths_by_regime: frozendict[RegimeName, frozendict[str, int]]
     """Resolved planner axis widths this call dispatched, by regime name."""
 
     outer_chunk_count: int

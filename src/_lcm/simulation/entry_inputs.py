@@ -107,8 +107,8 @@ def capture_simulation_entry_inputs(
     )
     require_transfer_headroom(
         live=inputs.footprint(solution=solution),
-        destination_bytes={},
-        scratch_bytes={},
+        destination_bytes=frozendict({}),
+        scratch_bytes=frozendict({}),
         budget_bytes=execution.device_memory_bytes,
         devices=placed_devices_for_ids(
             submesh_device_ids=(), visible_device_ids=execution.device_ids

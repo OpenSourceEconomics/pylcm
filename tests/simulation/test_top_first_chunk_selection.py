@@ -64,7 +64,7 @@ class _Profiler:
             )
         )
         self.regimes: frozendict[str, Regime] = frozendict({})
-        self.resident = dict.fromkeys(self.devices, 5)
+        self.resident = frozendict.fromkeys(self.devices, 5)
         self.cost = cost or (lambda _n, _a: 30)
         self.malformed = malformed
         self.calls: list[tuple[int, int]] = []
@@ -344,7 +344,7 @@ def test_missing_budget_refuses_before_any_profile() -> None:
 def test_admission_is_rechecked_when_current_residency_changes() -> None:
     profiler = _Profiler()
     assert _select(profiler=profiler).profile.n_agents == 12
-    profiler.resident = dict.fromkeys(profiler.devices, 90)
+    profiler.resident = frozendict.fromkeys(profiler.devices, 90)
     with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
         _select(profiler=profiler)
     assert profiler.calls == [(12, 8), (12, 8), (2, 8), (2, 4)]

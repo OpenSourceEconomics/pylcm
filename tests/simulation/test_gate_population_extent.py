@@ -32,7 +32,7 @@ def empty_projection() -> dict[str, FloatND]:
 def test_stateless_gate_keeps_population_extent(*, n: int, width: int) -> None:
     call = population_call(func=scalar_gate, axis_size=n, agent_width=width)
     for threshold, expected in [(1.0, True), (-1.0, False)]:
-        out = call({}, {"threshold": jnp.asarray(threshold)})
+        out = call(frozendict({}), frozendict({"threshold": jnp.asarray(threshold)}))
         assert isinstance(out, jax.Array)
         assert out.shape == (n,)
         np.testing.assert_array_equal(np.asarray(out), np.full(n, expected))
@@ -44,11 +44,11 @@ def test_stateless_gate_keeps_population_extent(*, n: int, width: int) -> None:
 def test_stateful_remainders_match_literal_rows(*, n: int, width: int) -> None:
     xs = jnp.arange(n, dtype=jnp.float32)
     call = population_call(func=state_gate, axis_size=n, agent_width=width)
-    out = call({"x": xs}, {"threshold": jnp.asarray(1.5)})
+    out = call(frozendict({"x": xs}), frozendict({"threshold": jnp.asarray(1.5)}))
     np.testing.assert_array_equal(np.asarray(out), np.arange(n) > 1.5)
 
 
 @pytest.mark.parametrize("n", [1, 3, 5])
 def test_empty_stateless_projection_is_a_legal_pytree(n: int) -> None:
     call = population_call(func=empty_projection, axis_size=n, agent_width=2)
-    assert jax.tree.leaves(call({}, {})) == []
+    assert jax.tree.leaves(call(frozendict({}), frozendict({}))) == []

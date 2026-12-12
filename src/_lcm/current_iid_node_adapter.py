@@ -197,20 +197,22 @@ class NodeAxisInputs:
                 name: run_simulation_producer(
                     memory=memory,
                     function=_addressed_cell_keys,
-                    arguments={
-                        "key": key,
-                        "address_words": np.asarray(
-                            RandomAddress(kind="shock", name=name).words(),
-                            dtype=np.uint32,
-                        ),
-                        "row_high": (rows.astype(np.uint64) >> np.uint64(32)).astype(
-                            np.uint32
-                        ),
-                        "row_low": (
-                            rows.astype(np.uint64) & np.uint64(0xFFFFFFFF)
-                        ).astype(np.uint32),
-                        "periods": periods.astype(np.uint32),
-                    },
+                    arguments=frozendict(
+                        {
+                            "key": key,
+                            "address_words": np.asarray(
+                                RandomAddress(kind="shock", name=name).words(),
+                                dtype=np.uint32,
+                            ),
+                            "row_high": (
+                                rows.astype(np.uint64) >> np.uint64(32)
+                            ).astype(np.uint32),
+                            "row_low": (
+                                rows.astype(np.uint64) & np.uint64(0xFFFFFFFF)
+                            ).astype(np.uint32),
+                            "periods": periods.astype(np.uint32),
+                        }
+                    ),
                 )
                 for name in group.shocks
             }
@@ -222,13 +224,15 @@ class NodeAxisInputs:
                     kinds=frozendict(kinds),
                     flattened=True,
                 ),
-                arguments={
-                    "cell_keys": keys,
-                    "periods": periods[:, None].astype(np.int32),
-                    "ages": np.asarray(self.ages.values)[periods, None],
-                    "supplied": supplied,
-                    "enabled": active,
-                },
+                arguments=frozendict(
+                    {
+                        "cell_keys": keys,
+                        "periods": periods[:, None].astype(np.int32),
+                        "ages": np.asarray(self.ages.values)[periods, None],
+                        "supplied": supplied,
+                        "enabled": active,
+                    }
+                ),
             )
             if not bool(valid):
                 raise InvalidSimulationInputError(

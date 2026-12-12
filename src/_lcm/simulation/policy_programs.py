@@ -2,7 +2,7 @@
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import cast
 
 import jax
@@ -249,7 +249,7 @@ class _Prepare:
         self,
         *,
         payload: ReplayPayload,
-        states: Mapping[str, FloatND | IntND],
+        states: frozendict[str, FloatND | IntND],
         params: FlatRegimeParams,
         age: ScalarFloat | ScalarInt,
     ) -> PytreeValue:

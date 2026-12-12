@@ -196,10 +196,14 @@ def _route_three_households() -> StatesPerRegime:
         regimes=regimes,
         period=0,
         next_regime_to_V_arr=bi_result.value_functions[1],
-        base_state_action_spaces={
-            name: regime.solution.state_action_space(regime_params=flat_params[name])
-            for name, regime in regimes.items()
-        },
+        base_state_action_spaces=frozendict(
+            {
+                name: regime.solution.state_action_space(
+                    regime_params=flat_params[name]
+                )
+                for name, regime in regimes.items()
+            }
+        ),
         period_to_regime_to_V_arr=bi_result.value_functions,
         flat_params=flat_params,
     )

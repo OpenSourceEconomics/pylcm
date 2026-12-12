@@ -45,13 +45,13 @@ type _ArraySchema = (
 def _profile_forward_programs(
     *,
     runtime: SimulationRuntime,
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[str, Regime],
     flat_params: FlatParams,
-    base_spaces: Mapping[str, StateActionSpace],
+    base_spaces: frozendict[str, StateActionSpace],
     values: Mapping[int, Mapping[str, jax.Array | jax.ShapeDtypeStruct]],
     ages: TimeAxis,
     n_agents: int,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     ordinary_key: jax.ShapeDtypeStruct,
     taste_key: jax.ShapeDtypeStruct | None,
     policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None = None,
@@ -173,7 +173,7 @@ def test_all_core_families_profile_actual_output_schemas_without_allocation(
             values=result.step_to_regime_to_V_arr,
             ages=model.ages,
             n_agents=3,
-            widths={"agent": 3},
+            widths=frozendict({"agent": 3}),
             ordinary_key=ordinary_key,
             taste_key=None,
         )
@@ -251,7 +251,7 @@ def test_independent_taste_profile_keeps_its_actual_key_dtype_under_rbg(
             values=result.step_to_regime_to_V_arr,
             ages=model.ages,
             n_agents=2,
-            widths={"agent": 2},
+            widths=frozendict({"agent": 2}),
             ordinary_key=_key_descriptor(impl="rbg"),
             taste_key=_key_descriptor(impl="threefry2x32"),
         )
@@ -313,7 +313,7 @@ def test_action_decoder_profile_follows_the_declared_action_order(
         values=result.step_to_regime_to_V_arr,
         ages=model.ages,
         n_agents=3,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
         ordinary_key=_key_descriptor(impl=jax.config.jax_default_prng_impl),
         taste_key=None,
     )

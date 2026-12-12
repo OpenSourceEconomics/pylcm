@@ -1,7 +1,6 @@
 """Address simulation innovations by typed name, original row and period."""
 
 import os
-from collections.abc import Mapping
 from typing import Literal
 
 import jax
@@ -75,11 +74,13 @@ def create_simulation_key(
         function=_create_simulation_key,
         # JAX first converts Python seeds to host int64, including in fp32 mode,
         # before staging them. Preserve its wrapping of unsigned high-bit seeds.
-        arguments={"seed": seed if memory is None else np.int64(seed)},
-        static_arguments={
-            "impl": "threefry2x32",
-            "seed_offset": jax.config.jax_random_seed_offset,
-        },
+        arguments=frozendict({"seed": seed if memory is None else np.int64(seed)}),
+        static_arguments=frozendict(
+            {
+                "impl": "threefry2x32",
+                "seed_offset": jax.config.jax_random_seed_offset,
+            }
+        ),
     )
 
 
@@ -107,7 +108,7 @@ def generate_simulation_keys(
     original_n_agents: int | None = None,
     memory: SimulationMemory | None = None,
     period: int = 0,
-    addresses: Mapping[str, RandomAddress] = frozendict({}),
+    addresses: frozendict[str, RandomAddress] = frozendict({}),
 ) -> tuple[PRNGKeyND, dict[str, PRNGKeyND]]:
     """Address each named innovation by original row and computational period.
 
@@ -150,12 +151,16 @@ def generate_simulation_keys(
         return key, run_simulation_operation(
             memory=memory,
             function=_generate_rowed_simulation_keys,
-            arguments={"key": key, "rows": words, "period": np.uint32(period)},
-            static_arguments={
-                name: value
-                for name, value in static_arguments.items()
-                if name not in ("n_initial_states", "original_n_agents")
-            },
+            arguments=frozendict(
+                {"key": key, "rows": words, "period": np.uint32(period)}
+            ),
+            static_arguments=frozendict(
+                {
+                    name: value
+                    for name, value in static_arguments.items()
+                    if name not in ("n_initial_states", "original_n_agents")
+                }
+            ),
             agent_arg_names=("rows",),
             agent_outputs=True,
         )
@@ -166,12 +171,14 @@ def generate_simulation_keys(
     return key, run_simulation_operation(
         memory=memory,
         function=_generate_windowed_simulation_keys,
-        arguments={
-            "key": key,
-            "start": encode_agent_row(start),
-            "period": np.uint32(period),
-        },
-        static_arguments={**static_arguments, "width": width},
+        arguments=frozendict(
+            {
+                "key": key,
+                "start": encode_agent_row(start),
+                "period": np.uint32(period),
+            }
+        ),
+        static_arguments=frozendict({**static_arguments, "width": width}),
         agent_outputs=True,
     )
 

@@ -85,13 +85,15 @@ def test_component_plan_rejects_supplied_entry_frames_before_publication(
             canonical,
             flat_params,
             SuppliedEntryFrames(
-                entries={
-                    "income": PhysicalValues(
-                        values=np.zeros(
-                            len(initial["wealth"]), dtype=canonical_float_dtype()
+                entries=frozendict(
+                    {
+                        "income": PhysicalValues(
+                            values=np.zeros(
+                                len(initial["wealth"]), dtype=canonical_float_dtype()
+                            )
                         )
-                    )
-                },
+                    }
+                ),
                 flat_params=flat_params,
             ),
         )

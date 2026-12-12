@@ -52,7 +52,7 @@ def _dispatch(
     devices = tuple(owner.state.sharding.device_set)
     return operations.dispatch(
         function=_empty_membership,
-        arguments={"state": owner.state},
+        arguments=frozendict({"state": owner.state}),
         agent_arg_names=("state",),
         devices=devices,
         live_footprint=owner,

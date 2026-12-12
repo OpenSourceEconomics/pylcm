@@ -1,6 +1,5 @@
 """One forward-device selection shared by compilation, profiles and carriers."""
 
-from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -23,7 +22,7 @@ class _AgentDeviceExecutor(Protocol):
 
 def simulation_agent_devices(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     execution: ResolvedExecution | None = None,
 ) -> tuple[jax.Device, ...]:

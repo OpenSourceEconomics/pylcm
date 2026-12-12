@@ -27,7 +27,6 @@ without one.
 
 import dataclasses
 import logging
-from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
@@ -95,7 +94,7 @@ class RerouteOutcome:
 def reroute_rows_without_feasible_action(
     *,
     regime_name: RegimeName,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     empty: Bool1D,
     entered_through: Int1D,
     source_roles: Int1D,
@@ -155,17 +154,19 @@ def reroute_rows_without_feasible_action(
             projected = _call_vmapped_with_accepted_kwargs(
                 func=projector,
                 batched_kwargs=original_target_states,
-                static_kwargs={
-                    **bind_provenance_params(
-                        provenance=projector.arg_provenance,  # ty: ignore[missing-attribute]
-                        flat_params=flat_params,
-                        source_name=source_name,
-                        target_name=regime_name,
-                    ),
-                    **bind_edge_period_context(
-                        func=projector, fold_period=period, fold_age=age
-                    ),
-                },
+                static_kwargs=frozendict(
+                    {
+                        **bind_provenance_params(
+                            provenance=projector.arg_provenance,  # ty: ignore[missing-attribute]
+                            flat_params=flat_params,
+                            source_name=source_name,
+                            target_name=regime_name,
+                        ),
+                        **bind_edge_period_context(
+                            func=projector, fold_period=period, fold_age=age
+                        ),
+                    }
+                ),
                 axis_size=int(empty.shape[0]),
             )
             states = _advance_states_for_agents(

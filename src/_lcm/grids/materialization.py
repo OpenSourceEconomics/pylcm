@@ -98,21 +98,25 @@ def _uniform_points(
     if not logarithmic:
         return owner.produce(
             function=partial(_grid_linspace, n_points=n_points),
-            arguments={"start": start, "stop": stop},
+            arguments=frozendict({"start": start, "stop": stop}),
         )
-    start_linear = owner.produce(function=_grid_log, arguments={"value": start})
-    stop_linear = owner.produce(function=_grid_log, arguments={"value": stop})
+    start_linear = owner.produce(
+        function=_grid_log, arguments=frozendict({"value": start})
+    )
+    stop_linear = owner.produce(
+        function=_grid_log, arguments=frozendict({"value": stop})
+    )
     grid = owner.produce(
         function=partial(_grid_logspace, n_points=n_points),
-        arguments={"start": start_linear, "stop": stop_linear},
+        arguments=frozendict({"start": start_linear, "stop": stop_linear}),
     )
     grid = owner.produce(
         function=partial(_grid_set_endpoint, index=0),
-        arguments={"grid": grid, "value": start},
+        arguments=frozendict({"grid": grid, "value": start}),
     )
     return owner.produce(
         function=partial(_grid_set_endpoint, index=-1),
-        arguments={"grid": grid, "value": stop},
+        arguments=frozendict({"grid": grid, "value": stop}),
     )
 
 
@@ -137,7 +141,8 @@ def materialize_original_grid(
                 # Preserve its original diagnostic without a numerical allocation.
                 return spec.to_jax()
             return owner.produce(
-                function=partial(_grid_placeholder, n_points=count), arguments={}
+                function=partial(_grid_placeholder, n_points=count),
+                arguments=frozendict({}),
             )
         points = spec.to_jax()
         return owner(value=points, dtype=points.dtype, name="dated_grid_points")
@@ -159,11 +164,11 @@ def materialize_original_grid(
         for index, n in enumerate(spec.points_per_segment):
             start = owner.produce(
                 function=partial(_grid_index, index=index),
-                arguments={"array": spec._segment_starts},  # noqa: SLF001 - original stored geometry
+                arguments=frozendict({"array": spec._segment_starts}),  # noqa: SLF001 - original stored geometry
             )
             stop = owner.produce(
                 function=partial(_grid_index, index=index),
-                arguments={"array": spec._segment_stops},  # noqa: SLF001 - original stored geometry
+                arguments=frozendict({"array": spec._segment_stops}),  # noqa: SLF001 - original stored geometry
             )
             segments.append(
                 _uniform_points(
@@ -175,7 +180,8 @@ def materialize_original_grid(
                 )
             )
         return owner.produce(
-            function=_grid_concatenate, arguments={"segments": tuple(segments)}
+            function=_grid_concatenate,
+            arguments=frozendict({"segments": tuple(segments)}),
         )
     raise ExecutionPlanningError(
         "Continuous processes require the existing admitted process support owner."

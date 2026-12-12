@@ -1065,10 +1065,12 @@ def test_seeded_agent_states_of_a_restricted_model_stay_on_its_devices() -> None
     """Per-agent simulate arrays are seeded on a device the configuration named."""
     model = _make_three_type_model(distributed=False, devices=(2, 3))
     states_per_regime = build_initial_states(
-        initial_states={
-            "wealth": jnp.full(4, 50.0),
-            "type1": jnp.asarray([0, 1, 2, 0]),
-        },
+        initial_states=frozendict(
+            {
+                "wealth": jnp.full(4, 50.0),
+                "type1": jnp.asarray([0, 1, 2, 0]),
+            }
+        ),
         regimes=model._regimes,
         device_ids=model.execution_devices,
     )

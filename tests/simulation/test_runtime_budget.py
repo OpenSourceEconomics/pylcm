@@ -164,19 +164,28 @@ def test_cached_candidates_are_rechecked_after_retained_outputs_grow(
     )
     outputs = [
         executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
         )
     ]
     provider.arrays.append(jnp.ones(20, dtype=jnp.uint8))
     outputs.append(
         executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
         )
     )
     provider.arrays.append(jnp.ones(40, dtype=jnp.uint8))
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
         executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
         )
     # The first four-byte output is decisive: without the unit's output metadata,
     # external=30 would admit width 2 (peak 67), whereas actual external=34 does not.
@@ -227,7 +236,7 @@ def test_real_compiler_peak_excludes_only_actual_argument_buffers(
         budget_devices=(jax.devices()[0],),
     )
     result = executor.dispatch(
-        program=_program(), arguments={"state": state}, period=0, n_agents=4
+        program=_program(), arguments=frozendict({"state": state}), period=0, n_agents=4
     )
     compiled = next(iter(runtime.cache.values()))
     actual_peak = compiler_peak_bytes(
@@ -247,7 +256,7 @@ def test_unit_owns_raw_outputs_until_explicit_close() -> None:
         budget_devices=(jax.devices()[0],),
     )
     result = executor.dispatch(
-        program=_program(), arguments={"state": state}, period=0, n_agents=4
+        program=_program(), arguments=frozendict({"state": state}), period=0, n_agents=4
     )
     reference = weakref.ref(result)
     del result
@@ -258,7 +267,10 @@ def test_unit_owns_raw_outputs_until_explicit_close() -> None:
     assert reference() is None
     with pytest.raises(ExecutionPlanningError, match="closed"):
         executor.dispatch(
-            program=_program(), arguments={"state": state}, period=0, n_agents=4
+            program=_program(),
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
         )
 
 
@@ -267,7 +279,7 @@ def test_budgeted_dispatch_requires_a_call_scoped_live_inventory() -> None:
     with pytest.raises(ExecutionPlanningError, match=r"live.*context"):
         _runtime(budget=1_000_000).dispatch(
             program=_program(),
-            arguments={"state": jnp.arange(4.0)},
+            arguments=frozendict({"state": jnp.arange(4.0)}),
             period=0,
             n_agents=4,
         )
@@ -285,7 +297,7 @@ def test_ready_unit_outputs_reach_the_host_inventory() -> None:
         on_output=outputs.append,
     )
     result = executor.dispatch(
-        program=_program(), arguments={"state": state}, period=0, n_agents=4
+        program=_program(), arguments=frozendict({"state": state}), period=0, n_agents=4
     )
     assert len(outputs) == 1, "The host owner did not receive the raw core output"
     assert outputs[0] is result
@@ -317,6 +329,9 @@ def test_budgeted_unprofiled_adapters_refuse_before_dispatch(*, adapter: str) ->
     )
     with pytest.raises(ExecutionPlanningError, match="no profiled workspace bound"):
         executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
         )
     assert runtime.cache == {}

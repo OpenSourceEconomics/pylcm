@@ -26,10 +26,10 @@ from tests.simulation.test_independent_outer_cohorts import _model
 class _HostCompilation(TypedDict):
     key: host_operations.Hashable
     function: host_operations.Callable[..., host_operations.PytreeValue]
-    arguments: host_operations.Mapping[
+    arguments: frozendict[
         host_operations.ReferenceName, host_operations.ShapeDtypePytree
     ]
-    static_arguments: host_operations.Mapping[
+    static_arguments: frozendict[
         host_operations.ReferenceName, host_operations.StaticArgument
     ]
     output_sharding: NotRequired[host_operations.jax.sharding.Sharding | None]

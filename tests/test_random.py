@@ -70,7 +70,9 @@ def test_domains_and_periods_are_distinct_but_binding_aliases_are_not_identity()
             names=[binding],
             n_initial_states=3,
             period=period,
-            addresses={binding: RandomAddress(kind=kind, name=address.name)},
+            addresses=frozendict(
+                {binding: RandomAddress(kind=kind, name=address.name)}
+            ),
         )
         outputs.append(np.asarray(jax.random.key_data(keys[f"key_{binding}"])))
     np.testing.assert_array_equal(outputs[0], outputs[1])

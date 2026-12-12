@@ -63,7 +63,8 @@ def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
         consumption_grid=LinSpacedGrid(start=1, stop=3, n_points=3),
         # The unbudgeted dispatch is the reference the abstract compile reproduces.
         execution_config=ExecutionConfig(
-            axis_widths={"agent": 3, "action_product": 2}, device_memory_bytes=None
+            axis_widths=frozendict({"agent": 3, "action_product": 2}),
+            device_memory_bytes=None,
         ),
     )
     params = get_params(n_periods=2)
@@ -118,7 +119,7 @@ def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
             arguments=abstract_arguments,
             period=call["period"],
             n_agents=call["n_agents"],
-            widths={"action_product": 2, "agent": 3},
+            widths=frozendict({"action_product": 2, "agent": 3}),
         )
     assert isinstance(compiled.executable, jax.stages.Compiled)
     assert compiler_peak_bytes(compiled=compiled.executable, widths=compiled.widths) > 0
@@ -156,7 +157,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
             jnp.zeros(3)
         profile = prepare(
             function=_lookup_values_from_indices,
-            arguments=jax.tree.map(_abstract, arguments),
+            arguments=frozendict(jax.tree.map(_abstract, arguments)),
             agent_arg_names=("flat_indices",),
             devices=devices,
         )
@@ -166,7 +167,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     assert profile.peak_bytes > 0
     actual = operations.dispatch(
         function=_lookup_values_from_indices,
-        arguments=arguments,
+        arguments=frozendict(arguments),
         agent_arg_names=("flat_indices",),
         devices=devices,
         live_footprint=lambda: measure_buffer_footprint(tree=arguments),
@@ -208,12 +209,14 @@ def test_abstract_host_operands_cannot_bypass_placement_guards(
         with pytest.raises(ExecutionPlanningError, match="Abstract operation"):
             operations.prepare_abstract(
                 function=_lookup_values_from_indices,
-                arguments={
-                    "flat_indices": value,
-                    "grids": (
-                        jax.ShapeDtypeStruct((3,), jnp.float32, sharding=sharding),
-                    ),
-                },
+                arguments=frozendict(
+                    {
+                        "flat_indices": value,
+                        "grids": (
+                            jax.ShapeDtypeStruct((3,), jnp.float32, sharding=sharding),
+                        ),
+                    }
+                ),
                 agent_arg_names=("flat_indices",),
                 devices=(device,),
             )
@@ -245,7 +248,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
         wealth_n_points=3,
         consumption_n_points=2,
         execution_config=ExecutionConfig(
-            axis_widths={"query_cell": 1, "agent": 4},
+            axis_widths=frozendict({"query_cell": 1, "agent": 4}),
             device_memory_bytes=2**31,
         ),
     )

@@ -756,12 +756,14 @@ def test_supplied_actual_actions_cannot_drop_invalid_agent_floor(
     )
     with pytest.raises(InvalidValueFunctionError, match="floor"):
         _canonical_Q_at_actions(
-            candidate_actions={"consumption": jnp.asarray([1.0, 1.0, 1.0])},
+            candidate_actions=frozendict({"consumption": jnp.asarray([1.0, 1.0, 1.0])}),
             regime=model._regimes["done"],
-            canonical_states={
-                "wealth": jnp.asarray([2.0, 2.0, 2.0]),
-                "income": jnp.asarray([0.0, 0.5, 1.0]),
-            },
+            canonical_states=frozendict(
+                {
+                    "wealth": jnp.asarray([2.0, 2.0, 2.0]),
+                    "income": jnp.asarray([0.0, 0.5, 1.0]),
+                }
+            ),
             action_names=("consumption",),
             next_regime_to_V_arr=frozendict({}),
             flat_params=regime_kernel_params(

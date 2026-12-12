@@ -579,7 +579,7 @@ def _start_pool_partition(*, cohorts_route: bool) -> list[tuple[int, list[int]]]
     agent_indices = [7, 2, 9, 4, 5]
     cohorts = (
         initial_conditions._InitialCohorts(
-            indices={"working_life": tuple(agent_indices)},
+            indices=frozendict({"working_life": tuple(agent_indices)}),
             periods=tuple(int((age - 25.0) // 10.0) for age in ages),
         )
         if cohorts_route
@@ -587,7 +587,7 @@ def _start_pool_partition(*, cohorts_route: bool) -> list[tuple[int, list[int]]]
     )
     views = initial_conditions._regime_views_by_start_pool(
         regime=regime,
-        initial_states={"age": jnp.asarray(ages)},
+        initial_states=frozendict({"age": jnp.asarray(ages)}),
         agent_indices=agent_indices,
         ages=model._time,
         cohorts=cohorts,

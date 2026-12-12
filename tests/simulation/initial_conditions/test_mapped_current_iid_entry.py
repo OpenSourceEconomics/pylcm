@@ -1,6 +1,6 @@
 """Public checked-entry validation retains each mapped producing context."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from fractions import Fraction
 
 import jax
@@ -219,7 +219,7 @@ def test_checked_mapped_entry_uses_model_admission_and_preserves_budget_refusal(
         self: ProfiledSimulationOperations,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, ShapeDtypePytree],
+        arguments: frozendict[str, ShapeDtypePytree],
         devices: tuple[jax.Device, ...],
         output_sharding: jax.sharding.Sharding | None,
         budget_bytes: int,

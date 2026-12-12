@@ -11,7 +11,7 @@ role names what that position publishes.
 """
 
 import dataclasses
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from typing import Protocol, runtime_checkable
 
 from _lcm.execution.core_program import CoreBuildContext, CoreProgram, TiledOutputAxis
@@ -84,7 +84,7 @@ class SimulationProgramExecutor(Protocol):
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
     ) -> PytreeValue:
@@ -190,7 +190,7 @@ class SimulationPrograms:
 
 
 def transition_output_roles(
-    *, target_next_state_names: Mapping[RegimeName, Sequence[str]]
+    *, target_next_state_names: frozendict[RegimeName, Sequence[str]]
 ) -> dict[RegimeName, dict[str, str]]:
     """Declare the role of every leaf a law-of-motion body publishes.
 

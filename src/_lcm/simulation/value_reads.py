@@ -7,7 +7,7 @@ when the owner has only a device-transfer budget callback.
 """
 
 import logging
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import replace
 from typing import Protocol, runtime_checkable
 
@@ -62,7 +62,7 @@ class PeriodSimulationReads:
         *,
         period: int,
         devices: tuple[jax.Device, ...],
-        reads_by_unit: Mapping[RegimeName, tuple[ValueRead, ...]],
+        reads_by_unit: frozendict[RegimeName, tuple[ValueRead, ...]],
         release_enabled: bool,
         before_transfer: BeforeValueTransfer | None = None,
         grouping: AgentGroupingRoute | None = None,

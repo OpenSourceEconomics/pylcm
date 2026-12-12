@@ -1,7 +1,7 @@
 """Keep one regime unit's budget context outside the persistent runtime cache."""
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import jax
 
@@ -73,7 +73,7 @@ class SimulationUnitExecutor:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
     ) -> PytreeValue:

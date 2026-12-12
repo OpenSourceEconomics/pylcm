@@ -127,7 +127,7 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
             n_agents=width,
             population=3,
             original_population=3,
-            widths={"agent": width},
+            widths=frozendict({"agent": width}),
             independent_taste=False,
             log_level="off",
         )

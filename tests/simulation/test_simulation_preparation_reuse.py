@@ -5,7 +5,7 @@ import gc
 import hashlib
 import weakref
 from collections import Counter
-from collections.abc import Callable, Generator, Hashable, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Sequence
 from contextlib import contextmanager
 from typing import Never, TypedDict
 
@@ -38,7 +38,7 @@ type SuppliedCase = tuple[Model, UserParams, UserInitialConditions, SolutionResu
 
 
 class _PlacementArguments(TypedDict):
-    arguments: Mapping[ReferenceName, HostArray]
+    arguments: frozendict[ReferenceName, HostArray]
     agent_arg_names: tuple[ReferenceName, ...]
     value_reads: tuple[ValueRead, ...]
     devices: tuple[jax.Device, ...]
@@ -191,7 +191,7 @@ def test_operand_low_budget_refuses_before_placement(
     monkeypatch.setattr(operand_placement, "_place_operand_leaf", forbidden_placement)
     with pytest.raises(ExecutionPlanningError, match="before allocation"):
         operand_placement.place_simulation_arguments(
-            arguments={"state": np.ones(8, dtype=np.float64)},
+            arguments=frozendict({"state": np.ones(8, dtype=np.float64)}),
             agent_arg_names=("state",),
             value_reads=(),
             devices=(device,),
@@ -452,7 +452,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
 
     monkeypatch.setattr(operand_placement, "_place_operand_leaf", observed)
     kwargs: _PlacementArguments = {
-        "arguments": {"state": value},
+        "arguments": frozendict({"state": value}),
         "agent_arg_names": ("state",),
         "value_reads": (),
         "devices": (device,),
@@ -479,7 +479,7 @@ def test_operand_admission_exact_boundary_and_occurrences(delta: int) -> None:
     value = np.arange(3, dtype=canonical_float_dtype())
     required = 4 * value.nbytes  # two copies, each destination plus scratch
     kwargs: _LivePlacementArguments = {
-        "arguments": {"a": value, "b": value},
+        "arguments": frozendict({"a": value, "b": value}),
         "agent_arg_names": ("a", "b"),
         "value_reads": (),
         "devices": (device,),

@@ -67,8 +67,8 @@ from lcm.typing import (
 def clip_next_states(
     *,
     states: StatesPerRegime,
-    regimes: Mapping[RegimeName, Regime],
-    base_spaces: Mapping[RegimeName, StateActionSpace],
+    regimes: frozendict[RegimeName, Regime],
+    base_spaces: frozendict[RegimeName, StateActionSpace],
     targets: tuple[RegimeName, ...],
     next_period: int,
     source: RegimeName,
@@ -116,13 +116,15 @@ def clip_next_states(
                     counts = run_simulation_operation(
                         memory=memory,
                         function=_count_realized_grid_state,
-                        arguments={
-                            "values": states[target][name],
-                            "points": nodes,
-                            "agents": agents & genuine,
-                            "new_regime_ids": new_regime_ids,
-                            "target_id": regime_ids[target],
-                        },
+                        arguments=frozendict(
+                            {
+                                "values": states[target][name],
+                                "points": nodes,
+                                "agents": agents & genuine,
+                                "new_regime_ids": new_regime_ids,
+                                "target_id": regime_ids[target],
+                            }
+                        ),
                         agent_arg_names=("values", "agents", "new_regime_ids"),
                     )
                     if grid.off_grid == "raise" and int(counts[1]):
@@ -155,13 +157,15 @@ def clip_next_states(
     return run_simulation_operation(
         memory=memory,
         function=_clip_next_states,
-        arguments={
-            "states": states,
-            "points": points,
-            "agents": agents,
-            "new_regime_ids": new_regime_ids,
-            "regime_ids": regime_ids,
-        },
+        arguments=frozendict(
+            {
+                "states": states,
+                "points": points,
+                "agents": agents,
+                "new_regime_ids": new_regime_ids,
+                "regime_ids": regime_ids,
+            }
+        ),
         agent_arg_names=("states", "agents", "new_regime_ids"),
         agent_outputs=True,
     )
@@ -173,8 +177,8 @@ type _SignedCodes = Int[Array, "..."]
 
 def drawn_code_checks(
     *,
-    next_state_names: Mapping[RegimeName, tuple[StateName, ...]],
-    regimes: Mapping[RegimeName, Regime],
+    next_state_names: frozendict[RegimeName, tuple[StateName, ...]],
+    regimes: frozendict[RegimeName, Regime],
     targets: tuple[RegimeName, ...],
 ) -> tuple[tuple[RegimeName, StateName, int], ...]:
     """Return each target's discrete next states, with their number of codes."""
@@ -190,7 +194,7 @@ def drawn_code_checks(
 def fail_if_drawn_codes_leave_their_grids(
     *,
     next_states: StatesPerRegime,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     targets: tuple[RegimeName, ...],
     source: RegimeName,
     when: str,
@@ -212,9 +216,9 @@ def fail_if_drawn_codes_leave_their_grids(
 
     """
     checks = drawn_code_checks(
-        next_state_names={
-            target: tuple(states) for target, states in next_states.items()
-        },
+        next_state_names=frozendict(
+            {target: tuple(states) for target, states in next_states.items()}
+        ),
         regimes=regimes,
         targets=targets,
     )
@@ -223,13 +227,15 @@ def fail_if_drawn_codes_leave_their_grids(
     counts = run_simulation_operation(
         memory=memory,
         function=_count_drawn_off_grid_codes,
-        arguments={
-            "codes": tuple(next_states[target][name] for target, name, _ in checks),
-            "n_codes": tuple(jnp.int32(size) for _, _, size in checks),
-            "target_ids": tuple(regime_ids[target] for target, _, _ in checks),
-            "agents": agents,
-            "new_regime_ids": new_regime_ids,
-        },
+        arguments=frozendict(
+            {
+                "codes": tuple(next_states[target][name] for target, name, _ in checks),
+                "n_codes": tuple(jnp.int32(size) for _, _, size in checks),
+                "target_ids": tuple(regime_ids[target] for target, _, _ in checks),
+                "agents": agents,
+                "new_regime_ids": new_regime_ids,
+            }
+        ),
         agent_arg_names=("codes", "agents", "new_regime_ids"),
     )
     for (target, name, _), count in zip(checks, jax.device_get(counts), strict=True):
@@ -341,9 +347,9 @@ def create_regime_state_action_space(
 
 def calculate_next_states(
     *,
-    current_shocks: Mapping[str, FloatND | IntND] = frozendict({}),
+    current_shocks: frozendict[str, FloatND | IntND] = frozendict({}),
     regime: Regime,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     optimal_actions: frozendict[ActionName, FloatND | IntND],
     period: int,
     age: ScalarInt | ScalarFloat,
@@ -355,9 +361,9 @@ def calculate_next_states(
     n_agents: int,
     agent_slice: slice | AgentRows,
     original_n_agents: int | None = None,
-    process_nodes: Mapping[str, PytreeValue] | None = None,
+    process_nodes: frozendict[str, PytreeValue] | None = None,
     memory: SimulationMemory | None = None,
-    supplied_shocks: Mapping[str, FloatND | np.ndarray] = frozendict({}),
+    supplied_shocks: frozendict[str, FloatND | np.ndarray] = frozendict({}),
 ) -> StatesPerRegime:
     """Calculate next period states for agents in a regime.
 
@@ -417,10 +423,12 @@ def calculate_next_states(
     # deliberately excludes. Feed them to the realized transition so it reads
     # each carried state as a leaf — the actual carried value — rather than
     # the solve-phase imputation.
-    simulate_only_states = {
-        name: states_per_regime[regime.name][name]
-        for name in regime.simulation.carried_grids
-    }
+    simulate_only_states = frozendict(
+        {
+            name: states_per_regime[regime.name][name]
+            for name in regime.simulation.carried_grids
+        }
+    )
 
     states_with_next_prefix = (
         cast(
@@ -434,9 +442,11 @@ def calculate_next_states(
                     current_shocks=current_shocks,
                     states=state_action_space.states,
                     carried=simulate_only_states,
-                    process_nodes={} if process_nodes is None else process_nodes,
+                    process_nodes=frozendict()
+                    if process_nodes is None
+                    else process_nodes,
                     actions=optimal_actions,
-                    keys={**stochastic_variables_keys, **supplied_shocks},
+                    keys=frozendict({**stochastic_variables_keys, **supplied_shocks}),
                     period=jnp.int32(period) if memory is None else np.int32(period),
                     age=age,
                     params=regime_params,
@@ -469,11 +479,13 @@ def calculate_next_states(
     return run_simulation_operation(
         memory=memory,
         function=_advance_states_for_agents,
-        arguments={
-            "states_per_regime": states_per_regime,
-            "next_states_per_regime": next_states_per_regime,
-            "agent_indices": agents_in_regime,
-        },
+        arguments=frozendict(
+            {
+                "states_per_regime": states_per_regime,
+                "next_states_per_regime": next_states_per_regime,
+                "agent_indices": agents_in_regime,
+            }
+        ),
         agent_arg_names=(
             "states_per_regime",
             "next_states_per_regime",
@@ -484,7 +496,7 @@ def calculate_next_states(
 
 def calculate_next_regime_membership(
     *,
-    current_shocks: Mapping[str, FloatND | IntND] = frozendict({}),
+    current_shocks: frozendict[str, FloatND | IntND] = frozendict({}),
     regime: Regime,
     state_action_space: StateActionSpace,
     optimal_actions: frozendict[ActionName, FloatND | IntND],
@@ -544,10 +556,12 @@ def calculate_next_regime_membership(
     # The realized draw is built against the published pair-free pool, so it
     # reads each carried state as the agent's true carried value — feed
     # those values like `calculate_next_states` does.
-    simulate_only_states = {
-        name: states_per_regime[regime.name][name]
-        for name in regime.simulation.carried_grids
-    }
+    simulate_only_states = frozendict(
+        {
+            name: states_per_regime[regime.name][name]
+            for name in regime.simulation.carried_grids
+        }
+    )
     regime_transition_probs = cast(
         "frozendict[RegimeName, FloatND]",
         execute_simulation_program(
@@ -560,7 +574,7 @@ def calculate_next_regime_membership(
                 states=state_action_space.states,
                 carried=simulate_only_states,
                 actions=optimal_actions,
-                keys={},
+                keys=frozendict({}),
                 period=jnp.int32(period) if memory is None else np.int32(period),
                 age=age,
                 params=regime_params,
@@ -620,7 +634,9 @@ def calculate_next_regime_membership(
         original_n_agents=original_n_agents,
         memory=memory,
         period=period + 1,
-        addresses={"regime_transition": RandomAddress(kind="regime", name="regime")},
+        addresses=frozendict(
+            {"regime_transition": RandomAddress(kind="regime", name="regime")}
+        ),
     )
 
     next_regime_ids = draw_key_from_dict(
@@ -633,11 +649,13 @@ def calculate_next_regime_membership(
     return run_simulation_operation(
         memory=memory,
         function=_update_regime_ids,
-        arguments={
-            "agents_in_regime": agents_in_regime,
-            "next_regime_ids": next_regime_ids,
-            "new_agent_regime_ids": new_agent_regime_ids,
-        },
+        arguments=frozendict(
+            {
+                "agents_in_regime": agents_in_regime,
+                "next_regime_ids": next_regime_ids,
+                "new_agent_regime_ids": new_agent_regime_ids,
+            }
+        ),
         agent_arg_names=(
             "agents_in_regime",
             "next_regime_ids",
@@ -678,11 +696,13 @@ def draw_key_from_dict(
     return run_simulation_operation(
         memory=memory,
         function=_draw_random_regime_ids_from_scalars,
-        arguments={
-            "keys": keys,
-            "prob_rows": prob_rows,
-            "regime_id_scalars": regime_id_scalars,
-        },
+        arguments=frozendict(
+            {
+                "keys": keys,
+                "prob_rows": prob_rows,
+                "regime_id_scalars": regime_id_scalars,
+            }
+        ),
         agent_arg_names=(("keys", "prob_rows") if prob_rows[0].ndim > 0 else ("keys",)),
     )
 
@@ -748,8 +768,8 @@ def _draw_random_regime_id(
 
 
 def transition_random_addresses(
-    *, regime: Regime, regimes: Mapping[RegimeName, Regime], names: tuple[str, ...]
-) -> Mapping[str, RandomAddress]:
+    *, regime: Regime, regimes: frozendict[RegimeName, Regime], names: tuple[str, ...]
+) -> frozendict[str, RandomAddress]:
     """Resolve DAG key bindings to path-independent named innovations."""
     addresses = {}
     for name in names:
@@ -771,7 +791,7 @@ def transition_random_addresses(
             kind="shock" if isinstance(grid, _IIDProcess) else "state",
             name=identity,
         )
-    return addresses
+    return frozendict(addresses)
 
 
 def _advance_states_for_agents(

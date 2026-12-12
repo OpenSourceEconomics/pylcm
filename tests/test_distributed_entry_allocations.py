@@ -71,14 +71,14 @@ class PrepareChunkArguments(TypedDict):
 
 class RequiredBytesArguments(TypedDict):
     profile: SimulationChunkProfile
-    resident: Mapping[jax.Device, int]
+    resident: frozendict[jax.Device, int]
     devices: tuple[jax.Device, ...]
 
 
 class HeadroomArguments(TypedDict):
     live: DeviceBufferFootprint
-    destination_bytes: Mapping[jax.Device, int]
-    scratch_bytes: Mapping[jax.Device, int]
+    destination_bytes: frozendict[jax.Device, int]
+    scratch_bytes: frozendict[jax.Device, int]
     budget_bytes: int
     devices: tuple[jax.Device, ...]
     budget_note: NotRequired[str]
@@ -86,13 +86,13 @@ class HeadroomArguments(TypedDict):
 
 class DispatchArguments(TypedDict):
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: frozendict[ReferenceName, PytreeValue]
     agent_arg_names: tuple[ReferenceName, ...]
     devices: tuple[jax.Device, ...]
     live_footprint: Callable[[], DeviceBufferFootprint]
     budget_devices: tuple[jax.Device, ...]
     budget_bytes: int
-    static_arguments: NotRequired[Mapping[str, StaticArgument]]
+    static_arguments: NotRequired[frozendict[str, StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 
@@ -103,7 +103,7 @@ class ActionGridArguments(TypedDict):
 
 
 class ProcessStageArguments(TypedDict):
-    parameters: Mapping[ParameterName, process_grids.ProcessValue]
+    parameters: frozendict[ParameterName, process_grids.ProcessValue]
     n_points: int
     required: jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -152,7 +152,7 @@ def test_numeric_entry_stages_and_pads_on_the_first_actual_device(
     np.testing.assert_array_equal(padded["regime_id"], [0, 1, 2, 3, 4, 5, 6, 6, 6])
     owner.publish(stage="initial", tree=padded)
     placed = place_simulation_arguments(
-        arguments=padded,
+        arguments=frozendict(padded),
         agent_arg_names=("regime_id",),
         value_reads=(),
         devices=devices,
@@ -670,10 +670,12 @@ def test_normal_stages_preserve_selected_mesh_and_cumulative_ownership(
         jax.make_mesh((len(devices),), ("support",), devices=devices), jax.P()
     )
     dtype = np.float64 if jax.config.x64_enabled else np.float32
-    parameters = {
-        name: jax.device_put(np.asarray(value, dtype=dtype), jax.devices()[0])
-        for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
-    }
+    parameters = frozendict(
+        {
+            name: jax.device_put(np.asarray(value, dtype=dtype), jax.devices()[0])
+            for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
+        }
+    )
     owner = process_grids.SimulationProcessGrids(
         live_footprint=lambda: measure_buffer_footprint(tree=parameters),
         devices=devices,

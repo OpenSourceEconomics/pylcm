@@ -42,8 +42,8 @@ def slice_population(
         "jax.Array",
         memory.operations.dispatch(
             function=_slice_population,
-            arguments={"array": array, "start": np.int32(start)},
-            static_arguments={"width": width},
+            arguments=frozendict({"array": array, "start": np.int32(start)}),
+            static_arguments=frozendict({"width": width}),
             agent_arg_names=("array",) if len(devices) > 1 else (),
             agent_outputs=len(devices) > 1,
             devices=devices,
@@ -80,7 +80,7 @@ def take_population(
         "jax.Array",
         memory.operations.dispatch(
             function=_take_population,
-            arguments={"array": array, "rows": rows},
+            arguments=frozendict({"array": array, "rows": rows}),
             agent_arg_names=("array",) if len(devices) > 1 else (),
             agent_outputs=len(devices) > 1,
             devices=devices,
@@ -113,7 +113,7 @@ def period_age(
         return values[period]
     return memory.run(
         function=_period_age,
-        arguments={"values": values, "period": np.int32(period)},
+        arguments=frozendict({"values": values, "period": np.int32(period)}),
     )
 
 
@@ -129,7 +129,7 @@ def regime_mask(
     return run_simulation_operation(
         memory=memory,
         function=_regime_mask,
-        arguments={"regime_ids": regime_ids, "regime_id": regime_id},
+        arguments=frozendict({"regime_ids": regime_ids, "regime_id": regime_id}),
         agent_arg_names=("regime_ids",),
         agent_outputs=True,
     )
@@ -151,8 +151,8 @@ def broadcast_collective(
     return run_simulation_operation(
         memory=memory,
         function=_broadcast_collective,
-        arguments={"indices": indices, "value": value},
-        static_arguments={"n_agents": n_agents},
+        arguments=frozendict({"indices": indices, "value": value}),
+        static_arguments=frozendict({"n_agents": n_agents}),
         agent_outputs=True,
     )
 
@@ -174,8 +174,8 @@ def broadcast_value(
     return run_simulation_operation(
         memory=memory,
         function=_broadcast_value,
-        arguments={"value": value},
-        static_arguments={"n_agents": n_agents},
+        arguments=frozendict({"value": value}),
+        static_arguments=frozendict({"n_agents": n_agents}),
         agent_outputs=True,
     )
 
@@ -190,7 +190,7 @@ def empty_fallback(*, mask: jax.Array, memory: SimulationMemory | None) -> jax.A
     return run_simulation_operation(
         memory=memory,
         function=_empty_fallback,
-        arguments={"mask": mask},
+        arguments=frozendict({"mask": mask}),
         agent_arg_names=("mask",),
         agent_outputs=True,
     )

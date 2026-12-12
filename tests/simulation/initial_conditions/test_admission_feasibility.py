@@ -401,4 +401,4 @@ def test_preflight_accepts_a_cohort_shorter_than_the_agent_mesh() -> None:
     result = model.simulate(
         params=params, initial_conditions=initial, log_level="debug"
     )
-    np.testing.assert_allclose(result.raw_results["alive"][0].V_arr, [2.0])
+    np.testing.assert_allclose(result.raw_results["alive"][0].V_arr[..., 0], [2.0])

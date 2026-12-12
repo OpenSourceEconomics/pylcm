@@ -1340,12 +1340,14 @@ def _collected_simulation(
             for regime_name, regime in regimes.items()
             if regime.simulation.replay_route.consumer_route == "nnbegm_nested"
         ),
-        randomness={
-            "address_version": RANDOM_ADDRESS_VERSION,
-            "prng_impl": "threefry2x32",
-            "taste_prng_impl": "threefry2x32",
-            "precision": cast("str", plan.identity["precision"]),
-        },
+        randomness=frozendict(
+            {
+                "address_version": RANDOM_ADDRESS_VERSION,
+                "prng_impl": "threefry2x32",
+                "taste_prng_impl": "threefry2x32",
+                "precision": cast("str", plan.identity["precision"]),
+            }
+        ),
     )
     result._solution = solution  # noqa: SLF001
     return result

@@ -344,8 +344,8 @@ class _ValidationSummary:
         self,
         *,
         function: Callable[..., jax.Array],
-        arguments: Mapping[str, ArrayTree],
-        static_arguments: Mapping[str, StaticArgument] = frozendict({}),
+        arguments: frozendict[str, ArrayTree],
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
     ) -> None:
         """Admit and retain only one check's reduced output."""
         self.flags.append(
@@ -364,7 +364,7 @@ class _ValidationSummary:
         packed = run_simulation_operation(
             memory=self.memory,
             function=_pack_validation_flags,
-            arguments={"flags": tuple(self.flags)},
+            arguments=frozendict({"flags": tuple(self.flags)}),
         )
         return not np.asarray(packed).any()
 
@@ -865,7 +865,7 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
             ),
             COUNT_CAPACITY,
         )
-    arguments = {"grid_args": available, "scalar_kwargs": scalar_kwargs}
+    arguments = frozendict({"grid_args": available, "scalar_kwargs": scalar_kwargs})
 
     def admitted_count(block_rows: int) -> _OffGridOutput:
         return cast(
@@ -1955,15 +1955,17 @@ def _validate_regime_transition_probs(
     }
     if rows is not None:
         flag_arguments["rows"] = rows
-    static_arguments = {
-        "inactive_indices": regime_probability_inactive_indices(
-            names=names, active_regimes_next_period=active_regimes_next_period
-        )
-    }
+    static_arguments = frozendict(
+        {
+            "inactive_indices": regime_probability_inactive_indices(
+                names=names, active_regimes_next_period=active_regimes_next_period
+            )
+        }
+    )
     if summary is not None:
         summary.append(
             function=regime_probability_flags,
-            arguments=flag_arguments,
+            arguments=frozendict(flag_arguments),
             static_arguments=static_arguments,
         )
         return
@@ -1973,7 +1975,7 @@ def _validate_regime_transition_probs(
         else run_simulation_operation(
             memory=memory,
             function=regime_probability_flags,
-            arguments=flag_arguments,
+            arguments=frozendict(flag_arguments),
             static_arguments=static_arguments,
         )
     )
@@ -2699,12 +2701,14 @@ def _find_discrete_law_off_grid(
         inspect.signature(feasibility).parameters
     )
     grid_args = {key: value for key, value in grids.items() if key in reads}
-    arguments = {
-        "grid_args": grid_args,
-        "scalar_kwargs": {
-            key: value for key, value in scalar_kwargs.items() if key in reads
-        },
-    }
+    arguments = frozendict(
+        {
+            "grid_args": grid_args,
+            "scalar_kwargs": {
+                key: value for key, value in scalar_kwargs.items() if key in reads
+            },
+        }
+    )
     widths = (
         (_OFF_GRID_BLOCK_ROWS,)
         if memory is None
@@ -3393,7 +3397,7 @@ def _validate_joint_support(
     if summary is not None:
         summary.append(
             function=_support_finiteness_flags,
-            arguments={"leaves": tuple(leaves)},
+            arguments=frozendict({"leaves": tuple(leaves)}),
         )
         return True
     try:
@@ -3403,7 +3407,7 @@ def _validate_joint_support(
             else run_simulation_operation(
                 memory=memory,
                 function=_support_finiteness_flags,
-                arguments={"leaves": tuple(leaves)},
+                arguments=frozendict({"leaves": tuple(leaves)}),
             )
         )
         has_nonfinite = bool(np.asarray(flags).any())
@@ -3460,7 +3464,7 @@ def _validate_joint_probabilities(
     if summary is not None:
         summary.append(
             function=_joint_probability_flags,
-            arguments={"probabilities": probs},
+            arguments=frozendict({"probabilities": probs}),
         )
         return
     flags = (
@@ -3469,7 +3473,7 @@ def _validate_joint_probabilities(
         else run_simulation_operation(
             memory=memory,
             function=_joint_probability_flags,
-            arguments={"probabilities": probs},
+            arguments=frozendict({"probabilities": probs}),
         )
     )
     if np.asarray(flags).any():
@@ -4028,7 +4032,7 @@ def _evaluate_state_probability_law(
             grid_names=tuple(grid_args),
             func=func,
         ),
-        arguments=jax.tree.map(_abstract_transition_operand, dict(placed)),
+        arguments=frozendict(jax.tree.map(_abstract_transition_operand, dict(placed))),
         devices=memory.agent_devices,
         output_sharding=output_sharding,
         budget_bytes=memory.budget_bytes,
@@ -4040,7 +4044,7 @@ def _evaluate_state_probability_law(
 def _evaluate_admitted_transition_producer(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[str, PytreeValue],
+    arguments: frozendict[str, PytreeValue],
     memory: SimulationMemory,
 ) -> PytreeValue:
     """Place, profile, admit, and complete one transition validation producer."""
@@ -4068,7 +4072,7 @@ def _evaluate_admitted_transition_producer(
     )
     executable = memory.producers.admit_producer(
         function=function,
-        arguments=jax.tree.map(_abstract_transition_operand, dict(placed)),
+        arguments=frozendict(jax.tree.map(_abstract_transition_operand, dict(placed))),
         devices=memory.agent_devices,
         output_sharding=output_sharding,
         budget_bytes=memory.budget_bytes,
@@ -4257,7 +4261,9 @@ def _check_state_probs(
             )
         )
     if summary is not None:
-        summary.append(function=_state_probability_flags, arguments=arguments)
+        summary.append(
+            function=_state_probability_flags, arguments=frozendict(arguments)
+        )
         return
     if memory is None:
         flags = _state_probability_flags(**arguments)
@@ -4265,7 +4271,7 @@ def _check_state_probs(
         flags = run_simulation_operation(
             memory=memory,
             function=_state_probability_flags,
-            arguments=arguments,
+            arguments=frozendict(arguments),
         )
     outside_bounds, invalid_mass, *leaks = np.asarray(flags).tolist()
     if outside_bounds:

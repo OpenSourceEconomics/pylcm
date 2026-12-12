@@ -1,6 +1,6 @@
 """Cached code rechecks physical ownership of compiler-eliminated arguments."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partialmethod
 
 import jax
@@ -58,7 +58,7 @@ def _dispatch(
     *,
     runtime: SimulationRuntime,
     program: CoreProgram,
-    arguments: Mapping[str, jax.Array],
+    arguments: frozendict[str, jax.Array],
 ) -> jax.Array:
     result = runtime.dispatch(
         program=program,
@@ -103,7 +103,7 @@ def test_cached_runtime_counts_a_new_dead_owner_but_not_an_input_alias(
     device = jax.devices()[0]
     expected_source = np.arange(262_144, dtype=np.int32)
     source = jax.device_put(expected_source, device).block_until_ready()
-    aliased = {"used": source, "dead": source}
+    aliased = frozendict({"used": source, "dead": source})
     program = _program()
     generous = _runtime(budget=8 * source.nbytes, device=device)
     output = _dispatch(runtime=generous, program=program, arguments=aliased)
@@ -130,7 +130,7 @@ def test_cached_runtime_counts_a_new_dead_owner_but_not_an_input_alias(
     # Allocate the distinct owner only after the first tight admission succeeds.
     dead = jax.device_put(np.full(source.shape, -17, dtype=np.int32), device)
     dead.block_until_ready()
-    distinct = {"used": source, "dead": dead}
+    distinct = frozendict({"used": source, "dead": dead})
     assert _payload_bytes(tree=distinct, device=device) == 2 * source.nbytes
     assert _payload_bytes(tree=distinct, device=device) <= budget
     assert 3 * source.nbytes > budget

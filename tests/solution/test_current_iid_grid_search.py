@@ -965,8 +965,8 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
         **{
             **current_iid_arguments(
                 regime=regime,
-                flat_params={},
-                keys={"eps": keys},
+                flat_params=frozendict({}),
+                keys=frozendict({"eps": keys}),
                 overrides=frozendict({}),
             ),
             "period": jnp.int32(0),

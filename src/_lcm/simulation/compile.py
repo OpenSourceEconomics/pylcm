@@ -1,7 +1,6 @@
 """Bind call-local runtime executors to the declared simulation programs."""
 
 import dataclasses
-from collections.abc import Mapping
 
 import jax
 
@@ -44,7 +43,7 @@ def bind_simulation_runtime(
 
 def _agent_devices(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     execution: ResolvedExecution | None = None,
 ) -> tuple[jax.Device, ...]:

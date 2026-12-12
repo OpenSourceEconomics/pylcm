@@ -80,7 +80,7 @@ def test_finite_replay_dispatches_reconstruction_and_ranking_programs(
         self: SimulationRuntime,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
     ) -> PytreeValue:

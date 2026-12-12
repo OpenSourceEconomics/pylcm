@@ -94,7 +94,7 @@ def test_actual_dispatch_preserves_the_outer_reserved_width(
     )
     expected = runtime.dispatch(
         program=program,
-        arguments={"x": source},
+        arguments=frozendict({"x": source}),
         period=0,
         n_agents=8,
         residency=context,
@@ -110,7 +110,7 @@ def test_actual_dispatch_preserves_the_outer_reserved_width(
     )
     actual = runtime.dispatch(
         program=program,
-        arguments={"x": source},
+        arguments=frozendict({"x": source}),
         period=0,
         n_agents=8,
         residency=reserved,
@@ -128,7 +128,7 @@ def test_reserved_width_conflicting_with_explicit_configuration_is_refused() -> 
     with pytest.raises(ExecutionPlanningError, match="conflict"):
         runtime.dispatch(
             program=program,
-            arguments={"x": source},
+            arguments=frozendict({"x": source}),
             period=0,
             n_agents=8,
             residency=SimulationDispatchContext(

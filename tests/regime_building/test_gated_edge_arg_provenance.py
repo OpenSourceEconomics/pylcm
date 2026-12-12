@@ -512,10 +512,14 @@ def _same_period_channels(
         regimes=regimes,
         period=0,
         next_regime_to_V_arr=solution[1],
-        base_state_action_spaces={
-            name: regime.solution.state_action_space(regime_params=flat_params[name])  # ty: ignore[invalid-argument-type]
-            for name, regime in regimes.items()
-        },
+        base_state_action_spaces=frozendict(
+            {
+                name: regime.solution.state_action_space(
+                    regime_params=flat_params[name]  # ty: ignore[invalid-argument-type]
+                )
+                for name, regime in regimes.items()
+            }
+        ),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )

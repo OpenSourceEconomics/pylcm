@@ -3,7 +3,6 @@
 import dataclasses
 import functools
 from collections import defaultdict
-from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
@@ -45,15 +44,15 @@ from lcm.typing import Bool1D, Float1D, FloatND, Int1D, StateName, UserInitialCo
 
 def resolve_shock_paths(  # noqa: C901, PLR0912
     *,
-    paths: Mapping[StateName, jax.Array | np.ndarray] | None,
+    paths: frozendict[StateName, jax.Array | np.ndarray] | None,
     initial: UserInitialConditions,
-    regimes: Mapping[RegimeName, Regime],
-    post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
+    regimes: frozendict[RegimeName, Regime],
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
     params: FlatParams,
     ages: TimeAxis,
     regime_names_to_ids: RegimeNamesToIds,
-    process_code_reads: Mapping[
-        RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({}),
 ) -> tuple[frozendict[StateName, np.ndarray], UserInitialConditions]:
     """Check given realisations where an agent may read them; seed entry values.
@@ -201,8 +200,8 @@ def resolve_shock_paths(  # noqa: C901, PLR0912
 def fail_if_an_initial_process_code_is_off_node(
     *,
     initial: UserInitialConditions,
-    process_code_reads: Mapping[
-        RegimeName, Mapping[StateName, _ContinuousStochasticProcess]
+    process_code_reads: frozendict[
+        RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> None:
@@ -237,8 +236,8 @@ def fail_if_an_initial_process_code_is_off_node(
 
 def fail_if_a_held_process_code_is_off_node(
     *,
-    states: Mapping[StateName, FloatND],
-    processes: Mapping[StateName, _ContinuousStochasticProcess],
+    states: frozendict[StateName, FloatND],
+    processes: frozendict[StateName, _ContinuousStochasticProcess],
     holders: Bool1D,
     where: str,
     memory: SimulationMemory | None,
@@ -270,11 +269,13 @@ def fail_if_a_held_process_code_is_off_node(
         run_simulation_operation(
             memory=memory,
             function=_count_off_node_holders,
-            arguments={
-                "values": tuple(states[name] for name in read),
-                "nodes": tuple(_process_nodes(processes[name]) for name in read),
-                "holders": holders,
-            },
+            arguments=frozendict(
+                {
+                    "values": tuple(states[name] for name in read),
+                    "nodes": tuple(_process_nodes(processes[name]) for name in read),
+                    "holders": holders,
+                }
+            ),
             agent_arg_names=("values", "holders"),
         )
     )
@@ -360,8 +361,8 @@ def _seed_entry_values(
 def _shock_declarations(
     *,
     name: StateName,
-    regimes: Mapping[RegimeName, Regime],
-    post_decision_shocks: Mapping[RegimeName, Mapping[StateName, _IIDProcess]],
+    regimes: frozendict[RegimeName, Regime],
+    post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
     ages: TimeAxis,
 ) -> list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]]:
     """List each support, its (reader step, path column) pairs, and whether held."""
@@ -400,7 +401,7 @@ def _shock_declarations(
 
 
 def _draws_state(
-    *, name: StateName, regime_name: RegimeName, regimes: Mapping[RegimeName, Regime]
+    *, name: StateName, regime_name: RegimeName, regimes: frozendict[RegimeName, Regime]
 ) -> bool:
     """Whether `regime_name` holds `name` as a stochastic process or a lottery.
 
@@ -471,7 +472,7 @@ def _agent_occupancy(
     initial_ages: jax.Array | np.ndarray,
     regime_ids: np.ndarray,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> tuple[dict[RegimeName, np.ndarray], np.ndarray]:
     """Return each regime's possible agent-by-step occupancy and the entry steps.
@@ -530,7 +531,7 @@ def _agent_occupancy(
 
 
 def kernel_param_names(
-    *, regimes: Mapping[RegimeName, Regime], params: FlatParams
+    *, regimes: frozendict[RegimeName, Regime], params: FlatParams
 ) -> frozendict[RegimeName, frozenset[QualifiedName]]:
     """Name the parameters each regime's transition kernels bind by name."""
     return frozendict(
@@ -547,7 +548,7 @@ def bind_shock_path_programs(
     regimes: frozendict[RegimeName, Regime],
     supplied: frozenset[StateName],
     targeted_supplied_states: frozenset[StateName],
-    param_names: Mapping[RegimeName, frozenset[QualifiedName]],
+    param_names: frozendict[RegimeName, frozenset[QualifiedName]],
 ) -> frozendict[RegimeName, Regime]:
     """Replace realised lotteries while retaining solve and decision programs.
 
@@ -619,13 +620,13 @@ def bind_shock_path_programs(
 
 def shock_path_values(
     *,
-    paths: Mapping[StateName, np.ndarray],
+    paths: frozendict[StateName, np.ndarray],
     argument_names: tuple[ReferenceName, ...],
     ages: TimeAxis,
     source_step: int,
     agent_slice: slice | AgentRows,
     n_agents: int,
-) -> dict[ReferenceName, np.ndarray]:
+) -> frozendict[ReferenceName, np.ndarray]:
     """Gather original rows, repeating the last real row for inert padding.
 
     A step beyond the history yields zeros: `resolve_shock_paths` requires every
@@ -658,7 +659,7 @@ def shock_path_values(
                 else np.arange(agent_slice.start or 0, agent_slice.stop)
             )
             result[argument] = path[np.minimum(rows, path.shape[0] - 1), period]
-    return result
+    return frozendict(result)
 
 
 def parse_supplied_shock_argument(

@@ -1839,7 +1839,7 @@ def _stack_owned_carry_template(
             function=functools.partial(
                 _broadcast_over_candidates, n_candidates=n_candidates
             ),
-            arguments={"arr": leaves[(name,)]},
+            arguments=frozendict({"arr": leaves[(name,)]}),
         )
         for name in ("endog_grid", "value", "marginal_utility")
     }

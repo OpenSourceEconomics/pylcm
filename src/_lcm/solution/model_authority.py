@@ -2914,7 +2914,8 @@ def _materialize_authority_zeros(
 ) -> jax.Array:
     """Admit the original zero-template factory from its exact metadata schema."""
     return materializer.produce(
-        function=functools.partial(_zeros_for_template, schema=schema), arguments={}
+        function=functools.partial(_zeros_for_template, schema=schema),
+        arguments=frozendict({}),
     )
 
 

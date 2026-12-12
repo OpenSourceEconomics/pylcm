@@ -186,7 +186,7 @@ def test_dispatch_and_the_prepared_route_pin_the_same_width() -> None:
     )
     runtime.dispatch(
         program=core,
-        arguments={"state": jnp.arange(9_000, dtype=jnp.float32)},
+        arguments=frozendict({"state": jnp.arange(9_000, dtype=jnp.float32)}),
         period=0,
         n_agents=9_000,
     )

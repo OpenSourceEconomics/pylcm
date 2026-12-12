@@ -40,9 +40,9 @@ type CurrentIIDOverrideSchema = tuple[
 class CurrentIIDOverrides:
     """Host-owned call inputs; only gathered cells cross the native boundary."""
 
-    entries: Mapping[ShockName, ShockOverride]
+    entries: frozendict[ShockName, ShockOverride]
     """Entry-only vectors, with their original scientific tags."""
-    paths: Mapping[ShockName, ShockOverride]
+    paths: frozendict[ShockName, ShockOverride]
     """Common or original-row paths, superseding entry values by name."""
     starts: Int[np.ndarray, "..."]  # noqa: UP037 - jaxtyping shape string
     """Actual computational entry periods in original caller order."""
@@ -67,9 +67,9 @@ def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path bound
     names: frozenset[ShockName],
 ) -> tuple[
     UserInitialConditionsInput | pd.DataFrame,
-    Mapping[ShockName, ShockOverride],
-    Mapping[ShockName, ShockOverride],
-    Mapping[StateName, jax.Array | np.ndarray],
+    frozendict[ShockName, ShockOverride],
+    frozendict[ShockName, ShockOverride],
+    frozendict[StateName, jax.Array | np.ndarray],
 ]:
     """Extract current tags before state encoding, refusing ambiguous raw values."""
     entries = {}
@@ -121,10 +121,10 @@ def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path bound
 
 def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded periods
     *,
-    entries: Mapping[ShockName, ShockOverride],
-    paths: Mapping[ShockName, ShockOverride],
+    entries: frozendict[ShockName, ShockOverride],
+    paths: frozendict[ShockName, ShockOverride],
     initial: UserInitialConditions,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
     regime_names_to_ids: RegimeNamesToIds,
 ) -> CurrentIIDOverrides | None:
@@ -238,7 +238,7 @@ def gather_current_iid_overrides(
     names: tuple[ShockName, ...],
     period: int,
     agent_slice: slice | AgentRows,
-) -> Mapping[ShockName, CurrentIIDOverride]:
+) -> frozendict[ShockName, CurrentIIDOverride]:
     """Gather original rows, repeating the final real row only for inert padding."""
     if bank is None:
         return frozendict({})
@@ -283,7 +283,7 @@ def current_iid_override_prototype(
     names: tuple[ShockName, ...],
     n_agents: int,
     sharding: jax.sharding.Sharding,
-) -> Mapping[ShockName, CurrentIIDOverride]:
+) -> frozendict[ShockName, CurrentIIDOverride]:
     """Build exact array-free native operands without public input constructors."""
     return frozendict(
         {

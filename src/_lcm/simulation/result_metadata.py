@@ -109,7 +109,7 @@ class ResultMetadata:
 
 def _get_output_dtypes(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     regime_names_to_ids: RegimeNamesToIds,
     shocks: Mapping[ShockGroupName, ShockGroup],
 ) -> frozendict[str, pd.CategoricalDtype]:
@@ -166,10 +166,10 @@ def _compute_metadata(
     *,
     regimes: frozendict[RegimeName, Regime],
     raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
-    simulation_output_dtypes: Mapping[str, pd.CategoricalDtype],
+    simulation_output_dtypes: frozendict[str, pd.CategoricalDtype],
     ages: TimeAxis,
     nested_policy_regimes: frozenset[RegimeName] = frozenset(),
-    randomness: Mapping[str, str] = frozendict({}),
+    randomness: frozendict[str, str] = frozendict({}),
 ) -> ResultMetadata:
     """Compute metadata from canonical regimes, raw results, and output dtypes.
 

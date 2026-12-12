@@ -9,7 +9,7 @@ CPU tests establish semantics and ownership only, never GPU performance.
 
 import dataclasses
 import logging
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from fractions import Fraction
 from functools import cache, partial
 from typing import Literal, Never, NotRequired, Unpack
@@ -114,7 +114,7 @@ class _MaxQArguments(TypedDict, closed=True):
 
 class _DispatchArguments(TypedDict, closed=True):
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
     residency: NotRequired[simulation_runtime.SimulationDispatchContext | None]
@@ -122,7 +122,7 @@ class _DispatchArguments(TypedDict, closed=True):
 
 class _PrepareArguments(TypedDict, closed=True):
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
     widths: frozendict[str, int]
@@ -134,7 +134,7 @@ class _ProfileArguments(TypedDict, closed=True):
 
 
 class _PlacementArguments(TypedDict, closed=True):
-    arguments: Mapping[str, _OperandValue]
+    arguments: frozendict[str, _OperandValue]
     agent_arg_names: tuple[ReferenceName, ...]
     value_reads: tuple[ValueRead, ...]
     devices: tuple[jax.Device, ...]

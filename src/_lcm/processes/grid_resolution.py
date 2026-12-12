@@ -1,6 +1,5 @@
 """Explicit call-owned admission of parameter-dependent process support."""
 
-from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
 from jax.sharding import Sharding
@@ -19,6 +18,6 @@ class ProcessGridResolver(Protocol):
         self,
         *,
         spec: _ContinuousStochasticProcess,
-        parameters: Mapping[str, ScalarFloat],
+        parameters: frozendict[str, ScalarFloat],
         required: Sharding,
     ) -> Float1D: ...

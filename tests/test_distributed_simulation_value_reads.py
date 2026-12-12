@@ -121,11 +121,11 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
 
         guard.setattr(jax, "device_put", forbid)
         reservation = _period_copy_reservation(
-            regimes={"alive": regime},
+            regimes=frozendict({"alive": regime}),
             values=values,
             period=0,
             devices=devices,
-            policies={0: {"alive": policy}},
+            policies=frozendict({0: {"alive": policy}}),
         )
     assert reservation == {
         source_device: logical_bytes,
@@ -135,7 +135,7 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
     owner = PeriodSimulationReads(
         period=0,
         devices=devices,
-        reads_by_unit={"alive": reads},
+        reads_by_unit=frozendict({"alive": reads}),
         release_enabled=True,
     )
     actual_transfer = value_reads.apply_value_transfer
@@ -190,11 +190,11 @@ def test_finite_profile_keeps_host_policy_scratch_outside_the_device_ceiling(
         raising=False,
     )
     reservation = _period_copy_reservation(
-        regimes={"alive": regime},
+        regimes=frozendict({"alive": regime}),
         values=values,
         period=0,
         devices=devices,
-        policies={0: {"alive": policy}},
+        policies=frozendict({0: {"alive": policy}}),
     )
     assert set(reservation) == set(devices)
 
@@ -259,8 +259,10 @@ def test_finite_policy_transfer_refuses_before_its_ordered_copy_allocates(
                     measure_buffer_footprint(tree=live_values),
                 )
             ),
-            destination_bytes=dict.fromkeys(destination, source.nbytes),
-            scratch_bytes=dict.fromkeys(destination | source.devices(), source.nbytes),
+            destination_bytes=frozendict.fromkeys(destination, source.nbytes),
+            scratch_bytes=frozendict.fromkeys(
+                destination | source.devices(), source.nbytes
+            ),
             budget_bytes=2 * source.nbytes - 1,
             devices=tuple(jax.devices()),
         )
@@ -271,7 +273,7 @@ def test_finite_policy_transfer_refuses_before_its_ordered_copy_allocates(
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[3], jax.devices()[1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
         before_transfer=before_transfer,
     )
@@ -304,7 +306,10 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
     )
     devices = tuple(jax.devices()[index] for index in agent_ids)
     owner = PeriodSimulationReads(
-        period=0, devices=devices, reads_by_unit={"alive": reads}, release_enabled=True
+        period=0,
+        devices=devices,
+        reads_by_unit=frozendict({"alive": reads}),
+        release_enabled=True,
     )
     allocations: list[tuple[int, ...]] = []
     actual_put = jax.device_put
@@ -363,7 +368,7 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
     owner = PeriodSimulationReads(
         period=0,
         devices=devices,
-        reads_by_unit={"active": prepared.reads()},
+        reads_by_unit=frozendict({"active": prepared.reads()}),
         release_enabled=True,
     )
     reader = prepared.build(owner=owner, devices=devices)
@@ -416,7 +421,7 @@ def test_repeated_host_replay_occurrences_reuse_the_same_addressed_copy() -> Non
     owner = PeriodSimulationReads(
         period=0,
         devices=(jax.devices()[3], jax.devices()[1]),
-        reads_by_unit={"alive": reads},
+        reads_by_unit=frozendict({"alive": reads}),
         release_enabled=True,
     )
     copied = cast(
@@ -460,7 +465,7 @@ def test_a_physical_copy_uses_the_ordered_agent_devices_and_last_regime_lifetime
     owner = PeriodSimulationReads(
         period=0,
         devices=agent_devices,
-        reads_by_unit={"first": (first,), "second": (second,)},
+        reads_by_unit=frozendict({"first": (first,), "second": (second,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="first", read=first, value=stored)
@@ -488,7 +493,7 @@ def test_a_copy_that_reuses_an_original_shard_is_never_explicitly_deleted() -> N
     owner = PeriodSimulationReads(
         period=0,
         devices=(devices[3], devices[1], devices[2], devices[0]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
     copied = owner.read(unit="alive", read=read, value=stored)
@@ -615,7 +620,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     owner = PeriodSimulationReads(
         period=1,
         devices=agent_devices,
-        reads_by_unit={"married_ir": reads},
+        reads_by_unit=frozendict({"married_ir": reads}),
         release_enabled=True,
     )
     native_transfer = value_reads.apply_value_transfer
@@ -636,7 +641,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         enable_jit=True,
         agent_devices=agent_devices,
     )
-    states = {"wage": jnp.asarray([1.0, 2.0, 3.0, 1.0])}
+    states = frozendict({"wage": jnp.asarray([1.0, 2.0, 3.0, 1.0])})
     params = model._process_params(_DISSOLUTION_PARAMS)
     family, queries, program = families[0]
     missing = next(
@@ -702,7 +707,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         if family == "exit_participating":
             arguments.update(held_bases={}, produced={})
         output = runtime.dispatch(
-            program=program, arguments=arguments, period=1, n_agents=4
+            program=program, arguments=frozendict(arguments), period=1, n_agents=4
         )
         jax.block_until_ready(output)
         answer = cast(

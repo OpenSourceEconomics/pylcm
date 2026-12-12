@@ -246,12 +246,12 @@ def test_profiled_value_flags_and_count_preserve_owned_rows(
     memory = _memory(inputs=(value, mask), budget=1_000_000)
     flags = memory.run(
         function=diagnostics.period_value_flags,
-        arguments={"values": (value,), "in_regime": (mask,)},
+        arguments=frozendict({"values": (value,), "in_regime": (mask,)}),
         agent_arg_names=("values", "in_regime"),
     )
     count = memory.run(
         function=diagnostics.owned_value_nan_count,
-        arguments={"value": value, "in_regime": mask},
+        arguments=frozendict({"value": value, "in_regime": mask}),
         agent_arg_names=("value", "in_regime"),
     )
     np.testing.assert_array_equal(flags, [[collective], [True]])

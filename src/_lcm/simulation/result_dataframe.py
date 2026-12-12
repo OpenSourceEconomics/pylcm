@@ -1,6 +1,6 @@
 """DataFrame assembly for `SimulationResult.to_dataframe`."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from functools import partial
 from typing import cast
 
@@ -118,7 +118,7 @@ def _create_flat_dataframe(
 def _member_value_column_names(
     *,
     regime_names: tuple[RegimeName, ...],
-    regime_to_members: Mapping[RegimeName, tuple[str, ...]],
+    regime_to_members: frozendict[RegimeName, tuple[str, ...]],
 ) -> list[str]:
     """Name the per-member value columns in the order the regimes declare them.
 
@@ -600,7 +600,7 @@ def _remap_codes_per_regime(
 def _roles_to_categorical(
     *,
     codes: pd.Series,
-    member_names_to_ids: Mapping[str, int],
+    member_names_to_ids: frozendict[str, int],
 ) -> pd.Categorical:
     """Label the role codes each row carries.
 

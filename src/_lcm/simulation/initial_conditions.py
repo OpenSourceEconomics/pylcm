@@ -519,13 +519,19 @@ def _read_initial_cohorts(
     packed = run_simulation_operation(
         memory=memory,
         function=_pack_initial_summary,
-        arguments={
-            "regime_ids": regime_ids,
-            "age_values": age_values,
-            "canonical_ids": values_in_order(mapping=regime_names_to_ids, names=names),
-            "discrete_values": tuple(initial_conditions[name] for name, _, _ in specs),
-        },
-        static_arguments={"discrete_specs": specs},
+        arguments=frozendict(
+            {
+                "regime_ids": regime_ids,
+                "age_values": age_values,
+                "canonical_ids": values_in_order(
+                    mapping=regime_names_to_ids, names=names
+                ),
+                "discrete_values": tuple(
+                    initial_conditions[name] for name, _, _ in specs
+                ),
+            }
+        ),
+        static_arguments=frozendict({"discrete_specs": specs}),
     )
     # Copy metadata to host-owned storage before dropping the device summary.
     host = np.asarray(packed).copy()
@@ -766,9 +772,9 @@ class _CarrierWriter:
         del name
         return self.memory.run(
             function=_cast_carrier,
-            arguments={"value": np.asarray(value, dtype=dtype)},
+            arguments=frozendict({"value": np.asarray(value, dtype=dtype)}),
             agent_arg_names=("value",),
-            static_arguments={"dtype": dtype.str},
+            static_arguments=frozendict({"dtype": dtype.str}),
             agent_outputs=True,
         )
 
@@ -793,20 +799,24 @@ def _build_admitted_initial_states(
             if name not in initial_states:
                 column = memory.run(
                     function=_fill_carrier,
-                    arguments={"template": template},
+                    arguments=frozendict({"template": template}),
                     agent_arg_names=("template",),
-                    static_arguments={
-                        "dtype": dtype.str,
-                        "fill_value": MISSING_CAT_CODE if discrete else float("nan"),
-                    },
+                    static_arguments=frozendict(
+                        {
+                            "dtype": dtype.str,
+                            "fill_value": MISSING_CAT_CODE
+                            if discrete
+                            else float("nan"),
+                        }
+                    ),
                     agent_outputs=True,
                 )
             elif discrete:
                 column = memory.run(
                     function=_cast_carrier,
-                    arguments={"value": initial_states[name]},
+                    arguments=frozendict({"value": initial_states[name]}),
                     agent_arg_names=("value",),
-                    static_arguments={"dtype": dtype.str},
+                    static_arguments=frozendict({"dtype": dtype.str}),
                     agent_outputs=True,
                 )
             else:
@@ -1354,10 +1364,12 @@ def _initial_own_member(
                 run_simulation_operation(
                     memory=memory,
                     function=population_operations.regime_is_occupied,
-                    arguments={
-                        "regime_ids": regime_ids,
-                        "regime_id": regime_names_to_ids[name],
-                    },
+                    arguments=frozendict(
+                        {
+                            "regime_ids": regime_ids,
+                            "regime_id": regime_names_to_ids[name],
+                        }
+                    ),
                     agent_arg_names=("regime_ids",),
                 )
             )
@@ -1380,7 +1392,7 @@ def _initial_own_member(
         return run_simulation_operation(
             memory=memory,
             function=population_operations.default_roles,
-            arguments={"regime_ids": regime_ids},
+            arguments=frozendict({"regime_ids": regime_ids}),
             agent_arg_names=("regime_ids",),
             agent_outputs=True,
         )
@@ -1388,7 +1400,12 @@ def _initial_own_member(
     own_member, roles_known = run_simulation_operation(
         memory=memory,
         function=population_operations.canonical_roles,
-        arguments={"declared": declared, "known_role_ids": tuple(role_ids.values())},  # noqa: MOR002 - known ids, compared by membership
+        arguments=frozendict(
+            {
+                "declared": declared,
+                "known_role_ids": tuple(role_ids.values()),  # noqa: MOR002 - known ids, compared by membership
+            }
+        ),
         agent_arg_names=("declared",),
     )
     if not bool(roles_known):
@@ -1408,12 +1425,14 @@ def _initial_own_member(
         mismatch = run_simulation_operation(
             memory=memory,
             function=population_operations.role_mismatch,
-            arguments={
-                "roles": own_member,
-                "regime_ids": regime_ids,
-                "regime_id": regime_names_to_ids[name],
-                "role_ids": codes,
-            },
+            arguments=frozendict(
+                {
+                    "roles": own_member,
+                    "regime_ids": regime_ids,
+                    "regime_id": regime_names_to_ids[name],
+                    "role_ids": codes,
+                }
+            ),
             agent_arg_names=("roles", "regime_ids"),
         )
         if bool(mismatch):
@@ -1799,12 +1818,14 @@ def _batched_feasibility_check(
             function=functools.partial(
                 _batched_feasibility_check, feasibility_func=feasibility_func
             ),
-            arguments={
-                "agent_states": agent_states,
-                "action_kwargs": action_kwargs,
-                "filtered_params": filtered_params,
-                "flat_actions": flat_actions,
-            },
+            arguments=frozendict(
+                {
+                    "agent_states": agent_states,
+                    "action_kwargs": action_kwargs,
+                    "filtered_params": filtered_params,
+                    "flat_actions": flat_actions,
+                }
+            ),
         )
     if action_kwargs:
         pointwise_check = functools.partial(
@@ -1851,7 +1872,7 @@ def _run_profiled_feasibility[Output: BoolND | bool | BoundedResult[BoolND]](
     *,
     memory: SimulationMemory,
     function: Callable[..., Output],
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
 ) -> Output:
     """Admit a feasibility DAG through the model-owned producer path."""
     return run_simulation_producer(
@@ -2195,23 +2216,25 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         agent_states = run_simulation_operation(
             memory=memory,
             function=_gather_feasibility_inputs,
-            arguments={
-                "states": {name: initial_states[name] for name in selected_names},
-                "indices": np.array(agent_indices, dtype=np.int32),
-                "periods": np.array(
-                    (
-                        cohorts.periods
-                        if cohorts is not None
-                        else resolve_initial_periods(
-                            ages=ages, initial_ages=initial_states["age"]
-                        )[0]
-                    )
-                    if needs_period
-                    else (),
-                    dtype=np.int32,
-                ),
-            },
-            static_arguments={"needs_period": needs_period},
+            arguments=frozendict(
+                {
+                    "states": {name: initial_states[name] for name in selected_names},
+                    "indices": np.array(agent_indices, dtype=np.int32),
+                    "periods": np.array(
+                        (
+                            cohorts.periods
+                            if cohorts is not None
+                            else resolve_initial_periods(
+                                ages=ages, initial_ages=initial_states["age"]
+                            )[0]
+                        )
+                        if needs_period
+                        else (),
+                        dtype=np.int32,
+                    ),
+                }
+            ),
+            static_arguments=frozendict({"needs_period": needs_period}),
         )
         idx_arr = (
             None if summary is not None else np.array(agent_indices, dtype=np.int32)
@@ -2280,7 +2303,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         if summary is not None:
             summary.append(
                 function=_agent_feasibility_flag,
-                arguments={"feasible": any_feasible},
+                arguments=frozendict({"feasible": any_feasible}),
             )
             return None
         feasible = jnp.asarray(any_feasible, dtype=bool)
@@ -2295,7 +2318,7 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
         if summary is not None:
             summary.append(
                 function=_constant_feasibility_flag,
-                arguments={"feasible": result},
+                arguments=frozendict({"feasible": result}),
             )
             return None
         feasible = jnp.full(
@@ -2440,7 +2463,7 @@ def _evaluate_constant_feasibility(
             function=functools.partial(
                 _evaluate_constant_feasibility, feasibility_func=feasibility_func
             ),
-            arguments={"action_kwargs": action_kwargs, "params": params},
+            arguments=frozendict({"action_kwargs": action_kwargs, "params": params}),
         )
     if action_kwargs:
         return cast(
@@ -2561,12 +2584,14 @@ def _per_constraint_feasibility(
     infeasible_states = run_simulation_operation(
         memory=memory,
         function=_gather_feasibility_inputs,
-        arguments={
-            "states": agent_states,
-            "indices": infeasible_positions.astype(np.int32),
-            "periods": np.empty(0, dtype=np.int32),
-        },
-        static_arguments={"needs_period": False},
+        arguments=frozendict(
+            {
+                "states": agent_states,
+                "indices": infeasible_positions.astype(np.int32),
+                "periods": np.empty(0, dtype=np.int32),
+            }
+        ),
+        static_arguments=frozendict({"needs_period": False}),
     )
 
     out: dict[str, np.ndarray] = {}
@@ -2699,7 +2724,7 @@ def _replace_joint_coordinates(
             )
         else:
             physical = _evaluate_admitted_transition_producer(
-                function=transform, arguments=arguments, memory=memory
+                function=transform, arguments=frozendict(arguments), memory=memory
             )
             memory.hold(tree=physical)
         for dimension, name in enumerate(process.states):

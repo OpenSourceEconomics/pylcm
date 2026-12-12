@@ -1,7 +1,6 @@
 """A taste seed couples counterfactual draws without fixing their state stream."""
 
 import importlib
-from collections.abc import Mapping
 from typing import Literal, cast
 
 import jax
@@ -89,7 +88,7 @@ def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarra
         programs: SimulationPrograms,
         family: str,
         period: int,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         n_agents: int,
     ) -> PytreeValue:
         if family == "decision" and "taste_shock_key" in arguments:

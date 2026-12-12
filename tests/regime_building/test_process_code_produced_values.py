@@ -562,12 +562,12 @@ def test_held_process_code_check_refuses_only_an_off_node_holder(
     *, held: tuple[float, ...], refused: bool
 ) -> None:
     """Only holders count: the non-holder's `1/4` never trips the check."""
-    states = {"z": jnp.asarray((*held, _OFF_NODE))}
+    states = frozendict({"z": jnp.asarray((*held, _OFF_NODE))})
     holders = jnp.asarray((True, True, True, False))
     try:
         fail_if_a_held_process_code_is_off_node(
             states=states,
-            processes={"z": _process()},
+            processes=frozendict({"z": _process()}),
             holders=holders,
             where="in regime 'target' at period 0",
             memory=None,

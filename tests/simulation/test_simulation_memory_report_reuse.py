@@ -326,7 +326,7 @@ def _find_top_first_descent_budget() -> int | None:
         *,
         profiler: chunk_admission._ChunkProfiler,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         attempts: list[chunk_admission.ChunkCandidateReceipt],
     ) -> chunk_admission.SimulationChunkPlan | None:
         visited.append(n_agents)

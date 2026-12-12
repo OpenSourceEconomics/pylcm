@@ -198,7 +198,7 @@ def test_role_vocabulary_gives_the_member_self_no_role() -> None:
 
 def test_gated_route_of_the_member_self_carries_no_role() -> None:
     """A leg naming the member `"self"` routes a row with the no-role code."""
-    assert _role_code(name="self", role_ids={"f": 0, "m": 1}) == NO_ROLE
+    assert _role_code(name="self", role_ids=frozendict({"f": 0, "m": 1})) == NO_ROLE
 
 
 def _adapted_without_input_digest(snapshot: dict[str, JSONValue]) -> JSONValue:

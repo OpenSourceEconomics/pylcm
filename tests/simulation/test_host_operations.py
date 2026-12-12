@@ -48,7 +48,7 @@ pytestmark = pytest.mark.skipif(
 
 class _DispatchArguments(TypedDict):
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: frozendict[ReferenceName, PytreeValue]
     agent_arg_names: tuple[ReferenceName, ...]
     devices: tuple[jax.Device, ...]
     live_footprint: Callable[[], DeviceBufferFootprint]
@@ -126,7 +126,7 @@ def test_profiled_operations_preserve_original_arithmetic(*, operation: str) -> 
     dispatcher = ProfiledSimulationOperations()
     actual = dispatcher.dispatch(
         function=function,
-        arguments=arguments,
+        arguments=frozendict(arguments),
         agent_arg_names=agent_names,
         devices=(jax.devices()[0],),
         live_footprint=_OwnedInputs(arrays=[arguments]),
@@ -154,7 +154,7 @@ def test_retained_growth_rechecks_the_same_cached_executable() -> None:
     dispatcher = ProfiledSimulationOperations()
     kwargs: _DispatchArguments = {
         "function": _shift,
-        "arguments": {"state": state},
+        "arguments": frozendict({"state": state}),
         "agent_arg_names": ("state",),
         "devices": (jax.devices()[0],),
         "live_footprint": provider,
@@ -186,7 +186,7 @@ def test_impossible_inventory_refuses_before_compilation() -> None:
     with pytest.raises(ExecutionPlanningError, match="budget"):
         dispatcher.dispatch(
             function=_shift,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=(jax.devices()[0],),
             live_footprint=_OwnedInputs(arrays=[state]),
@@ -208,7 +208,7 @@ def test_dispatch_rejects_a_closure_before_caching_it() -> None:
     with pytest.raises(ExecutionPlanningError, match="module-level"):
         dispatcher.dispatch(
             function=shift_by_offset,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=(jax.devices()[0],),
             live_footprint=_OwnedInputs(arrays=[state]),
@@ -223,15 +223,19 @@ def test_static_bindings_include_types() -> None:
     state = jnp.arange(4.0)
     kwargs: _BudgetedDispatchArguments = {
         "function": _typed_static_shift,
-        "arguments": {"state": state},
+        "arguments": frozendict({"state": state}),
         "agent_arg_names": ("state",),
         "devices": (jax.devices()[0],),
         "live_footprint": _OwnedInputs(arrays=[state]),
         "budget_devices": (jax.devices()[0],),
         "budget_bytes": 1_000_000,
     }
-    boolean = dispatcher.dispatch(**kwargs, static_arguments={"selector": True})
-    integer = dispatcher.dispatch(**kwargs, static_arguments={"selector": 1})
+    boolean = dispatcher.dispatch(
+        **kwargs, static_arguments=frozendict({"selector": True})
+    )
+    integer = dispatcher.dispatch(
+        **kwargs, static_arguments=frozendict({"selector": 1})
+    )
     np.testing.assert_array_equal(boolean, np.arange(4.0) + 1)
     np.testing.assert_array_equal(integer, np.arange(4.0) + 2)
     assert len(dispatcher.cache) == 2
@@ -250,7 +254,7 @@ def test_ordered_agent_meshes_have_distinct_compiled_placement() -> None:
         state = jax.device_put(jnp.arange(6.0), jax.NamedSharding(mesh, jax.P("X")))
         result = dispatcher.dispatch(
             function=_shift,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=ordered,
             live_footprint=_OwnedInputs(arrays=[state]),
@@ -270,13 +274,13 @@ def test_static_float_bindings_preserve_signed_zero() -> None:
     for selector in (0.0, -0.0):
         result = dispatcher.dispatch(
             function=_static_zero_sign,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=(jax.devices()[0],),
             live_footprint=_OwnedInputs(arrays=[state]),
             budget_devices=(jax.devices()[0],),
             budget_bytes=1_000_000,
-            static_arguments={"selector": selector},
+            static_arguments=frozendict({"selector": selector}),
         )
         np.testing.assert_array_equal(result, np.full(4, np.signbit(selector)))
     assert len(dispatcher.cache) == 2
@@ -365,8 +369,8 @@ def test_agent_output_contract_selects_its_own_profile_and_executable(
     for agent_outputs in (False, True, False):
         result = operations.dispatch(
             function=_static_zero_sign,
-            arguments={"state": state},
-            static_arguments={"selector": -0.0},
+            arguments=frozendict({"state": state}),
+            static_arguments=frozendict({"selector": -0.0}),
             agent_arg_names=("state",),
             agent_outputs=agent_outputs,
             devices=ordered,
@@ -408,7 +412,7 @@ def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
     )
     _key, abstract, _static, _output_sharding = _abstract_operation(
         function=_shift,
-        arguments={"state": state},
+        arguments=frozendict({"state": state}),
         agent_arg_names=("state",),
         devices=(device,),
         static_arguments=frozendict({}),

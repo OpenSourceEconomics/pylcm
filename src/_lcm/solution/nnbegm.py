@@ -801,7 +801,7 @@ class NNBEGM(TwoMarginSolver):
                     else float(
                         materializer.evaluate_validation(
                             function=_nnbegm_grid_first,
-                            arguments={"points": owned_savings},
+                            arguments=frozendict({"points": owned_savings}),
                         )
                     ),
                     liquid_grid_values=context.grids[spec.continuous_state].to_jax()
@@ -818,7 +818,7 @@ class NNBEGM(TwoMarginSolver):
                         else float(
                             materializer.evaluate_validation(
                                 function=_nnbegm_grid_last,
-                                arguments={"points": owned_savings},
+                                arguments=frozendict({"points": owned_savings}),
                             )
                         ),
                     ),
@@ -2847,12 +2847,12 @@ def _outer_state_domain_at(
         return (
             float(
                 materializer.evaluate_validation(
-                    function=_nnbegm_grid_first, arguments={"points": nodes}
+                    function=_nnbegm_grid_first, arguments=frozendict({"points": nodes})
                 )
             ),
             float(
                 materializer.evaluate_validation(
-                    function=_nnbegm_grid_last, arguments={"points": nodes}
+                    function=_nnbegm_grid_last, arguments=frozendict({"points": nodes})
                 )
             ),
         )

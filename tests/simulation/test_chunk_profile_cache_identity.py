@@ -10,7 +10,7 @@ import gc
 import inspect
 import threading
 import weakref
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator
 from functools import partial
 from types import CodeType
 from typing import Never, Unpack
@@ -139,7 +139,7 @@ def test_repeated_call_same_metadata_reuses_profile_and_reruns_admission(
     def counted_admission(
         *,
         profile: SimulationChunkProfile,
-        resident: Mapping[jax.Device, int],
+        resident: frozendict[jax.Device, int],
         devices: tuple[jax.Device, ...],
     ) -> frozendict[jax.Device, int]:
         admission_calls.append(1)
@@ -201,7 +201,7 @@ def _key_for_initial_conditions(
             flat_params=frozendict({}),
             base_state_action_spaces=frozendict({}),
         ),
-        values={},
+        values=frozendict({}),
         policies=None,
         ages=model.ages,
         initial_conditions=initial,
@@ -209,7 +209,7 @@ def _key_for_initial_conditions(
         n_agents=3,
         population=3,
         original_population=3,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
         independent_taste=False,
         log_level="off",
         runtime_checks=runtime_checks,
@@ -341,7 +341,7 @@ def test_key_is_stable_and_versioned() -> None:
         "n_agents": 3,
         "population": 3,
         "original_population": 3,
-        "widths": {"agent": 3},
+        "widths": frozendict({"agent": 3}),
         "independent_taste": False,
         "log_level": "off",
         "runtime_checks": True,

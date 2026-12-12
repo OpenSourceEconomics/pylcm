@@ -6,7 +6,7 @@ lowered by the normal simulation compiler, whose actual memory profile remains
 the input to both chunk selection and live dispatch admission.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol, runtime_checkable
@@ -67,8 +67,8 @@ def shard_agent_function(
     *,
     function: Callable[..., PytreeValue],
     agent_arg_names: tuple[ReferenceName, ...],
-    arguments: Mapping[str, ArgumentTree],
-    static_kwargs: Mapping[str, int],
+    arguments: frozendict[str, ArgumentTree],
+    static_kwargs: frozendict[str, int],
     devices: tuple[jax.Device, ...],
     agent_width_keyword: str,
     output_roles: OutputRoleTree | None = None,
@@ -145,7 +145,7 @@ def shard_agent_function(
 
 def _agent_extent(
     *,
-    arguments: Mapping[str, ArgumentTree],
+    arguments: frozendict[str, ArgumentTree],
     agent_arg_names: tuple[ReferenceName, ...],
 ) -> int:
     """Validate leading dimensions; empty subtrees contribute no agent extent."""
@@ -168,10 +168,10 @@ def _agent_extent(
 
 # keyword-only-exempt: library-callback=jax.shard_map
 def _evaluate_local_agents(
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree],
     *,
     function: Callable[..., PytreeValue],
-    static_kwargs: Mapping[str, int],
+    static_kwargs: frozendict[str, int],
     local_extent: int,
     scalar_positions: frozenset[int] = frozenset(),
 ) -> PytreeValue:
@@ -200,9 +200,7 @@ def _evaluate_local_agents(
 class _KeywordAgentMap:
     """Preserve the existing keyword-only dynamic-argument compiler interface."""
 
-    mapped: Callable[
-        [Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]], PytreeValue
-    ]
+    mapped: Callable[[dict[ReferenceName, PytreeValue | ShapeDtypePytree]], PytreeValue]
 
     def __call__(self, **arguments: PytreeValue | ShapeDtypePytree) -> PytreeValue:
         """Dispatch all device partitions together, with no Python device loop."""

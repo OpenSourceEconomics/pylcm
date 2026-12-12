@@ -18,7 +18,7 @@ from _lcm.regime_building.gated_edges import edge_may_fold_at_period
 from _lcm.simulation.replay_inputs import PreparedReplayReader, replay_payload_reads
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.continuation_reads import rekeyed_value_reads
-from _lcm.solution.host_values import DeclaredValues
+from _lcm.solution.host_values import DeclaredValues, StoredValues
 from _lcm.typing import QAndFArg, QAndFKwargs, SimulationPolicy
 from lcm.solver_api import SIMULATION_POLICY, ReplayReader
 from lcm.typing import FloatND, ReferenceName, RegimeName
@@ -114,7 +114,7 @@ def unit_value_reads(
 
 def period_read_targets(
     *,
-    active: Mapping[RegimeName, Regime],
+    active: frozendict[RegimeName, Regime],
     period: int,
     values: DeclaredValues,
 ) -> frozenset[tuple[int, RegimeName]]:
@@ -189,8 +189,8 @@ def acquire_gate_inputs(
     reads: tuple[ValueRead, ...],
     owner: PeriodSimulationReads,
     name: str,
-    values: Mapping[int, Mapping[str, jax.Array]],
-) -> Mapping[str, Mapping[str, jax.Array]]:
+    values: StoredValues,
+) -> frozendict[str, frozendict[str, jax.Array]]:
     """Acquire raw leaves into the exact argument paths the adapters consume.
 
     Every occurrence reads the original stored artifact. The owner shares its
@@ -215,10 +215,10 @@ def acquire_decision_inputs(
     reads: tuple[ValueRead, ...],
     owner: PeriodSimulationReads,
     name: str,
-    next_values: Mapping[str, jax.Array],
+    next_values: frozendict[str, jax.Array],
     referenced: QAndFKwargs,
-    stored_values: Mapping[int, Mapping[str, jax.Array]],
-) -> tuple[frozendict[RegimeName, FloatND], dict[ReferenceName, QAndFArg]]:
+    stored_values: StoredValues,
+) -> tuple[frozendict[RegimeName, FloatND], frozendict[ReferenceName, QAndFArg]]:
     """Acquire the selected decision's V/Wbar leaves at their exact channels."""
     channels: dict[ReferenceName, QAndFArg] = {
         "next_regime_to_V_arr": dict(next_values),
@@ -242,5 +242,5 @@ def acquire_decision_inputs(
         frozendict(
             cast("Mapping[str, jax.Array]", channels.pop("next_regime_to_V_arr"))
         ),
-        channels,
+        frozendict(channels),
     )
