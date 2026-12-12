@@ -71,6 +71,7 @@ _MARGIN = LiquidMargin(
     post_decision_state="savings",
 )
 _VARIABLES = Variables(
+    order=("liquid", "consumption"),
     info=frozendict(
         {
             "liquid": VariableInfo(
@@ -80,7 +81,7 @@ _VARIABLES = Variables(
                 kind="action", topology="continuous", is_process=False
             ),
         }
-    )
+    ),
 )
 
 

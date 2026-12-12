@@ -661,6 +661,7 @@ def _action_partition_mesh(
         )
         raise ExecutionPlanningError(msg)
     plan = _build_regime_sharding(
+        state_order=context.state_action_space.state_names,
         grids=context.grids,
         sharded_state_names=context.sharded_state_names,
         devices=placed_devices_for_ids(submesh_device_ids=context.submesh_device_ids),

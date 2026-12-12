@@ -19,7 +19,7 @@
  "src/_lcm/egm/preferences.py": 1,
  "src/_lcm/egm/validation.py": 3,
  "src/_lcm/egm/validation_stages.py": 1,
- "src/_lcm/engine.py": 6,
+ "src/_lcm/engine.py": 5,
  "src/_lcm/execution/compiler_inputs.py": 2,
  "src/_lcm/execution/donation.py": 2,
  "src/_lcm/execution/eager_core.py": 1,

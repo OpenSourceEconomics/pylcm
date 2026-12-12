@@ -573,7 +573,9 @@ def test_an_unattributable_physical_read_keeps_every_caller_row() -> None:
         )
         for state in node.read.projection
     }
-    definitions[name] = replace(node, read=replace(node.read, projection=projection))
+    definitions[name] = replace(
+        node, read=replace(node.read, projection=frozendict(projection))
+    )
     every = frozenset(
         query_information._parent_sources(
             parent=definitions[root], definitions=frozendict(definitions)

@@ -565,6 +565,7 @@ class SolverBuildContext:
         pytree structure are preserved.
         """
         return place_template_on_regime_devices(
+            state_order=self.state_action_space.state_names,
             template=template,
             grids=self.grids,
             sharded_state_names=self.sharded_state_names,

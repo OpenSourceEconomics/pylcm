@@ -640,7 +640,7 @@ def _conditional_step(*, monkeypatch: pytest.MonkeyPatch) -> _EGMStep:
         has_taste_shocks=False,
         own_discrete_state_names=(),
         own_passive_state_names=(),
-        own_discrete_action_values=frozendict({}),
+        own_discrete_action_values=(),
         own_runtime_process_names=(),
     )
 
@@ -750,8 +750,8 @@ def test_mapped_conditional_step_keeps_floor_per_cell_across_discrete_choices(
             query_spec=replace(step.pieces.query_spec, action_names=("choice",)),
         ),
         own_passive_state_names=("z",),
-        own_discrete_action_values=frozendict(
-            {"choice": jnp.asarray([0, 1, 2], dtype=jnp.int32)}
+        own_discrete_action_values=(
+            ("choice", jnp.asarray([0, 1, 2], dtype=jnp.int32)),
         ),
     )
     evaluated: list[tuple[float, float]] = []

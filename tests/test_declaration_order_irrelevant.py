@@ -708,6 +708,8 @@ def test_nbegm_branch_actions_follow_the_variable_order() -> None:
         continuous_actions=frozendict({}),
         state_and_discrete_action_names=("wealth", "retire", "work"),
     )
+    assert space.action_names == ("retire", "work")
+    assert space.actions_grid_shapes == (3, 2)
     assert _discrete_actions_of(space=space) == (
         ("retire", (0, 1, 2)),
         ("work", (0, 1)),

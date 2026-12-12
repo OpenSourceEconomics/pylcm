@@ -686,6 +686,9 @@ def _action_streaming_route_context(
     }
     discrete_action_names = frozenset(discrete_actions)
     state_action_space = StateActionSpace(
+        continuous_action_names=tuple(
+            name for name in action_names if name not in discrete_action_names
+        ),
         states=frozendict({}),
         discrete_actions=frozendict(
             {

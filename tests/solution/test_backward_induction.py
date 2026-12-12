@@ -285,6 +285,7 @@ def test_backward_induction() -> None:
     flat_params = frozendict({"discount_factor": jnp.asarray(0.9)})
 
     state_action_space = StateActionSpace(
+        continuous_action_names=("consumption",),
         discrete_actions=frozendict(
             {
                 "labor_supply": jnp.array([0, 1]),
@@ -403,6 +404,7 @@ def test_backward_induction() -> None:
 
 def test_backward_induction_single_period_Qc_arr() -> None:
     state_action_space = StateActionSpace(
+        continuous_action_names=("d",),
         discrete_actions=frozendict({}),
         continuous_actions=frozendict(
             {

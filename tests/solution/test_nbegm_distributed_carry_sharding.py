@@ -40,6 +40,7 @@ _SCRIPT = textwrap.dedent(
         carry_policy=False,
     )
     sharded = _shard_ride_carry_template(
+        state_order=("kind",),
         template=template,
         grids=grids,
         sharded_state_names=frozenset({"kind"}),
@@ -58,6 +59,7 @@ _SCRIPT = textwrap.dedent(
 
     # Without a distributed ride state the template is returned unchanged.
     plain = _shard_ride_carry_template(
+        state_order=("kind",),
         template=template,
         grids=grids,
         sharded_state_names=frozenset(),
@@ -77,6 +79,7 @@ _SCRIPT = textwrap.dedent(
     )
     assert with_policy.policy is not None
     sharded_with_policy = _shard_ride_carry_template(
+        state_order=("kind",),
         template=with_policy,
         grids=grids,
         sharded_state_names=frozenset({"kind"}),
@@ -93,6 +96,7 @@ _SCRIPT = textwrap.dedent(
     from lcm.grids import LinSpacedGrid
 
     child = shard_carry_template(
+        state_order=("kind", "aime", "liquid"),
         template=build_template_egm_carry(n_rows=24, leading_shape=(2, 7)),
         grids=frozendict(
             {

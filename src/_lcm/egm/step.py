@@ -378,7 +378,10 @@ def build_egm_step_functions(
         v_interpolation_info=own_v_info,
         euler_state_name=solver.continuous_state,
     )
-    own_discrete_action_values = frozendict(state_action_space.discrete_actions)
+    own_discrete_action_values = tuple(
+        (name, state_action_space.discrete_actions[name])
+        for name in state_action_space.discrete_action_names
+    )
     # Process states whose distribution params arrive at runtime have their
     # grids resolved per solve; thread those resolved grids into the
     # continuation so a process-reading resources function integrates over the
@@ -402,7 +405,7 @@ def build_egm_step_functions(
             int((own_v_info.continuous_states[name].to_jax()).shape[0])
             for name in own_passive_state_names
         )
-        + tuple(int(v.shape[0]) for v in own_discrete_action_values.values())
+        + tuple(int(v.shape[0]) for _, v in own_discrete_action_values)
     )
     n_cell_axes = len(own_discrete_state_names) + len(own_passive_state_names)
     carry_template = build_template_egm_carry(
@@ -527,7 +530,9 @@ def build_egm_step_functions(
             regime_to_flat_param_names=regime_to_flat_param_names,
             own_discrete_state_names=own_discrete_state_names,
             own_passive_state_names=own_passive_state_names,
-            own_discrete_action_names=tuple(own_discrete_action_values),
+            own_discrete_action_names=tuple(
+                name for name, _ in own_discrete_action_values
+            ),
             asset_row_mode=asset_row_mode,
             post_inversion_predicate_names=(
                 frozenset(
@@ -606,7 +611,7 @@ def build_egm_step_functions(
         stateful_targets=stateful_targets_union,
         row_discrete_state_names=own_discrete_state_names,
         row_passive_state_names=own_passive_state_names,
-        row_discrete_action_names=tuple(own_discrete_action_values),
+        row_discrete_action_names=tuple(name for name, _ in own_discrete_action_values),
         stochastic_node_axes_by_period=frozendict(
             {step: node_axes_by_group[key] for step, key in group_keys.items()}
         ),
@@ -662,7 +667,7 @@ def _get_egm_step(
     n_carry_rows: int,
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
-    own_discrete_action_values: frozendict[ActionName, DiscreteAction],
+    own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...],
     own_runtime_process_names: tuple[StateName, ...],
     euler_axis_in_V: int,
     has_taste_shocks: bool,
@@ -756,7 +761,7 @@ class _EGMStep:
     own_passive_state_names: tuple[StateName, ...]
     """The regime's passive continuous states in carry-axis order."""
 
-    own_discrete_action_values: frozendict[ActionName, DiscreteAction]
+    own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...]
     """The regime's discrete actions and their grid values."""
 
     own_runtime_process_names: tuple[StateName, ...]
@@ -845,7 +850,7 @@ class _EGMStep:
             combo_var_names = (
                 self.own_discrete_state_names
                 + self.own_passive_state_names
-                + tuple(self.own_discrete_action_values)
+                + tuple(name for name, _ in self.own_discrete_action_values)
             )
             solve_one_combo_over_axes = with_signature(args=list(combo_var_names))(
                 _SolveOneComboOverAxes(
@@ -867,7 +872,7 @@ class _EGMStep:
                 },
                 **{
                     name: jnp.asarray(values)
-                    for name, values in self.own_discrete_action_values.items()
+                    for name, values in self.own_discrete_action_values
                 },
             }
             mapped = _map_combo_product(
@@ -893,7 +898,9 @@ class _EGMStep:
                     has_taste_shocks=self.has_taste_shocks,
                     discrete_state_names=self.own_discrete_state_names,
                     passive_state_names=self.own_passive_state_names,
-                    discrete_action_names=tuple(self.own_discrete_action_values),
+                    discrete_action_names=tuple(
+                        name for name, _ in self.own_discrete_action_values
+                    ),
                 )
             (
                 V_stack,
@@ -933,7 +940,9 @@ class _EGMStep:
                 marginal_utility=marginal_stack,
                 row_discrete_state_names=self.own_discrete_state_names,
                 row_passive_state_names=self.own_passive_state_names,
-                row_discrete_action_names=tuple(self.own_discrete_action_values),
+                row_discrete_action_names=tuple(
+                    name for name, _ in self.own_discrete_action_values
+                ),
             )
         else:
             combo = solve_one_combo(())
@@ -1287,7 +1296,7 @@ def _build_kernel_pieces(
     n_carry_rows: int,
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
-    own_discrete_action_values: frozendict[ActionName, DiscreteAction],
+    own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...],
     euler_axis_in_V: int,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     age_values: FloatND | IntND,
@@ -1338,7 +1347,7 @@ def _build_kernel_pieces(
         n_carry_rows=n_carry_rows,
         combo_names=own_discrete_state_names
         + own_passive_state_names
-        + tuple(own_discrete_action_values),
+        + tuple(name for name, _ in own_discrete_action_values),
         euler_axis_in_V=euler_axis_in_V,
         utility_func=concatenate_felicity(
             functions=functions, utility_name=utility_name

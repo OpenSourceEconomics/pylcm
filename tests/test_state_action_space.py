@@ -32,7 +32,15 @@ def _create_variables(
         info[name] = VariableInfo(
             kind="action", topology="continuous", is_process=False
         )
-    return Variables(info=frozendict(info))
+    return Variables(
+        info=frozendict(info),
+        order=(
+            *discrete_states,
+            *continuous_states,
+            *discrete_actions,
+            *continuous_actions,
+        ),
+    )
 
 
 def test_create_state_action_space_solution_discrete_action_continuous_state() -> None:

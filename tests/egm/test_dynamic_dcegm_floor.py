@@ -131,7 +131,7 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
         n_carry_rows=32,
         own_discrete_state_names=(),
         own_passive_state_names=("z",),
-        own_discrete_action_values=frozendict({}),
+        own_discrete_action_values=(),
         euler_axis_in_V=0,
         regime_to_v_interpolation_info=frozendict({}),
         age_values=jnp.asarray([0.0, 1.0]),
@@ -542,9 +542,7 @@ def test_cell_floor_is_evaluated_once_before_discrete_action_mapping(
         has_taste_shocks=False,
         own_discrete_state_names=(),
         own_passive_state_names=("z",),
-        own_discrete_action_values=frozendict(
-            {"choice": jnp.array([0, 1, 2], dtype=jnp.int32)}
-        ),
+        own_discrete_action_values=(("choice", jnp.array([0, 1, 2], dtype=jnp.int32)),),
         own_runtime_process_names=(),
     )
     value, _, _ = jax.jit(kernel)(

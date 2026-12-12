@@ -513,6 +513,7 @@ class JointTransition:
                     support_size=2,
                     support={"wage": wages, "health": health_codes},
                     probabilities=match_probabilities,
+                    output_order=("wage", "health"),
                     outputs={"wage": next_wage, "health": next_health},
                 )
             }
@@ -539,10 +540,10 @@ class JointTransition:
     """Function returning probabilities along the joint-support axis."""
 
     outputs: Mapping[StateName, UserFunction]
-    """Target-state laws sharing the sampled support node, in declaration order."""
+    """Target-state laws sharing the sampled support node."""
 
-    output_order: tuple[StateName, ...] = field(init=False)
-    """Names of the joint outputs in the order declared by the caller."""
+    output_order: tuple[StateName, ...] = ()
+    """Explicit output sequence. A single output may omit it."""
 
     def __post_init__(self) -> None:
         if self.support_size < 1:
@@ -554,11 +555,11 @@ class JointTransition:
                 "`JointTransition.outputs` must contain at least one target-state "
                 "output law."
             )
-        invalid_outputs = [
+        invalid_outputs = {
             name
             for name, output in self.outputs.items()
             if not isinstance(name, str) or not callable(output)
-        ]
+        }
         if invalid_outputs:
             raise RegimeInitializationError(
                 "Every `JointTransition.outputs` key must be a state-name string "
@@ -602,7 +603,20 @@ class JointTransition:
             object.__setattr__(self, "support", _freeze_joint_support(self.support))
 
         object.__setattr__(self, "outputs", frozendict(self.outputs))
-        object.__setattr__(self, "output_order", tuple(self.outputs))
+        self._resolve_output_order()
+
+    def _resolve_output_order(self) -> None:
+        """Infer the unique singleton order or check the supplied permutation."""
+        if len(self.outputs) == 1 and not self.output_order:
+            (only,) = self.outputs
+            object.__setattr__(self, "output_order", (only,))
+        elif (
+            len(self.output_order) != len(self.outputs)
+            or set(self.output_order) != self.outputs.keys()
+        ):
+            raise RegimeInitializationError(
+                "`JointTransition.output_order` must name every output exactly once."
+            )
 
 
 @dataclass(frozen=True)
@@ -855,8 +869,8 @@ class ByAge:
             _fail_if_invalid_age_selector(selector)
         self._cases: tuple[tuple[AgeSelector | PeriodSelector, AgeCaseLaw], ...] = (
             tuple(
-                (selector, snapshot_transition_containers(law))
-                for selector, law in cases.items()
+                (selector, snapshot_transition_containers(cases[selector]))
+                for selector in sorted(cases, key=_selector_start)
             )
         )
         # Stored as `None` rather than the signature sentinel, so the model
@@ -940,7 +954,7 @@ class ByAge:
 
     @property
     def laws(self) -> tuple[AgeCaseLaw, ...]:
-        """Every law the schedule may select, in declaration order."""
+        """Laws by selector start, then the default if present."""
         if self._until is not None:
             return (self._until.law, self._until.then)
         return (
@@ -1071,12 +1085,12 @@ class ResolvedSchedule:
         """The exact ages the schedule covers, ascending."""
         if coordinate_kind(self.ages) == "period":
             raise AttributeError("A period schedule has no covered_ages; use periods.")
-        return tuple(self.ages.exact_values[period] for period in self.law_by_period)
+        return tuple(self.ages.exact_values[period] for period in self.periods)
 
     @property
     def periods(self) -> tuple[int, ...]:
         """The covered period indices, ascending."""
-        return tuple(self.law_by_period)
+        return tuple(sorted(self.law_by_period))
 
     def at(self, age: UserAge | float) -> AgeCaseLaw:
         """Return the law selected at `age`; raise `KeyError` if it is uncovered.
@@ -1153,6 +1167,19 @@ def _fail_if_not_a_nonterminal_law(law: _DeclaredCaseLaw) -> None:
             raise RegimeInitializationError(
                 "A per-target transition mapping must name at least one target."
             )
+
+
+def _selector_start(selector: _DeclaredSelector) -> UserAge | float:
+    """Rank disjoint cases by their earliest coordinate, open starts first."""
+    if isinstance(selector, AgeRange | PeriodRange):
+        return -math.inf if selector.start is None else selector.start
+    if isinstance(selector, Periods):
+        return min(selector.values, default=math.inf)
+    if isinstance(selector, range):
+        return min(selector[0], selector[-1]) if selector else math.inf
+    if isinstance(selector, tuple):
+        return min(selector, default=math.inf)
+    return selector
 
 
 def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:

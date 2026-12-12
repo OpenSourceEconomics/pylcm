@@ -217,11 +217,13 @@ renormalizes mass. `model.graph.edges` retains declared support;
 
 ## Joint transitions
 
-`JointTransition(*, support_size, support, probabilities, outputs)` declares one or more
-next states driven by one shared draw; all four are keyword-only. `support` is a literal
-pytree of joint nodes or a callable returning one, `probabilities` returns a vector of
-length `support_size`, and each `outputs` entry projects a sampled joint node into one
-target state.
+`JointTransition(*, support_size, support, probabilities, outputs, output_order=())`
+declares next states driven by one shared draw. All arguments are keyword-only. For
+multiple outputs, list each state exactly once in `output_order`.
+
+`support` is a literal pytree of joint nodes or a callable returning one,
+`probabilities` returns a vector of length `support_size`, and each `outputs` entry
+projects a sampled joint node into one target state.
 
 Joint laws occupy the separate `Regime.joint_transitions` slot. Its public shape is a
 mapping from target regime, to local joint-node name, to the `JointTransition`:
@@ -237,6 +239,7 @@ source = Regime(
                     "health": health_nodes,
                 },
                 probabilities=joint_probabilities,
+                output_order=("wealth", "health"),
                 outputs={
                     "wealth": next_wealth,
                     "health": next_health,

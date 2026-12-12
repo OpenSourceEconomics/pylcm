@@ -798,6 +798,7 @@ def _build_template_egm_carry_at_dtype(
 def shard_carry_template(
     *,
     template: EGMCarry,
+    state_order: tuple[StateName, ...],
     grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     leading_axis_names: tuple[StateName, ...],
@@ -830,6 +831,7 @@ def shard_carry_template(
     solve would have used anyway, the template keeps the default placement.
     """
     plan = _build_regime_sharding(
+        state_order=state_order,
         grids=frozendict(grids),
         sharded_state_names=sharded_state_names,
         devices=devices,

@@ -938,6 +938,7 @@ def _joint_model(
                             support_size=2,
                             support={"income": jnp.asarray([0.0, 1.0])},
                             probabilities=probabilities,
+                            output_order=("wealth", "income"),
                             outputs={"wealth": wealth, "income": _matched_income},
                         )
                     }

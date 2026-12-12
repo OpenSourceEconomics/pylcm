@@ -134,6 +134,7 @@ def sharding_plan_calls(
 
     def counting(
         *,
+        state_order: tuple[StateName, ...],
         grids: frozendict[StateOrActionName, Grid],
         sharded_state_names: frozenset[StateName],
         devices: tuple[jax.Device, ...],
@@ -141,6 +142,7 @@ def sharding_plan_calls(
     ) -> _RegimeSharding | None:
         calls.append(grids)
         return original(
+            state_order=state_order,
             grids=grids,
             sharded_state_names=sharded_state_names,
             devices=devices,

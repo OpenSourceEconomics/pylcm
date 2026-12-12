@@ -81,6 +81,20 @@ def _next_income(matched_income: FloatND) -> FloatND:
     return matched_income
 
 
+@pytest.mark.parametrize(
+    "order", [(), ("wealth",), ("income", "income"), ("income", "x")]
+)
+def test_joint_output_order_requires_each_output_once(order: tuple[str, ...]) -> None:
+    with pytest.raises(RegimeInitializationError, match="output_order"):
+        JointTransition(
+            support_size=2,
+            support=jnp.asarray([0.0, 1.0]),
+            probabilities=_joint_probabilities,
+            outputs={"income": _next_income, "wealth": _next_wealth},
+            output_order=order,
+        )
+
+
 def _helper_model() -> Model:
     source = Regime(
         functions={
@@ -97,9 +111,10 @@ def _helper_model() -> Model:
                         "income": jnp.asarray([0.0, 1.0]),
                     },
                     probabilities=_joint_probabilities,
+                    output_order=("income", "wealth"),
                     outputs={
-                        "income": _next_income,
                         "wealth": _next_wealth,
+                        "income": _next_income,
                     },
                 )
             }

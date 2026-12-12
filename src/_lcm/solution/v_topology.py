@@ -122,8 +122,8 @@ def _get_regime_V_shapes_and_shardings(
             regime_params=regime_kernel_params(flat_params, regime_name=regime_name),
             process_grid_resolver=process_grid_resolver,
         )
-        state_order: tuple[StateName, ...] = tuple(state_action_space.states)
-        shape = tuple(len(v) for v in state_action_space.states.values())
+        state_order = state_action_space.state_names
+        shape = tuple(len(state_action_space.states[name]) for name in state_order)
         # The V carries a trailing member axis, so the zero template and the
         # roll must too. The sharding plan spans the state axes only; the
         # trailing member axis is replicated.
@@ -138,6 +138,7 @@ def _get_regime_V_shapes_and_shardings(
         )
         sharding = placed_V_sharding(
             sharding_plan=_build_regime_sharding(
+                state_order=state_order,
                 grids=regime.solution.grids,
                 sharded_state_names=regime.solution.sharded_state_names,
                 devices=devices,

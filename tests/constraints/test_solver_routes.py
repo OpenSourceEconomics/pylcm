@@ -33,6 +33,7 @@ from lcm.typing import BoolND, ContinuousState
 from tests.test_models import dcegm_paper_twin, negm_kinked_toy
 
 _VARIABLES = Variables(
+    order=("work_choice", "wealth", "housing", "retire", "consumption"),
     info=frozendict(
         {
             "work_choice": VariableInfo(
@@ -51,10 +52,11 @@ _VARIABLES = Variables(
                 kind="action", topology="continuous", is_process=False
             ),
         }
-    )
+    ),
 )
 
 _NEGM_VARIABLES = Variables(
+    order=("wealth", "illiquid", "consumption", "illiquid_investment"),
     info=frozendict(
         {
             "wealth": VariableInfo(
@@ -70,7 +72,7 @@ _NEGM_VARIABLES = Variables(
                 kind="action", topology="continuous", is_process=False
             ),
         }
-    )
+    ),
 )
 _NEGM_REGIME = negm_kinked_toy.build_alive_regime()
 

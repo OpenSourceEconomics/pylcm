@@ -59,6 +59,7 @@ def create_state_action_space(
         states=frozendict(_states),
         discrete_actions=frozendict(discrete_actions),
         continuous_actions=frozendict(continuous_actions),
+        continuous_action_names=variables.continuous_action_names,
         state_and_discrete_action_names=variables.state_and_discrete_action_names,
     )
 

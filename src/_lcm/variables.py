@@ -52,7 +52,7 @@ def from_regime(
     ordered_names = _ordered_state_action_names(
         info=raw_info, sharded_state_names=sharded_state_names
     )
-    return Variables(info=frozendict({name: raw_info[name] for name in ordered_names}))
+    return Variables(info=frozendict(raw_info), order=tuple(ordered_names))
 
 
 def get_grids(
@@ -101,7 +101,13 @@ def simulate_variables_from_regime(
         )
         for name, grid in carried_state_grids(user_regime).items()
     }
-    return Variables(info=frozendict({**solve_variables.info, **carried_info}))
+    return Variables(
+        info=frozendict({**solve_variables.info, **carried_info}),
+        order=(
+            *solve_variables.order,
+            *(name for name in user_regime.states if name in carried_info),
+        ),
+    )
 
 
 def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:

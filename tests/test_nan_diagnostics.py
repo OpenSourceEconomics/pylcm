@@ -34,6 +34,7 @@ def _make_state_action_space(
 ) -> StateActionSpace:
     """Build a minimal `StateActionSpace` used across diagnostic tests."""
     return StateActionSpace(
+        continuous_action_names=("consumption",),
         states=frozendict(
             {"wealth": jnp.linspace(1.0, 5.0, n_wealth)},
         ),

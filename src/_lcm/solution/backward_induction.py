@@ -2713,6 +2713,7 @@ def _iter_edge_topologies(
                 )
                 target_shardings[target_name] = placed_V_sharding(
                     sharding_plan=_build_regime_sharding(
+                        state_order=target.solution.state_names,
                         grids=target.solution.grids,
                         sharded_state_names=target.solution.sharded_state_names,
                         devices=devices,

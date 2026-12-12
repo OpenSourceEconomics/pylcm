@@ -5594,6 +5594,7 @@ def _build_egm_child_carry_producer(
                 for name in discrete_state_names + passive_state_names
             )
             template = shard_carry_template(
+                state_order=variables.state_names,
                 template=(
                     build_template_egm_carry(
                         n_rows=int(grids[euler_state_name].to_jax().shape[0]),
@@ -5628,6 +5629,7 @@ def _build_egm_child_carry_producer(
             for name in discrete_state_names + passive_state_names
         )
         template = shard_carry_template(
+            state_order=variables.state_names,
             template=build_template_egm_carry(
                 n_rows=int((grids[euler_state_name].to_jax()).shape[0]),
                 leading_shape=leading_shape,

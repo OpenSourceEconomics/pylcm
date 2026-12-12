@@ -1747,6 +1747,7 @@ class NBEGM(OneMarginSolver):
                 template=query_template
                 if query_template is not None
                 else _shard_ride_carry_template(
+                    state_order=context.state_action_space.state_names,
                     template=_build_ride_along_carry_template(
                         materializer=materializer,
                         liquid_grid=liquid_grid,
@@ -10834,6 +10835,7 @@ def _augment_liquid_with_jump_sides(
 def _shard_ride_carry_template(
     *,
     template: EGMCarry,
+    state_order: tuple[StateName, ...],
     grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     ride_along_state_names: tuple[StateName, ...],
@@ -10841,6 +10843,7 @@ def _shard_ride_carry_template(
 ) -> EGMCarry:
     """Shard the ride-along carry template over its distributed ride axes."""
     return shard_carry_template(
+        state_order=state_order,
         template=template,
         grids=grids,
         sharded_state_names=sharded_state_names,
@@ -11284,6 +11287,7 @@ def _build_nbegm_query_carry_template(
         else None,
     )
     return shard_carry_template(
+        state_order=context.state_action_space.state_names,
         template=template,
         grids=context.grids,
         leading_axis_names=spec.state_names,

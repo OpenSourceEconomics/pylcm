@@ -28,7 +28,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = 'd75f29b3de85b51da0b4a1a001d3ffecba555181710b8fcc136c7b59e6fcdef7'
+_TRANSITION_FILE = '7b9bc205e45cf6621ff4f580ba07d90c3bfd75f26716eeb4e034c889f9b4636e'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the

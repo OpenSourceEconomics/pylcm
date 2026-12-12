@@ -18,13 +18,14 @@ from tests.mock_regime import MockRegime
 def _variables() -> Variables:
     """Variables covering every kind/topology combination, including one shock."""
     return Variables(
+        order=("edu", "wealth", "wage_shock", "labor_supply", "consumption"),
         info=frozendict(
             {
-                "edu": VariableInfo(
-                    kind="state", topology="discrete", is_process=False
-                ),
                 "wealth": VariableInfo(
                     kind="state", topology="continuous", is_process=False
+                ),
+                "edu": VariableInfo(
+                    kind="state", topology="discrete", is_process=False
                 ),
                 "wage_shock": VariableInfo(
                     kind="state", topology="discrete", is_process=True
@@ -36,7 +37,7 @@ def _variables() -> Variables:
                     kind="action", topology="continuous", is_process=False
                 ),
             }
-        )
+        ),
     )
 
 

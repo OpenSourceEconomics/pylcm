@@ -179,6 +179,7 @@ def _inputs(
                             support_size=2,
                             support=support,
                             probabilities=probabilities,
+                            output_order=("wealth", "income"),
                             outputs={
                                 "wealth": _next_wealth,
                                 "income": _next_income,

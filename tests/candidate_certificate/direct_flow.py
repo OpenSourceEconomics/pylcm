@@ -596,7 +596,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/dcegm_query.py": "7dafdc56bd6b00505ee76c6a2573eaefce138b9dd272394be4004bbb58a232b5",
     "src/_lcm/egm/dcegm_query_model.py": "5900aa7c3d566a92a75c63415484edf284c5544c09da153199cf373b7d558705",
     "src/_lcm/egm/regime_introspection.py": "4f49e6ff8b1e2ca394bb1450ada284f58d4ec000bdcc5ea04e075524b3635cae",
-    "src/_lcm/egm/step.py": "cbda1f65f80914779fc33f37aa31b00215f91decff0b94327cbdbb90b5f6e099",
+    "src/_lcm/egm/step.py": "524b1001aacbaa9b1be54b9d007f33dc6b694977642f2208fe22935b82b041fa",
     "src/_lcm/egm/step_core.py": "01ef556f19aa4bf2de18bf217fdfdd31f9d92fa2b0cbf21d813d53c381c2a5af",
     "src/_lcm/solution/dcegm.py": "a460c7423ac0499e728d548374ee1b1401121653fc1a2a1ab88bd5f048aa0d16",
     DECOUPLED_BOUND_SOURCE: "e3d456335aa34c5807f09bed65aa326167bb84be5651f60048ff179dce65d442",
@@ -611,7 +611,7 @@ _SOURCE_SEALS = {
     S02_LANDING_COUNTS_SOURCE: "620f6d1368aa0bd98e945d668be29d3af83d363190e79444d6a93eee7d4053a9",
     S02__LCM_CONTINUATION_SOURCE: "e932e74c5a7468f22aed85b150d5c03fbdb9079516e82075982cd4dabeb8c2dd",
     S02__LCM_EGM_BUDGET_SOURCE: "49891e63ef3f8be0b02b538dde19c52051f0d529360aee305f711d464abf2813",
-    S02__LCM_EGM_CARRY_SOURCE: "72aaf8cc653ea3020a73450aa1799c9742bb53b581aacee4e423c8279b690f27",
+    S02__LCM_EGM_CARRY_SOURCE: "76c07e35518cd6fd5f5ecc51bf30abe71188cc07aa6fb29701b23ee2444b685d",
     S02__LCM_EGM_QUERY_DATA_SOURCE: "3292f84cf2c67bbbcd0ea64ccac06537977cbc6901e09a176bf33094e4fd9e5f",
     S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "69454f52835979c547d8fc457ffb8e6aa5ca984c5dddc4a12fcf3a0fda7d577d",
     S02__LCM_SIMULATION_AGENT_PARALLEL_SOURCE: "ae48a8752f9c0356603a598a8023eb6a1eaeb87c53ab1ee8274b19dc2dd3ce3e",
@@ -662,7 +662,7 @@ _SOURCE_SEALS = {
     SIMULATION_POLICY_PROGRAMS_SOURCE: "ef3a614b9589b5926d2e9f2a36e8a2bd6e151d71db5d80faa74a4f8c0f56a18c",
     PUBLISHED_POLICY_SOURCE: "945b7561e8742d9a76fb744e16d816244a31d94c4c42329fb69ebdf873f9ed12",
     SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "069774ae975ba1caef96c7b57aa2f0d36d462f3b0d5fffdf9d1b77c863f9432b",
-    NBEGM_SOURCE: "f29a3a277fe16e52a3b708817c2afc610f73c73b17f6bd19245bf96dfd005acf",
+    NBEGM_SOURCE: "8c9e234b9e53d34211a406819607b48d22f1bb235f50e5084b655365b1347bca",
     CONTINUATION_ARGUMENTS_SOURCE: "c84c9606eca73b484079e4ca5b55a1d49b2f6f23d26cff8b0752c51f2f4178a1",
     SIMULATION_TASTE_STREAM_SOURCE: "fea06e3eb19ca8e7c46e3aacd0ee1162b22aa2740e049aa18bcc1787389c089f",
     SIMULATION_MEMBERSHIP_SOURCE: "fead1d8a7f075e67780bcfb337937a9fce1ab44a63d0bf9f86649dc8fdbf5bda",
@@ -679,7 +679,7 @@ _SOURCE_SEALS = {
     SIMULATION_ENTRY_INPUTS_SOURCE: "85d6c6dc13e64d1714416668b9d3d2e8fb4de347a37950550963dc637d5fc50b",
     SIMULATION_RESIDENCY_SOURCE: "d6eaa41b400847a3dfbd382ec9790ea24cf283e31a3c74692ead3b7b3aeeb16c",
     SIMULATION_GATED_ROUTING_SOURCE: "0dd0031a338462c2bcc7a147c346e57d0f8bb2a861c3c5fff1b1bf46e4e60027",
-    VALUE_TOPOLOGY_SOURCE: "d7716a678eb8eeaea5acf4ee43ed1386cb8e0ab5a35156cdeb11459a5072e4b0",
+    VALUE_TOPOLOGY_SOURCE: "f436ff6a17508aa7318b0a9f224575b5de9ccbb67bec7a4237a5b05a70b648d3",
     RETAINED_BUFFERS_SOURCE: "4f38998edab2264b6427f87a1386381902d6bcb22f311b514cd68a0b85601c5e",
     SCHEDULER_SOURCE: "8949c17ced2b8c0daff5f8ee7bdc03555f0a77222c77e2d0edf5afdc7d8273d8",
     LIVENESS_SOURCE: "ccae9e4d668a289ac36c97894b244af39da564311389fd7a7908f7c9aee75e4a",
@@ -692,8 +692,8 @@ _SOURCE_SEALS = {
     ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
     COLLECTIVE_SOURCE: "3ea404c9c51b6d9082b4791aad874380db4b12a970d76cf37dcc4f8ff15c4408",
     MAX_Q_SOURCE: "ed1ff8b9695c11834d58fedefa142ac1ef66cc77cf071498b72fb3b455fea88d",
-    PROCESSING_SOURCE: "342c619134808f347aba1eecbdf7bdbb5d9fda9232855c67fe4fb48e8effc1c1",
-    GRID_SEARCH_SOURCE: "c4b5aaa8c6f992f8af0f4f4393e892728720dde484d75d6e4468fa0e1f687a1f",
+    PROCESSING_SOURCE: "f8fbdaa38c6dce1f3e3b194fdf667cab1beebaa8692b128c3b4cb8308d242988",
+    GRID_SEARCH_SOURCE: "c332edfa9a2df2d615d00acef503dc9024dd68f2201d0349b36b04445b30542e",
     CORE_PROGRAM_SOURCE: "f38045308fd260a6c9fbfea6174dd20ac8a31d0b731a71bfd752896aee0a799b",
     OUTPUT_LAYOUT_SOURCE: "4624e3c4e5681b92023b108ca6e8409b61f8719bba906fc7b6615440a3171829",
     VALUE_TRANSFER_SOURCE: "a29b0e390e1301ec0db00bac3f53de6773ba61b9033c04b6281ce9ea0dca3ea3",
@@ -707,14 +707,14 @@ _SOURCE_SEALS = {
     CONTAINERS_SOURCE: "c165d6efabe76648e47456e2d9eda596e10771df516bc38e2804b3304f176076",
     ZERO_SAFE_SOURCE: "3bb19cb1f62681dd9db9981fde1244e8b0d78247e3344c72fd195ba31594b0a0",
     PROBABILITY_SOURCE: "520eb5eaf1349a1eb40d927834168429c6830e61e17f5d2308cfe6a089f893d7",
-    ENGINE_SOURCE: "e5a574912cfb618bb566671dd413febe141c4a85a013bb83b896ff1db0fd1eae",
-    STATE_ACTION_SPACE_SOURCE: "77f6faa50e9f8b7d2ae52a798b9a1caf09bb5b9452f3debfc418137610e78c16",
+    ENGINE_SOURCE: "d782a538c4894bf3ee0aa3b9d9c5fb66975d55778bdc882dc4dd916bafee9014",
+    STATE_ACTION_SPACE_SOURCE: "3023a4a3aed57f38be1cdf0c21b8f302a8f1166c9559c48425c20dc0352bed27",
     SIMULATION_SOURCE: "c6ba8d2e9729064616b2de548909bd2cf8a71d7d3503f212c70976b1bb00903c",
     SIMULATION_TRANSITIONS_SOURCE: "ca7531cf45efa998ae3c208d037f82bba77055313f793ba907d0a0b4f7e4f4a3",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
     MODEL_SOURCE: "09b30982f317a105ab8c492ea71c9f70eb8c7ecc735d8a9a1d42859cd43c723a",
     SOLVER_API_SOURCE: "484e61ad257bd53cf09a7670227e0849322748f2236b3931eb7137f58304c032",
-    BACKWARD_INDUCTION_SOURCE: "ad09622a9337420f0606a12ce0b3203bcb6ae484e9da4adbaf2c5215ee0f7d4a",
+    BACKWARD_INDUCTION_SOURCE: "f1acb5bd6169037ceba1eadb7f79d4834251add06e0e4e8f8f36dee07eeea1b6",
     PERIOD_REPLAY_SOURCE: "e0b2a0f4b28a2f3ee8974a083f9ba5851a7d5ca93d5ec01d0c53c2957d7ddaf8",
     INITIAL_CONDITIONS_SOURCE: "e42242a7962096e1a547f89cde6a9296795199ab4d697602303d7cd41864ba03",
     RESULT_SOURCE: "41ba792c461462519285e304c0f9b2c099038e4ce7af98d522d2299c6b0f136c",
@@ -723,7 +723,7 @@ _SOURCE_SEALS = {
     ADDITIONAL_TARGETS_SOURCE: "527fca517dab41a952ee8e090985bbfcca92787a1e754e36b40cf7220d2f40d3",
     SIMULATION_RANDOM_SOURCE: "5a175ca1b9e3127f13640b68b8d44d0059382fe92be2cd5ea86b778e71e9bc83",
     FOLD_ZERO_SAFE_SOURCE: "f5555202874e514a33026a5e0d8a96fa153dcd378468316927fb88f355765650",
-    SOLUTION_CONTRACT_SOURCE: "36a40976bff855d6362a5da51acc24de15b9ace3221d75416bf06f28f97e9213",
+    SOLUTION_CONTRACT_SOURCE: "a740362950315197e445ed6aa630f7ca3cfb19121f682f48b3e5d0dbdcab70df",
     GRIDS_INIT_SOURCE: "a3b489f06a70dc3604b6d46f7e085a3b2fd7747b5788855c4c9859a0c6341f50",
     GRID_BASE_SOURCE: "2d9c7f1a0827f3ca172417a2ee2bf60b15c9ccb3dcedf3a94fb502e2d57538de",
     GRID_COORDINATES_SOURCE: "b4e39028df9514ac4f2195d6f2136fb299d7f96c2884938ef46b0c3d02cdd91c",
@@ -738,7 +738,7 @@ _SOURCE_SEALS = {
     LCM_GRIDS_SOURCE: "57b867bbd70fa18c5cd60ab0fc497a6bc97b27e9e1fae9b1bec4622905dc2c46",
     LCM_PROCESSES_SOURCE: "eec5874e2002b939e1ad71b879767ebb19335d443fd19d420051b5d06e25d0b3",
     LCM_STATE_CONDITIONED_SOURCE: "3b349165b0375a10a66a5ad30293db33e93ba162bb1b54f4ee87f5c1233eff39",
-    VARIABLES_SOURCE: "4d3af3a20b38ab845a0ab4ab2d2b94f0a0fb513a16739fe390bc0aaa8d751c81",
+    VARIABLES_SOURCE: "7b592669cfc52c73cd60ad8c99283afa8d1423d513ebdce0a9a9d0643b6f416a",
     PARAMS_REGIME_TEMPLATE_SOURCE: "0696450dc2341d324839bc0ea79ed68f44a79715e096a2365bb752ed640be08e",
     PARAMS_PROCESSING_SOURCE: "82f7e6fc5fd5a76580863bd0ae9a0557334e08d6b01664adbe7f3a41d0b0baa8",
     DTYPES_SOURCE: "ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e",
@@ -1377,7 +1377,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         {
             "expected_V_rank": "7944916abf7c4b89b63a34d9aaac4fdf65c646c965e25aa97d1d515511903cb0",
             "placed_V_sharding": "bf2c28418678d833fae79f1120e88813990becc8a7546f3c026437f22ee71657",
-            "_get_regime_V_shapes_and_shardings": "fef0f2821bbdc7dd70500afdc6eea561bebee69299d147bd0416e04e3ecec6df",
+            "_get_regime_V_shapes_and_shardings": "30c8bbf38868ae27b1e3221f90076766412a2f9c68bd3fe61dd79fa5640d2eed",
             "_build_V_arr_template": "3993fddabfb684c28fe8cd206cf9bfe4e15ba3405f4b2eb6770fdc066707a4a7",
         },
     ),
@@ -1683,7 +1683,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_retire_donated_inputs": "ff1b0273fd17d883c364a49fc2213c01866749b4193087ee14981eb7ef33c7a2",
             "_prepare_abstract_program": "2f3a20edca6c8ca0d763c056095d5f6297fa1addcf7c88ea6ec7893c99891fd9",
             "_build_continuation_templates": "b3765df3aff5ce90e1e1ec0996542e5435a791c12a354478b4706db06f136f87",
-            "_iter_edge_topologies": "b931c4dee8b798a8027d7ad33ec9c08041a587be4a52be84c2bd44d6b213da5e",
+            "_iter_edge_topologies": "e5e064209504e126ef22e9e80735b92c03b83fbdc1f2f2dd91658fae2b43af02",
             "_build_base_state_action_spaces": "340c1c8b39df60a192fa65767301998d8814b59425fff1b8066d7ea1fca58aa2",
             "_resolve_output_layouts_and_lowering_keys": "64a637443b524c48690e0f82881327edbc0ee1df35eb45e7bd41d3395a5c792c",
             "_build_structural_blueprint": "5623fa26a7ec770333d571ee4462247f010a48d25ebc45cdecae9940a341de50",
@@ -2104,12 +2104,12 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     ENGINE_SOURCE: (
-        "3456587486a4579135f1cec762993cf12e75ddb2e1e8fc5b2e4205aa5e1c1e2c",
+        "5125004b6d86a9393ea11c2783d63bf206c28e57e15e7f8872e24eed29c5cdf2",
         {
             "SolutionPhase.resolve_process_grids": "de534eca96e60602ff4d9b91790574e60481525558536c81f34994d6420a6f1b",
             "SolutionPhase.state_action_space": "321ff4244b55e4646115ed05991ed9e96a078f8bf23c2abd0ad883f8113714e2",
-            "resolve_phase_process_grids": "a6dca84b74f23a6da762881b14a9f3b0a59d4f710b3d085835174d767be0fbe9",
-            "phase_state_action_space": "f2c0fd48c478178d77d4b336deed5c6fad3e89ed207a93ce4575c3777e6eca53",
+            "resolve_phase_process_grids": "8290ffbd53876513f3f4e44af809dc7b76c4a33e32b272e4e6f1f6aefb54c7ab",
+            "phase_state_action_space": "7f3daa3879d55de47d830d8a09bf8424c415661306f87687ca4f3925dd8caae9",
         },
     ),
     EAGER_STAGE_SOURCE: (
@@ -2298,7 +2298,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         {
             "GridSearch.build_period_kernels": "06de33ce98404f75f2220df42e2c34ae02fc30e8572daaedc5713199ef7c4ceb",
             "grid_search_query_inputs": "b2c3fd432d0dcb33909ff8f8bca4c259b7ed040e8fead9056841cf55713e9843",
-            "_action_partition_mesh": "b4eaa38eea6defef2c03da749722113987f3ddb4c9784d06f7326c609c7ad2a6",
+            "_action_partition_mesh": "4ead8287ec14fe7225e4679497fe6ec792664bfdc894a0e0f53d814595c91165",
             "_classify_action_streaming": "4b287486e7a515e4298a1a28a25bab6d7b03a80c37a0a6397dd6e22c95371bdd",
             "_select_action_width_keyword": "0455f52bf08a99412f4143fe22f26c999f6364df77200c93955746c666f07977",
             "_select_cell_width_keyword": "4153e15d4509c2d0e8a10acee35e0fe513f0762ae24214437c95374a61910416",
@@ -2486,7 +2486,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     NBEGM_SOURCE: (
-        "03a607f31b8f0cef4c1af75e27ec7f98f6f97a73240527787caf5b9e4aef431e",
+        "a6134b1882cc4f3f049dda7a9ef23195ea83f185160f4187b818a2d98d302bcd",
         {
             "NBEGM.declare_continuation_reads": "ea8987c97521a0c4afbf7133bf7cbb3a5f2e50d26072b29f2a2e0653a105d6bc",
             "_with_ride_marginal_reads": "af935cd359b0cc2782a0600ba79ab77565902330a6a4250c634c7d36bc0ad6ea",
@@ -2562,7 +2562,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/egm/carry.py": (
-        "3a79e09b2c373e9089f60232fb11564376d9afba0413c09c294012c1567a5bd0",
+        "22e9cc048d27833b2d402ffeac90f68ac7ad34766927dc355b0025fd8db4b8dd",
         {
             "_flatten_egm_carry": "b36ac086dbbde15cf0bf8f8e5cf5e51cbce2401f69f2af4e5cd132fde28a6485",
             "_flatten_egm_carry_with_keys": "f478b105b591fd2e9e9f4ec908449168ccfc79171ac71907faaef8ccdb2d653a",
@@ -2578,7 +2578,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "stack_egm_carries": "103ccd95ef146e589ec7a6e4d3e8c370b34a1dc7829f7c68c46a166971f01226",
             "_stack_carry_leaf": "bd942af42fbbdb501ba4a8b82ae990595433bcf886357b4b43e83b84790be882",
             "build_template_egm_carry": "37e5525d42d54838c5e9ab8f5abde9413e2f7293569078e308a4c52fff7c2b56",
-            "shard_carry_template": "a45c92011b334b5a5beb87b518c483ae5dca0cace28c5ca85b034dac59a1c896",
+            "shard_carry_template": "f7589a430ee70380b193366d5912d505a2d9bed09c6d6e70f0ab95bf9f58ed0e",
             "_place_carry_leaf": "af1020056df0b11e5b6b54c924118b0b3bffe3e1d78076100f7018192df143c8",
             "_place_carry_template_on_one_device": "0b6efbc87fc119adecd7665d79fe2467233157c52054386fac5a87b23df346b5",
             "EGMCarry.query_data_for_transport": "fe8fc8051cbdd12a51d77956620780e3dd1d84fc8253a7c192e9a2e355335ef6",
@@ -2815,19 +2815,19 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/egm/step.py": (
-        "d55c2e8c220063c2167963c0e25a2e55e1b256f6b181647c937d330080cf3549",
+        "a0ffff404602b3318614879ea91f230eaac19e93d12d6b55ec1cfa4f366feb66",
         {
             "_ComboFeasibility.__call__": "d8ffbdd52d9047ad741b40aab720cc2faf28afa3f511e6d0d29f762300628f2f",
-            "_EGMStep.__call__": "4c2a39f60ceb76ea3a8973465808045cfb17867c51d9826044c78831c4fa8c64",
+            "_EGMStep.__call__": "ce5fad810218570e8dfda37965b5eee96ad17efedeb087e90158769850033cfc",
             "_SolveOneComboOverAxes.__call__": "7cd8c2f2876b9ad97d046173c4f4e60a8a068a57cb7e5e58f723c900f6c678b1",
             "_build_feasibility_function": "2621108c657fc3ee12c69982943c2c5c04686b6ed5ac7e542d669b8269dacfc0",
-            "_build_kernel_pieces": "3916f2b5972dcaf06a27253ce4c178537b6748a28610f271e9999d0f30a73d28",
-            "_get_egm_step": "04f96b92b0b7112a7f111502edc7f249d0c8571cb51c248814e574a759a16c3f",
+            "_build_kernel_pieces": "d0d08456bae5da5ac57cfe2f8a7a8b05e9d258d4306b4bc8eb19abf476ce71f7",
+            "_get_egm_step": "d3ff44aa7d630b58e6625ac2bd24c0784cf75c42e4af38431273978bcc2d8ca1",
             "_map_combo_product": "db73dc1648073ff752e4c590a3918d84df7293421a425defc2e5f0ea4df23f44",
             "_publish_conditional_combo": "86c88db3d97293271ee6055c552226f2d29b58a3a4f7753cb96640272fb7a2b3",
             "_publish_conditional_product": "d66404ef73c7c1e44f4d064d039361271ca4c044921b97e22ef1f9d68fe4d0a3",
             "_reorder_combo_axes": "9334736bd28f1af3c2307b6ea45e5ad00414b805ad51a59d5cb4a65e182cd4ae",
-            "build_egm_step_functions": "6dbaafbf70886e486c8e910a1c82c91c1cc30f7180a5763654501317a8ed85b6",
+            "build_egm_step_functions": "3787c30dd2c3707e629c26ae90350d9e37305afc4074dc8c9282a237debcd22e",
             "compute_egm_carry_length": "d6cc18bc3e4b3bd293d89485fd3436875bc9c81b384f2a9333a56008a0cc780c",
             "_at_one_splayed_combo": "daa4d90049688f1f34585188c45155ab6629774de4141a50b89f5b6d0bd06ddf",
         },
@@ -4492,6 +4492,11 @@ def _engine_state_action_space_errors(tree: ast.Module) -> list[str]:
     """Pin action publication and replacement to full, order-preserving mappings."""
     errors: list[str] = []
     try:
+        _, discrete_names = _method_definition(
+            tree=tree,
+            class_name="StateActionSpace",
+            method_name="discrete_action_names",
+        )
         _, action_names = _method_definition(
             tree=tree, class_name="StateActionSpace", method_name="action_names"
         )
@@ -4508,8 +4513,22 @@ def _engine_state_action_space_errors(tree: ast.Module) -> list[str]:
         return [f"state-action space: {error}"]
     property_methods = (
         (
+            discrete_names,
+            (
+                "return tuple(name for name in self.state_and_discrete_action_names "
+                "if name in self.discrete_actions)"
+            ),
+        ),
+        (
             action_names,
-            "return tuple(self.discrete_actions) + tuple(self.continuous_actions)",
+            (
+                "names = self.discrete_action_names + self.continuous_action_names\n"
+                "if (len(names) != len(self.discrete_actions) + len(self.continuous_actions) "
+                "or set(self.continuous_action_names) != self.continuous_actions.keys() "
+                "or len(set(names)) != len(names)):\n"
+                '    raise ValueError("The action layout must name every action once.")\n'
+                "return names"
+            ),
         ),
         (
             actions,
@@ -4519,7 +4538,10 @@ def _engine_state_action_space_errors(tree: ast.Module) -> list[str]:
                 ")"
             ),
         ),
-        (shapes, "return tuple(len(grid) for grid in self.actions.values())"),
+        (
+            shapes,
+            "actions = self.actions\nreturn tuple(len(actions[name]) for name in self.action_names)",
+        ),
     )
     for node, expected_body in property_methods:
         if (
@@ -16172,8 +16194,8 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             "path": ENGINE_SOURCE,
             "source": replace_once(
                 source=engine_source,
-                old="return tuple(self.discrete_actions) + tuple(self.continuous_actions)",
-                new="return tuple(self.continuous_actions) + tuple(self.discrete_actions)",
+                old="names = self.discrete_action_names + self.continuous_action_names",
+                new="names = self.continuous_action_names + self.discrete_action_names",
                 label="state-action metadata order",
             ),
         },

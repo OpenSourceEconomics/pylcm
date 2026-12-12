@@ -133,14 +133,17 @@ class Variables(Mapping[StateOrActionName, VariableInfo]):
     """States + actions of a regime, with pre-computed name-tuple views.
 
     Mapping access by variable name returns the per-variable `VariableInfo`.
-    Named accessors return tuples of names in iteration order. Use
-    `_lcm.variables.from_regime` to construct from a regime; pass `info`
-    directly only when names are already in the desired order.
+    Named accessors follow the explicit variable layout. Use
+    `_lcm.variables.from_regime` to construct from a regime; supply both
+    the metadata and the layout when constructing directly.
 
     """
 
     info: frozendict[StateOrActionName, VariableInfo]
     """Immutable mapping of variable name to its `VariableInfo`."""
+
+    order: tuple[StateOrActionName, ...]
+    """Canonical sequence of all states and actions."""
 
     state_names: tuple[StateOrActionName, ...] = dataclasses.field(init=False)
     """Names of variables with kind='state'."""
@@ -173,7 +176,9 @@ class Variables(Mapping[StateOrActionName, VariableInfo]):
     """Names of variables with `is_process=True`."""
 
     def __post_init__(self) -> None:
-        items = tuple(self.info.items())  # noqa: MOR002 - the variable info table declares the order
+        if len(self.order) != len(self.info) or set(self.order) != self.info.keys():
+            raise ValueError("The variable layout must name every variable once.")
+        items = tuple((name, self.info[name]) for name in self.order)
         object.__setattr__(
             self,
             "state_names",
@@ -239,7 +244,7 @@ class Variables(Mapping[StateOrActionName, VariableInfo]):
         return self.info[key]
 
     def __iter__(self) -> Iterator[StateOrActionName]:
-        return iter(self.info)
+        return iter(self.order)
 
     def __len__(self) -> int:
         return len(self.info)
@@ -282,15 +287,36 @@ class StateActionSpace:
     state_and_discrete_action_names: tuple[StateOrActionName, ...]
     """Names of states and discrete actions in variable info table order."""
 
+    continuous_action_names: tuple[ActionName, ...] = ()
+    """Continuous actions in variable order, after the discrete action axes."""
+
+    @property
+    def discrete_action_names(self) -> tuple[ActionName, ...]:
+        """Return the discrete actions in variable order."""
+        return tuple(
+            name
+            for name in self.state_and_discrete_action_names
+            if name in self.discrete_actions
+        )
+
     @property
     def state_names(self) -> tuple[StateName, ...]:
         """Tuple with names of all state variables."""
-        return tuple(self.states)
+        return tuple(
+            name for name in self.state_and_discrete_action_names if name in self.states
+        )
 
     @property
     def action_names(self) -> tuple[ActionName, ...]:
         """Tuple with names of all action variables."""
-        return tuple(self.discrete_actions) + tuple(self.continuous_actions)
+        names = self.discrete_action_names + self.continuous_action_names
+        if (
+            len(names) != len(self.discrete_actions) + len(self.continuous_actions)
+            or set(self.continuous_action_names) != self.continuous_actions.keys()
+            or len(set(names)) != len(names)
+        ):
+            raise ValueError("The action layout must name every action once.")
+        return names
 
     @property
     def actions(
@@ -302,7 +328,8 @@ class StateActionSpace:
     @property
     def actions_grid_shapes(self) -> tuple[int, ...]:
         """Tuple of action grid sizes."""
-        return tuple(len(grid) for grid in self.actions.values())
+        actions = self.actions
+        return tuple(len(actions[name]) for name in self.action_names)
 
     def replace(
         self,
@@ -730,6 +757,7 @@ def resolve_phase_process_grids(
         if required is None:
             devices = phase.placed_devices()
             plan = _build_regime_sharding(
+                state_order=phase._base_state_action_space.state_names,  # noqa: SLF001 - shared phase-support data contract
                 grids=phase.grids,
                 sharded_state_names=phase.sharded_state_names,
                 devices=devices,
@@ -839,6 +867,7 @@ def phase_state_action_space(
         else dict(phase._base_state_action_space.continuous_actions)  # noqa: SLF001 - shared phase-support data contract
     )
     distributed_states = _distribute_states_to_devices(
+        state_order=phase._base_state_action_space.state_names,  # noqa: SLF001 - shared phase-support data contract
         states=frozendict(new_states),
         grids=phase.grids,
         sharded_state_names=phase.sharded_state_names,
@@ -1633,7 +1662,7 @@ def placed_devices_for_ids(
     if not wanted:
         return devices
     _fail_if_a_device_id_is_not_visible(
-        submesh_device_ids=wanted, visible_ids=tuple(by_id)
+        submesh_device_ids=wanted, visible_ids=tuple(device.id for device in devices)
     )
     return tuple(by_id[device_id] for device_id in wanted)
 
@@ -1664,6 +1693,7 @@ def _fail_if_a_device_id_is_not_visible(
 
 def _build_regime_sharding(
     *,
+    state_order: tuple[StateName, ...],
     grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     devices: tuple[jax.Device, ...],
@@ -1685,11 +1715,12 @@ def _build_regime_sharding(
       equal to the state name; the grid's axis is split into `n_devices`
       chunks. Requires `n_points % n_devices == 0`.
     - more than one: build a multi-axis mesh whose axes are the grid sizes
-      in iteration order, axis names equal to the state names; each state's
+      in state order, axis names equal to the state names; each state's
       axis is scattered one element per device. Requires
       `prod(grid_sizes) == n_devices` so every device is used exactly once.
 
     Args:
+        state_order: State axes of the value array.
         grids: Immutable mapping of state and action names to their grids.
         sharded_state_names: Explicit state names assigned a device axis.
         devices: Tuple of the devices the placement assigned to this regime;
@@ -1701,7 +1732,7 @@ def _build_regime_sharding(
         actions are not partitioned.
 
     """
-    state_names = tuple(name for name in grids if name in sharded_state_names)
+    state_names = tuple(name for name in state_order if name in sharded_state_names)
     if not state_names and action_partitions == 1:
         return None
     if len(devices) % action_partitions != 0:
@@ -1787,21 +1818,22 @@ class _TemplateLeafPlacement:
 def place_template_on_regime_devices[Template](
     *,
     template: Template,
+    state_order: tuple[StateName, ...],
     grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
-    states: Mapping[StateName, FloatND | IntND],
+    states: frozendict[StateName, FloatND | IntND],
     submesh_device_ids: tuple[int, ...],
     action_partitions: int = 1,
 ) -> Template:
     """Place a continuation pytree using the regime's stored-value layout."""
     devices = placed_devices_for_ids(submesh_device_ids=submesh_device_ids)
     plan = _build_regime_sharding(
+        state_order=state_order,
         grids=grids,
         sharded_state_names=sharded_state_names,
         devices=devices,
         action_partitions=action_partitions,
     )
-    state_order = tuple(states)
     replicated = (
         jax.sharding.make_single_device_sharding(devices[0])
         if plan is None
@@ -1847,6 +1879,7 @@ def _fail_if_template_is_misplaced(
 def _distribute_states_to_devices(
     *,
     states: frozendict[StateName, FloatND | IntND],
+    state_order: tuple[StateName, ...],
     grids: frozendict[StateOrActionName, Grid],
     sharded_state_names: frozenset[StateName],
     devices: tuple[jax.Device, ...],
@@ -1860,6 +1893,7 @@ def _distribute_states_to_devices(
 
     Args:
         states: Immutable mapping of state names to their 1-D arrays.
+        state_order: State axes of the value array.
         grids: Immutable mapping of state and action names to their grids.
         sharded_state_names: Explicit state names assigned a device axis.
         devices: Tuple of the devices the placement assigned to this regime.
@@ -1871,6 +1905,7 @@ def _distribute_states_to_devices(
 
     """
     sharding_plan = _build_regime_sharding(
+        state_order=state_order,
         grids=grids,
         sharded_state_names=sharded_state_names,
         devices=devices,
