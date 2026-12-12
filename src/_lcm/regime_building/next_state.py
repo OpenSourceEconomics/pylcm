@@ -37,6 +37,7 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.state_conditioned import StateConditioned
@@ -122,10 +123,13 @@ def get_next_state_function_for_simulation(
     """
     per_target_funcs: dict[RegimeName, Callable[..., dict[str, FloatND | IntND]]] = {}
     for target_regime_name, bundle in transitions.items():
+        plan = transition_plans[target_regime_name]
         # Sampling retains original zero slots and their cumulative-sum order.
         original_weights = {
             lottery.weight_name: lottery.original_layout.probabilities
-            for lottery in transition_plans[target_regime_name].lotteries.values()
+            for lottery in values_in_order(
+                mapping=plan.lotteries, names=plan.lottery_order
+            )
             if lottery.original_layout is not None
         }
         extended = _extend_bundle_for_simulation(
@@ -136,16 +140,13 @@ def get_next_state_function_for_simulation(
         )
         for name in supplied_states:
             next_name = f"next_{name}"
-            if next_name not in transition_plans[target_regime_name].lotteries:
+            if next_name not in plan.lotteries:
                 continue
             grid = all_grids[target_regime_name].get(name)
             annotation = (
                 "DiscreteState"
                 if isinstance(grid, DiscreteGrid)
-                or transition_plans[target_regime_name]
-                .lotteries[next_name]
-                .node_annotation
-                == "DiscreteState"
+                or plan.lotteries[next_name].node_annotation == "DiscreteState"
                 else "ContinuousState"
             )
             extended[next_name] = _GivenNextState(
@@ -158,10 +159,7 @@ def get_next_state_function_for_simulation(
             )
         per_target_funcs[target_regime_name] = concatenate_functions(
             functions=dict(extended) | dict(functions) | original_weights,
-            targets=[
-                output.next_state_name
-                for output in transition_plans[target_regime_name].outputs.values()  # noqa: MOR002 - dags returns the outputs keyed by name
-            ],
+            targets=[plan.outputs[name].next_state_name for name in plan.output_order],
             return_type="dict",
             enforce_signature=False,
             set_annotations=True,
@@ -217,41 +215,12 @@ def get_next_stochastic_weights_function(
         Function that computes the weights for the next stochastic states.
 
     """
-    return _get_next_weights_function(
-        regime_name=regime_name,
-        functions=functions,
-        transitions=transitions,
-        transition_plans=transition_plans,
-        select=_is_lottery,
-    )
-
-
-def _get_next_weights_function(
-    *,
-    regime_name: RegimeName,
-    functions: EconFunctionsMapping,
-    transitions: frozendict[TransitionFunctionName, TransitionFunction],
-    transition_plans: TargetTransitionPlans,
-    select: Callable[..., bool],
-) -> Callable[..., dict[str, FloatND | IntND]]:
-    """Build the DAG producing one kind of target-qualified weight vector.
-
-    Args:
-        regime_name: Name of the regime that the transitions target.
-        functions: Immutable mapping of auxiliary functions of the model.
-        transitions: Transitions to the target regime.
-        transition_plans: Immutable mapping of target regime names to their
-            transition laws.
-        select: Predicate picking the laws whose weights to build.
-
-    Returns:
-        Function that computes the selected weight vectors.
-
-    """
+    plan = transition_plans[regime_name]
+    # Contraction requests one draw at a time from the full target plan.
     targets = [
-        f"weight_{regime_name}__{func_name}"
-        for func_name in transitions  # noqa: MOR002 - dags returns the weights keyed by name
-        if select(plans=transition_plans, target=regime_name, name=func_name)
+        plan.lotteries[name].weight_name
+        for name in plan.lottery_order
+        if name in transitions
     ]
     # A weight law may read another transition's `next_<state>` output within the
     # same target's DAG -- the supported transition-reads-transition composition
@@ -273,9 +242,7 @@ def _get_next_weights_function(
     #   pricing a conditional joint kernel the product-of-marginals form cannot
     #   represent.
     available_transitions = {
-        name: func
-        for name, func in transitions.items()
-        if not transition_plans[regime_name].is_lottery(name)
+        name: func for name, func in transitions.items() if not plan.is_lottery(name)
     }
     return concatenate_functions(
         functions=dict(available_transitions) | dict(functions),
@@ -284,13 +251,6 @@ def _get_next_weights_function(
         enforce_signature=False,
         set_annotations=True,
     )
-
-
-def _is_lottery(
-    *, plans: TargetTransitionPlans, target: RegimeName, name: TransitionFunctionName
-) -> bool:
-    """Whether `name` is a stochastic law of `target`."""
-    return plans[target].is_lottery(name)
 
 
 def _extend_bundle_for_simulation(
@@ -325,10 +285,8 @@ def _extend_bundle_for_simulation(
     """
     plan = transition_plans[target_regime_name]
     extended: dict[TransitionFunctionName, Callable[..., ArrayTree]] = dict(bundle)
-    for next_state_name in bundle:
-        lottery = plan.lotteries.get(next_state_name)
-        if lottery is None:
-            continue
+    for next_state_name in plan.lottery_order:
+        lottery = plan.lotteries[next_state_name]
         if lottery.continuous_draw is not None:
             extended[next_state_name] = _create_iid_next_func(
                 qname=qname_from_tree_path((target_regime_name, next_state_name)),

@@ -980,19 +980,15 @@ def _build_off_grid_cell(
         bound_periods=bound_periods,
     )
     plan = transition_plans[target]
-    lotteries = tuple(plan.lotteries)
-    support_names = frozendict(
-        {
-            name: lottery.support_provider_name
-            for name, lottery in plan.lotteries.items()
-            if lottery.support_provider_name is not None
-        }
+    lotteries = plan.lottery_order
+    support_names = tuple(
+        provider
+        for name in lotteries
+        if (provider := plan.lotteries[name].support_provider_name) is not None
     )
     raw_reader = _OffGridNode(
         states=states,
-        lotteries=tuple(
-            (name, lottery.weight_name) for name, lottery in plan.lotteries.items()
-        ),
+        lotteries=tuple((name, plan.lotteries[name].weight_name) for name in lotteries),
     )
     resolution = _get_interpolator_resolving_draws(
         next_V_interpolator=raw_reader,
@@ -1003,7 +999,8 @@ def _build_off_grid_cell(
         node_values=frozendict({}),
         support_provider_names=frozendict(
             {
-                name: support_names.get(name, f"__off_grid_nodes_{name}")
+                name: plan.lotteries[name].support_provider_name
+                or f"__off_grid_nodes_{name}"
                 for name in lotteries
             }
         ),
@@ -1020,7 +1017,7 @@ def _build_off_grid_cell(
     next_inputs = get_next_state_function_for_solution(
         transitions=bundle,
         functions=functions,
-        targets=[*lotteries, *support_names.values()],
+        targets=[*lotteries, *support_names],
     )
     weights = get_next_stochastic_weights_function(
         regime_name=target,

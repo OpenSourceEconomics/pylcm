@@ -543,12 +543,15 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
     root = Path(__file__).resolve().parents[2]
     script = textwrap.dedent("""
         import json
+        from dataclasses import replace
+        from unittest.mock import patch
         from typing import Any
         import jax.numpy as jnp
         from lcm import (
             AgeGrid, JointTransition, LinSpacedGrid, Model, Regime, categorical,
         )
         from lcm.typing import FloatND, ScalarInt
+        from _lcm import transition_checks
         from _lcm.regime_building import Q_and_F
 
         @categorical(ordered=False)
@@ -588,7 +591,7 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
             return result
         Q_and_F._build_target_continuation = observe
         try:
-            Model(
+            model = Model(
                 edges={'source': {'target': 0}},
                 regimes={
                     'source': Regime(
@@ -611,6 +614,27 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
             )
         finally:
             Q_and_F._build_target_continuation = original
+        assert observed, 'The model must construct a target continuation'
+        phase = model._regimes['source'].solution
+        plan = phase.transition_plans['target']
+        reversed_lotteries = frozendict({
+            name: plan.lotteries[name] for name in reversed(plan.lottery_order)
+        })
+        assert tuple(reversed_lotteries) != plan.lottery_order
+        functions, constraints = phase.feasibility_pools_by_period[0]
+        with patch.object(
+            transition_checks, 'productmap', wraps=transition_checks.productmap
+        ) as product:
+            transition_checks._build_off_grid_cell(
+                functions=functions, constraints=constraints,
+                bundle=phase.transitions['target'],
+                transition_plans=frozendict({
+                    'target': replace(plan, lotteries=reversed_lotteries)
+                }),
+                target='target', law=phase.compute_regime_transition_probs,
+                states=('g', 'a', 'b'),
+            )
+            observed.append(list(product.call_args.kwargs['variables']))
         print('LOTTERY_AXES=' + json.dumps(observed))
     """)
     pixi = shutil.which("pixi")
@@ -645,7 +669,7 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
     ]
     assert len(lines) == 1, completed.stdout
     observed = json.loads(lines[0].removeprefix("LOTTERY_AXES="))
-    assert observed, "The public model must construct a target continuation"
+    assert len(observed) >= 2, "Both continuation and off-grid axes are required"
     assert all(order == ["gamma", "alpha", "beta"] for order in observed), (
         written_order,
         hash_seed,
