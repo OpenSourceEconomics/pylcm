@@ -54,12 +54,12 @@ def _make_model_and_params(
     wealth_n_points: int,
     consumption_n_points: int,
     solver: str = "brute_force",
-    factored: bool = True,
+    factored: bool = False,
 ):
     """Build the taste-shock retirement model and its parameters.
 
-    The `"brute_force"` variant is solved by `FactoredGridSearch` where the revision
-    has it; `factored=False` keeps its `GridSearch` regimes.
+    `factored` solves the `"brute_force"` variant's grid-search regimes with
+    `FactoredGridSearch` instead of `GridSearch`.
 
     The `"dcegm"` solver variant is the same economic model in the DC-EGM
     contract: the wealth transition consumes the post-decision savings, the
@@ -220,8 +220,8 @@ def _make_model_and_params(
     dead = Regime(
         functions={"utility": lambda: 0.0},
     )
-
     regimes = {"working_life": working_life, "retirement": retirement, "dead": dead}
+
     model = Model(
         edges={
             "working_life": Transition(
@@ -240,13 +240,9 @@ def _make_model_and_params(
                 law=retirement_law,
             ),
         },
-        # DC-EGM keeps its regimes; the grid-search variant is solved by
-        # FactoredGridSearch where the revision has it.
-        regimes=_gpu_mem.with_lottery_contraction(regimes)
-        if solver == "dcegm" or not factored
-        else _gpu_mem.with_factored_grid_search(
-            _gpu_mem.with_lottery_contraction(regimes)
-        ),
+        regimes=_gpu_mem.with_factored_grid_search(regimes)
+        if factored
+        else _gpu_mem.with_lottery_contraction(regimes),
         ages=ages,
         regime_id_class=RegimeId,
         initial_nodes={40: "working_life"},
@@ -296,11 +292,13 @@ class IskhakovEtAl2017Solve:
     # separate ASV-native time_execution/peakmem_execution benchmarks.
     version = "3"
     timeout = 600
+    factored = False
 
     def _build(self) -> None:
         self.model, self.model_params = _make_model_and_params(
             wealth_n_points=_SOLVE_WEALTH_N_POINTS,
             consumption_n_points=_SOLVE_CONSUMPTION_N_POINTS,
+            factored=self.factored,
         )
 
     def setup_for_gpu_measurement(self) -> None:
@@ -344,6 +342,21 @@ class IskhakovEtAl2017Solve:
         return measurements["compilation_time"]
 
     track_compilation_time.unit = "seconds"
+
+
+class IskhakovEtAl2017SolveFactored(_gpu_mem.FactoredSolve, IskhakovEtAl2017Solve):
+    """`IskhakovEtAl2017Solve` with `FactoredGridSearch`: the solve only."""
+
+    version = "1"
+
+    def setup_cache(self) -> dict[str, float | list[float]] | None:
+        if not _gpu_mem.has_factored_grid_search():
+            return None
+        return _gpu_mem.measure_combined_with_warm_samples(
+            bench_module="benchmarks.asv.bench_iskhakov_et_al_2017",
+            bench_class="IskhakovEtAl2017SolveFactored",
+            warm_samples=_WARM_SAMPLES,
+        )
 
 
 class IskhakovEtAl2017SolveGpuPeakMem(_gpu_mem.GpuPeakMem):
