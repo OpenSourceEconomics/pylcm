@@ -11,6 +11,7 @@ from lcm.solvers import (
     NBEGM,
     NEGM,
     NNBEGM,
+    FactoredGridSearch,
     FiniteOuterGrid,
     GridSearch,
     Solver,
@@ -89,6 +90,7 @@ def default_solvers() -> Mapping[str, Solver]:
     grid = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
     return {
         "GridSearch": GridSearch(),
+        "FactoredGridSearch": FactoredGridSearch(),
         "EGM": EGM(savings_grid=grid),
         "DCEGM": DCEGM(savings_grid=grid),
         "NBEGM": NBEGM(savings_grid=grid),

@@ -515,10 +515,12 @@ the projected state, so a projection that is meaningless when the composition ac
 unavailable cannot reach user functions there.
 
 The composition action uses each queried regime's declared `GridSearch` solver, whether
-the regime is evaluated at a point or tabulated for stored reads. Endogenous-grid query
-reconstruction is not implemented. Query admission also refuses invariant or co-mapped
-state layouts, action partitioning, stored Full-value references and runtime-bound query
-status adapters.
+the regime is evaluated at a point or tabulated for stored reads. A regime solved by
+[`FactoredGridSearch`](solvers.md) evaluates its destinations' problems as factored
+programs of its own instead; see that solver for the rules it lowers. Endogenous-grid
+query reconstruction is not implemented. Query admission also refuses invariant or
+co-mapped state layouts, action partitioning, stored Full-value references and
+runtime-bound query status adapters.
 
 Collective current-IID decisions select one common action and route the decision on the
 composition at each node, then integrate each member's selected value. Stored values
