@@ -2414,7 +2414,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     "Current IID replay does not cover grouped agent rows."
                 )
             current_iid_keys = prepare_current_iid_keys(
-                plan=regime.simulation.current_iid_draw_plan,
+                names=frozenset(regime.simulation.current_iid_draw_plan.physical_names),
                 key=key,
                 period=period,
                 agent_slice=agent_slice,
@@ -2456,9 +2456,11 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         keys=current_iid_keys,
                         overrides=gather_current_iid_overrides(
                             bank=current_iid_overrides,
-                            names=()
+                            names=frozenset()
                             if regime.simulation.current_iid_draw_plan is None
-                            else regime.simulation.current_iid_draw_plan.physical_names,
+                            else frozenset(
+                                regime.simulation.current_iid_draw_plan.physical_names
+                            ),
                             period=period,
                             agent_slice=agent_slice,
                         ),

@@ -227,10 +227,22 @@ def test_block_major_values_equal_the_period_major_values_bitwise(
     model, params = _workload(name=workload, schedule=_BLOCK_MAJOR)
     reference, _ = _workload(name=workload, schedule=_PERIOD_MAJOR)
 
-    _assert_value_bytes_equal(
-        got=_solution(model=model, params=params).values,
-        want=_solution(model=reference, params=params).values,
-    )
+    blocked = _solution(model=model, params=params)
+    standard = _solution(model=reference, params=params)
+    for result in (blocked, standard):
+        expected = tuple(
+            (step, name)
+            for step in range(model.n_steps)
+            for name in result.metadata.regime_names
+            if (step, name) in result.metadata.value_schemas
+        )
+        assert (
+            tuple(
+                (step, name) for step in result.values for name in result.values[step]
+            )
+            == expected
+        )
+    _assert_value_bytes_equal(got=blocked.values, want=standard.values)
 
 
 @pytest.mark.parametrize("workload", ["independent_types", "sector_typed_terminal"])

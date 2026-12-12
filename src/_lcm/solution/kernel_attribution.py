@@ -49,7 +49,7 @@ def log_executed_kernel(
     period: int,
     ages: TimeAxis,
     state_action_space: StateActionSpace,
-    core_keys: tuple[str, ...],
+    core_keys: frozenset[str],
     logger: logging.Logger,
 ) -> None:
     """Log the identity and branch width of one regime-period about to run.

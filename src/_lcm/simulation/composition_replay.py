@@ -8,7 +8,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.current_iid import CurrentIIDDrawFrame, CurrentIIDDrawPlan
+from _lcm.current_iid import CurrentIIDDrawFrame
 from _lcm.engine import Regime
 from _lcm.execution.core_program import CoreBuildContext
 from _lcm.execution.value_transfer import ValueArtifactKind
@@ -107,9 +107,12 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         raise ExecutionPlanningError(
             "Current composition action innovations do not cover grouped agent rows."
         )
+    names = frozenset(
+        shock for binding in bindings.values() for shock in binding.group.order
+    )
     keys = (
         prepare_current_iid_keys(
-            plan=CurrentIIDDrawPlan(bindings=bindings),
+            names=names,
             key=key,
             period=period,
             agent_slice=agent_slice,
@@ -122,9 +125,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     taste_banks = {}
     overrides = gather_current_iid_overrides(
         bank=current_iid_overrides,
-        names=tuple(
-            shock for binding in bindings.values() for shock in binding.group.shocks
-        ),
+        names=names,
         period=period,
         agent_slice=agent_slice,
     )

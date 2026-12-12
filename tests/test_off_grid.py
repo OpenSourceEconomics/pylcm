@@ -1054,7 +1054,7 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
                 phase=source.solution,
                 target="terminal",
                 law=law,
-                points={"wealth": grid.to_jax()},
+                points=frozendict({"wealth": grid.to_jax()}),
                 target_axes=frozendict(dict(axes) | {"z": node_scale * axes["z"]}),
                 period=0,
                 flat_params=params,

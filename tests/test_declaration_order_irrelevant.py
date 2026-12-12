@@ -118,7 +118,7 @@ def _three_shocks_model() -> Model:
                 },
                 functions={"utility": _log_utility},
                 constraints={"affordable": _affordable},
-                shocks=("income_risk", "return_risk", "windfall_risk"),
+                shocks=("windfall_risk", "return_risk", "income_risk"),
             ),
             "dead": Regime(states={"wealth": wealth}, functions={"utility": _bequest}),
         },
@@ -145,6 +145,21 @@ def _three_shocks_model() -> Model:
         initial_nodes={0: "alive"},
         edges={"alive": {"alive": (0, 1), "dead": 2}},
     )
+
+
+def test_current_shock_axes_follow_the_regime_then_each_group() -> None:
+    """Group and column declarations fix the solve and replay layout."""
+    model = build_permuted(factory=_three_shocks_model, order=reversed_order)
+    regime = model._regimes["alive"]
+    plan = regime.solution.current_iid_plans[0]
+    draw = regime.simulation.current_iid_draw_plan
+    assert plan is not None
+    assert draw is not None
+    groups = tuple(name for name, _, _ in plan.bindings)
+    assert groups == model.user_regimes["alive"].shocks
+    expected = ("windfall", "excess_return", "income", "bonus")
+    assert plan.physical_names == frozenset(expected)
+    assert draw.physical_names == expected
 
 
 def _many_actions_model() -> Model:

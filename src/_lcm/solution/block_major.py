@@ -418,6 +418,8 @@ class RetainedComponentValues:
         state_name: StateName,
         codes: tuple[int, ...],
         layouts: frozendict[_Coordinate, ValueLayout],
+        regime_names: tuple[RegimeName, ...],
+        n_steps: int,
         budget_bytes: int | None,
         archive: BlockedSolutionArchive | None = None,
     ) -> None:
@@ -429,8 +431,15 @@ class RetainedComponentValues:
         self._coverage = ComponentCoverage(
             state_name=state_name, codes=codes, entries=frozenset(layouts)
         )
-        self._layouts = frozendict(layouts)
-        self._coordinates: tuple[_Coordinate, ...] = ()
+        self._layouts = layouts
+        self._coordinates = tuple(
+            (step, name)
+            for step in range(n_steps)
+            for name in regime_names
+            if (step, name) in layouts
+        )
+        if len(self._coordinates) != len(layouts):
+            raise ExecutionPlanningError("The model must cover every value layout.")
         self._budget_bytes = budget_bytes
         # A block is a NumPy array, or a pinned host array when the solve kept
         # its values with host storage.
@@ -458,11 +467,7 @@ class RetainedComponentValues:
 
     @property
     def coordinates(self) -> tuple[_Coordinate, ...]:
-        """Return every solved coordinate in the order the solve published it.
-
-        Every component publishes in the same order, the period-major loop's,
-        which the first retained component records.
-        """
+        """Return solved coordinates by time step, then regime id."""
         return self._coordinates
 
     def retain(self, *, code: int, blocks: _ComponentBlocks) -> None:
@@ -481,9 +486,9 @@ class RetainedComponentValues:
         # memory; those copies are the blocks. Device values are copied here.
         wait_for_host_copies(
             copies=tuple(
-                (period, regime, block)
-                for (period, regime), block in flat.items()
-                if is_host_value(block)
+                (period, regime, flat[period, regime])
+                for period, regime in self._coordinates
+                if is_host_value(flat[period, regime])
             )
         )
         copied: dict[_Coordinate, np.ndarray | jax.Array] = {
@@ -502,21 +507,23 @@ class RetainedComponentValues:
                         archive=self._archive,
                         code=code,
                         coordinate=coordinate,
-                        block=block,
+                        block=copied[coordinate],
                     )
-                    for coordinate, block in copied.items()
+                    for coordinate in self._coordinates
                 }
             )
         )
         self._keep(code=code, coverage=coverage, host=host)
         if self._archive is not None:
             self._archive.mark_code_written(code=code)
-        if not self._coordinates:
-            self._coordinates = tuple(flat)
         delete_blocks(blocks=blocks)
 
     def retain_host(
-        self, *, code: int, blocks: frozendict[_Coordinate, np.ndarray]
+        self,
+        *,
+        code: int,
+        blocks: frozendict[_Coordinate, np.ndarray],
+        coordinates: tuple[_Coordinate, ...],
     ) -> None:
         """Retain one component's host blocks, listed in the solve's publication order.
 
@@ -526,22 +533,18 @@ class RetainedComponentValues:
         Raises:
             ExecutionPlanningError: The code is not one of the state's or is
                 already covered, the blocks cover other coordinates than the
-                solved domain or list them in another order than the codes
-                retained before, or a block does not have the component shape.
+                solved domain or list them outside publication order, or a block
+                does not have the component shape.
 
         """
         coverage = self._coverage.with_code(code=code, entries=frozenset(blocks))
-        coordinates = tuple(blocks)
-        if self._coordinates and coordinates != self._coordinates:
+        if coordinates != self._coordinates:
             msg = (
                 f"Component {code} lists its values in the order "
-                f"{coordinates!r}, not the order {self._coordinates!r} of the "
-                "codes retained before it."
+                f"{coordinates!r}, expected {self._coordinates!r}."
             )
             raise ExecutionPlanningError(msg)
         self._keep(code=code, coverage=coverage, host=blocks)
-        if not self._coordinates:
-            self._coordinates = coordinates
 
     def _write_block(
         self,
@@ -897,6 +900,8 @@ class ComponentSchedule:
     def __init__(
         self,
         *,
+        regime_names: tuple[RegimeName, ...],
+        n_steps: int,
         regimes: frozendict[RegimeName, Regime],
         state_name: StateName,
         flat_params: FlatParams,
@@ -912,6 +917,8 @@ class ComponentSchedule:
 
         Args:
             regimes: The canonical regimes.
+            regime_names: The regimes in order of their ids.
+            n_steps: Number of steps on the model's time axis.
             state_name: The blocked state.
             flat_params: The solve's parameters, which complete runtime grids.
             device_ids: The model's device ids, ascending.
@@ -959,6 +966,8 @@ class ComponentSchedule:
         self._feasibility_warnings: FeasibilityWarnings = {}
         self._unflushed_codes: list[int] = []
         self._retained = RetainedComponentValues(
+            regime_names=regime_names,
+            n_steps=n_steps,
             state_name=state_name,
             codes=tuple(component.code for component in every_component),
             layouts=value_layouts(

@@ -128,14 +128,26 @@ class CurrentIIDDrawFrame(NamedTuple):
 class CurrentIIDDrawPlan:
     """Bind one fresh physical realization to one native agent decision."""
 
-    bindings: Mapping[ShockGroupName, ShockBinding]
+    group_order: tuple[ShockGroupName, ...]
+    """Current groups in the order declared by the regime."""
+
+    bindings: frozendict[ShockGroupName, ShockBinding]
     """Phase-specific law/helper bindings, preserving complete joint groups."""
+
+    def __post_init__(self) -> None:
+        if (
+            len(self.group_order) != len(self.bindings)
+            or set(self.group_order) != self.bindings.keys()
+        ):
+            raise ValueError("The draw order must name each bound group exactly once.")
 
     @property
     def physical_names(self) -> tuple[ShockName, ...]:
         """Return named physical outputs in the declared joint column order."""
         return tuple(
-            name for binding in self.bindings.values() for name in binding.group.shocks
+            name
+            for group in self.group_order
+            for name in self.bindings[group].group.order
         )
 
     @property
@@ -170,7 +182,8 @@ class CurrentIIDDrawPlan:
         source_inputs = {}
         recovery_error = {}
         valid = jnp.asarray(a=True, dtype=jnp.bool_)
-        for name, binding in self.bindings.items():
+        for name in self.group_order:
+            binding = self.bindings[name]
             supplied = group_params.get(name, {})
             params = cast(
                 "Mapping[ReferenceName, LawInput]",
@@ -184,7 +197,7 @@ class CurrentIIDDrawPlan:
                 shock: _draw_base_value(
                     key=keys[shock], uniform=isinstance(law, Uniform | Discrete)
                 )
-                for shock, law in binding.group.shocks.items()
+                for shock, law in binding.group.ordered_laws
             }
             baseline = {
                 shock: held_bases.get(shock, value)
@@ -453,7 +466,8 @@ class CurrentIIDPlan:
     def create(
         cls,
         *,
-        bindings: Mapping[ShockGroupName, ShockBinding],
+        bindings: frozendict[ShockGroupName, ShockBinding],
+        group_order: tuple[ShockGroupName, ...],
         age: Fraction | int,
         coordinate_kind: Literal["age", "period"],
     ) -> Self | None:
@@ -463,15 +477,20 @@ class CurrentIIDPlan:
         resolved = tuple(
             (
                 name,
-                binding,
-                binding.group.resolve_nodes(
+                bindings[name],
+                bindings[name].group.resolve_nodes(
                     group_name=name,
                     age=age,
                     coordinate_kind=coordinate_kind,
                 ),
             )
-            for name, binding in sorted(bindings.items())
+            for name in group_order
+            if name in bindings
         )
+        if len(resolved) != len(bindings) or len(set(group_order)) != len(group_order):
+            raise ValueError(
+                "The regime must name each bound shock group exactly once."
+            )
         return cls(
             bindings=resolved,
             indices=(
@@ -508,7 +527,7 @@ class CurrentIIDPlan:
     def physical_names(self) -> frozenset[ShockName]:
         """Return inputs bound by the physical law rather than by parameters."""
         return frozenset(
-            name for _, binding, _ in self.bindings for name in binding.group.shocks
+            name for _, binding, _ in self.bindings for name in binding.group.order
         )
 
     @property
@@ -573,7 +592,7 @@ class CurrentIIDPlan:
         indices: IntND,
         observation: CurrentIIDDrawFrame | None = None,
         observed: frozenset[ShockName] = frozenset(),
-        source_bindings: Mapping[ShockGroupName, ShockBinding] = frozendict({}),
+        source_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     ) -> tuple[CurrentIIDDrawFrame, FloatND]:
         """Project original hidden rows while fixing admitted physical information.
 

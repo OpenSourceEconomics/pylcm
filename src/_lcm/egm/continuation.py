@@ -2054,8 +2054,8 @@ def _accumulate_ez_partials_block(
 
 def euler_draw_nodes(
     *, read: _ChildRead, combo_pool: EconFunctionKwargs
-) -> frozendict[TransitionFunctionName, FloatND | IntND]:
-    """Node values of each draw the child's Euler-state law reads.
+) -> tuple[tuple[TransitionFunctionName, FloatND | IntND], ...]:
+    """Node values in carried-state order followed by local lottery order.
 
     A draw of a stochastic state the child carries takes that state's nodes; a
     draw local to the edge takes its support, evaluated under `combo_pool`. A law
@@ -2077,7 +2077,11 @@ def euler_draw_nodes(
                 read.local_draw_names, read.local_support_keys, strict=True
             )
         }
-    return frozendict({name: nodes[name] for name in sorted(read.euler_draw_names)})
+    return tuple(
+        (name, nodes[name])
+        for name in _draw_axis_names(read=read)
+        if name in read.euler_draw_names
+    )
 
 
 def child_resources_params(

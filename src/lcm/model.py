@@ -3149,6 +3149,8 @@ class Model:
         selection = active_component_selection()
         schedule = ComponentSchedule(
             regimes=self._regimes,
+            regime_names=self._regime_names_by_id,
+            n_steps=self.n_steps,
             state_name=state_name,
             flat_params=flat_params,
             device_ids=self._execution.device_ids,

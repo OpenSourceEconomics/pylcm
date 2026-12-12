@@ -567,7 +567,7 @@ def _entry_overrides(
         positions = np.flatnonzero(periods == period)
         gathered = gather_current_iid_overrides(
             bank=bank,
-            names=names,
+            names=frozenset(names),
             period=int(period),
             agent_slice=AgentRows(rows=np.asarray(indices)[positions]),
         )

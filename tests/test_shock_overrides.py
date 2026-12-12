@@ -39,18 +39,21 @@ def _plan(*, group: sh.ShockGroup) -> CurrentIIDDrawPlan:
         group=group, states=frozenset(), functions=frozendict()
     )
     return CurrentIIDDrawPlan(
-        bindings={
-            "risk": ShockBinding(
-                group=group,
-                state_inputs=frozenset(),
-                state_domains=frozendict(),
-                categorical_domains=frozendict(),
-                functions=frozendict(),
-                params_template=params_template,
-                param_roles=param_roles,
-                callable_parameters=callable_parameters,
-            )
-        }
+        group_order=("risk",),
+        bindings=frozendict(
+            {
+                "risk": ShockBinding(
+                    group=group,
+                    state_inputs=frozenset(),
+                    state_domains=frozendict(),
+                    categorical_domains=frozendict(),
+                    functions=frozendict(),
+                    params_template=params_template,
+                    param_roles=param_roles,
+                    callable_parameters=callable_parameters,
+                )
+            }
+        ),
     )
 
 

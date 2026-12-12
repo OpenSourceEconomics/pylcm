@@ -569,7 +569,8 @@ def test_scalar_query_prices_hidden_frame_without_hindsight(*, observed: bool) -
     plan = target.context.current_iid_plans[0]
     assert plan is not None
     draw = CurrentIIDDrawPlan(
-        bindings={name: binding for name, binding, _ in plan.bindings}
+        group_order=tuple(name for name, _, _ in plan.bindings),
+        bindings=frozendict({name: binding for name, binding, _ in plan.bindings}),
     )
     arguments = scalar.arguments(
         context=CoreBuildContext(

@@ -7,7 +7,6 @@ name when the builder flattens the rows into named arguments.
 """
 
 import dataclasses
-from collections.abc import Iterable
 
 from _lcm.continuation import ContinuationSpec
 from _lcm.execution.core_program import CoreProgram, CorePrograms, ValueRead
@@ -108,21 +107,21 @@ def published_continuation_template(
 def published_continuation_templates(
     *,
     continuation_specs: frozendict[RegimeName, ContinuationSpec],
-    targets: Iterable[RegimeName],
-) -> frozendict[RegimeName, ContinuationReader]:
-    """Return the published payload of each target that has one, in name order.
+    targets: tuple[RegimeName, ...],
+) -> tuple[tuple[RegimeName, ContinuationReader], ...]:
+    """Return published payloads in the caller's target order.
 
     Which leaves a target publishes is a fact about the target alone, so a
     solver resolves the templates once and re-addresses them per period.
     """
-    resolved: dict[RegimeName, ContinuationReader] = {}
-    for target in sorted(targets):
+    resolved: list[tuple[RegimeName, ContinuationReader]] = []
+    for target in targets:
         template = published_continuation_template(
             continuation_specs=continuation_specs, target=target
         )
         if template is not None:
-            resolved[target] = template
-    return frozendict(resolved)
+            resolved.append((target, template))
+    return tuple(resolved)
 
 
 def rekeyed_value_reads(

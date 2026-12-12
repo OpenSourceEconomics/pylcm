@@ -7317,7 +7317,8 @@ def _cliff_targets_for_pool(
     next_states = read.next_state_func(
         **pool, **{post_decision_name: jnp.asarray(0.0, dtype=dtype)}
     )
-    law_draws = euler_draw_nodes(read=read, combo_pool=pool)
+    draw_nodes = euler_draw_nodes(read=read, combo_pool=pool)
+    law_draws = frozendict(draw_nodes)
     # Per carry axis: a fixed row index, or the name of the node axis supplying it.
     row: list[IntND | str] = []
     node_axes: dict[str, IntND] = {}
@@ -7352,9 +7353,7 @@ def _cliff_targets_for_pool(
             row.append(f"segment_{name}")
         else:
             row.append(lower)
-    local_draws = {
-        name: values for name, values in law_draws.items() if name not in node_axes
-    }
+    extra_draws = tuple(name for name, _ in draw_nodes if name not in node_axes)
     if breakpoints.ndim != len(row) + 1:
         msg = (
             f"The child carry publishes breakpoints of shape {breakpoints.shape}, "
@@ -7378,10 +7377,10 @@ def _cliff_targets_for_pool(
             dtype=dtype,
         )
 
-    axes = {**node_axes, **local_draws}
-    if not axes:
+    names = (*(axis for axis in row if isinstance(axis, str)), *extra_draws)
+    if not names:
         return targets_at(frozendict({}))
-    names = tuple(axes)
+    axes = {**law_draws, **node_axes}
     mesh = jnp.meshgrid(*values_in_order(mapping=axes, names=names), indexing="ij")
     flat = key_by_names(names=names, values=(grid.ravel() for grid in mesh))
     return jax.vmap(targets_at)(flat).reshape(-1)
@@ -11411,11 +11410,19 @@ def _nbegm_current_predicates(
 ) -> tuple[Callable[..., BoolND], ...]:
     """Retain existing route predicates independently of their budget proof."""
     proved = () if bound is None else bound.declaration_names
-    evaluated = tuple(
-        predicate
-        for name, predicate in context.constraints.items()
-        if name not in proved and name != DCEGM_BUDGET_CONSTRAINT_NAME
+    remaining = set(context.constraints).difference(
+        proved, {DCEGM_BUDGET_CONSTRAINT_NAME}
     )
+    predicates = []
+    if context.constraint_plan is not None:
+        for entry in context.constraint_plan.entries:
+            if entry.constraint_name in remaining:
+                predicates.append(context.constraints[entry.constraint_name])
+                remaining.remove(entry.constraint_name)
+    if remaining:
+        msg = f"NBEGM predicates missing from the constraint plan: {remaining!r}."
+        raise RegimeInitializationError(msg)
+    evaluated = tuple(predicates)
     model = context.nbegm_source_query_model or (context.nbegm_query_models or {}).get(
         context.regime_name
     )

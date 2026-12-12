@@ -379,6 +379,7 @@ class _KernelRunKwargs(TypedDict):
 
 
 class _DispatchKwargs(_KernelRunKwargs):
+    program_order: tuple[str, ...]
     value_template: FloatND
     regime: backward_induction.Regime
     regime_name: RegimeName

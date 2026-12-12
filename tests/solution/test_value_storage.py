@@ -1205,6 +1205,7 @@ def _host_store(*, budget_bytes: int | None) -> ValueStore:
                 for period in range(3)
             }
         ),
+        coordinates=tuple((step, "a") for step in range(3)),
         host_budget_bytes=budget_bytes,
     )
 

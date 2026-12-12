@@ -638,7 +638,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     error,
                 )
                 regimes = _narrow_native_closure(regimes=regimes, error=error)
+    regime_order = _by_regime_id(regimes=regimes)
     compiled_functions = compiled_programs.executables
+    program_keys_by_cell = _program_keys_by_cell(triples=compiled_programs.order)
     replay_dispatches = {
         (regime_name, step)
         for (regime_name, step, _core_name), metadata in (
@@ -870,12 +872,13 @@ def solve(  # noqa: C901, PLR0912, PLR0915
 
                 # Regimes whose device sets are disjoint share a wave and dispatch
                 # back to back, which is what a submesh placement buys; regimes
-                # sharing a device keep one unit per wave, in declaration order.
+                # sharing a device keep one unit per wave, in regime id order.
                 waves = plan_period_waves(
                     nodes=tuple(
                         ScheduledNode(period=step, regime=regime_name, program=core_key)
-                        for regime_name in active_regimes
-                        for core_key in compiled_functions[(regime_name, step)]
+                        for regime_name in regime_order
+                        if regime_name in active_regimes
+                        for core_key in program_keys_by_cell[(regime_name, step)]
                     ),
                     device_sets=frozendict(
                         {
@@ -923,6 +926,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                             registry=buffer_registry,
                         )
                         output, _blocked = _run_dispatch_unit(
+                            program_order=unit.programs,
                             value_template=input_templates.next_regime_to_V_arr[
                                 regime_name
                             ],
@@ -1034,6 +1038,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                         # program on the template's placement; it is asserted
                         # here, never re-placed.
                         V_arr = _publish_kernel_value(
+                            program_order=unit.programs,
                             value=V_arr,
                             compiled_cores=compiled_functions[(regime_name, step)],
                             assembled_template=input_templates.next_regime_to_V_arr[
@@ -1489,7 +1494,7 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     in_flight_host_copies = tuple(
                         (step, regime_name, array)
                         for period_mapping in (solution, simulation_policies)
-                        for regime_name, stored in period_mapping.get(
+                        for regime_name, stored in period_mapping.get(  # noqa: MOR002 - wait for every outstanding host copy
                             step, frozendict({})
                         ).items()
                         for array in jax.tree.leaves(stored)
@@ -1722,7 +1727,7 @@ def _run_period_kernel(
         period=period,
         ages=ages,
         state_action_space=state_action_space,
-        core_keys=tuple(compiled_cores),
+        core_keys=frozenset(compiled_cores),
         logger=logger,
     )
 
@@ -1807,6 +1812,7 @@ def _run_dispatch_unit(
     regime_name: RegimeName,
     period: int,
     compiled_cores: frozendict[str, PlannedCore],
+    program_order: tuple[str, ...],
     capture_target: PeriodCaptureTarget | None,
     run_kernel: Callable[..., KernelOutput],
 ) -> tuple[KernelOutput, bool]:
@@ -1828,7 +1834,7 @@ def _run_dispatch_unit(
     """
     graph = core_program_graph(kernel=regime.solution.period_kernels[period])
     bound = tuple(
-        name for name in compiled_cores if graph[name].invariant_binding is not None
+        name for name in program_order if graph[name].invariant_binding is not None
     )
     if not bound:
         return (
@@ -2427,6 +2433,7 @@ def _publish_kernel_value(
     *,
     value: FloatND,
     compiled_cores: frozendict[str, PlannedCore],
+    program_order: tuple[str, ...],
     assembled_template: ValueTemplate | None = None,
 ) -> FloatND:
     """Publish a period value after asserting its planned placement.
@@ -2446,27 +2453,28 @@ def _publish_kernel_value(
     re-placed here. Continuation rolling keeps its independent placement repair,
     which is a different producer/consumer boundary.
     """
-    planned = tuple(
-        core for core in compiled_cores.values() if isinstance(core, PlannedCore)
-    )
-    if len(planned) != len(compiled_cores):
+    if compiled_cores.keys() != set(program_order):
+        raise ValueError("The program order must cover the compiled cores.")
+    if not all(isinstance(core, PlannedCore) for core in compiled_cores.values()):
         unplanned = tuple(
             name
-            for name, core in compiled_cores.items()
-            if not isinstance(core, PlannedCore)
+            for name in program_order
+            if not isinstance(compiled_cores[name], PlannedCore)
         )
         msg = (
             "A period value can be published only through a PlannedCore; "
             f"{unplanned!r} carry no resolved layout."
         )
         raise TypeError(msg)
-    if not planned:
+    if not program_order:
         msg = "A period dispatched no compiled core, so it publishes no value."
         raise ValueError(msg)
     if assembled_template is not None:
         _assert_assembled_value_layout(value=value, template=assembled_template)
         return value
-    assert_value_leaf_layout(value=value, layout=planned[0].layout)
+    assert_value_leaf_layout(
+        value=value, layout=compiled_cores[program_order[0]].layout
+    )
     return value
 
 
@@ -2697,7 +2705,7 @@ def _iter_edge_topologies(
                     process_grid_resolver=process_grid_resolver,
                 ).states
                 target_shapes[target_name] = tuple(
-                    len(v) for v in target_states.values()
+                    len(target_states[name]) for name in target.solution.state_names
                 )
                 devices = placed_devices_for_ids(
                     submesh_device_ids=target.solution.submesh_device_ids,
@@ -2710,7 +2718,7 @@ def _iter_edge_topologies(
                         devices=devices,
                         action_partitions=target.solution.action_partitions,
                     ),
-                    state_order=tuple(target_states),
+                    state_order=target.solution.state_names,
                     devices=devices,
                 )
             shape = target_shapes[target_name]
@@ -2812,8 +2820,8 @@ def _drain_V_arr_shards(
     """
     array_leaves = tuple(
         array
-        for regime_mapping in solution.values()
-        for array in regime_mapping.values()
+        for regime_mapping in solution.values()  # noqa: MOR002 - drain every period independently
+        for array in regime_mapping.values()  # noqa: MOR002 - each array is awaited independently
         # A value written to disk is no longer an array in flight.
         if isinstance(array, jax.Array)
     )
@@ -2843,6 +2851,7 @@ class _ProgramExecutionMetadata:
 class _CompiledPrograms:
     """Executable graph plus the metadata liveness reads through the same seam."""
 
+    order: tuple[_CoreTriple, ...]
     executables: frozendict[tuple[RegimeName, int], frozendict[str, PlannedCore]]
     metadata: frozendict[_CoreTriple, _ProgramExecutionMetadata]
 
@@ -3357,6 +3366,11 @@ def _unique_value_artifacts(
     return tuple(dict.fromkeys(artifacts))
 
 
+def _by_regime_id(*, regimes: frozendict[RegimeName, Regime]) -> tuple[RegimeName, ...]:
+    """Order a solve or its active subset by model id."""
+    return tuple(sorted(regimes, key=lambda name: regimes[name].regime_id))
+
+
 def _retained_solution_artifacts(
     *,
     regimes: frozendict[RegimeName, Regime],
@@ -3382,8 +3396,8 @@ def _retained_solution_artifacts(
             period=period,
             regime=regime_name,
         )
-        for regime_name, regime in regimes.items()
-        for period in regime.active_periods
+        for regime_name in _by_regime_id(regimes=regimes)
+        for period in regimes[regime_name].active_periods
     )
     return values + _retained_continuation_leaves(
         regimes=regimes, persistable_artifact_refs=persistable_artifact_refs
@@ -3480,15 +3494,17 @@ def _folded_edge_keys_at_period(
     """
     return tuple(
         (source_name, target_name)
-        for source_name, source in regimes.items()
-        for target_name, edge in source.gated_edges.items()
+        for source_name in _by_regime_id(regimes=regimes)
+        for target_name in sorted(
+            regimes[source_name].gated_edges, key=lambda name: regimes[name].regime_id
+        )
         if edge_may_fold_at_period(
-            edge=edge,
+            edge=regimes[source_name].gated_edges[target_name],
             source_name=source_name,
             fold_period=period,
             solved_regimes=solved_regimes,
             source_reads_wbar=source_reads_folded_wbar(
-                source_active_periods=source.active_periods,
+                source_active_periods=regimes[source_name].active_periods,
                 fold_period=period,
             ),
         )
@@ -3566,6 +3582,7 @@ def _regime_retains_replay(*, regime: Regime, retain_replay: bool) -> bool:
 
 def _resident_inventory_by_triple(
     *,
+    order: tuple[_CoreTriple, ...],
     regimes: frozendict[RegimeName, Regime],
     ledger: PlannedInputLiveness,
     templates: SolveInputMappings[ValueTemplate],
@@ -3595,7 +3612,7 @@ def _resident_inventory_by_triple(
     Sizes come from the solve-lifetime templates, which are period-invariant,
     so an artifact of any period finds the template of what it names.
     """
-    program_keys_by_cell = _program_keys_by_cell(triples=program_metadata)
+    program_keys_by_cell = _program_keys_by_cell(triples=order)
     footprints = _artifact_footprints(ledger=ledger, templates=templates)
     device_ids_by_regime = frozendict(
         {
@@ -4020,7 +4037,7 @@ def _internal_leaf_bytes(*, leaf: jax.ShapeDtypeStruct) -> int:
 
 
 def _program_keys_by_cell(
-    *, triples: Iterable[_CoreTriple]
+    *, triples: tuple[_CoreTriple, ...]
 ) -> frozendict[tuple[RegimeName, int], tuple[str, ...]]:
     """Group core keys by regime-period cell, in producer order."""
     cells: dict[tuple[RegimeName, int], list[str]] = {}
@@ -4078,7 +4095,8 @@ def _scheduled_waves(
     waves = plan_period_waves(
         nodes=tuple(
             ScheduledNode(period=period, regime=regime_name, program=core_key)
-            for regime_name in active
+            for regime_name in _by_regime_id(regimes=regimes)
+            if regime_name in active
             for core_key in program_keys_by_cell[(regime_name, period)]
         ),
         device_sets=frozendict(
@@ -4114,7 +4132,7 @@ def _scheduled_unit(
     """
     produced = tuple(
         artifact
-        for artifact in footprints
+        for artifact in footprints  # noqa: MOR002 - all outputs enter the live set together
         if artifact.kind is not ValueArtifactKind.GATED_CONTINUATION
         and artifact.period == unit.period
         and artifact.regime == unit.regime
@@ -4255,7 +4273,7 @@ def _compiler_reads_source(
 
 def _triples_within_budget(
     *,
-    candidates_by_triple: dict[_CoreTriple, list[_CoreCandidate]],
+    triples: tuple[_CoreTriple, ...],
     resident_bytes_by_triple: frozendict[_CoreTriple, int],
     budget_bytes: int | None,
 ) -> tuple[_CoreTriple, ...]:
@@ -4268,11 +4286,9 @@ def _triples_within_budget(
     with no compiled candidate of its own.
     """
     if budget_bytes is None:
-        return tuple(candidates_by_triple)
+        return triples
     return tuple(
-        triple
-        for triple in candidates_by_triple
-        if resident_bytes_by_triple[triple] < budget_bytes
+        triple for triple in triples if resident_bytes_by_triple[triple] < budget_bytes
     )
 
 
@@ -4485,6 +4501,7 @@ def _stored_values_note(
 
 def _host_storage_inventory(
     *,
+    order: tuple[_CoreTriple, ...],
     regimes: frozendict[RegimeName, Regime],
     program_metadata: frozendict[_CoreTriple, _ProgramExecutionMetadata],
     persistable_artifact_refs: frozenset[ArtifactRef],
@@ -4499,6 +4516,7 @@ def _host_storage_inventory(
     would fit under host storage; its own plan keeps every solved value.
     """
     inventory = _resident_inventory_by_triple(
+        order=order,
         regimes=regimes,
         ledger=_build_planned_input_liveness(
             regimes=regimes,
@@ -5134,6 +5152,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             for triple, program in selected_programs.items()
         }
         return _CompiledPrograms(
+            order=frontier.order,
             executables=_group_cores_by_regime_period(eager),
             metadata=_execution_metadata(programs=selected_programs),
             input_liveness=input_liveness,
@@ -5187,6 +5206,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             frozendict({})
             if budget_bytes is None
             else _resident_inventory_by_triple(
+                order=frontier.order,
                 regimes=regimes,
                 ledger=(
                     input_liveness
@@ -5237,6 +5257,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 host_storage_inventory = functools.cache(
                     functools.partial(
                         _host_storage_inventory,
+                        order=frontier.order,
                         regimes=regimes,
                         program_metadata=representative_metadata,
                         persistable_artifact_refs=persistable_artifact_refs,
@@ -5258,12 +5279,12 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 triple: 0
                 if budget_bytes is None
                 else resident_inventory[triple].resident_bytes()
-                for triple in candidates_by_triple
+                for triple in frontier.order
             }
         )
         if budget_bytes is not None:
             _fail_if_a_floor_fills_the_budget(
-                triples=tuple(candidates_by_triple),
+                triples=frontier.order,
                 resident_inventory=resident_inventory,
                 host_storage_inventory=host_storage_inventory,
                 budget_bytes=budget_bytes,
@@ -5280,7 +5301,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
     resident_bytes_by_candidate: dict[_CoreCandidate, int] = {}
     admission_keys: dict[_CoreCandidate, Hashable] = {}
     eligible = _triples_within_budget(
-        candidates_by_triple=candidates_by_triple,
+        triples=frontier.order,
         resident_bytes_by_triple=resident_bytes_by_triple,
         budget_bytes=budget_bytes,
     )
@@ -5301,7 +5322,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         )
     else:
         source = _RankedCandidateSource(
-            frontier=frontier, positions=dict.fromkeys(eligible, 0)
+            frontier=frontier, order=eligible, positions=dict.fromkeys(eligible, 0)
         )
     # The ranked walk passes over a width whose compile runs out of device memory
     # when the core has another width to offer; a width the configuration fixes,
@@ -5548,7 +5569,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             pending = source.advance()
             wave += 1
         if isinstance(source, _BoundedCandidateSource):
-            for triple in candidates_by_triple:
+            for triple in frontier.order:
                 source.report(triple=triple, logger=logger)
 
     with solve_phase(name="workspace_selection", logger=logger, call_id=call_id):
@@ -5571,7 +5592,8 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         # Budget refusals are collected across every core so the caller narrows
         # them all before one re-plan; any other planning error stays fatal.
         budget_refusals: list[_CellBudgetError] = []
-        for triple, candidates in candidates_by_triple.items():
+        for triple in frontier.order:
+            candidates = candidates_by_triple[triple]
             programs_by_width = {
                 candidate[1]: resolved_programs[candidate] for candidate in candidates
             }
@@ -5792,6 +5814,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         )
 
     return _CompiledPrograms(
+        order=frontier.order,
         executables=_group_cores_by_regime_period(selected_cores),
         capture_admission=frozendict(
             {cell: frozendict(records) for cell, records in capture_admission.items()}
@@ -6006,21 +6029,23 @@ def _materialised_gather_fusion(
         msg = "The compiled program has no HLO text to classify."
         raise UnrecognisedHloError(msg)
     verdicts = classify_reduce_fusions(text)
-    unknown = [
-        name
-        for name, verdict in verdicts.items()
-        if verdict is ReduceFusionVerdict.UNKNOWN
-    ]
-    materialised = next(
+    # Only the diagnostic needs a name. Report the first witness in the HLO.
+    materialised = min(
         (
             name
             for name, verdict in verdicts.items()
             if verdict is ReduceFusionVerdict.MATERIALISED_GATHER
         ),
-        None,
+        key=text.index,
+        default=None,
     )
+    unknown = {
+        name
+        for name, verdict in verdicts.items()
+        if verdict is ReduceFusionVerdict.UNKNOWN
+    }
     if materialised is None and unknown:
-        msg = f"reduce fusions {unknown!r} were not read completely"
+        msg = f"reduce fusions {sorted(unknown)!r} were not read completely"
         raise UnrecognisedHloError(msg)
     return materialised
 
@@ -6201,7 +6226,10 @@ def _bounded_candidate_source(
         selectors[triple] = selector
         proposals[triple] = cast("frozendict[str, int]", selector.propose())
     return _BoundedCandidateSource(
-        frontier=frontier, selectors=frozendict(selectors), proposals=proposals
+        frontier=frontier,
+        order=triples,
+        selectors=frozendict(selectors),
+        proposals=proposals,
     )
 
 
@@ -6260,6 +6288,7 @@ class _RankedCandidateSource:
     """
 
     frontier: _LazyCandidateFrontier
+    order: tuple[_CoreTriple, ...]
     positions: dict[_CoreTriple, int]
     """The rank each still-pending core is being offered."""
 
@@ -6269,7 +6298,7 @@ class _RankedCandidateSource:
 
     def pending(self) -> tuple[_CoreTriple, ...]:
         """Name the cores this wave evaluates, in their established order."""
-        return tuple(self.positions)
+        return tuple(triple for triple in self.order if triple in self.positions)
 
     def candidate(self, *, triple: _CoreTriple) -> _CoreCandidate:
         """Bind and return the candidate this core is being offered."""
@@ -6308,7 +6337,7 @@ class _RankedCandidateSource:
         """Open the next wave over the cores a refusal queued for it."""
         self.positions = self._queued
         self._queued = {}
-        return tuple(self.positions)
+        return self.pending()
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -6325,6 +6354,7 @@ class _BoundedCandidateSource:
     frontier: _LazyCandidateFrontier
     selectors: frozendict[_CoreTriple, BoundedWidthSelector | None]
     """The search of each core, or `None` for a core with one admissible width."""
+    order: tuple[_CoreTriple, ...]
     proposals: dict[_CoreTriple, frozendict[str, int]]
     """The width mapping each still-pending core is being offered."""
 
@@ -6336,7 +6366,7 @@ class _BoundedCandidateSource:
 
     def pending(self) -> tuple[_CoreTriple, ...]:
         """Name the cores this wave evaluates, in their established order."""
-        return tuple(self.proposals)
+        return tuple(triple for triple in self.order if triple in self.proposals)
 
     def candidate(self, *, triple: _CoreTriple) -> _CoreCandidate:
         """Bind and return the candidate for the width this core was offered."""
@@ -6393,7 +6423,7 @@ class _BoundedCandidateSource:
         """Open the next wave over the cores whose search proposed another width."""
         self.proposals = self._queued
         self._queued = {}
-        return tuple(self.proposals)
+        return self.pending()
 
     def selected(self, *, triple: _CoreTriple) -> frozendict[str, int] | None:
         """Return the widths this core's search kept, or `None` when it found none."""
@@ -7114,6 +7144,7 @@ class _LazyCandidateFrontier:
     ahead of it.
     """
 
+    order: tuple[_CoreTriple, ...]
     frontiers: frozendict[_CoreTriple, _CoreFrontier]
     candidates_by_triple: dict[_CoreTriple, list[_CoreCandidate]]
     frontier_lengths: frozendict[_CoreTriple, int]
@@ -7445,6 +7476,7 @@ class _StructuralBlueprint:
     supply afresh.
     """
 
+    order: tuple[_CoreTriple, ...]
     programs: frozendict[_CoreTriple, CoreProgram]
     """The declarations the recipe was resolved from, by their address.
 
@@ -7511,8 +7543,9 @@ def _build_structural_blueprint(
     family_width_candidates: dict[
         tuple[RegimeName, int, str], tuple[frozendict[str, int], ...]
     ] = {}
-    for (regime_name, period, core_key), declaration in ordered_programs.items():
-        triple = (regime_name, period, core_key)
+    for triple in ordered_programs:
+        regime_name, period, core_key = triple
+        declaration = all_programs[triple]
         regime = regimes[regime_name]
         if (regime_name, period) != current_cell:
             current_cell = (regime_name, period)
@@ -7639,8 +7672,8 @@ def _build_structural_blueprint(
         representatives.setdefault(candidate[0], resolved)
     # One derivation per program group, handed to both the liveness ledger and
     # the resident-bytes walk, so the two read the same declaration facts.
-    representative_metadata = _execution_metadata(programs=representatives)
     return _StructuralBlueprint(
+        order=ordered_programs,
         programs=frozendict(all_programs),
         layouts=frozendict(layouts),
         resolved_programs=frozendict(resolved_programs),
@@ -7650,7 +7683,7 @@ def _build_structural_blueprint(
         transfer_consumers=frozendict(
             {key: frozenset(triples) for key, triples in transfer_consumers.items()}
         ),
-        representative_metadata=representative_metadata,
+        representative_metadata=_execution_metadata(programs=representatives),
     )
 
 
@@ -7726,6 +7759,7 @@ def _bind_structural_blueprint(
         argument_keys=argument_keys,
     )
     frontier = _LazyCandidateFrontier(
+        order=blueprint.order,
         frontiers=blueprint.frontiers,
         candidates_by_triple=candidates_by_triple,
         frontier_lengths=blueprint.frontier_lengths,
@@ -8061,8 +8095,8 @@ def _programs_in_producer_order(
     *,
     all_programs: dict[_CoreTriple, CoreProgram],
     regimes: frozendict[RegimeName, Regime],
-) -> dict[_CoreTriple, CoreProgram]:
-    """Reorder the flat program map so producers precede their consumers.
+) -> tuple[_CoreTriple, ...]:
+    """Order the program keys so producers precede their consumers.
 
     Ordering is per regime-period graph, since internal outputs never cross one.
     The kernel's declared program order breaks ties, so a graph without internal
@@ -8071,17 +8105,20 @@ def _programs_in_producer_order(
     cells: dict[tuple[RegimeName, int], dict[str, CoreProgram]] = {}
     for (regime_name, period, core_key), program in all_programs.items():
         cells.setdefault((regime_name, period), {})[core_key] = program
-    ordered: dict[_CoreTriple, CoreProgram] = {}
-    for (regime_name, period), graph in cells.items():
+    ordered: list[_CoreTriple] = []
+    for regime_name, period in sorted(
+        cells, key=lambda cell: (regimes[cell[0]].regime_id, cell[1])
+    ):
+        graph = cells[regime_name, period]
         declared = core_program_order(
             kernel=regimes[regime_name].solution.period_kernels[period]
         )
-        for core_key in topological_program_order(
+        keys = topological_program_order(
             graph=frozendict(graph),
             order=tuple(name for name in declared if name in graph),
-        ):
-            ordered[(regime_name, period, core_key)] = graph[core_key]
-    return ordered
+        )
+        ordered.extend((regime_name, period, key) for key in keys)
+    return tuple(ordered)
 
 
 def _continuous_value_replica_required(

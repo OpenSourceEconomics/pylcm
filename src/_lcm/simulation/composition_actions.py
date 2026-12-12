@@ -138,6 +138,7 @@ def install_composition_simulation_queries(
                 current_iid_plans=frozendict(
                     {
                         period: CurrentIIDPlan.create(
+                            group_order=context.current_iid_draw_plan.group_order,
                             bindings=context.current_iid_draw_plan.bindings,
                             age=context.ages.exact_values[period],
                             coordinate_kind=coordinate_kind(context.ages),
@@ -219,7 +220,9 @@ def install_composition_simulation_queries(
     for owner, period in sorted(actors):
         queries = full_queries.get((owner, period))
         actor_queries = participating[owner, period]
-        draw = contexts[owner].current_iid_draw_plan or CurrentIIDDrawPlan(bindings={})
+        draw = contexts[owner].current_iid_draw_plan or CurrentIIDDrawPlan(
+            group_order=(), bindings=frozendict()
+        )
         uniform_bases = frozendict(
             {
                 name: isinstance(law, Uniform | Discrete)
@@ -295,12 +298,14 @@ def _query_draw(
 ) -> CurrentIIDDrawPlan:
     """Keep joint groups only when this actual policy demands their physical law."""
     information = queries.definitions[queries.root].read.policy_information
+    order = tuple(
+        name
+        for name in draw.group_order
+        if information & draw.bindings[name].group.shocks.keys()
+    )
     return CurrentIIDDrawPlan(
-        bindings={
-            name: binding
-            for name, binding in draw.bindings.items()
-            if information & binding.group.shocks.keys()
-        }
+        group_order=order,
+        bindings=frozendict({name: draw.bindings[name] for name in order}),
     )
 
 
@@ -309,7 +314,9 @@ def query_producing_bindings(
 ) -> frozendict[ShockGroupName, ShockBinding]:
     """Name actual frame producers, excluding hidden pricing quadrature."""
     root = queries.definitions[queries.root]
-    draw = root.context.current_iid_draw_plan or CurrentIIDDrawPlan(bindings={})
+    draw = root.context.current_iid_draw_plan or CurrentIIDDrawPlan(
+        group_order=(), bindings=frozendict()
+    )
     producing = dict(_query_draw(queries=queries, draw=draw).bindings)
     for group, producer in root.observation_sources.items():
         producing_draw = queries.definitions[producer].context.current_iid_draw_plan
@@ -723,7 +730,9 @@ def _produce_observed_group(
         )
     return _frame_output(
         frame=_realise_frame(
-            draw=CurrentIIDDrawPlan(bindings={group: binding}),
+            draw=CurrentIIDDrawPlan(
+                group_order=(group,), bindings=frozendict({group: binding})
+            ),
             keys=keys,
             group_params=group_params,
             arguments={

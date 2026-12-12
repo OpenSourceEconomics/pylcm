@@ -962,18 +962,21 @@ def _cell_program(
         return cached[1]
     override_kinds = kinds
     plan = CurrentIIDDrawPlan(
-        bindings={
-            group_name: ShockBinding(
-                group=group,
-                state_inputs=frozenset(),
-                state_domains=frozendict({}),
-                categorical_domains=frozendict({}),
-                functions=frozendict({}),
-                params_template=frozendict({}),
-                param_roles=frozendict({}),
-                callable_parameters=frozenset(),
-            )
-        }
+        group_order=(group_name,),
+        bindings=frozendict(
+            {
+                group_name: ShockBinding(
+                    group=group,
+                    state_inputs=frozenset(),
+                    state_domains=frozendict({}),
+                    categorical_domains=frozendict({}),
+                    functions=frozendict({}),
+                    params_template=frozendict({}),
+                    param_roles=frozendict({}),
+                    callable_parameters=frozenset(),
+                )
+            }
+        ),
     )
 
     # keyword-only-exempt: library-callback=jax.vmap

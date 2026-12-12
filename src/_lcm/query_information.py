@@ -402,7 +402,7 @@ def _batch_metadata(*, frame: CurrentIIDDrawFrame, size: int) -> CurrentIIDDrawF
 
 def _bindings(
     *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode], period: int
-) -> Mapping[ShockGroupName, ShockBinding]:
+) -> frozendict[ShockGroupName, ShockBinding]:
     plan = node.context.current_iid_plans.get(period)
     bindings = (
         {} if plan is None else {name: binding for name, binding, _ in plan.bindings}
@@ -415,7 +415,7 @@ def _bindings(
         bindings[group] = next(
             binding for name, binding, _ in target_plan.bindings if name == group
         )
-    return bindings
+    return frozendict(bindings)
 
 
 def _parent_sources(
@@ -1671,7 +1671,7 @@ class InformationQueryCell:
                     node.read.price_information
                     & (frozenset() if previous is None else previous.physical.keys())
                 ),
-                source_bindings={}
+                source_bindings=frozendict()
                 if parent is None
                 else _bindings(
                     node=self.definitions[parent],

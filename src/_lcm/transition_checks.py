@@ -176,7 +176,7 @@ _OFF_GRID_BLOCK_ROWS = 1 << 14
 # if large budgets ever need wider blocks.
 _OFF_GRID_MAX_BLOCK_ROWS = 1 << 22
 
-_NO_EXTRA_GRIDS: Mapping[StateOrActionName, FloatND | IntND] = frozendict({})
+_NO_EXTRA_GRIDS: frozendict[StateOrActionName, FloatND | IntND] = frozendict({})
 _NO_FUNCTIONS: EconFunctionsMapping = frozendict({})
 _NO_FUNCTION_PARAMS: FlatRegimeParams = frozendict({})
 _CURRENT_IID_ROW = "__off_grid_current_row"
@@ -251,7 +251,7 @@ class _OffGridCellInputs(TypedDict):
     bound_specs: NotRequired[tuple[PostDecisionBoundSpec, ...]]
     bound_periods: NotRequired[tuple[int, ...]]
     current_iid_plan: NotRequired[CurrentIIDPlan]
-    current_iid_bindings: NotRequired[Mapping[ShockGroupName, ShockBinding] | None]
+    current_iid_bindings: NotRequired[frozendict[ShockGroupName, ShockBinding] | None]
 
 
 type _RegimeProbabilityOutput = tuple[
@@ -658,10 +658,12 @@ def validate_off_grid_transitions(
                     axes = _state_action_space_for_period(
                         regime=regimes[target], base=base, period=step + 1
                     ).states
-                    points = {
-                        state: axes[state] if state in axes else grid.to_jax()
-                        for state, grid in grids.items()
-                    }
+                    points = frozendict(
+                        {
+                            state: axes[state] if state in axes else grid.to_jax()
+                            for state, grid in grids.items()
+                        }
+                    )
                     counts = _off_grid_target_counts(
                         regime=regime,
                         phase=phase,
@@ -744,8 +746,8 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     phase: SolutionPhase | SimulationPhase,
     target: RegimeName,
     law: RegimeTransitionFunction,
-    points: Mapping[StateName, Float1D],
-    target_axes: Mapping[StateName, FloatND | IntND],
+    points: frozendict[StateName, Float1D],
+    target_axes: frozendict[StateName, FloatND | IntND],
     period: int,
     flat_params: FlatParams,
     ages: TimeAxis,
@@ -895,7 +897,7 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
 
 def _off_grid_current_bindings(
     *, regime: Regime, phase: SolutionPhase | SimulationPhase
-) -> Mapping[ShockGroupName, ShockBinding] | None:
+) -> frozendict[ShockGroupName, ShockBinding] | None:
     """Use actual simulation laws on the model's exact-age solve support."""
     if phase is not regime.simulation:
         return None
@@ -933,7 +935,7 @@ def _build_unbudgeted_off_grid_count(
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     bound_periods: tuple[int, ...] = (),
     current_iid_plan: CurrentIIDPlan | None = None,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] | None = None,
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] | None = None,
 ) -> Callable[..., _OffGridOutput]:
     """Compile one cell's whole count, reused for as long as its owner keeps it."""
     return jax.jit(
@@ -970,7 +972,7 @@ def _build_off_grid_cell(
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     bound_periods: tuple[int, ...] = (),
     current_iid_plan: CurrentIIDPlan | None = None,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] | None = None,
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] | None = None,
 ) -> Callable[..., _OffGridOutput]:
     """Compose a model-owned cell while leaving all numerical nodes as operands."""
     feasibility = _get_feasibility(
@@ -2580,7 +2582,7 @@ def _consume_discrete_off_grid_cell(
     result: tuple[BoolND, Mapping[str, FloatND | IntND]],
     diagnostic_names: tuple[StateOrActionName, ...],
     law_grids: Mapping[StateOrActionName, FloatND | IntND],
-    source_grids: Mapping[StateOrActionName, Grid],
+    source_grids: frozendict[StateOrActionName, Grid],
 ) -> Mapping[str, int | float | str] | None:
     """Consume the wider witness without retaining device roots in the law loop."""
     with _own_transition_outputs(memory=memory, outputs=result):
@@ -2609,7 +2611,7 @@ def _consume_discrete_off_grid_flag(
 
 def _build_single_discrete_law(
     *,
-    transitions: Mapping[TransitionFunctionName, TransitionFunction],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     targets: tuple[TransitionFunctionName, ...],
     excluded: tuple[str, ...],
@@ -3096,11 +3098,12 @@ def validate_joint_transitions_all_periods(
                     plan = phase.transition_plans.get(target)
                     if plan is None:
                         continue
-                    joint_laws = {
-                        name: lottery
-                        for name, lottery in plan.lotteries.items()
-                        if lottery.lifetime is LotteryLifetime.TRANSITION_LOCAL
-                    }
+                    joint_laws = tuple(
+                        (name, plan.lotteries[name])
+                        for name in plan.lottery_order
+                        if plan.lotteries[name].lifetime
+                        is LotteryLifetime.TRANSITION_LOCAL
+                    )
                     if not joint_laws:
                         continue
                     weight_inputs = {
@@ -3192,8 +3195,8 @@ def _transition_owner_tree(tree: PytreeValue) -> PytreeValue:
 
 def _validate_joint_laws(
     *,
-    joint_laws: Mapping[str, TransitionLotteryInfo],
-    transitions: Mapping[TransitionFunctionName, TransitionFunction],
+    joint_laws: tuple[tuple[str, TransitionLotteryInfo], ...],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
     weights: Mapping[str, FloatND | IntND],
     n_cells: int | None,
     regime_params: FlatRegimeParams,
@@ -3210,7 +3213,7 @@ def _validate_joint_laws(
 ) -> None:
     """Validate one target's supports and weights while retaining their owners."""
     with _own_transition_outputs(memory=memory, outputs=weights):
-        for kernel_name, law in joint_laws.items():
+        for kernel_name, law in joint_laws:
             support_provider_name = law.support_provider_name
             if support_provider_name is None:
                 raise RegimeInitializationError(

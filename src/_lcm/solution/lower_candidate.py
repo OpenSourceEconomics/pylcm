@@ -208,7 +208,9 @@ def _initial_wave_fanout(
     if rank != 0 or execution.device_memory_bytes is not None:
         return None
     source = _RankedCandidateSource(
-        frontier=frontier, positions=dict.fromkeys(frontier.candidates_by_triple, 0)
+        frontier=frontier,
+        order=frontier.order,
+        positions=dict.fromkeys(frontier.order, 0),
     )
     wave_candidates = {
         triple: source.candidate(triple=triple) for triple in source.pending()

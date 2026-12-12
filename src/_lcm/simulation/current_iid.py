@@ -2,7 +2,6 @@
 
 import numpy as np
 
-from _lcm.current_iid import CurrentIIDDrawPlan
 from _lcm.simulation.memory import SimulationMemory, run_simulation_operation
 from _lcm.simulation.random_address import (
     RandomAddress,
@@ -10,11 +9,12 @@ from _lcm.simulation.random_address import (
     encode_agent_row,
 )
 from _lcm.typing import PRNGKeyND
+from lcm.shocks import ShockName
 
 
 def prepare_current_iid_keys(
     *,
-    plan: CurrentIIDDrawPlan,
+    names: frozenset[ShockName],
     key: PRNGKeyND,
     period: int,
     agent_slice: slice,
@@ -23,7 +23,7 @@ def prepare_current_iid_keys(
 ) -> frozendict[str, PRNGKeyND]:
     """Retain row/period/name addresses without materializing physical draws."""
     keys = {}
-    for name in plan.physical_names:
+    for name in names:
         keys[name] = run_simulation_operation(
             memory=memory,
             function=draw_window_keys,

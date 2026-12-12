@@ -1680,6 +1680,7 @@ class _CanonicalRegimeBuilder:
 
         regime = Regime(
             name=regime_name,
+            regime_id=int(self.regime_names_to_ids[regime_name]),
             terminal=self.laws[regime_name].terminal,
             active_periods=tuple(self.regimes_to_active_periods[regime_name]),
             regime_params_template=regime_params_template,
@@ -4847,9 +4848,13 @@ def _prepare_numerical_solution_phase(
     # plus the regime's continuation template. `GridSearch` wraps the
     # max-Q-over-a grid search; `DCEGM` wraps the EGM step.
     context = SolverBuildContext(
+        regime_names_by_id=tuple(
+            sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+        ),
         current_iid_plans=frozendict(
             {
                 step: CurrentIIDPlan.create(
+                    group_order=user_regimes[regime_name].shocks,
                     bindings=current_iid_bindings,
                     age=ages.exact_values[step],
                     coordinate_kind=coordinate_kind(ages),
@@ -5048,7 +5053,7 @@ def _finish_solution_phase(
             solver_produces_carry=solver_kernels.continuation_spec is not None,
         )
     )
-    period_kernels = solver_kernels.period_kernels
+    period_kernels = frozendict(solver_kernels.period_kernels)
     continuation_spec = solver_kernels.continuation_spec
     if egm_carry_producer is not None:
         # The parent shares the target's one member and reads that member's value.
@@ -5107,9 +5112,16 @@ def _finish_solution_phase(
         simulate_axes=period_state_axes,
     )
 
+    capabilities = solver_kernels.continuation_reader_capabilities
     phase = SolutionPhase(
         current_iid_plans=context.current_iid_plans,
-        continuation_reader_capabilities=solver_kernels.continuation_reader_capabilities,
+        continuation_reader_capabilities=(
+            None
+            if capabilities is None
+            else frozendict(
+                {step: frozendict(targets) for step, targets in capabilities.items()}
+            )
+        ),
         _variables=variables,
         query_authority=None if query_model is None else query_model.authority,
         query_constraint_functions=(
@@ -5117,7 +5129,11 @@ def _finish_solution_phase(
             if isinstance(query_model, DCEGMQueryModel | NBEGMQueryModel)
             else None
         ),
-        query_input_authorities=solver_kernels.query_input_authorities,
+        query_input_authorities=(
+            None
+            if solver_kernels.query_input_authorities is None
+            else frozendict(solver_kernels.query_input_authorities)
+        ),
         grids=all_grids[regime_name],
         functions=published_solution_functions,
         # Age-specialized functions are left unresolved here, so the simulation
@@ -6234,10 +6250,20 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             if step in context_periods
         }
     )
-    per_agent_decisions = _build_per_agent_decisions_per_period(
-        current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
+    draw_plan = (
+        CurrentIIDDrawPlan(
+            group_order=tuple(
+                name
+                for name in solver_context.user_regimes[regime_name].shocks
+                if name in current_iid_bindings
+            ),
+            bindings=current_iid_bindings,
+        )
         if current_iid_bindings
-        else None,
+        else None
+    )
+    per_agent_decisions = _build_per_agent_decisions_per_period(
+        current_iid_draw_plan=draw_plan,
         state_action_space=state_action_space,
         Q_and_F_functions=Q_and_F_functions,
         has_taste_shocks=has_taste_shocks,
@@ -6602,9 +6628,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         # Only demanded composition action queries need integration banks in the forward
         # phase.
         current_iid_plans=frozendict({}),
-        current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
-        if current_iid_bindings
-        else None,
+        current_iid_draw_plan=draw_plan,
     )
     programs = build_simulation_programs(
         # Ordinary replay supplies the solve-state roster plus actual carried law
@@ -6625,9 +6649,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     )
 
     phase = SimulationPhase(
-        current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
-        if current_iid_bindings
-        else None,
+        current_iid_draw_plan=draw_plan,
         _variables=simulation_variables,
         grids=simulate_grids,
         carried_only_state_names=frozenset(carried_grids),

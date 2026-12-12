@@ -1044,6 +1044,7 @@ if TYPE_CHECKING:
 
 
 class ResidentInventoryKwargs(TypedDict, closed=True):
+    order: tuple[_CoreTriple, ...]
     regimes: frozendict[RegimeName, Regime]
     ledger: PlannedInputLiveness[_InputDispatch, ValueArtifactAddress]
     templates: SolveInputMappings

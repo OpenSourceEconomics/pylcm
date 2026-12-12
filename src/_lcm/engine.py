@@ -85,14 +85,14 @@ if TYPE_CHECKING:
     # reachable only under `TYPE_CHECKING`. ty reads the precise element type;
     # the beartype claw checks only the outer `Mapping` container at runtime
     # (see the runtime alias below).
-    type PeriodKernelsMapping = Mapping[int, PeriodKernel]
+    type PeriodKernelsMapping = frozendict[int, PeriodKernel]
 else:
     # Current-IID declarations reach the solver facade while it imports engine.
     type CurrentIIDPlan = object
     type CurrentIIDDrawPlan = object
     # The simulation query metadata imports the canonical engine declarations.
     type CompositionSimulationPlan = object
-    PeriodKernelsMapping = Mapping
+    PeriodKernelsMapping = frozendict
 
 # A precondition a solver can only check once parameter *values* exist. Kernels
 # are built at `Model` construction, before any params are supplied, so a check
@@ -353,7 +353,7 @@ class SolutionPhase:
     phase explicit at every call site.
     """
 
-    current_iid_plans: Mapping[int, CurrentIIDPlan | None] = dataclasses.field(
+    current_iid_plans: frozendict[int, CurrentIIDPlan | None] = dataclasses.field(
         default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Exact current-law support; its banks are model-owned native operands."""
@@ -421,12 +421,12 @@ class SolutionPhase:
     """Canonical DC query predicates, including declarations proved by construction."""
 
     continuation_reader_capabilities: (
-        Mapping[int, Mapping[RegimeName, ContinuationCapabilities]] | None
+        frozendict[int, frozendict[RegimeName, ContinuationCapabilities]] | None
     ) = dataclasses.field(default=None, metadata={"fingerprint_omit_if_default": True})
     """Per-period capabilities of installed target-specific model-bound readers."""
 
     query_input_authorities: (
-        Mapping[
+        frozendict[
             int,
             tuple[
                 tuple[RegimeName, int, PostDecisionBoundSpec],
@@ -1200,7 +1200,7 @@ class SimulationPhase:
     namespace makes the phase explicit at every call site.
     """
 
-    composition_queries: Mapping[int, CompositionSimulationPlan] = dataclasses.field(
+    composition_queries: frozendict[int, CompositionSimulationPlan] = dataclasses.field(
         default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     """Bound original Full and final Participating policies for current decisions
@@ -1452,6 +1452,9 @@ class Regime:
 
     name: RegimeName
     """Regime name (key in the regimes dict)."""
+
+    regime_id: int
+    """Model-assigned id used to order regimes across solve phases."""
 
     terminal: bool
     """Whether this is a terminal regime."""

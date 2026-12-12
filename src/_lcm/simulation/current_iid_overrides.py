@@ -235,7 +235,7 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
 def gather_current_iid_overrides(
     *,
     bank: CurrentIIDOverrides | None,
-    names: tuple[ShockName, ...],
+    names: frozenset[ShockName],
     period: int,
     agent_slice: slice | AgentRows,
 ) -> frozendict[ShockName, CurrentIIDOverride]:

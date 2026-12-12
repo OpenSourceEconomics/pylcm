@@ -176,8 +176,10 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     value_coordinates = (
         tuple(
             (period, regime_name)
-            for period, regime_to_value in internal_result.value_functions.items()
-            for regime_name in regime_to_value
+            for period in range(n_steps)
+            if period in internal_result.value_functions
+            for regime_name in regime_names
+            if regime_name in internal_result.value_functions[period]
         )
         if component_values is None
         else component_values.coordinates
@@ -311,6 +313,7 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         values=(
             own_value_store(
                 internal_result.value_functions,
+                coordinates=value_coordinates,
                 host_budget_bytes=device_memory_bytes,
             )
             if component_values is None

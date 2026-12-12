@@ -277,6 +277,9 @@ class SolverBuildContext:
     ages rather than take them through the `ParamCheck` call.
     """
 
+    regime_names_by_id: tuple[RegimeName, ...]
+    """All regime names in model id order, including inactive regimes."""
+
     user_regimes: UserRegimesMapping
     """Mapping of regime names to user-provided `Regime` instances."""
 

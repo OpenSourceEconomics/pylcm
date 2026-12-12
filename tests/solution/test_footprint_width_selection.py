@@ -251,6 +251,10 @@ def _resident_bytes(
             (regime_name, period, "main")
         ]
     inventory = backward_induction._resident_inventory_by_triple(
+        order=(
+            *programs.order,
+            *((name, step, key) for (name, step), key in extra_cores.items()),
+        ),
         regimes=kwargs["regimes"],
         ledger=programs.input_liveness,
         templates=SolveInputMappings(
@@ -443,7 +447,7 @@ def test_only_a_core_with_room_left_for_a_workspace_is_lowered(
     triple = ("a", 0, "main")
 
     assert backward_induction._triples_within_budget(
-        candidates_by_triple={triple: [(triple, frozendict({}))]},
+        triples=(triple,),
         resident_bytes_by_triple=frozendict({triple: resident_bytes}),
         budget_bytes=10,
     ) == ((expected,) if expected is not None else ())

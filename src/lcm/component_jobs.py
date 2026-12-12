@@ -1206,12 +1206,12 @@ def _retain_fragments(
     """
     # Fragment.values maps original codes to arrays, rather than pandas columns.
     blocks_by_code = {
-        code: fragment.values[code]  # noqa: PD011
+        code: (fragment.coordinates, fragment.values[code])  # noqa: PD011
         for fragment in fragments
         for code in fragment.codes
     }
     for code in plan.codes:
-        blocks = blocks_by_code[code]
+        coordinates, blocks = blocks_by_code[code]
         mismatched = [
             coordinate
             for coordinate, block in blocks.items()
@@ -1223,7 +1223,7 @@ def _retain_fragments(
                 "the model's value dtype at this precision."
             )
             raise SolutionIntegrityError(msg)
-        retained.retain_host(code=code, blocks=blocks)
+        retained.retain_host(code=code, blocks=blocks, coordinates=coordinates)
 
 
 def _collected_simulation(

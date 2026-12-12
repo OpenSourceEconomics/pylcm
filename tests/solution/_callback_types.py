@@ -328,6 +328,7 @@ type CandidateResidentResult = int
 
 
 class ResidentInventoryKwargs(TypedDict):
+    order: tuple[backward_induction._CoreTriple, ...]
     regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     ledger: backward_induction.PlannedInputLiveness
     templates: backward_induction.SolveInputMappings[backward_induction.ValueTemplate]

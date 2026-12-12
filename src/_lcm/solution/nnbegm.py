@@ -2563,8 +2563,12 @@ def _role_carry_reads(
         read
         for target, template in published_continuation_templates(
             continuation_specs=context.continuation_specs,
-            targets=inner.stateful_targets & reachable,
-        ).items()
+            targets=tuple(
+                name
+                for name in context.regime_names_by_id
+                if name in inner.stateful_targets and name in reachable
+            ),
+        )
         for read in continuation_leaf_reads(
             template=template,
             artifact_key=EGM_CONTINUATION,

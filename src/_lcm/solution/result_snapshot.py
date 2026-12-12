@@ -221,6 +221,7 @@ def own_artifact_store(
 def own_value_store(
     values: SolvedValues,
     *,
+    coordinates: tuple[tuple[int, RegimeName], ...],
     host_budget_bytes: int | None = None,
 ) -> _ValueStoreBoundary:
     """Build a value store around the engine's own value arrays, uncopied.
@@ -233,20 +234,20 @@ def own_value_store(
     per-device budget, against which such entries admit a full materialization.
     """
     entries: dict[tuple[int, RegimeName], _LazyEntry] = {}
-    regimes_by_period: dict[int, tuple[RegimeName, ...]] = {}
-    for period, regime_to_value in values.items():
-        # Like the public constructor, a period without a value holds no key.
-        if regime_to_value:
-            regimes_by_period[period] = tuple(regime_to_value)
-        for regime_name, value in regime_to_value.items():
-            if isinstance(value, _LazyEntry):
-                entries[(period, regime_name)] = value
-            elif is_host_value(value):
-                entries[(period, regime_name)] = HostValueEntry(
-                    value=value, budget_bytes=host_budget_bytes
-                )
-            else:
-                entries[(period, regime_name)] = _CanonicalValueEntry(value=value)
+    names: dict[int, list[RegimeName]] = {}
+    for period, regime_name in coordinates:
+        names.setdefault(period, []).append(regime_name)
+        value = values[period][regime_name]
+        if isinstance(value, _LazyEntry):
+            entry = value
+        elif is_host_value(value):
+            entry = HostValueEntry(value=value, budget_bytes=host_budget_bytes)
+        else:
+            entry = _CanonicalValueEntry(value=value)
+        entries[(period, regime_name)] = entry
+    if len(entries) != sum(map(len, values.values())):
+        raise ValueError("The publication coordinates must cover every solved value.")
+    regimes_by_period = {step: tuple(group) for step, group in names.items()}
     store = object.__new__(ValueStore)
     object.__setattr__(store, "_entries", frozendict(entries))
     object.__setattr__(store, "_regimes_by_step", frozendict(regimes_by_period))
