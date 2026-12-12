@@ -28,6 +28,7 @@ from lcm import (
     LinSpacedGrid,
     Model,
     Regime,
+    StochasticTransition,
     categorical,
 )
 from lcm.persistence import load_solution, save_solution
@@ -38,6 +39,7 @@ from lcm.typing import (
     ContinuousAction,
     ContinuousState,
     DiscreteAction,
+    DiscreteState,
     FloatND,
     IntND,
     ScalarInt,
@@ -47,7 +49,6 @@ from tests.collective_fixtures import (
     make_couple_initial_conditions,
     make_two_member_model,
 )
-from tests.conftest import assert_agrees_to_ulp
 from tests.test_models import many_actions, stochastic
 from tests.test_models.permuted_declarations import (
     KeyOrder,
@@ -58,7 +59,6 @@ from tests.test_models.permuted_declarations import (
 
 type _InitialConditions = dict[str, FloatND | IntND]
 
-_N_ULP = 10
 _SEED = 11
 
 
@@ -359,14 +359,7 @@ def _panel(
 
 
 def _assert_agrees(*, got: np.ndarray, expected: np.ndarray, context: str) -> None:
-    finite = np.abs(expected[np.isfinite(expected)])
-    assert_agrees_to_ulp(
-        got=got,
-        expected=expected,
-        n_ulp=_N_ULP,
-        err_msg=context,
-        operand_magnitude=float(finite.max()) if finite.size else None,
-    )
+    np.testing.assert_array_equal(got, expected, err_msg=context)
 
 
 def _value_layout(model: Model) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
@@ -599,3 +592,82 @@ def test_written_order_of_joint_kernels_changes_no_bit() -> None:
                 expected.value_array(step=step, regime=regime).to_numpy(),
                 err_msg=f"V at step {step}, regime {regime}",
             )
+
+
+@categorical(ordered=True)
+class _AlphaLevel:
+    low: ScalarInt
+    high: ScalarInt
+
+
+@categorical(ordered=True)
+class _BetaLevel:
+    low: ScalarInt
+    middle: ScalarInt
+    high: ScalarInt
+
+
+@categorical(ordered=True)
+class _GammaLevel:
+    first: ScalarInt
+    second: ScalarInt
+    third: ScalarInt
+    fourth: ScalarInt
+
+
+def _markov_target_utility(
+    *, g: DiscreteState, a: DiscreteState, b: DiscreteState
+) -> FloatND:
+    return jnp.log1p(g) + jnp.sqrt(1.0 + a) + jnp.exp(0.1 * b)
+
+
+def _three_markov_laws_model(*, law_order: tuple[str, ...]) -> Model:
+    """One source whose three Markov laws, written in `law_order`, feed the target."""
+    laws = {
+        "a": StochasticTransition(func=_alpha_probabilities),
+        "b": StochasticTransition(func=_beta_probabilities),
+        "g": StochasticTransition(func=_gamma_probabilities),
+    }
+    return Model(
+        regimes={
+            "source": Regime(
+                functions={"utility": _joint_source_utility},
+                state_transitions={name: laws[name] for name in law_order},
+            ),
+            "target": Regime(
+                states={
+                    "g": DiscreteGrid(category_class=_GammaLevel),
+                    "a": DiscreteGrid(category_class=_AlphaLevel),
+                    "b": DiscreteGrid(category_class=_BetaLevel),
+                },
+                functions={"utility": _markov_target_utility},
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_JointRegimeId,
+        initial_nodes={0: "source"},
+        edges={"source": {"target": 0}},
+    )
+
+
+def test_written_order_of_markov_laws_changes_no_bit() -> None:
+    """Two models differing only in how `state_transitions` is written agree exactly.
+
+    Each law's draw is an axis of the continuation; the axes are ordered by the
+    target's state layout, so the written order of the laws reaches no sum.
+    """
+    params = {"source": {"koopmans_aggregator": {"discount_factor": 0.95}}}
+    expected = _three_markov_laws_model(law_order=("a", "b", "g")).solve(
+        params=params, log_level="off"
+    )
+    for law_order in (("g", "b", "a"), ("b", "g", "a")):
+        got = _three_markov_laws_model(law_order=law_order).solve(
+            params=params, log_level="off"
+        )
+        for step, regimes in expected.values.items():
+            for regime in regimes:
+                np.testing.assert_array_equal(
+                    got.value_array(step=step, regime=regime).to_numpy(),
+                    expected.value_array(step=step, regime=regime).to_numpy(),
+                    err_msg=f"{law_order}: V at step {step}, regime {regime}",
+                )

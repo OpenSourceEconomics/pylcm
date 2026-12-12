@@ -7928,9 +7928,8 @@ def _lottery_order(
 ) -> tuple[str, ...]:
     """Name the lotteries toward `target` in the order of their continuation axes.
 
-    1. The draws of the source's Markov laws, as the target's bundle holds them:
-       in the written order of the source's `state_transitions`, a law for every
-       target before one written per target.
+    1. The draws of the source's Markov laws, in the target's state order, so the
+       written order of `state_transitions` does not matter.
     2. The draws of the target's processes, in the target's state order.
     3. The joint kernels, each at the place of its earliest output in the
        target's state order, so the written order of `joint_transitions` does
@@ -7943,12 +7942,11 @@ def _lottery_order(
 
     """
     markov = tuple(
-        name
-        for name in bundle_lotteries
-        if lotteries[name].support_origin is SupportOrigin.TARGET_GRID
-        and not isinstance(
-            grids.get(name.removeprefix("next_")), _ContinuousStochasticProcess
-        )
+        f"next_{state}"
+        for state in state_order
+        if f"next_{state}" in lotteries
+        and lotteries[f"next_{state}"].support_origin is SupportOrigin.TARGET_GRID
+        and not isinstance(grids.get(state), _ContinuousStochasticProcess)
     )
     processes = tuple(
         f"next_{state}"
