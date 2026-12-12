@@ -773,8 +773,11 @@ and `own_member`; see [Collective regimes](collective_regimes.md).
 
 Under a device-memory budget, the top-first outer-cohort planner profiles the
 whole-population candidate first and descends only on refusal, using either the pinned
-agent width or an automatically resolved one as its starting anchor. Existing live
-storage and transfer checks remain active on every call. See
+agent width or an automatically resolved one as its starting anchor. Without an agent
+pin, a refused whole-population candidate first narrows the inner agent tile and keeps
+the action product at its full, pinned or capped width; only when no such tile fits does
+it narrow the action product further. Existing live storage and transfer checks remain
+active on every call. See
 [Batch forward simulation](../user_guide/tuning.md#batch-forward-simulation) for the
 search limits and memory scope.
 
