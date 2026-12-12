@@ -48,7 +48,7 @@ from _lcm.renegotiation import (
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
-from _lcm.typing import PytreeValue, QualifiedName
+from _lcm.typing import PytreeValue, QualifiedName, QueryKey
 from _lcm.utils.containers import values_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
@@ -584,7 +584,7 @@ class _QueryGraphBuilder:
     """Collision-safe native names for source-owned parameter paths."""
     operand_paths: Mapping[ReferenceName, tuple[RegimeName, QualifiedName]]
     """Inverse address map consumed by canonical argument builders."""
-    nodes: dict[str, QueryNode] = field(default_factory=dict)
+    nodes: dict[QueryKey, QueryNode] = field(default_factory=dict)
     """Transient graph under construction; frozen by the caller on completion."""
     keys: list[str] = field(default_factory=list)
     """Construction-local identities reserved before recursive descent."""
@@ -1400,7 +1400,7 @@ def bind_composition_query_graph(
     stored_outside_reads: bool = False,
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
     collapse_unavailable_nodes: bool = False,
-) -> tuple[Mapping[str, QueryNode], str]:
+) -> tuple[frozendict[QueryKey, QueryNode], QueryKey]:
     """Bind demanded public reads after every actual canonical context exists.
 
     With `stored_outside_reads`, each outside read proved aligned carries its
@@ -1459,7 +1459,7 @@ def bind_composition_query_graph(
 
 def _bind_outside_reads(
     *,
-    nodes: dict[str, QueryNode],
+    nodes: dict[QueryKey, QueryNode],
     outside_reads: Mapping[str, tuple[RegimeName, str]],
     canonical_regimes: Mapping[RegimeName, Regime],
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
@@ -1472,7 +1472,7 @@ def _bind_outside_reads(
     for key, (source, member) in outside_reads.items():
         alignment = align_outside_read(
             key=key,
-            definitions=nodes,
+            definitions=frozendict(nodes),
             canonical_regimes=canonical_regimes,
             value_periods_by_regime=value_periods_by_regime,
         )
@@ -1520,7 +1520,7 @@ def _fail_if_endogenous_grid_read(
 def acting_kinds(
     *,
     contexts: Mapping[RegimeName, SolverBuildContext],
-    readers: tuple[tuple[RegimeName, Mapping[str, QueryNode], str, int], ...],
+    readers: tuple[tuple[RegimeName, frozendict[QueryKey, QueryNode], str, int], ...],
 ) -> Mapping[tuple[RegimeName, int], QueryKind]:
     """Return the problem each member who leaves acts in: its decision's price.
 
@@ -1590,7 +1590,7 @@ def _participating_read_keeps_composition_action(
     )
 
 
-def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
+def _bind_sample(*, nodes: dict[QueryKey, QueryNode], root: str) -> None:
     """Keep the root's stay-read groups as a product; every other axis is drawn.
 
     A stay problem whose shock reads are not attributable keeps every own group. A root
@@ -1603,7 +1603,8 @@ def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
         return
     plan = node.context.current_iid_plans.get(node.read.period)
     bindings = () if plan is None else plan.bindings
-    shocks = stay_read_shocks(name=root, definitions=nodes)
+    definitions = frozendict(nodes)
+    shocks = stay_read_shocks(name=root, definitions=definitions)
     kept = tuple(
         position
         for position, (_, binding, _) in enumerate(bindings)
@@ -1637,7 +1638,7 @@ def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
         sample=(node.sample[0], kept),
         draw_condition=_draw_condition(
             predicate=node.composition_action_availability,
-            frame_shocks=_frame_shocks(key=root, definitions=nodes),
+            frame_shocks=_frame_shocks(key=root, definitions=definitions),
             groups=tuple(
                 frozenset(binding.group.shocks) if position not in kept else None
                 for position, (_, binding, _) in enumerate(bindings)
@@ -1671,7 +1672,7 @@ def _draw_condition(
     return owners[0] if reads and len(owners) == 1 else None
 
 
-def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
+def _bind_available_nodes(*, nodes: dict[QueryKey, QueryNode], root: str) -> None:
     """Enumerate the root's decision at the nodes where its decision is available.
 
     It applies when the root enumerates its rows, updates no state (no Pareto weight
@@ -1685,7 +1686,8 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
     node = nodes[root]
     predicate = node.composition_action_availability
     plan = node.context.current_iid_plans.get(node.read.period)
-    shocks = stay_read_shocks(name=root, definitions=nodes)
+    definitions = frozendict(nodes)
+    shocks = stay_read_shocks(name=root, definitions=definitions)
     if (
         predicate is None
         or plan is None
@@ -1696,7 +1698,7 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
         return
     column = _draw_condition(
         predicate=predicate,
-        frame_shocks=_frame_shocks(key=root, definitions=nodes),
+        frame_shocks=_frame_shocks(key=root, definitions=definitions),
         groups=tuple(
             None
             if shocks & binding.group.shocks.keys()
@@ -1746,7 +1748,7 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
 
 def _bind_observation_sources(
     *,
-    nodes: dict[str, QueryNode],
+    nodes: dict[QueryKey, QueryNode],
     period: int,
     declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> None:
@@ -2038,7 +2040,7 @@ def _projection_identity(
 
 def _validate_query_projection_bindings(
     *,
-    nodes: Mapping[str, QueryNode],
+    nodes: dict[QueryKey, QueryNode],
     period: int,
     declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> None:

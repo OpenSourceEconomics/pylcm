@@ -415,15 +415,17 @@ def _native_model(
     kernel = build_policy_query_kernel(
         root_context=_CONTEXTS["root"],
         period=0,
-        definitions={
-            "target": QueryNode(read=target, context=_CONTEXTS["target"]),
-            "root": QueryNode(
-                read=root,
-                context=_CONTEXTS["root"],
-                inputs={"outside": "target"},
-                participation=_keep,
-            ),
-        },
+        definitions=frozendict(
+            {
+                "target": QueryNode(read=target, context=_CONTEXTS["target"]),
+                "root": QueryNode(
+                    read=root,
+                    context=_CONTEXTS["root"],
+                    inputs={"outside": "target"},
+                    participation=_keep,
+                ),
+            }
+        ),
         root="root",
         chunk_size=chunk_size,
     )
@@ -480,7 +482,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
         read=_read(kind=QueryKind.PARTICIPATING, target="target"), context=context
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions={"target": node}, root="target", period=0
+        definitions=frozendict({"target": node}), root="target", period=0
     )
     arguments = scalar.arguments(
         context=CoreBuildContext(
@@ -532,7 +534,9 @@ def test_one_raw_answer_feeds_both_readers_in_one_loop() -> None:
     kernel = build_policy_query_kernel(
         root_context=_CONTEXTS["root"],
         period=0,
-        definitions={"raw": raw, "left": left, "right": right, "root": root},
+        definitions=frozendict(
+            {"raw": raw, "left": left, "right": right, "root": root}
+        ),
         root="root",
         chunk_size=2,
     )
@@ -944,7 +948,7 @@ def test_query_kept_set_requires_one_scalar_per_action() -> None:
     selected = build_policy_query_kernel(
         root_context=_CONTEXTS["root"],
         period=0,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         root="root",
         chunk_size=2,
     )
@@ -1016,15 +1020,17 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
         period=0,
         root="root",
         chunk_size=3,
-        definitions={
-            "raw": QueryNode(read=read, context=context),
-            "root": QueryNode(
-                read=replace(read, kind=QueryKind.FULL),
-                context=context,
-                inputs={"outside": "raw"},
-                participation=_keep,
-            ),
-        },
+        definitions=frozendict(
+            {
+                "raw": QueryNode(read=read, context=context),
+                "root": QueryNode(
+                    read=replace(read, kind=QueryKind.FULL),
+                    context=context,
+                    inputs={"outside": "raw"},
+                    participation=_keep,
+                ),
+            }
+        ),
     )
     original = model._regimes["root"]
     object.__setattr__(
@@ -1065,7 +1071,7 @@ def test_tied_household_query_follows_the_members_not_the_grid(
         operand_paths={},
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions={"couple": QueryNode(read=read, context=context)},
+        definitions=frozendict({"couple": QueryNode(read=read, context=context)}),
         root="couple",
         period=0,
     )
@@ -1120,13 +1126,15 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
         period=0,
         root="root",
         chunk_size=chunk_size,
-        definitions={
-            "raw_a": raw,
-            "raw_b": replace(raw, read=replace(raw.read, role="other")),
-            "left": cheap,
-            "right": replace(cheap, inputs={"outside": "raw_b"}),
-            "root": root,
-        },
+        definitions=frozendict(
+            {
+                "raw_a": raw,
+                "raw_b": replace(raw, read=replace(raw.read, role="other")),
+                "left": cheap,
+                "right": replace(cheap, inputs={"outside": "raw_b"}),
+                "root": root,
+            }
+        ),
     )
     object.__setattr__(
         model,
@@ -1239,13 +1247,17 @@ def test_query_projection_cannot_add_an_undeclared_axis() -> None:
         period=0,
         root="root",
         chunk_size=2,
-        definitions={
-            **kernel.definitions,
-            "target": replace(
-                target,
-                read=replace(target.read, projection={"wealth": _vector_projection}),
-            ),
-        },
+        definitions=frozendict(
+            {
+                **kernel.definitions,
+                "target": replace(
+                    target,
+                    read=replace(
+                        target.read, projection={"wealth": _vector_projection}
+                    ),
+                ),
+            }
+        ),
     )
     object.__setattr__(
         model,
@@ -1309,7 +1321,7 @@ def test_query_refuses_a_declared_endogenous_grid_owner(owner: RegimeName) -> No
         build_policy_query_kernel(
             root_context=context if owner == "root" else _CONTEXTS["root"],
             period=0,
-            definitions=definitions,
+            definitions=frozendict(definitions),
             root="root",
             chunk_size=2,
         )
@@ -1331,7 +1343,7 @@ def test_participation_callback_reads_mapped_state_and_current_params() -> None:
     updated = build_policy_query_kernel(
         root_context=kernel.root_context,
         period=0,
-        definitions={**kernel.definitions, "root": root},
+        definitions=frozendict({**kernel.definitions, "root": root}),
         root="root",
         chunk_size=kernel.chunk_size,
     )
@@ -1372,12 +1384,14 @@ def test_mapped_query_accepts_a_python_scalar_constant() -> None:
     updated = build_policy_query_kernel(
         root_context=kernel.root_context,
         period=0,
-        definitions={
-            **kernel.definitions,
-            "target": replace(
-                target, read=replace(target.read, projection={"wealth": constant})
-            ),
-        },
+        definitions=frozendict(
+            {
+                **kernel.definitions,
+                "target": replace(
+                    target, read=replace(target.read, projection={"wealth": constant})
+                ),
+            }
+        ),
         root="root",
         chunk_size=kernel.chunk_size,
     )
@@ -1477,7 +1491,7 @@ def _information_mesh_inputs(
         available=available if guarded else None,
     )
     arguments = queries.ScalarPolicyQueries(
-        definitions={"target": node}, root="target", period=0
+        definitions=frozendict({"target": node}), root="target", period=0
     ).arguments(
         context=CoreBuildContext(
             state_action_space=context.state_action_space,
@@ -1533,7 +1547,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     kernel = build_policy_query_kernel(
         root_context=parent.context,
         period=0,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         root="parent",
         chunk_size=2,
     )
@@ -1544,7 +1558,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     cell = InformationQueryCell(
         name="child",
         node=child,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         period=0,
         fixed=fixed,
         projection_operands=frozendict({}),
@@ -1577,7 +1591,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     parent_cell = InformationQueryCell(
         name="parent",
         node=parent,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         period=0,
         fixed=fixed,
         projection_operands=frozendict({}),
@@ -1634,7 +1648,7 @@ def test_information_mesh_neutral_branch_keeps_axes_and_runtime_guard(
     cell = InformationQueryCell(
         name="target",
         node=own,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         period=0,
         fixed=fixed,
         projection_operands=frozendict({}),
@@ -1750,7 +1764,7 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
     cell = InformationQueryCell(
         name="observer",
         node=observer,
-        definitions={"observer": observer, "producer": producer},
+        definitions=frozendict({"observer": observer, "producer": producer}),
         period=0,
         fixed=fixed,
         projection_operands=frozendict({}),
@@ -1940,7 +1954,7 @@ def test_query_core_repr_is_bounded_by_its_name() -> None:
     )
     definitions = {f"target_{i}": node for i in range(100)}
     core = queries._QueryCore(
-        node=node, period=0, name="target_0", definitions=definitions
+        node=node, period=0, name="target_0", definitions=frozendict(definitions)
     )
     assert len(repr(core)) < 300
 
@@ -1955,7 +1969,7 @@ def test_value_reads_walk_each_query_node_once(
         context=_CONTEXTS["target"],
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions={"first": node, "second": node}, root="first", period=0
+        definitions=frozendict({"first": node, "second": node}), root="first", period=0
     )
     walked = []
     node_inputs = queries._node_inputs

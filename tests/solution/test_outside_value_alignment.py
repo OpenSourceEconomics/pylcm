@@ -236,7 +236,7 @@ def _pair_model(
     )
 
 
-def _definitions(*, model: Model, root: RegimeName) -> Mapping[str, QueryNode]:
+def _definitions(*, model: Model, root: RegimeName) -> frozendict[str, QueryNode]:
     kernel = model._regimes[root].solution.period_kernels[0]
     assert isinstance(kernel, policy_queries._PolicyQueryKernel)
     return kernel.definitions

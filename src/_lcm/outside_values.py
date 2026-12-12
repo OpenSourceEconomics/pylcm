@@ -137,7 +137,7 @@ class _FrameShock:
 def align_outside_read(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     canonical_regimes: Mapping[RegimeName, Regime],
     value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
 ) -> OutsideValueRead | UnalignedOutsideRead:
@@ -187,7 +187,7 @@ def align_outside_read(
 def outside_value_program(
     *,
     read: OutsideValueRead,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     key: str,
     reader: RegimeName,
     width: int,
@@ -343,7 +343,7 @@ class OutsideValueTable:
 
     key: str
     """The query key of the destination's root Raw read."""
-    definitions: Mapping[str, QueryNode] = field(repr=False)
+    definitions: frozendict[QueryKey, QueryNode] = field(repr=False)
     """The destination's bound Raw graph; omitted from the repr `jax.jit` takes."""
     kept: tuple[int, ...]
     """Plan columns of the groups kept as axes, in plan order."""
@@ -492,7 +492,7 @@ def _unaligned_state(
     *,
     state: StateName,
     node: QueryNode,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     canonical_regimes: Mapping[RegimeName, Regime],
 ) -> str | None:
     """Why the projected `state` is not provably a point of the destination's grid.
@@ -552,7 +552,7 @@ def _read_frame_shocks(
     state: StateName,
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> Mapping[str, _FrameShock] | str:
     """The frame shocks a projection reads, by input name; else why they are unknown."""
     cells = (
@@ -705,7 +705,7 @@ def _shock_values(*, frame_shock: _FrameShock) -> np.ndarray:
 
 
 def _frame_shock(
-    *, owner: str, shock: ShockName, definitions: Mapping[str, QueryNode]
+    *, owner: str, shock: ShockName, definitions: frozendict[QueryKey, QueryNode]
 ) -> _FrameShock | None:
     """The law of a shock in a query's frame and the nodes that realise it there."""
     node = definitions[owner]
@@ -728,7 +728,7 @@ def _frame_shock(
 
 
 def _kept_groups(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[tuple[ShockGroupName, str], ...] | str:
     """The destination's groups fixed by its caller, each with its origin.
 
@@ -747,7 +747,7 @@ def _kept_groups(
 
 
 def _kept_group_origins(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[tuple[ShockGroupName, str], ...] | str:
     node = definitions[key]
     target = node.read.target
@@ -781,7 +781,10 @@ def _kept_group_origins(
 
 
 def _group_origin(
-    *, key: str, shocks: frozenset[ShockName], definitions: Mapping[str, QueryNode]
+    *,
+    key: str,
+    shocks: frozenset[ShockName],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> tuple[str, ShockGroupName] | None:
     """The ancestor whose frame enumerates a group that `key` copies from its caller.
 
@@ -818,7 +821,7 @@ def _group_origin(
 
 
 def _group_nodes(
-    *, key: str, group: ShockGroupName, definitions: Mapping[str, QueryNode]
+    *, key: str, group: ShockGroupName, definitions: frozendict[QueryKey, QueryNode]
 ) -> NodeSet | None:
     """The nodes of `group` in the frame of query `key`, own or observed."""
     node = definitions[key]

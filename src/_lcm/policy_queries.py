@@ -660,7 +660,7 @@ class ScalarPolicyQueries:
     query's current parameters and canonical continuation enter explicitly.
     """
 
-    definitions: Mapping[str, QueryNode]
+    definitions: frozendict[QueryKey, QueryNode]
     """Phase-resolved canonical query nodes, including complete mapped contexts."""
     root: str
     """The node that acts.
@@ -792,27 +792,29 @@ class ScalarPolicyQueries:
                     node=node,
                     base=_node_inputs(node=node, period=node.read.period)[0],
                     fixed_flat_params=fixed_flat_params,
-                    information_nodes={
-                        key: self.definitions[key]
-                        for key in dict.fromkeys(
-                            (
-                                *node.ancestors,
-                                *(
-                                    producer
-                                    for aliases in node.observation_aliases.values()
-                                    for producer in aliases
-                                ),
-                                *(
-                                    source
-                                    for ancestor in node.ancestors
-                                    for aliases in self.definitions[
-                                        ancestor
-                                    ].observation_aliases.values()
-                                    for source in aliases
-                                ),
+                    information_nodes=frozendict(
+                        {
+                            key: self.definitions[key]
+                            for key in dict.fromkeys(
+                                (
+                                    *node.ancestors,
+                                    *(
+                                        producer
+                                        for aliases in node.observation_aliases.values()
+                                        for producer in aliases
+                                    ),
+                                    *(
+                                        source
+                                        for ancestor in node.ancestors
+                                        for aliases in self.definitions[
+                                            ancestor
+                                        ].observation_aliases.values()
+                                        for source in aliases
+                                    ),
+                                )
                             )
-                        )
-                    },
+                        }
+                    ),
                 )(context)
                 for name, node in self.definitions.items()
             }
@@ -1044,12 +1046,12 @@ def build_policy_query_kernel(
     *,
     root_context: SolverBuildContext,
     period: int,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     root: str,
     chunk_size: int,
-    outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]] = (
-        frozendict({})
-    ),
+    outside_tables: frozendict[
+        str, tuple[frozendict[QueryKey, QueryNode], QueryKey]
+    ] = (frozendict({})),
     halvings: int = 0,
 ) -> _PolicyQueryKernel:
     """Expand one genuine occupant root into a common-chunk native query loop.
@@ -1101,27 +1103,29 @@ def build_policy_query_kernel(
         builders[name] = _QueryArguments(
             node=node,
             base=base,
-            information_nodes={
-                key: definitions[key]
-                for key in dict.fromkeys(
-                    (
-                        *node.ancestors,
-                        *(
-                            producer
-                            for aliases in node.observation_aliases.values()
-                            for producer in aliases
-                        ),
-                        *(
-                            source
-                            for ancestor in node.ancestors
-                            for aliases in definitions[
-                                ancestor
-                            ].observation_aliases.values()
-                            for source in aliases
-                        ),
+            information_nodes=frozendict(
+                {
+                    key: definitions[key]
+                    for key in dict.fromkeys(
+                        (
+                            *node.ancestors,
+                            *(
+                                producer
+                                for aliases in node.observation_aliases.values()
+                                for producer in aliases
+                            ),
+                            *(
+                                source
+                                for ancestor in node.ancestors
+                                for aliases in definitions[
+                                    ancestor
+                                ].observation_aliases.values()
+                                for source in aliases
+                            ),
+                        )
                     )
-                )
-            },
+                }
+            ),
         )
         cores[name] = _QueryCore(
             node=node,
@@ -1141,7 +1145,8 @@ def build_policy_query_kernel(
     bank_arguments = _BankArguments(
         regime=root_context.regime_name, shape=bank_shape, dtype=dtype
     )
-    schedule = _query_schedule(definitions={name: definitions[name] for name in order})
+    frozen_builders = frozendict(builders)
+    schedule = _query_schedule(definitions=definitions, order=order)
     stored = {
         name: read
         for name in order
@@ -1154,10 +1159,15 @@ def build_policy_query_kernel(
         width=chunk_size,
         row_batch=row_batch,
     )
+    table_order = tuple(
+        dict.fromkeys(
+            OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored
+        )
+    )
     # The chunk loop takes each table's values and support under these names.
     table_arguments = {
         name: (f"_lcm_outside_value_{index}", f"_lcm_outside_support_{index}")
-        for index, name in enumerate(tables)
+        for index, name in enumerate(table_order)
     }
     programs = {
         **tables,
@@ -1190,7 +1200,9 @@ def build_policy_query_kernel(
                     }
                 ),
             ),
-            argument_builder=_ChunkArguments(bank=bank_arguments, builders=builders),
+            argument_builder=_ChunkArguments(
+                bank=bank_arguments, builders=frozen_builders
+            ),
             requirements=CoreExecutionRequirements(
                 value_reads=tuple(reads),
                 internal_inputs=frozendict(
@@ -1236,15 +1248,10 @@ def build_policy_query_kernel(
             disposition=CoreExecutionDisposition.PLANNED,
         ),
     }
-    table_order = tuple(
-        dict.fromkeys(
-            OUTSIDE_PROGRAM + stored[name].label for name in order if name in stored
-        )
-    )
     return _PolicyQueryKernel(
         programs=frozendict(programs),
         program_order=(*table_order, "_initialize", "_chunks", "_finish"),
-        builders=frozendict(builders),
+        builders=frozen_builders,
         definitions=frozendict({name: definitions[name] for name in order}),
         root=root,
         chunk_size=chunk_size,
@@ -1258,7 +1265,7 @@ def build_policy_query_kernel(
 def _outside_programs(
     *,
     reads: Mapping[str, OutsideValueRead],
-    outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]],
+    outside_tables: frozendict[str, tuple[frozendict[QueryKey, QueryNode], QueryKey]],
     reader: RegimeName,
     width: int,
     row_batch: int,
@@ -1315,8 +1322,8 @@ def query_value_reads(
 
 
 def _own_raw_evaluation_sources(
-    *, root: str, definitions: Mapping[str, QueryNode], period: int
-) -> Mapping[str, str]:
+    *, root: str, definitions: frozendict[QueryKey, QueryNode], period: int
+) -> frozendict[QueryKey, QueryKey]:
     """Prove a terminal no-action own-RAW and root use identical canonical inputs."""
     node = definitions[root]
     if node.own_raw is None:
@@ -1496,7 +1503,7 @@ class _ChunkArguments:
     """Every query's canonical arguments, the source grids and the bank carry."""
 
     bank: _BankArguments
-    builders: Mapping[str, _QueryArguments]
+    builders: frozendict[QueryKey, _QueryArguments]
 
     def __call__(
         self, context: CoreBuildContext
@@ -1532,12 +1539,12 @@ class _QueryChunks:
     """
 
     source: _SourceChunk
-    cores: Mapping[str, _QueryCore]
+    cores: frozendict[QueryKey, _QueryCore]
     schedule: tuple[InternalDispatch, ...]
     chunks: int
-    raw_sources: Mapping[str, str] = frozendict({})  # noqa: PAN003 - internal query keys, not regime/state names
+    raw_sources: frozendict[QueryKey, QueryKey] = frozendict({})
     """Consumer to proven own-RAW producer, confined to one source chunk."""
-    outside: Mapping[str, tuple[str, str]] = frozendict({})
+    outside: frozendict[QueryKey, tuple[str, str]] = frozendict({})
     """Stored outside read to the arguments holding its table's values and support."""
 
     def __call__(
@@ -1668,7 +1675,7 @@ class _QueryArguments:
     node: QueryNode
     base: Callable[..., Mapping[str, PytreeValue | ShapeDtypePytree]]
     fixed_flat_params: FlatParams = frozendict({})
-    information_nodes: Mapping[str, QueryNode] = frozendict({})
+    information_nodes: frozendict[QueryKey, QueryNode] = frozendict({})
 
     def __call__(
         self, context: CoreBuildContext
@@ -1847,7 +1854,9 @@ class _QueryCore:
     node: QueryNode
     period: int
     name: str = ""
-    definitions: Mapping[str, QueryNode] = field(default=frozendict({}), repr=False)
+    definitions: frozendict[QueryKey, QueryNode] = field(
+        default=frozendict({}), repr=False
+    )
     """Whole query graph; omitted from the repr `jax.jit` takes of this callable."""
     row_batch: int = _ROW_BATCH
     """Information support rows evaluated together per step."""
@@ -2196,7 +2205,7 @@ def _observation_available(
     *,
     node: QueryNode,
     group: ShockGroupName,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     arguments: frozendict[QueryKey, QueryArguments],
     available: AvailableOperands,
 ) -> BoolND:
@@ -2231,7 +2240,7 @@ def _observation_inputs(
     *,
     node: QueryNode,
     group: ShockGroupName,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     arguments: frozendict[QueryKey, QueryArguments],
     period: int,
     available: AvailableOperands,
@@ -3020,8 +3029,8 @@ class _PolicyQueryKernel:
     programs: frozendict[str, CoreProgram]
     program_order: tuple[str, ...]
     """The programs in dispatch order: the outside tables, then the bank's steps."""
-    builders: Mapping[str, _QueryArguments]
-    definitions: Mapping[str, QueryNode]
+    builders: frozendict[QueryKey, _QueryArguments]
+    definitions: frozendict[QueryKey, QueryNode]
     root: str
     chunk_size: int
     root_context: SolverBuildContext
@@ -3029,7 +3038,9 @@ class _PolicyQueryKernel:
     halvings: int
     """How often admission halved the lanes a step evaluates."""
     fixed_flat_params: FlatParams = frozendict({})
-    outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]] = frozendict({})
+    outside_tables: frozendict[
+        str, tuple[frozendict[QueryKey, QueryNode], QueryKey]
+    ] = frozendict({})
     """Label of each stored outside read to its destination's bound Raw graph and
     that graph's root."""
     shared_functions: dict[tuple[str, int, int], Callable[..., PytreeValue]] | None = (
@@ -3256,7 +3267,7 @@ def _devices(
 
 
 def _query_schedule(
-    *, definitions: Mapping[str, QueryNode]
+    *, definitions: frozendict[QueryKey, QueryNode], order: tuple[QueryKey, ...]
 ) -> tuple[InternalDispatch, ...]:
     """Evaluate each query once, in demand order, retaining its answer for readers."""
     return tuple(
@@ -3264,8 +3275,11 @@ def _query_schedule(
             name=name,
             generation=0,
             inputs=frozendict(
-                {key: (producer, 0) for key, producer in node.inputs.items()}
+                {
+                    key: (producer, 0)
+                    for key, producer in definitions[name].inputs.items()
+                }
             ),
         )
-        for name, node in definitions.items()
+        for name in order
     )

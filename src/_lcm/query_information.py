@@ -111,7 +111,7 @@ def draw_rows(*, node: QueryNode) -> int:
     return rule.n + (node.draw_condition is not None)
 
 
-def default_chunk_size(*, definitions: Mapping[str, QueryNode]) -> int:
+def default_chunk_size(*, definitions: frozendict[QueryKey, QueryNode]) -> int:
     """Return the source cells per chunk that fill one step with the widest query.
 
     A step holds chunk-times-row-batch lanes. A graph whose widest query has few
@@ -260,7 +260,7 @@ def _has_local_information(*, node: QueryNode, period: int) -> bool:
 
 
 def has_information(
-    *, node: QueryNode, definitions: Mapping[str, QueryNode], period: int
+    *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode], period: int
 ) -> bool:
     """Whether this producer or its producing context has current node support."""
     if period != node.read.period:
@@ -401,7 +401,7 @@ def _batch_metadata(*, frame: CurrentIIDDrawFrame, size: int) -> CurrentIIDDrawF
 
 
 def _bindings(
-    *, node: QueryNode, definitions: Mapping[str, QueryNode], period: int
+    *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode], period: int
 ) -> Mapping[ShockGroupName, ShockBinding]:
     plan = node.context.current_iid_plans.get(period)
     bindings = (
@@ -419,7 +419,7 @@ def _bindings(
 
 
 def _parent_sources(
-    *, parent: QueryNode, definitions: Mapping[str, QueryNode]
+    *, parent: QueryNode, definitions: frozendict[QueryKey, QueryNode]
 ) -> Mapping[ShockName, tuple[ShockGroupName, ShockBinding, bool]]:
     """Each shock of a parent row frame, its producing law, and whether observed."""
     return {
@@ -441,7 +441,7 @@ def _refuse_pinning(*, name: str, group: ShockGroupName, reason: str) -> NoRetur
 
 
 def _pinned_columns(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[int, ...]:
     """Plan columns whose every shock the caller's row frame fixes.
 
@@ -483,7 +483,7 @@ def _pinned_columns(
 
 
 def pinned_support(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[IntND, IntND] | None:
     """Representative support rows and the gather spreading them over every row.
 
@@ -497,7 +497,7 @@ def pinned_support(
 
 
 def _pinned_rows(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """`pinned_support` as host arrays, for indexing at build and trace time."""
     node = definitions[name]
@@ -525,7 +525,7 @@ type _FactorColumn = tuple[np.ndarray, np.ndarray | None]
 
 
 def representative_columns(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[_FactorColumn, ...] | None:
     """The factor layout that lets `name` weight its representatives alone.
 
@@ -627,7 +627,7 @@ def _plan(*, node: QueryNode) -> CurrentIIDPlan | None:
 
 
 def _frame_shocks(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName]:
     """Shocks a query's information frame carries to its descendants."""
     node = definitions[key]
@@ -637,7 +637,9 @@ def _frame_shocks(
 
 
 def _callable_reads(
-    *, function: Callable[..., PytreeValue], definitions: Mapping[str, QueryNode]
+    *,
+    function: Callable[..., PytreeValue],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> frozenset[_FrameCell] | None:
     """Frame shocks a bound projection or guard reads; None when not attributable.
 
@@ -670,7 +672,7 @@ def _callable_reads(
 
 
 def _guard_reads(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell] | None:
     available = definitions[key].available
     if available is None:
@@ -681,7 +683,7 @@ def _guard_reads(
 def _projection_reads(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     states: frozenset[str] | None = None,
 ) -> frozenset[_FrameCell] | None:
     cells: frozenset[_FrameCell] = frozenset()
@@ -696,7 +698,7 @@ def _projection_reads(
 
 
 def _copied_cells(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell]:
     """Parent frame cells whose values a query's own rows copy."""
     node = definitions[key]
@@ -718,7 +720,7 @@ def _copied_cells(
 def _observation_reads(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     groups: frozenset[ShockGroupName] | None = None,
 ) -> frozenset[_FrameCell] | None:
     """Frame cells that realise a query's observed shock groups; None if unknown.
@@ -744,7 +746,7 @@ def _observation_reads(
 def _reads(
     *,
     key: str,
-    definitions: Mapping[str, QueryNode],
+    definitions: frozendict[QueryKey, QueryNode],
     states: frozenset[str] | None,
     copies: bool = True,
 ) -> frozenset[_FrameCell] | None:
@@ -762,7 +764,7 @@ def _reads(
 
 
 def _own_reads(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell] | None:
     """Frame cells one query's own evaluation reads, its descendants aside.
 
@@ -778,7 +780,7 @@ def _own_reads(
 
 
 def _frame_determinants(
-    *, key: str, definitions: Mapping[str, QueryNode]
+    *, key: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[_FrameCell] | None:
     """Frame cells that fix every value of a query's own frame below its caller.
 
@@ -798,7 +800,7 @@ def _frame_determinants(
 
 
 def read_columns(
-    *, name: str, ancestor: str, definitions: Mapping[str, QueryNode]
+    *, name: str, ancestor: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName]:
     """Shocks of an ancestor's frame that a query or any of its descendants reads.
 
@@ -836,7 +838,10 @@ def read_columns(
 
 
 def _closed_reads(
-    *, pending: list[_FrameCell], ancestor: str, definitions: Mapping[str, QueryNode]
+    *,
+    pending: list[_FrameCell],
+    ancestor: str,
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> set[_FrameCell] | None:
     """Frame cells that fix the given ones, followed up to an ancestor's frame.
 
@@ -892,7 +897,7 @@ def _closed_reads(
 
 
 def continuation_columns(
-    *, name: str, ancestor: str, definitions: Mapping[str, QueryNode]
+    *, name: str, ancestor: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName] | None:
     """Shocks of an ancestor's frame that fix a query's continuation and its guards.
 
@@ -949,7 +954,11 @@ def continuation_columns(
 
 
 def continuation_members(
-    *, name: str, ancestor: str, rows: np.ndarray, definitions: Mapping[str, QueryNode]
+    *,
+    name: str,
+    ancestor: str,
+    rows: np.ndarray,
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> tuple[tuple[ShockName, ...], np.ndarray] | None:
     """Equal groups of an ancestor's rows that share a query's continuation.
 
@@ -997,7 +1006,10 @@ def _shock_codes(
 
 
 def _support_codes(
-    *, key: str, definitions: Mapping[str, QueryNode], shocks: tuple[ShockName, ...]
+    *,
+    key: str,
+    definitions: frozendict[QueryKey, QueryNode],
+    shocks: tuple[ShockName, ...],
 ) -> np.ndarray:
     """Per support row of a query, the node code of each named frame shock."""
     node = definitions[key]
@@ -1042,7 +1054,10 @@ def _support_codes(
 
 
 def _drawn_codes(
-    *, key: str, definitions: Mapping[str, QueryNode], shocks: tuple[ShockName, ...]
+    *,
+    key: str,
+    definitions: frozendict[QueryKey, QueryNode],
+    shocks: tuple[ShockName, ...],
 ) -> np.ndarray:
     """Per row of a drawn query, a code of each named frame shock.
 
@@ -1089,7 +1104,10 @@ def _drawn_codes(
 
 
 def _row_classes(
-    *, key: str, shocks: frozenset[ShockName], definitions: Mapping[str, QueryNode]
+    *,
+    key: str,
+    shocks: frozenset[ShockName],
+    definitions: frozendict[QueryKey, QueryNode],
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Classes of a query's row positions that agree on the named frame shocks.
 
@@ -1124,7 +1142,7 @@ def _row_classes(
 
 
 def ancestor_classes(
-    *, name: str, ancestor: str, definitions: Mapping[str, QueryNode]
+    *, name: str, ancestor: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Classes of an ancestor's rows that a query cannot tell apart.
 
@@ -1142,7 +1160,7 @@ def ancestor_classes(
 
 
 def stay_read_shocks(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> frozenset[ShockName] | None:
     """Own frame shocks a query's action problem reads; None if not attributable.
 
@@ -1161,7 +1179,7 @@ def stay_read_shocks(
 
 
 def own_stay_classes(
-    *, name: str, definitions: Mapping[str, QueryNode]
+    *, name: str, definitions: frozendict[QueryKey, QueryNode]
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Classes of a query's own rows its action problem cannot tell apart.
 
@@ -1190,7 +1208,7 @@ class InformationQueryCell:
 
     name: str
     node: QueryNode
-    definitions: Mapping[str, QueryNode]
+    definitions: frozendict[QueryKey, QueryNode]
     period: int
     fixed: QueryArguments
     projection_operands: ProjectionOperands

@@ -1692,7 +1692,7 @@ def test_static_single_sharing_preserves_uninstrumented_chunks(
             build_policy_query_kernel(
                 root_context=source.root_context,
                 period=0,
-                definitions=definitions.copy(),
+                definitions=frozendict(definitions),
                 root=source.root,
                 chunk_size=chunk_size,
             ).with_fixed_params(fixed_flat_params=source.fixed_flat_params)
@@ -1765,7 +1765,7 @@ def test_static_single_sharing_requires_exact_provenance(changed: str) -> None:
         definitions[kernel.root] = replace(root, own_raw=None)
     definitions[root.own_raw] = raw
     assert not _own_raw_evaluation_sources(
-        root=kernel.root, definitions=definitions, period=0
+        root=kernel.root, definitions=frozendict(definitions), period=0
     )
 
 
@@ -1797,7 +1797,7 @@ def test_static_single_sharing_retains_guard_and_projection_fallback(
     kernel = build_policy_query_kernel(
         root_context=source.root_context,
         period=0,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         root=source.root,
         chunk_size=2,
     ).with_fixed_params(fixed_flat_params=source.fixed_flat_params)

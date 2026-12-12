@@ -470,7 +470,7 @@ def test_each_caller_prices_a_couple_once_per_read_class(
     assert 3 * rows[("single_f", "PARTICIPATING", "couple")] == _N_EXP * 48
 
 
-def _definitions(*, model: Model, root: RegimeName) -> Mapping[str, QueryNode]:
+def _definitions(*, model: Model, root: RegimeName) -> frozendict[str, QueryNode]:
     kernel = model._regimes[root].solution.period_kernels[0]
     assert isinstance(kernel, policy_queries._PolicyQueryKernel)
     return kernel.definitions
@@ -546,18 +546,18 @@ def test_an_unattributable_physical_read_keeps_every_caller_row() -> None:
     definitions[name] = replace(node, read=replace(node.read, projection=projection))
     every = frozenset(
         query_information._parent_sources(
-            parent=definitions[root], definitions=definitions
+            parent=definitions[root], definitions=frozendict(definitions)
         )
     )
     assert (
         query_information.read_columns(
-            name=name, ancestor=root, definitions=definitions
+            name=name, ancestor=root, definitions=frozendict(definitions)
         )
         == every
     )
     assert (
         query_information.ancestor_classes(
-            name=name, ancestor=root, definitions=definitions
+            name=name, ancestor=root, definitions=frozendict(definitions)
         )
         is None
     )
@@ -1077,10 +1077,10 @@ def test_an_unset_chunk_width_fills_one_step_with_the_widest_query(
         *,
         root_context: SolverBuildContext,
         period: int,
-        definitions: Mapping[str, QueryNode],
+        definitions: frozendict[str, QueryNode],
         root: str,
         chunk_size: int,
-        outside_tables: Mapping[str, tuple[Mapping[str, QueryNode], str]],
+        outside_tables: frozendict[str, tuple[frozendict[str, QueryNode], str]],
     ) -> policy_queries._PolicyQueryKernel:
         requested[definitions[root].read.target] = chunk_size
         return build(
