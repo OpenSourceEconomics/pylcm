@@ -31,7 +31,10 @@ from _lcm.utils.logging import get_logger
 from lcm.exceptions import InvalidInitialConditionsError
 from lcm.result import SimulationResult
 from tests.regime_building.test_collective_regime_simulate import _solve_dissolution
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 
 def _simulate_dissolution_cohort(
@@ -56,7 +59,9 @@ def _simulate_dissolution_cohort(
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     ), solution
 

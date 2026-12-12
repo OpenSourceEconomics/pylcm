@@ -23,7 +23,10 @@ from tests.regime_building.test_simulate_guards import (
     _make_stateless_collective_regime,
     _stateless_collective_laws,
 )
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 _REGIME_NAME = "stateless_couple"
 
@@ -72,7 +75,9 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     return result.raw_results[_REGIME_NAME][0]

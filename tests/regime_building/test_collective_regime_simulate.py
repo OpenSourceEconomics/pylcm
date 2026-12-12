@@ -64,7 +64,10 @@ from lcm.typing import (
     UserFunction,
 )
 from tests.conftest import bind_laws, build_prepared_structure
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 
 @categorical(ordered=True)
@@ -262,7 +265,9 @@ def test_couple_simulates_recomputed_joint_argmax_two_periods() -> None:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 
@@ -334,7 +339,9 @@ def test_couple_simulate_with_runtime_validation_enabled() -> None:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     np.testing.assert_allclose(
@@ -510,7 +517,9 @@ def test_consent_routing_simulate_matches_gate_exactly() -> None:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 
@@ -557,7 +566,9 @@ def test_consent_routing_never_populates_the_non_routed_target() -> None:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     single_m_term = result.raw_results["single_m_terminal"][1]
@@ -828,7 +839,9 @@ def test_dissolution_edge_routes_the_row_to_its_own_roles_single_regime() -> Non
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 
@@ -885,7 +898,9 @@ def _simulate_directly_in_married_ir(*, wages: list[float]) -> SimulationResult:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 
@@ -1123,7 +1138,9 @@ def test_consent_routing_simulate_with_discrete_target_axis_routes_correctly() -
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 
@@ -1336,7 +1353,9 @@ def test_to_dataframe_splits_collective_value_into_per_member_columns() -> None:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 
@@ -1468,7 +1487,9 @@ def test_to_dataframe_singleton_only_value_column_is_unchanged() -> None:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
 

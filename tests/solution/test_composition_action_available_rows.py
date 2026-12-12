@@ -232,9 +232,10 @@ def _unilateral(
             ),
             "marriage": Group(
                 shocks={
-                    "offered": Discrete(categories=_Partner, probs=partner_probs),
                     "offer": Discrete(categories=_Offer, probs=offer_probs),
-                }
+                    "offered": Discrete(categories=_Partner, probs=partner_probs),
+                },
+                order=("offered", "offer"),
             ),
         },
         n_periods=1 if one_period else 2,
@@ -466,7 +467,8 @@ def _rare_pair(
     if several:
         pair["c"] = Discrete(categories=_Binary, probs=(0.5, 0.5))
         utility = staying_reading_d
-    shocks = {"pair": Group(shocks=pair)}
+    order = ("a", "b", "c") if several else ("a", "b")
+    shocks = {"pair": Group(shocks=pair, order=order)}
     if several:
         shocks["other"] = Group(
             shocks={"d": Discrete(categories=_Binary, probs=(0.5, 0.5))}

@@ -198,7 +198,7 @@ def _save_cpu_checkpoint(
         flat_params=frozendict({"working": frozendict({})}),
         step_to_regime_to_V_arr=frozendict({0: frozendict({"working": values})}),
         ages=model.ages,  # ty: ignore[invalid-argument-type]
-        simulation_output_dtypes={},
+        simulation_output_dtypes=model.simulation_output_dtypes,
     )
     result._agent_rows = agent_rows
     return result.save(directory=tmp_path / "result"), values

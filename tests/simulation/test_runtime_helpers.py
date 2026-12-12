@@ -1,11 +1,12 @@
 """Bind explicit execution owners for tests invoking the engine without a Model."""
 
 import jax
+import pandas as pd
 
 from _lcm.engine import Regime
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.simulation.compile import bind_simulation_runtime
-from _lcm.typing import RegimeName
+from _lcm.typing import RegimeName, RegimeNamesToIds
 
 
 def bind_eager_simulation(
@@ -25,4 +26,20 @@ def bind_eager_simulation(
             device_memory_bytes=None,
         ),
         enable_jit=False,
+    )
+
+
+def regime_name_dtype(
+    *, regime_names_to_ids: RegimeNamesToIds
+) -> frozendict[str, pd.CategoricalDtype]:
+    """Return the output dtypes of a result that has no discrete variables."""
+    return frozendict(
+        {
+            "regime_name": pd.CategoricalDtype(
+                categories=sorted(
+                    regime_names_to_ids, key=regime_names_to_ids.__getitem__
+                ),
+                ordered=False,
+            )
+        }
     )

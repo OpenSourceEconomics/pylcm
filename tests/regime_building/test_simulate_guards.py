@@ -83,7 +83,10 @@ from tests.regime_building.test_collective_regime_simulate import (
     _solve_and_process,
     _solve_dissolution,
 )
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 _BETA = 0.95
 
@@ -466,7 +469,9 @@ def test_to_dataframe_all_collective_result_has_no_scalar_value_column() -> None
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     df = result.to_dataframe()
@@ -558,7 +563,9 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     period_0 = result.raw_results["stateless_couple"][0]
@@ -627,7 +634,9 @@ def test_stateful_collective_regime_simulate_shape_is_byte_identical() -> None:
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     period_0 = result.raw_results["couple"][0]
