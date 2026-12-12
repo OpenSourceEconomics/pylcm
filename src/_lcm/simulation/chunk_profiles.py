@@ -6,7 +6,6 @@ separate from both actual entry-buffer residency and raw compiler peaks.
 """
 
 import math
-from collections.abc import Mapping
 from typing import cast
 
 import jax
@@ -123,7 +122,6 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
     ShapeDtypePytree,
-    SimulationPolicy,
 )
 from _lcm.utils.containers import values_in_order
 from _lcm.utils.logging import LogLevel, get_logger
@@ -675,7 +673,7 @@ def _profile_next_agents(
     name: str,
     period: int,
     cores: frozendict[str, ForwardProgramProfile],
-    carrier: Mapping[str, Mapping[str, jax.ShapeDtypeStruct]],
+    carrier: frozendict[str, frozendict[str, jax.ShapeDtypeStruct]],
     mask: jax.ShapeDtypeStruct,
     key: jax.ShapeDtypeStruct,
     new_ids: jax.ShapeDtypeStruct,
@@ -694,7 +692,7 @@ def _profile_next_agents(
     regimes: frozendict[str, Regime] = frozendict({}),
     base_spaces: frozendict[str, StateActionSpace] = frozendict({}),
 ) -> tuple[
-    Mapping[str, Mapping[str, jax.ShapeDtypeStruct]],
+    frozendict[str, frozendict[str, jax.ShapeDtypeStruct]],
     jax.ShapeDtypeStruct,
     jax.ShapeDtypeStruct,
     jax.ShapeDtypeStruct,
@@ -729,7 +727,7 @@ def _profile_next_agents(
     next_states = {
         target: {label.removeprefix("next_"): leaf for label, leaf in outputs.items()}
         for target, outputs in cast(
-            "Mapping[str, Mapping[str, ShapeDtypePytree]]", raw
+            "frozendict[str, frozendict[str, ShapeDtypePytree]]", raw
         ).items()
     }
     advanced = inventory.operation(
@@ -748,11 +746,13 @@ def _profile_next_agents(
         ),
     )
     route = cast(
-        "Mapping[str, jax.ShapeDtypeStruct]",
+        "frozendict[str, jax.ShapeDtypeStruct]",
         _record_core(inventory=inventory, profile=cores["route"], family="route"),
     )
     targets = regime.simulation.reachability.targets(step=period, source=name)
-    route_names = tuple(route)
+    route_names = tuple(
+        sorted(route, key=lambda target: int(regime_names_to_ids[target]))
+    )
     if runtime_checks:
         inventory.operation(
             function=regime_probability_flags,
@@ -845,7 +845,7 @@ def _profile_next_agents(
                 ),
                 agent_arg_names=("codes", "agents", "new_regime_ids"),
             )
-    carrier = cast("Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]", advanced)
+    carrier = cast("frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]", advanced)
     if period in regime.simulation.programs.gate_route:
         shared = simulation_value_sharding(
             stored_sharding=mask.sharding,
@@ -897,7 +897,7 @@ def _profile_next_agents(
             ),
         )
         carrier = cast(
-            "Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]",
+            "frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]",
             inventory.operation(
                 function=commit_gated_route_delta,
                 arguments=frozendict({"delta": route_delta, "next_states": carrier}),
@@ -905,13 +905,18 @@ def _profile_next_agents(
                 agent_outputs=True,
             ),
         )
+        route_targets = tuple(
+            sorted(route_delta, key=lambda target: int(regime_names_to_ids[target]))
+        )
         inventory.operation(
             function=record_open_entries,
             arguments=frozendict(
                 {
                     "closed_masks": tuple(
-                        cast("Mapping[str, jax.ShapeDtypeStruct]", edge_delta)["closed"]
-                        for edge_delta in route_delta.values()
+                        cast(
+                            "frozendict[str, jax.ShapeDtypeStruct]", route_delta[target]
+                        )["closed"]
+                        for target in route_targets
                     ),
                     "routed_ids": new_ids,
                     "agents_in_regime": mask,
@@ -928,7 +933,7 @@ def _profile_next_agents(
                 {
                     "source_id": int(regime_names_to_ids[name]),
                     "target_ids": tuple(
-                        int(regime_names_to_ids[target]) for target in route_delta
+                        int(regime_names_to_ids[target]) for target in route_targets
                     ),
                 }
             ),
@@ -958,14 +963,14 @@ def _profile_clip_next_states(
     regimes: frozendict[str, Regime],
     base_spaces: frozendict[str, StateActionSpace],
     targets: tuple[RegimeName, ...],
-    carrier: Mapping[str, Mapping[str, jax.ShapeDtypeStruct]],
+    carrier: frozendict[str, frozendict[str, jax.ShapeDtypeStruct]],
     mask: jax.ShapeDtypeStruct,
     new_ids: jax.ShapeDtypeStruct,
     scalar_int: jax.ShapeDtypeStruct,
     regime_names_to_ids: RegimeNamesToIds,
     next_period: int,
     runtime_checks: bool,
-) -> Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]:
+) -> frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]:
     """Profile `clip_next_states`: realized off-grid counts, then economic clipping.
 
     The targets are the realized draw's and every gated fallback's, as the
@@ -1029,7 +1034,7 @@ def _profile_clip_next_states(
     if not points:
         return carrier
     return cast(
-        "Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]",
+        "frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]",
         inventory.operation(
             function=_clip_next_states,
             arguments=frozendict(
@@ -1284,7 +1289,7 @@ def _profile_initial_carrier(
     inventory: ChunkProfileInventory,
     initial: frozendict[str, jax.ShapeDtypeStruct],
     regimes: frozendict[str, Regime],
-) -> Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]:
+) -> frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]:
     """Profile the same cast/fill branches as the canonical carrier writer."""
     template = next(iter(initial.values()))
     result = {}
@@ -1332,7 +1337,7 @@ def _profile_keys(
     scalar_int: jax.ShapeDtypeStruct,
     rows: jax.ShapeDtypeStruct | None = None,
     addresses: frozendict[str, RandomAddress] = frozendict({}),
-) -> tuple[jax.ShapeDtypeStruct, Mapping[str, jax.ShapeDtypeStruct]]:
+) -> tuple[jax.ShapeDtypeStruct, frozendict[str, jax.ShapeDtypeStruct]]:
     """Profile the addressed innovations at a contiguous or grouped row window."""
     static_arguments: dict[str, StaticArgument] = {
         "names": names,
@@ -1371,7 +1376,7 @@ def _profile_keys(
             }
         )
     return key, cast(
-        "Mapping[str, jax.ShapeDtypeStruct]",
+        "frozendict[str, jax.ShapeDtypeStruct]",
         inventory.operation(
             function=function,
             arguments=arguments,
@@ -1423,12 +1428,12 @@ def _period_copy_reservation(
     policies: StoredPolicies | None = None,
 ) -> dict[jax.Device, int]:
     """Reserve declared nonaligned copies once per period/address/ordered layout."""
-    policy_sources = _policy_read_sources(
-        policies=(policies or {}).get(period, {}), period=period
-    )
+    policy_sources = _policy_read_sources(policies=policies, period=period)
+    regime_order = tuple(sorted(regimes, key=lambda name: regimes[name].regime_id))
     reads = tuple(
         read
-        for regime in regimes.values()
+        for name in regime_order
+        for regime in (regimes[name],)
         for family in (
             regime.simulation.programs.policy_prepare,
             regime.simulation.programs.forward_decision,
@@ -1443,8 +1448,8 @@ def _period_copy_reservation(
     )
     # A grouped chunk reads one code's block of each value carrying the state;
     # every code's block has the same size.
-    grouping = next(
-        (regime.simulation.programs.grouping for regime in regimes.values()), None
+    grouping = (
+        regimes[regime_order[0]].simulation.programs.grouping if regime_order else None
     )
     seen = set()
     result: dict[jax.Device, int] = {}
@@ -1514,7 +1519,7 @@ def _host_outside_device_ceiling(
 
 
 def _policy_read_sources(
-    *, policies: Mapping[RegimeName, SimulationPolicy], period: int
+    *, policies: StoredPolicies | None, period: int
 ) -> frozendict[ValueArtifactAddress, jax.Array | jax.ShapeDtypeStruct]:
     """Index canonical retained finite leaves by the actual period-owner addresses.
 
@@ -1522,7 +1527,7 @@ def _policy_read_sources(
     for each leaf on the placement a read copies it to.
     """
     sources = {}
-    for name, policy in policies.items():
+    for name, policy in (policies or frozendict()).get(period, frozendict()).items():
         if not isinstance(policy, NNBEGMSimPolicy | EGMSimPolicy | NBEGMGridPolicy):
             raise ExecutionPlanningError(
                 "Chunk policy copies require a finite, flat EGM or NB-EGM payload "

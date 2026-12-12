@@ -19,7 +19,7 @@ The adapter keeps the `shocks=` contract at the model boundary:
 """
 
 import dataclasses
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from typing import ClassVar, cast
 
@@ -46,7 +46,7 @@ from _lcm.simulation.random_address import AddressWords, RandomAddress, draw_row
 from _lcm.simulation.time_inputs import lower_initial_time
 from _lcm.time import TimeAxis, step_count
 from _lcm.transition_plans import TargetTransitionPlans
-from _lcm.typing import PRNGKeyND, RegimeNamesToIds
+from _lcm.typing import JaxDict, PRNGKeyND, RegimeNamesToIds
 from lcm._solver_api.contract import ValueArraySchema
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import SolutionResult
@@ -156,11 +156,13 @@ class NodeAxisInputs:
         for group_name, group in self.groups.items():
             readers = tuple(
                 regime_names_to_ids[name]
-                for name, names in self.regime_shocks.items()
-                if group_name in names
+                for name in sorted(
+                    self.regime_shocks, key=lambda name: int(regime_names_to_ids[name])
+                )
+                if group_name in self.regime_shocks[name]
             )
             supplied, active, kinds = {}, {}, {}
-            for name in group.shocks:
+            for name in group.order:
                 consumed = np.isin(
                     regime_ids,
                     readers if read_targets is None else read_targets.get(name, ()),
@@ -282,8 +284,11 @@ class NodeAxisInputs:
                 {
                     shock: tuple(
                         int(regime_names_to_ids[target])
-                        for target, plan in transition_plans.items()
-                        if f"next_{shock}" in plan.lotteries
+                        for target in sorted(
+                            transition_plans,
+                            key=lambda target: int(regime_names_to_ids[target]),
+                        )
+                        if f"next_{shock}" in transition_plans[target].lotteries
                     )
                     for name in names
                     for shock in (name.removeprefix("supplied_shock__"),)
@@ -300,7 +305,7 @@ class NodeAxisAdapter:
     """Record which declared groups a model solves on the node-state axis."""
 
     declared_groups: frozendict[ShockGroupName, ShockGroup]
-    """Every group declared on the model, in declaration order."""
+    """Every group declared on the model, keyed by group name."""
     groups: frozendict[ShockGroupName, ShockGroup]
     """The groups solved on the node-state axis."""
     processes: frozendict[ShockName, _IIDProcess]
@@ -675,8 +680,8 @@ class NodeAxisAdapter:
 
 def adapt_declaration(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    shocks: Mapping[ShockGroupName, ShockGroup],
+    regimes: frozendict[RegimeName, Regime],
+    shocks: frozendict[ShockGroupName, ShockGroup],
 ) -> tuple[
     frozendict[RegimeName, Regime],
     frozendict[ShockGroupName, ShockGroup],
@@ -694,12 +699,9 @@ def adapt_declaration(
     """
     adapted = {
         name: shocks[name]
-        for name in dict.fromkeys(
-            name
-            for regime in regimes.values()
-            if not isinstance(regime.solver, GridSearch)
-            for name in regime.shocks
-        )
+        for regime in regimes.values()
+        if not isinstance(regime.solver, GridSearch)
+        for name in regime.shocks
         if name in shocks
     }
     if not adapted:
@@ -707,7 +709,7 @@ def adapt_declaration(
     processes = {
         shock: node_process(group_name=name, group=group, shock=shock)
         for name, group in adapted.items()
-        for shock in group.shocks
+        for shock in group.order
     }
     internal = {}
     for regime_name, regime in regimes.items():
@@ -940,7 +942,9 @@ _CELL_PROGRAMS: dict[
         frozendict[ShockName, type[BaseInnovations | PhysicalValues]],
         bool,
     ],
-    tuple[ShockGroup, Callable[..., tuple[Mapping[ShockName, FloatND], BoolND]]],
+    tuple[
+        ShockGroup, Callable[..., tuple[JaxDict[ShockName, FloatND | IntND], BoolND]]
+    ],
 ] = {}
 
 
@@ -950,7 +954,7 @@ def _cell_program(
     group: ShockGroup,
     kinds: frozendict[ShockName, type[BaseInnovations | PhysicalValues]],
     flattened: bool = False,
-) -> Callable[..., tuple[Mapping[ShockName, FloatND], BoolND]]:
+) -> Callable[..., tuple[JaxDict[ShockName, FloatND | IntND], BoolND]]:
     """Return the compiled per-(agent, period) realisation of one shock group.
 
     Built once per group and override kinds, so a repeated simulate reuses the
@@ -967,7 +971,8 @@ def _cell_program(
             {
                 group_name: ShockBinding(
                     group=group,
-                    state_inputs=frozenset(),
+                    state_input_order=(),
+                    helper_order=(),
                     state_domains=frozendict({}),
                     categorical_domains=frozendict({}),
                     functions=frozendict({}),
@@ -986,7 +991,7 @@ def _cell_program(
         age: ScalarFloat | ScalarInt,
         values: dict[ShockName, ScalarFloat],
         enabled: dict[ShockName, BoolND],
-    ) -> tuple[Mapping[ShockName, FloatND], BoolND]:
+    ) -> tuple[JaxDict[ShockName, FloatND | IntND], BoolND]:
         frame = plan.realise(
             keys=cell_keys,
             group_params={group_name: {}},
@@ -1010,7 +1015,7 @@ def _cell_program(
         | Int32[jax.Array | np.ndarray, "rows periods"],
         supplied: frozendict[ShockName, Float[jax.Array | np.ndarray, "rows periods"]],
         enabled: frozendict[ShockName, Bool[jax.Array | np.ndarray, "rows periods"]],
-    ) -> tuple[Mapping[ShockName, FloatND], BoolND]:
+    ) -> tuple[JaxDict[ShockName, FloatND | IntND], BoolND]:
         physical, valid = mapped(
             cell_keys,
             jnp.asarray(periods),

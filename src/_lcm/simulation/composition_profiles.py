@@ -1,7 +1,7 @@
 """Inventory the actual original-choice, route and revealed-action programs."""
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import cast
 
 import jax
@@ -15,6 +15,7 @@ from _lcm.simulation.chunk_profile_inventory import ChunkProfileInventory, abstr
 from _lcm.simulation.composition_actions import route_original_agents
 from _lcm.simulation.composition_replay import (
     _answer_status,
+    _categorical_names,
     _final_decision,
     _moving_actor_rows,
     _original_bases,
@@ -43,10 +44,9 @@ from _lcm.solution.host_values import DeclaredValues
 from _lcm.time import TimeAxis
 from _lcm.typing import FlatParams, PytreeValue, RegimeNamesToIds, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
-from lcm.shocks import Discrete
 from lcm.typing import RegimeName
 
-type _Carrier = Mapping[str, Mapping[str, jax.ShapeDtypeStruct]]
+type _Carrier = frozendict[str, frozendict[str, jax.ShapeDtypeStruct]]
 type _Answer = tuple[jax.ShapeDtypeStruct, ...]
 type _Frame = tuple[ShapeDtypePytree, ...]
 type _RouteOutput = tuple[
@@ -99,7 +99,10 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     )
     if not actors:
         return states, regime_ids, roles, frozendict()
-    bindings = composition_action_bindings(actors=actors, period=period)
+    actor_order = tuple(sorted(actors, key=lambda name: actors[name].regime_id))
+    bindings = composition_action_bindings(
+        actors=actors, period=period, actor_order=actor_order
+    )
     devices = inventory.runtime.agent_devices
     agent = agent_operand_sharding(devices=devices)
     shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
@@ -142,8 +145,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
 
     keys = {
         shock: window(function=draw_window_keys, root=key)
-        for binding in bindings.values()
-        for shock in binding.group.shocks
+        for _, binding in bindings
+        for shock in binding.group.order
     }
     tastes = {
         name: window(
@@ -152,12 +155,10 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         for name, regime in actors.items()
         if regime.has_taste_shocks
     }
-    params = {name: dict(flat_params.get(name, {})) for name in bindings}
+    params = {name: dict(flat_params.get(name, {})) for name, _ in bindings}
     overrides = current_iid_override_prototype(
         schema=current_iid_override_schema,
-        names=tuple(
-            shock for binding in bindings.values() for shock in binding.group.shocks
-        ),
+        names=tuple(shock for _, binding in bindings for shock in binding.group.order),
         n_agents=n_agents,
         sharding=agent,
     )
@@ -287,7 +288,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     adjustments = {}
     routes = []
     full_holders = {}
-    for name, regime in actors.items():
+    for name in actor_order:
+        regime = actors[name]
         queries = regime.simulation.composition_queries[period].full
         if queries is None:
             continue
@@ -307,7 +309,10 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         with _compilation_wave(
             max_compilation_workers=max_compilation_workers, logger=logger
         ) as wave:
-            for name, holders in full_holders.items():
+            for name in actor_order:
+                if name not in full_holders:
+                    continue
+                holders = full_holders[name]
                 native(
                     name=name,
                     family="exit_full",
@@ -315,7 +320,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     holders=holders,
                     wave=wave,
                 )
-    for name, regime in actors.items():
+    for name in actor_order:
+        regime = actors[name]
         queries = regime.simulation.composition_queries[period].full
         if queries is None:
             continue
@@ -329,34 +335,30 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             holders=holders,
             landings=bool(queries.landing_checks),
         )
-        projected = cast("Mapping[str, ShapeDtypePytree]", output[2])
-        paid = cast("Mapping[str, ShapeDtypePytree]", output[3])
-        for identifier, members in queries.definitions[
-            queries.root
-        ].composition_action_targets.items():
-            for member, query in members.items():
-                target = queries.definitions[query].read
-                address = f"{name}:{query}"
-                projections[address], adjustments[address] = (
-                    projected[query],
-                    paid[query],
+        projected = cast("dict[str, ShapeDtypePytree]", output[2])
+        paid = cast("dict[str, ShapeDtypePytree]", output[3])
+        root = queries.definitions[queries.root]
+        for identifier, member, query in root.composition_routes:
+            target = queries.definitions[query].read
+            address = f"{name}:{query}"
+            projections[address], adjustments[address] = (
+                projected[query],
+                paid[query],
+            )
+            destination = regimes[target.target]
+            routes.append(
+                (
+                    name,
+                    target.target,
+                    identifier,
+                    None if member == "self" else regime.member_names_to_ids[member],
+                    role_code(
+                        name=target.role or None,
+                        role_ids=destination.member_names_to_ids,
+                    ),
+                    address,
                 )
-                destination = regimes[target.target]
-                routes.append(
-                    (
-                        name,
-                        target.target,
-                        identifier,
-                        None
-                        if member == "self"
-                        else regime.member_names_to_ids[member],
-                        role_code(
-                            name=target.role or None,
-                            role_ids=destination.member_names_to_ids,
-                        ),
-                        address,
-                    )
-                )
+            )
     decisions = {name: answer[1] for name, (answer, _) in originals.items()}
     final_ids, final_roles, final_states, moved, paid = cast(
         "_RouteOutput",
@@ -385,8 +387,10 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             agent_outputs=True,
         ),
     )
+    source_order = tuple(name for name in actor_order if name in originals)
     bases = inventory.operation(
         function=_original_bases,
+        static_arguments=frozendict({"source_order": source_order}),
         arguments=frozendict(
             {
                 "regime_ids": regime_ids,
@@ -411,8 +415,13 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         static_arguments=frozendict(
             {
                 "physical_names": tuple(
-                    (name, tuple(cast("Mapping[str, jax.ShapeDtypeStruct]", frame[0])))
-                    for name, (_, frame) in originals.items()
+                    (
+                        name,
+                        actors[name]
+                        .simulation.composition_queries[period]
+                        .original_physical_names,
+                    )
+                    for name in source_order
                 ),
             }
         ),
@@ -420,7 +429,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         agent_outputs=True,
     )
     moving_holders = {}
-    for name in actors:
+    for name in actor_order:
         holders = cast(
             "jax.ShapeDtypeStruct",
             inventory.operation(
@@ -451,7 +460,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 wave=wave,
             )
     prepared = {}
-    for name, regime in actors.items():
+    for name in actor_order:
+        regime = actors[name]
         holders = moving_holders[name]
         output = native(
             name=name,
@@ -474,8 +484,8 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         )
         source_answer, source_frame = originals.get(name, (answer, frame))
         names = regime.simulation.composition_queries[period].physical_names
-        source_physical = cast("Mapping[str, jax.ShapeDtypeStruct]", source_frame[0])
-        target_physical = cast("Mapping[str, jax.ShapeDtypeStruct]", frame[0])
+        source_physical = cast("dict[str, jax.ShapeDtypeStruct]", source_frame[0])
+        target_physical = cast("dict[str, jax.ShapeDtypeStruct]", frame[0])
         reporting_sources = {name} | {
             source for source, target, *_ in routes if target == name
         }
@@ -511,11 +521,11 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 static_arguments=frozendict(
                     {
                         "actor_name": name,
-                        "categorical_names": tuple(
-                            shock
-                            for binding in bindings.values()
-                            for shock, law in binding.group.shocks.items()
-                            if isinstance(law, Discrete)
+                        "categorical_names": _categorical_names(
+                            actors=actors,
+                            source_order=source_order,
+                            period=period,
+                            bindings=bindings,
                         ),
                         "member_ids": tuple(
                             role_code(name=member, role_ids=regime.member_names_to_ids)

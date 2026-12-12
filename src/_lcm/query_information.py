@@ -10,7 +10,7 @@ import hashlib
 import inspect
 import json
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import NoReturn, cast
 
@@ -46,6 +46,7 @@ from _lcm.probability import (
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.random_address import inverse_cdf_index
 from _lcm.typing import (
+    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QAndFKwargs,
@@ -85,7 +86,7 @@ lazy from _lcm.policy_queries import (
 )
 lazy from _lcm.utils.functools import ComposedProjection
 
-type SourceStates = Mapping[str, FloatND | IntND]
+type SourceStates = JaxDict[str, FloatND | IntND]
 type Frames = dict[str, CurrentIIDDrawFrame]
 type Dependencies = dict[QueryKey, PolicyAnswer]
 # The node of each shock group a frame enumerates, per row of the frame.
@@ -238,12 +239,12 @@ def _composition_action_available(
     *,
     predicate: Callable[..., PytreeValue],
     arguments: QAndFKwargs,
-    physical: Mapping[ShockName, FloatND | IntND],
+    physical: JaxDict[ShockName, FloatND | IntND],
 ) -> BoolND:
     """Whether the composition action is available at each node of one group's
     realisation."""
 
-    def at_node(shocks: Mapping[ShockName, FloatND | IntND]) -> BoolND:
+    def at_node(shocks: JaxDict[ShockName, FloatND | IntND]) -> BoolND:
         return jnp.asarray(
             call_with_declared_arguments(
                 function=predicate, operands={**arguments, **shocks}
@@ -294,15 +295,15 @@ def _row(*, frame: CurrentIIDDrawFrame, row: jax.Array) -> CurrentIIDDrawFrame:
 
 def _physical_row(
     *, frame: CurrentIIDDrawFrame, row: IntND
-) -> Mapping[ShockName, FloatND | IntND]:
+) -> JaxDict[ShockName, FloatND | IntND]:
     """The physical shocks of one row of `frame`."""
     return {name: value[row] for name, value in frame.physical.items()}
 
 
 def _map_product(
     *,
-    point: Callable[[Mapping[ShockName, FloatND | IntND], IntND], PolicyAnswer],
-    physical: Mapping[ShockName, FloatND | IntND],
+    point: Callable[[JaxDict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
+    physical: JaxDict[ShockName, FloatND | IntND],
     groups: tuple[tuple[int, tuple[ShockName, ...]], ...],
     size: int,
 ) -> PolicyAnswer:
@@ -1321,7 +1322,7 @@ class InformationQueryCell:
     def _map_own(
         self,
         *,
-        point: Callable[[Mapping[ShockName, FloatND | IntND], IntND], PolicyAnswer],
+        point: Callable[[JaxDict[ShockName, FloatND | IntND], IntND], PolicyAnswer],
         frame: CurrentIIDDrawFrame,
     ) -> PolicyAnswer:
         """Evaluate each distinct own row once: one answer per representative.
@@ -2258,7 +2259,7 @@ class InformationQueryCell:
 
             # keyword-only-exempt: library-callback=_map_own
             def point(
-                shocks: Mapping[ShockName, FloatND | IntND], at: IntND
+                shocks: JaxDict[ShockName, FloatND | IntND], at: IntND
             ) -> PolicyAnswer:
                 local = _has_local_information(
                     node=self.node, period=self.node.read.period

@@ -754,8 +754,15 @@ def _constructor_container_children(value: object) -> tuple[object, ...]:  # noq
     if isinstance(value, UserMappingLeaf | UserSequenceLeaf):
         return (value.data,)
     if isinstance(value, Mapping):
-        return tuple(item for pair in value.items() for item in pair)
-    if isinstance(value, tuple | list | set | frozenset):
+        # Compare bindings by key identity while retaining both original objects.
+        return tuple(
+            item
+            for pair in sorted(value.items(), key=lambda pair: id(pair[0]))
+            for item in pair
+        )
+    if isinstance(value, set | frozenset):
+        return tuple(sorted(value, key=id))
+    if isinstance(value, tuple | list):
         return tuple(value)
     return ()
 
@@ -1319,7 +1326,7 @@ class Model:
 
         """
         regimes, shocks, self._node_axis_adapter = adapt_declaration(
-            regimes=regimes, shocks=shocks
+            regimes=frozendict(regimes), shocks=frozendict(shocks)
         )
         self._constructor_inputs = _ModelConstructorInputs(
             description=description,
@@ -3843,7 +3850,8 @@ class Model:
         metadata_defects: list[str] = []
         route_plugin_mismatches = tuple(
             regime_name
-            for regime_name, regime in self._regimes.items()
+            for regime_name in self._regime_names_by_id
+            for regime in (self._regimes[regime_name],)
             if regime.simulation.external_replay_route is not None
             and not _same_exact_artifact_contract(
                 actual=regime.simulation.external_replay_route.plugin_identity,
@@ -5475,7 +5483,7 @@ class Model:
         solution = self._node_axis_solution(solution=solution)
         regime = self._regimes.get(regime_name)
         if regime is None:
-            msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+            msg = f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             raise InvalidSimulationInputError(msg)
         step = self.step_of(period=period, regime_name=regime_name)
         if step not in regime.simulation.programs.decision:
@@ -5977,7 +5985,7 @@ class Model:
         regime = self._regimes.get(regime_name)
         if regime is None:
             raise InvalidSimulationInputError(
-                f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+                f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             )
         names = dict.fromkeys(regime.simulation.state_names)
         for name, lowering in self._composite_states.items():
@@ -6077,7 +6085,7 @@ class Model:
         """Return a regime's state names in its solve's value-array axis order."""
         regime = self._regimes.get(regime_name)
         if regime is None:
-            msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+            msg = f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             raise InvalidSimulationInputError(msg)
         return tuple(regime.solution.state_names)
 
@@ -6105,7 +6113,7 @@ class Model:
         """
         regime = self._regimes.get(regime_name)
         if regime is None:
-            msg = f"Unknown regime {regime_name!r}; known: {tuple(self._regimes)}."
+            msg = f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             raise InvalidSimulationInputError(msg)
         if period is not None and (
             type(period) is not int
@@ -6765,7 +6773,7 @@ def _fail_if_invalid_intermediates(
     if unknown:
         msg = (
             f"keep_intermediates names unknown intermediates {unknown}; choose "
-            f"from {tuple(_INTERMEDIATE_ROLES)}."
+            f"from {tuple(sorted(_INTERMEDIATE_ROLES))}."
         )
         raise InvalidSimulationInputError(msg)
     repeated = sorted(

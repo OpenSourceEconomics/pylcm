@@ -1,6 +1,6 @@
 """Bound current-period query metadata for immutable original-agent replay."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from inspect import signature
@@ -12,6 +12,7 @@ from dags import with_signature
 
 from _lcm.current_iid import (
     CORRELATION_SUPPORT_ARGUMENT,
+    AdmittedGroupParams,
     CurrentIIDDrawFrame,
     CurrentIIDDrawPlan,
     _draw_base_value,
@@ -29,11 +30,13 @@ from _lcm.shock_registry import ShockBinding, law_input_validity
 from _lcm.simulation.program_types import agent_axis
 from _lcm.typing import (
     FlatParams,
+    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QueryArguments,
     QueryKey,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.dispatchers import vary_carry_like_body
 from lcm.shocks import (
     BaseInnovations,
@@ -89,6 +92,8 @@ class CompositionSimulationPlan:
     Each acts in the problem its movers were priced at: Raw after an ordinary
     composition action, Participating after consent.
     """
+    original_physical_names: tuple[str, ...] = ()
+    """Columns produced by the original full query, including observations."""
     physical_names: tuple[str, ...] = ()
     """Own physical columns consumed by this actor's acting policy."""
     fixed_flat_params: FlatParams = frozendict({})
@@ -97,14 +102,12 @@ class CompositionSimulationPlan:
     @property
     def final_actors(self) -> tuple[RegimeName, ...]:
         """Direct composition-action destinations of the original Full choice."""
-        return tuple(
-            dict.fromkeys(
-                queries.definitions[query].read.target
-                for queries in ((self.full,) if self.full is not None else ())
-                for root in (queries.definitions[queries.root],)
-                for targets in root.composition_action_targets.values()
-                for query in targets.values()
-            )
+        if self.full is None:
+            return ()
+        definitions = self.full.definitions
+        root = definitions[self.full.root]
+        return unique_in_order(
+            definitions[query].read.target for _, _, query in root.composition_routes
         )
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
@@ -165,9 +168,14 @@ def install_composition_simulation_queries(
         if contexts[owner].user_regimes_at(period=period)[owner].composition_action
         is not None
     }
+
+    def by_period_and_id(pair: tuple[RegimeName, int]) -> tuple[int, int]:
+        owner, period = pair
+        return period, canonical_regimes[owner].regime_id
+
     full_queries = {}
     actors = set(roots)
-    for owner, period in sorted(roots):
+    for owner, period in sorted(roots, key=by_period_and_id):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -185,7 +193,9 @@ def install_composition_simulation_queries(
             for query in targets.values()
             if definitions[query].landing is None
         )
-    for owner, period in sorted((actors & original_actors) - full_queries.keys()):
+    for owner, period in sorted(
+        (actors & original_actors) - full_queries.keys(), key=by_period_and_id
+    ):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -200,11 +210,12 @@ def install_composition_simulation_queries(
         contexts=contexts,
         readers=tuple(
             (owner, queries.definitions, queries.root, queries.period)
-            for (owner, _), queries in full_queries.items()
+            for owner, p in sorted(full_queries, key=by_period_and_id)
+            for queries in (full_queries[owner, p],)
         ),
     )
     participating = {}
-    for owner, period in sorted(actors):
+    for owner, period in sorted(actors, key=by_period_and_id):
         definitions, root = bind_composition_query_graph(
             contexts=contexts,
             canonical_regimes=canonical_regimes,
@@ -217,7 +228,7 @@ def install_composition_simulation_queries(
             definitions=definitions, root=root, period=period
         )
     updated = dict(canonical_regimes)
-    for owner, period in sorted(actors):
+    for owner, period in sorted(actors, key=by_period_and_id):
         queries = full_queries.get((owner, period))
         actor_queries = participating[owner, period]
         draw = contexts[owner].current_iid_draw_plan or CurrentIIDDrawPlan(
@@ -248,6 +259,11 @@ def install_composition_simulation_queries(
                     if p == period
                 }
             ),
+            original_physical_names=frame_physical_names(
+                queries=queries, draw=_query_draw(queries=queries, draw=draw)
+            )
+            if queries is not None
+            else (),
             physical_names=_query_draw(queries=actor_queries, draw=draw).physical_names,
         )
         updated[owner] = replace(
@@ -330,12 +346,12 @@ def query_producing_bindings(
 def _realise_frame(
     *,
     draw: CurrentIIDDrawPlan,
-    keys: Mapping[ShockName, jax.Array],
-    group_params: Mapping[ShockGroupName, Mapping[ReferenceName, LawInput | BoolND]],
-    arguments: Mapping[ReferenceName, PytreeValue],
-    overrides: Mapping[ShockName, CurrentIIDOverride],
-    held_bases: Mapping[ShockName, FloatND] = frozendict({}),
-    produced: Mapping[ShockName, BoolND] = frozendict({}),
+    keys: JaxDict[ShockName, jax.Array],
+    group_params: AdmittedGroupParams,
+    arguments: JaxDict[ReferenceName, PytreeValue],
+    overrides: JaxDict[ShockName, CurrentIIDOverride],
+    held_bases: JaxDict[ShockName, FloatND] = frozendict({}),
+    produced: JaxDict[ShockName, BoolND] = frozendict({}),
 ) -> CurrentIIDDrawFrame:
     """Apply gathered tags only until an original producing context owns the base."""
     selected = {
@@ -364,8 +380,8 @@ class PreparedCompositionDecision(NamedTuple):
 
     indices: IntND
     value: FloatND
-    physical: Mapping[str, FloatND | IntND]
-    reported_shocks: Mapping[str, FloatND | IntND]
+    physical: JaxDict[str, FloatND | IntND]
+    reported_shocks: JaxDict[str, FloatND | IntND]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -383,12 +399,12 @@ class OriginalCompositionDecision:
     def __call__(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
-        keys: Mapping[str, jax.Array],
-        group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
+        states: JaxDict[str, FloatND | IntND],
+        keys: JaxDict[str, jax.Array],
+        group_params: AdmittedGroupParams,
         query_arguments: frozendict[QueryKey, QueryArguments],
         _holders: BoolND,
-        overrides: Mapping[ShockName, CurrentIIDOverride] = frozendict({}),
+        overrides: JaxDict[ShockName, CurrentIIDOverride] = frozendict({}),
     ) -> OriginalCompositionOutput:
         """Publish the source frame and the destination coordinates replay validates."""
         fixed = query_arguments[self.queries.root]
@@ -430,73 +446,68 @@ class OriginalCompositionDecision:
         # default of a transfer its projection ignores, lands every row taking any of
         # them and pays the adjustment of the ID taken.
         chosen: dict[str, BoolND] = {}
-        for identifier, targets in root.composition_action_targets.items():
-            for query in targets.values():
-                chosen[query] = chosen.get(query, jnp.asarray(a=False)) | (
-                    answer[1] == identifier
-                )
-        for identifier, targets in root.composition_action_targets.items():
-            for member, query in targets.items():
-                node = self.queries.definitions[query]
-                selected = answer[1] == identifier
-                helper = root.composition_action_adjustments.get(identifier, {}).get(
-                    member
-                )
-                operands = {
-                    **fixed,
-                    **cast("ProjectionOperands", fixed["_lcm_query_projection"]),
-                    **states,
-                    **frame.physical,
-                }
-                adjustments[query] = (
-                    adjustments.get(query, jnp.asarray(0.0))
-                    if helper is None
-                    else jnp.where(
-                        selected,
-                        cast(
-                            "FloatND",
-                            helper(
-                                **{
-                                    name: operands[name]
-                                    for name in signature(helper).parameters
-                                }
-                            ),
+        for identifier, _, query in root.composition_routes:
+            chosen[query] = chosen.get(query, jnp.asarray(a=False)) | (
+                answer[1] == identifier
+            )
+        for identifier, member, query in root.composition_routes:
+            node = self.queries.definitions[query]
+            selected = answer[1] == identifier
+            helper = root.composition_action_adjustments.get(identifier, {}).get(member)
+            operands = {
+                **fixed,
+                **cast("ProjectionOperands", fixed["_lcm_query_projection"]),
+                **states,
+                **frame.physical,
+            }
+            adjustments[query] = (
+                adjustments.get(query, jnp.asarray(0.0))
+                if helper is None
+                else jnp.where(
+                    selected,
+                    cast(
+                        "FloatND",
+                        helper(
+                            **{
+                                name: operands[name]
+                                for name in signature(helper).parameters
+                            }
                         ),
-                        adjustments.get(query, 0.0),
+                    ),
+                    adjustments.get(query, 0.0),
+                )
+            )
+            if query in projections:
+                continue
+            # A composition action evaluates only its selected destination
+            # projection.
+            project_here = chosen[query]
+
+            # An agent that does not land here takes the neutral payload. Batched
+            # over agents the condition becomes a select, so the projection is
+            # evaluated for every agent of a block and discarded where unused.
+            def project(*, query: str = query) -> dict[str, FloatND | IntND]:
+                return dict(
+                    self.queries.project(
+                        query=query,
+                        states=states,
+                        arguments=query_arguments,
+                        frame=frame,
                     )
                 )
-                if query in projections:
-                    continue
 
-                # A composition action evaluates only its selected destination
-                # projection.
-                project_here = chosen[query]
-
-                # An agent that does not land here takes the neutral payload. Batched
-                # over agents the condition becomes a select, so the projection is
-                # evaluated for every agent of a block and discarded where unused.
-                def project(*, query: str = query) -> dict[str, FloatND | IntND]:
-                    return dict(
-                        self.queries.project(
-                            query=query,
-                            states=states,
-                            arguments=query_arguments,
-                            frame=frame,
-                        )
-                    )
-
-                neutral = vary_carry_like_body(
-                    body=lambda _carry, project=project: project(),
-                    carry={
-                        name: jnp.zeros((), dtype=grid.dtype)
-                        for name, grid in node.context.state_action_space.states.items()
-                    },
-                )
-                projections[query] = jax.lax.cond(
-                    project_here,
-                    project,
-                    lambda neutral=neutral: neutral,
-                )
+            neutral = vary_carry_like_body(
+                body=lambda _carry, project=project: project(),
+                carry={
+                    name: jnp.zeros((), dtype=grid.dtype)
+                    for name, grid in node.context.state_action_space.states.items()
+                },
+            )
+            projections[query] = jax.lax.cond(
+                project_here,
+                project,
+                lambda neutral=neutral: neutral,
+            )
         return answer, _frame_output(frame=frame), projections, adjustments
 
 
@@ -511,15 +522,15 @@ class RevealedCompositionDecision:
     def __call__(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
-        keys: Mapping[str, jax.Array],
-        held_bases: Mapping[str, FloatND],
-        group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
+        states: JaxDict[str, FloatND | IntND],
+        keys: JaxDict[str, jax.Array],
+        held_bases: JaxDict[str, FloatND],
+        group_params: AdmittedGroupParams,
         query_arguments: frozendict[QueryKey, QueryArguments],
         _holders: BoolND,
-        taste_keys: Mapping[str, jax.Array],
-        overrides: Mapping[ShockName, CurrentIIDOverride],
-        produced: Mapping[ShockName, BoolND],
+        taste_keys: JaxDict[str, jax.Array],
+        overrides: JaxDict[ShockName, CurrentIIDOverride],
+        produced: JaxDict[ShockName, BoolND],
     ) -> ParticipatingCompositionOutput:
         """Reveal target physical values, then run Participating exactly once."""
         query_arguments = frozendict(
@@ -578,13 +589,13 @@ class RevealedCompositionDecision:
 def _observe_query_frame(
     *,
     queries: ScalarPolicyQueries,
-    states: Mapping[str, FloatND | IntND],
+    states: JaxDict[str, FloatND | IntND],
     query_arguments: frozendict[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
-    keys: Mapping[str, jax.Array],
-    group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
-    overrides: Mapping[ShockName, CurrentIIDOverride],
-    produced: Mapping[ShockName, BoolND] = frozendict({}),
+    keys: JaxDict[str, jax.Array],
+    group_params: AdmittedGroupParams,
+    overrides: JaxDict[ShockName, CurrentIIDOverride],
+    produced: JaxDict[ShockName, BoolND] = frozendict({}),
     supplied_only: bool = False,
 ) -> CurrentIIDDrawFrame:
     """Transform only explicit observations in their exact producing context."""
@@ -653,15 +664,15 @@ def _observe_query_frame(
 def _produce_observed_group(
     *,
     queries: ScalarPolicyQueries,
-    states: Mapping[str, FloatND | IntND],
+    states: JaxDict[str, FloatND | IntND],
     query_arguments: frozendict[QueryKey, QueryArguments],
     frame: CurrentIIDDrawFrame,
-    keys: Mapping[str, jax.Array],
-    group_params: Mapping[str, Mapping[str, LawInput | BoolND]],
+    keys: JaxDict[str, jax.Array],
+    group_params: AdmittedGroupParams,
     group: str,
     producer: str,
-    overrides: Mapping[ShockName, CurrentIIDOverride],
-    produced: Mapping[ShockName, BoolND],
+    overrides: JaxDict[ShockName, CurrentIIDOverride],
+    produced: JaxDict[ShockName, BoolND],
     supplied_only: bool = False,
 ) -> CompositionFramePayload:
     """Return the producer's numerical leaves across JAX's metadata boundary."""
@@ -861,6 +872,25 @@ def _evaluate_composition_decision_blocks(
     return out, jax.tree.map(lambda _: True, out)
 
 
+def frame_physical_names(
+    *, queries: ScalarPolicyQueries, draw: CurrentIIDDrawPlan
+) -> tuple[str, ...]:
+    """Append observed columns in observation group and shock order."""
+    root = queries.definitions[queries.root]
+    bindings = query_producing_bindings(queries=queries)
+    return unique_in_order(
+        (
+            *draw.physical_names,
+            *(
+                name
+                for group in root.observation_groups
+                for name in bindings[group].group.order
+                if name in root.read.policy_information
+            ),
+        )
+    )
+
+
 def composition_policy_program(
     *,
     queries: ScalarPolicyQueries,
@@ -885,19 +915,7 @@ def composition_policy_program(
     )
     root = queries.definitions[queries.root]
     producing_bindings = query_producing_bindings(queries=queries)
-    physical_names = tuple(
-        dict.fromkeys(
-            (
-                *draw.physical_names,
-                *(
-                    name
-                    for binding in producing_bindings.values()
-                    for name in binding.group.shocks
-                    if name in root.read.policy_information
-                ),
-            )
-        )
-    )
+    physical_names = frame_physical_names(queries=queries, draw=draw)
     frame_roles = (
         dict.fromkeys(physical_names, "physical_shock"),
         dict.fromkeys(uniform_bases, "addressed_base"),
@@ -1017,12 +1035,12 @@ def route_original_agents(
     *,
     original_regime_ids: IntND,
     original_roles: IntND,
-    original_states: Mapping[RegimeName, Mapping[str, FloatND | IntND]],
-    decisions: Mapping[RegimeName, IntND],
-    projections: Mapping[str, Mapping[str, FloatND | IntND]],
-    adjustments: Mapping[str, FloatND],
+    original_states: JaxDict[RegimeName, JaxDict[str, FloatND | IntND]],
+    decisions: JaxDict[RegimeName, IntND],
+    projections: JaxDict[str, JaxDict[str, FloatND | IntND]],
+    adjustments: JaxDict[str, FloatND],
     routes: tuple[CompositionRouteFields, ...],
-    regime_ids: Mapping[RegimeName, IntND | int],
+    regime_ids: JaxDict[RegimeName, IntND | int],
     state_updates: tuple[tuple[RegimeName, str], ...] = (),
 ) -> tuple[
     IntND,
@@ -1074,8 +1092,8 @@ def route_original_agents(
 
 def apply_retained_state_updates(
     *,
-    states: Mapping[StateName, FloatND | IntND],
-    updates: Mapping[StateName, FloatND | IntND],
+    states: JaxDict[StateName, FloatND | IntND],
+    updates: JaxDict[StateName, FloatND | IntND],
     holders: BoolND,
 ) -> frozendict[StateName, FloatND | IntND]:
     """Apply a final actor's selected coordinates only to its moving rows.

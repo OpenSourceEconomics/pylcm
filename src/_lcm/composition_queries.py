@@ -526,7 +526,7 @@ def _compose(
     )
     return with_signature(
         ComposedProjection(
-            projection=projection,
+            projection=frozendict(projection),
             function=function,
             source=source,
             context_argument=_PHYSICAL_CONTEXTS,
@@ -1393,7 +1393,10 @@ class _QueryGraphBuilder:
                     policy_information=policy_information,
                     physical_names=physical_names,
                 )
-                for member, (operand, slot) in moved.items():
+                for member in self.contexts[owner].members:
+                    if member not in moved:
+                        continue
+                    operand, slot = moved[member]
                     key = f"_lcm_transfer_{index}_{member}"
                     inputs[key] = reads[operand]
                     node[member] = (key, slot)
@@ -1831,7 +1834,10 @@ def _bind_observation_sources(
         counts = {}
         positions: dict[ShockGroupName, tuple[int, int]] = {}
         operands = {}
-        for operand, producer in node.inputs.items():
+        for operand in sorted(
+            node.inputs, key=lambda name: nodes[node.inputs[name]].ordinal
+        ):
+            producer = node.inputs[operand]
             operands.setdefault(producer, operand)
             target = nodes[producer]
             target_plan = target.context.current_iid_plans.get(period)
@@ -2027,7 +2033,10 @@ def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed p
     for shock in sorted(shocks):
         records = [
             _law_record(
-                shock=shock, group=group, binding=bound[group], parameter_paths={}
+                shock=shock,
+                group=group,
+                binding=bound[group],
+                parameter_paths=frozendict(),
             )
             for bound in bindings
         ]
@@ -2103,7 +2112,7 @@ def _projection_identity(
         | Hashable,
     ) -> Hashable:
         if isinstance(value, Mapping):
-            return tuple((name, identify(value[name])) for name in sorted(value))
+            return frozendict({name: identify(item) for name, item in value.items()})
         if callable(value):
             return _projection_identity(
                 function=cast("Callable[..., PytreeValue]", value), declared=declared
@@ -2138,18 +2147,18 @@ def _validate_query_projection_bindings(
             physical_inputs=node.read.policy_information,
             source_physical_inputs=parent.read.policy_information,
             projection=node.source_projection,
-            source_bindings={}
+            source_bindings=frozendict()
             if source is None
-            else {name: binding for name, binding, _ in source.bindings},
-            target_bindings={}
+            else frozendict({name: binding for name, binding, _ in source.bindings}),
+            target_bindings=frozendict()
             if target is None
-            else {name: binding for name, binding, _ in target.bindings},
-            source_domains=parent.context.user_regimes_at(period=period)[
-                parent.read.target
-            ].states,
-            target_domains=node.context.user_regimes_at(period=period)[
-                node.read.target
-            ].states,
+            else frozendict({name: binding for name, binding, _ in target.bindings}),
+            source_domains=frozendict(
+                parent.context.user_regimes_at(period=period)[parent.read.target].states
+            ),
+            target_domains=frozendict(
+                node.context.user_regimes_at(period=period)[node.read.target].states
+            ),
         )
         for group, producer in parent.observation_sources.items():
             origin = nodes[producer]
@@ -2190,24 +2199,28 @@ def _validate_query_projection_bindings(
                 target=node.read.target,
                 physical_inputs=shared,
                 source_physical_inputs=shared,
-                projection={
-                    state: with_signature(
-                        NamedOperand(name=state),
-                        args=[state],
-                        enforce=False,
-                    )
-                    for state in origin.read.projection
-                },
-                source_bindings={group: binding},
-                target_bindings={}
+                projection=frozendict(
+                    {
+                        state: with_signature(
+                            NamedOperand(name=state),
+                            args=[state],
+                            enforce=False,
+                        )
+                        for state in origin.read.projection
+                    }
+                ),
+                source_bindings=frozendict({group: binding}),
+                target_bindings=frozendict()
                 if target is None
-                else {name: item for name, item, _ in target.bindings},
-                source_domains=origin.context.user_regimes_at(period=period)[
-                    origin.read.target
-                ].states,
-                target_domains=node.context.user_regimes_at(period=period)[
-                    node.read.target
-                ].states,
+                else frozendict({name: item for name, item, _ in target.bindings}),
+                source_domains=frozendict(
+                    origin.context.user_regimes_at(period=period)[
+                        origin.read.target
+                    ].states
+                ),
+                target_domains=frozendict(
+                    node.context.user_regimes_at(period=period)[node.read.target].states
+                ),
             )
 
 

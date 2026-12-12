@@ -12,6 +12,7 @@ from _lcm.current_iid import CurrentIIDDrawFrame
 from _lcm.engine import Regime
 from _lcm.execution.core_program import CoreBuildContext
 from _lcm.execution.value_transfer import ValueArtifactKind
+from _lcm.policy_queries import _definition_order
 from _lcm.regime_building.collective import role_code
 from _lcm.shock_registry import ShockBinding
 from _lcm.simulation.agent_groups import AgentRows
@@ -41,6 +42,7 @@ from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     ArrayTree,
     FlatParams,
+    JaxDict,
     PRNGKeyND,
     PytreeValue,
     QueryArguments,
@@ -48,6 +50,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StatesPerRegime,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -98,18 +101,19 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     )
     if not actors:
         return states, regime_ids, roles, frozendict({})
+    actor_order = tuple(sorted(actors, key=lambda name: actors[name].regime_id))
     # The union permission binding is used only to enumerate named key sites.
     # Physical laws are evaluated solely by their actual source/target producer.
-    bindings = composition_action_bindings(actors=actors, period=period)
+    bindings = composition_action_bindings(
+        actors=actors, period=period, actor_order=actor_order
+    )
     if isinstance(agent_slice, AgentRows) and (
         bindings or any(regime.has_taste_shocks for regime in actors.values())
     ):
         raise ExecutionPlanningError(
             "Current composition action innovations do not cover grouped agent rows."
         )
-    names = frozenset(
-        shock for binding in bindings.values() for shock in binding.group.order
-    )
+    names = frozenset(shock for _, binding in bindings for shock in binding.group.order)
     keys = (
         prepare_current_iid_keys(
             names=names,
@@ -129,7 +133,8 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         period=period,
         agent_slice=agent_slice,
     )
-    for name, regime in actors.items():
+    for name in actor_order:
+        regime = actors[name]
         if regime.has_taste_shocks and isinstance(agent_slice, slice):
             _, taste_banks[name] = prepare_decision_taste_keys(
                 key=key,
@@ -146,7 +151,8 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     adjustments = {}
     routes = []
     state_updates = []
-    for name, regime in actors.items():
+    for name in actor_order:
+        regime = actors[name]
         plan = regime.simulation.composition_queries[period]
         if plan.full is None:
             continue
@@ -178,7 +184,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     "query_arguments": arguments,
                     "_holders": holders,
                     "group_params": {
-                        group: dict(flat_params.get(group, {})) for group in bindings
+                        group: dict(flat_params.get(group, {})) for group, _ in bindings
                     },
                 }
             ),
@@ -217,28 +223,27 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             address = f"{name}:{plan.full.root}"
             projected[address] = source_projections[plan.full.root]
             state_updates.append((name, address))
-        for identifier, members in root.composition_action_targets.items():
-            for member, query in members.items():
-                target = plan.full.definitions[query].read
-                address = f"{name}:{query}"
-                projected[address] = source_projections[query]
-                adjustments[address] = source_adjustments[query]
-                destination = regimes[target.target]
-                routes.append(
-                    CompositionRoute(
-                        source=name,
-                        target=target.target,
-                        identifier=identifier,
-                        source_role=None
-                        if member == "self"
-                        else regime.member_names_to_ids[member],
-                        target_role=role_code(
-                            name=target.role or None,
-                            role_ids=destination.member_names_to_ids,
-                        ),
-                        projection=address,
-                    )
+        for identifier, member, query in root.composition_routes:
+            target = plan.full.definitions[query].read
+            address = f"{name}:{query}"
+            projected[address] = source_projections[query]
+            adjustments[address] = source_adjustments[query]
+            destination = regimes[target.target]
+            routes.append(
+                CompositionRoute(
+                    source=name,
+                    target=target.target,
+                    identifier=identifier,
+                    source_role=None
+                    if member == "self"
+                    else regime.member_names_to_ids[member],
+                    target_role=role_code(
+                        name=target.role or None,
+                        role_ids=destination.member_names_to_ids,
+                    ),
+                    projection=address,
                 )
+            )
     decisions = {name: record[0][1] for name, record in originals.items()}
     final_ids, final_roles, final_states, moved, paid = run_simulation_operation(
         memory=memory,
@@ -281,7 +286,9 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         agent_outputs=True,
     )
     final_states = dict(final_states)
+    source_order = tuple(name for name in actor_order if name in originals)
     bases = _merge_bases(
+        source_order=source_order,
         originals=frozendict(originals),
         regime_ids=regime_ids,
         regime_names_to_ids=regime_names_to_ids,
@@ -305,8 +312,13 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         static_arguments=frozendict(
             {
                 "physical_names": tuple(
-                    (name, tuple(frame.physical))
-                    for name, (_, frame) in originals.items()
+                    (
+                        name,
+                        actors[name]
+                        .simulation.composition_queries[period]
+                        .original_physical_names,
+                    )
+                    for name in source_order
                 ),
             }
         ),
@@ -314,7 +326,8 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         agent_outputs=True,
     )
     prepared = {}
-    for name, regime in actors.items():
+    for name in actor_order:
+        regime = actors[name]
         plan = regime.simulation.composition_queries[period]
         queries = plan.participating[name]
         # The source Full draw chose the composition action or the exact stay action
@@ -363,7 +376,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                     "taste_keys": query_taste_keys,
                     "query_arguments": arguments,
                     "group_params": {
-                        group: dict(flat_params.get(group, {})) for group in bindings
+                        group: dict(flat_params.get(group, {})) for group, _ in bindings
                     },
                 }
             ),
@@ -429,11 +442,11 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             static_arguments=frozendict(
                 {
                     "actor_name": name,
-                    "categorical_names": tuple(
-                        shock
-                        for binding in bindings.values()
-                        for shock, law in binding.group.shocks.items()
-                        if isinstance(law, Discrete)
+                    "categorical_names": _categorical_names(
+                        actors=actors,
+                        source_order=source_order,
+                        period=period,
+                        bindings=bindings,
                     ),
                     "member_ids": tuple(
                         role_code(name=member, role_ids=regime.member_names_to_ids)
@@ -512,24 +525,33 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
 
 
 def composition_action_bindings(
-    *, actors: frozendict[RegimeName, Regime], period: int
-) -> frozendict[str, ShockBinding]:
-    """Enumerate only demanded named base sites, retaining each joint group."""
-    return frozendict(
-        {
-            group: binding
-            for regime in actors.values()
-            for queries in (
-                regime.simulation.composition_queries[period].full,
-                *regime.simulation.composition_queries[period].participating.values(),
-            )
-            if queries is not None
-            for node in queries.definitions.values()
-            if node.context.current_iid_draw_plan is not None
-            for group, binding in node.context.current_iid_draw_plan.bindings.items()
-            if node.read.policy_information & binding.group.shocks.keys()
-        }
-    )
+    *,
+    actors: frozendict[RegimeName, Regime],
+    period: int,
+    actor_order: tuple[RegimeName, ...],
+) -> tuple[tuple[str, ShockBinding], ...]:
+    """Visit each named base site once in actor, query, and draw order."""
+    seen: set[str] = set()
+    result = []
+    for name in actor_order:
+        plan = actors[name].simulation.composition_queries[period]
+        for queries in (plan.full, plan.participating[name]):
+            if queries is None:
+                continue
+            for key in _definition_order(definitions=queries.definitions):
+                node = queries.definitions[key]
+                draw = node.context.current_iid_draw_plan
+                if draw is None:
+                    continue
+                for group in draw.group_order:
+                    binding = draw.bindings[group]
+                    if (
+                        group not in seen
+                        and node.read.policy_information & binding.group.shocks.keys()
+                    ):
+                        seen.add(group)
+                        result.append((group, binding))
+    return tuple(result)
 
 
 def _query_arguments(
@@ -717,6 +739,7 @@ def _check_answer(
 def _merge_bases(
     *,
     originals: _OriginalAnswers,
+    source_order: tuple[RegimeName, ...],
     regime_ids: IntND,
     regime_names_to_ids: RegimeNamesToIds,
     memory: SimulationMemory | None,
@@ -724,6 +747,7 @@ def _merge_bases(
     return run_simulation_operation(
         memory=memory,
         function=_original_bases,
+        static_arguments=frozendict({"source_order": source_order}),
         arguments=frozendict(
             {
                 "regime_ids": regime_ids,
@@ -741,13 +765,15 @@ def _merge_bases(
 def _original_bases(
     *,
     regime_ids: IntND,
-    bases: frozendict[RegimeName, Mapping[str, FloatND]],
+    bases: frozendict[RegimeName, JaxDict[str, FloatND]],
+    source_order: tuple[RegimeName, ...],
     regime_names_to_ids: RegimeNamesToIds,
 ) -> dict[str, FloatND]:
     combined = {
-        shock: value for source in bases.values() for shock, value in source.items()
+        shock: value for name in source_order for shock, value in bases[name].items()
     }
-    for name, source in bases.items():
+    for name in source_order:
+        source = bases[name]
         for shock, value in source.items():
             combined[shock] = jnp.where(
                 regime_ids == regime_names_to_ids[name], value, combined[shock]
@@ -758,7 +784,7 @@ def _original_bases(
 def _original_produced(
     *,
     regime_ids: IntND,
-    availability: frozendict[RegimeName, Mapping[ShockName, BoolND]],
+    availability: frozendict[RegimeName, JaxDict[ShockName, BoolND]],
     regime_names_to_ids: RegimeNamesToIds,
     physical_names: tuple[tuple[RegimeName, tuple[ShockName, ...]], ...],
 ) -> dict[ShockName, BoolND]:
@@ -776,6 +802,30 @@ def _original_produced(
     return produced
 
 
+def _categorical_names(
+    *,
+    actors: frozendict[RegimeName, Regime],
+    source_order: tuple[RegimeName, ...],
+    period: int,
+    bindings: tuple[tuple[str, ShockBinding], ...],
+) -> tuple[ShockName, ...]:
+    """Report categorical columns in original actor and observation order."""
+    categorical = frozenset(
+        shock
+        for _, binding in bindings
+        for shock, law in binding.group.shocks.items()
+        if isinstance(law, Discrete)
+    )
+    return unique_in_order(
+        shock
+        for name in source_order
+        for shock in actors[name]
+        .simulation.composition_queries[period]
+        .original_physical_names
+        if shock in categorical
+    )
+
+
 def _final_decision(
     *,
     moved: BoolND,
@@ -789,8 +839,8 @@ def _final_decision(
     target_physical: frozendict[str, FloatND | IntND],
     original_regime_ids: IntND,
     regime_names_to_ids: RegimeNamesToIds,
-    original_physical: frozendict[RegimeName, Mapping[ShockName, FloatND | IntND]],
-    original_available: frozendict[RegimeName, Mapping[ShockName, BoolND]],
+    original_physical: frozendict[RegimeName, JaxDict[ShockName, FloatND | IntND]],
+    original_available: frozendict[RegimeName, JaxDict[ShockName, BoolND]],
     actor_name: RegimeName,
     categorical_names: tuple[ShockName, ...],
     member_ids: tuple[int, ...],

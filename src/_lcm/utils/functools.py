@@ -9,14 +9,14 @@ and `dags` see the function they stand in for.
 """
 
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import TypeIs, TypeVar, cast
 
 import jax.numpy as jnp
 from jax import Array
 
-from _lcm.typing import PytreeValue
+from _lcm.typing import JaxDict, PytreeValue
 from lcm.typing import (
     FloatND,
     IntND,
@@ -42,7 +42,7 @@ _WRAPPER_ASSIGNMENTS: tuple[str, ...] = (
 
 
 def call_with_declared_arguments[T](
-    *, function: Callable[..., T], operands: Mapping[ReferenceName, PytreeValue]
+    *, function: Callable[..., T], operands: dict[ReferenceName, PytreeValue]
 ) -> T:
     """Call a bound helper using exactly its declared named operands."""
     return function(
@@ -65,7 +65,7 @@ class NamedOperand:
 class ComposedProjection:
     """Apply a bound helper after mapped states and its producing physical frame."""
 
-    projection: Mapping[ReferenceName, Callable[..., PytreeValue]]
+    projection: frozendict[ReferenceName, Callable[..., PytreeValue]]
     """Complete mapped state helpers consumed by this callback."""
     function: Callable[..., PytreeValue]
     """The canonically bound callback, preserving captured authored state."""
@@ -76,11 +76,14 @@ class ComposedProjection:
 
     def __call__(self, **operands: PytreeValue) -> UserFunctionResult:
         mapped = {
-            name: call_with_declared_arguments(function=helper, operands=operands)
-            for name, helper in self.projection.items()
+            name: call_with_declared_arguments(
+                function=self.projection[name], operands=operands
+            )
+            for name in inspect.signature(self.function).parameters
+            if name in self.projection
         }
         contexts = cast(
-            "Mapping[str, Mapping[ReferenceName, PytreeValue]]",
+            "dict[str,JaxDict[ReferenceName,PytreeValue]]",
             operands.get(self.context_argument, {}),
         )
         return cast(

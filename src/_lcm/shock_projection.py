@@ -8,7 +8,7 @@ proved exhaustively on the complete finite code domain. Failure is conservative.
 
 import inspect
 import math
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from dataclasses import fields
 from itertools import product
 
@@ -44,14 +44,14 @@ def validate_observed_laws(
     target: RegimeName,
     physical_inputs: frozenset[ShockName],
     source_physical_inputs: frozenset[ShockName],
-    projection: Mapping[StateName, UserFunction],
-    source_bindings: Mapping[ShockGroupName, ShockBinding],
-    target_bindings: Mapping[ShockGroupName, ShockBinding],
-    source_domains: Mapping[StateName, StateEntry],
-    target_domains: Mapping[StateName, StateEntry],
-    projection_functions: Mapping[FunctionName, UserFunction] = frozendict({}),
-    source_parameter_paths: Mapping[QualifiedName, OperandPath] = frozendict({}),
-    target_parameter_paths: Mapping[QualifiedName, OperandPath] = frozendict({}),
+    projection: frozendict[StateName, UserFunction],
+    source_bindings: frozendict[ShockGroupName, ShockBinding],
+    target_bindings: frozendict[ShockGroupName, ShockBinding],
+    source_domains: frozendict[StateName, StateEntry],
+    target_domains: frozendict[StateName, StateEntry],
+    projection_functions: frozendict[FunctionName, UserFunction] = frozendict({}),
+    source_parameter_paths: frozendict[QualifiedName, OperandPath] = frozendict({}),
+    target_parameter_paths: frozendict[QualifiedName, OperandPath] = frozendict({}),
 ) -> None:
     """Refuse an observed shock whose law can differ at the source and the landing.
 
@@ -67,7 +67,7 @@ def validate_observed_laws(
         own = source_bindings.get(group)
         if own is None or not seen & binding.group.shocks.keys():
             continue
-        for shock in binding.group.shocks:
+        for shock in binding.group.order:
             record = _law_record(
                 shock=shock,
                 group=group,
@@ -112,9 +112,9 @@ def _kept(
     *,
     state: StateName,
     func: UserFunction,
-    functions: Mapping[FunctionName, UserFunction],
-    source_domains: Mapping[StateName, StateEntry],
-    target_domains: Mapping[StateName, StateEntry],
+    functions: frozendict[FunctionName, UserFunction],
+    source_domains: frozendict[StateName, StateEntry],
+    target_domains: frozendict[StateName, StateEntry],
 ) -> bool:
     """Whether `func` lands `state` at its source value, on the same grid."""
     source_grid = _grid(source_domains.get(state))
@@ -139,7 +139,7 @@ def _law_record(  # noqa: C901 - walk bound law/helper dependencies and operand 
     shock: ShockName,
     group: ShockGroupName,
     binding: ShockBinding,
-    parameter_paths: Mapping[QualifiedName, OperandPath],
+    parameter_paths: frozendict[QualifiedName, OperandPath],
 ) -> tuple[str, frozenset[StateName]]:
     law = binding.group.shocks[shock]
     helpers: dict[FunctionName, LawCallable] = {}
@@ -179,7 +179,10 @@ def _grid(value: StateEntry | None) -> Grid | None:
 
 
 def returned_input(
-    *, func: Callable[..., PytreeValue], dtypes: Mapping[str, np.dtype]
+    *,
+    func: Callable[..., PytreeValue],
+    dtypes: dict[str, np.dtype],
+    names: tuple[str, ...],
 ) -> str | None:
     """Name the scalar input that `func` returns unchanged, proved from its JAXpr.
 
@@ -192,10 +195,9 @@ def returned_input(
 
     An error raised while tracing propagates: such a callable proves nothing either.
     """
-    names = tuple(dtypes)
     closed = jax.make_jaxpr(
         lambda *values: func(**dict(zip(names, values, strict=True)))
-    )(*(jax.ShapeDtypeStruct((), dtype) for dtype in dtypes.values()))
+    )(*(jax.ShapeDtypeStruct((), dtypes[name]) for name in names))
     jaxpr = closed.jaxpr
     if jaxpr.effects:
         raise ValueError("A traced projection has effects.")
@@ -213,8 +215,11 @@ def returned_input(
 
 
 def finite_outputs(
-    *, func: Callable[..., PytreeValue], domains: Mapping[str, np.ndarray]
-) -> Iterator[tuple[Mapping[str, np.ndarray], np.ndarray]] | None:
+    *,
+    func: Callable[..., PytreeValue],
+    domains: dict[str, np.ndarray],
+    names: tuple[str, ...],
+) -> Iterator[tuple[dict[str, np.ndarray], np.ndarray]] | None:
     """Evaluate `func` eagerly at every combination of its inputs' finite domains.
 
     Every combination is visited, including ones that the solved population does
@@ -223,13 +228,12 @@ def finite_outputs(
     domain sizes exceeds the private enumeration cap. The outputs are produced
     lazily, so a caller may stop at the first that fails its check.
     """
-    names = tuple(domains)
     if math.prod(len(domain) for domain in domains.values()) > (
         _MAX_FINITE_PROJECTION_CELLS
     ):
         return None
 
-    def outputs() -> Iterator[tuple[Mapping[str, np.ndarray], np.ndarray]]:
+    def outputs() -> Iterator[tuple[dict[str, np.ndarray], np.ndarray]]:
         for values in product(*values_in_order(mapping=domains, names=names)):
             inputs = {
                 name: np.asarray(value, dtype=domains[name].dtype)
@@ -244,8 +248,8 @@ def _preserves_input(
     *,
     state: StateName,
     func: UserFunction,
-    functions: Mapping[FunctionName, UserFunction],
-    source_domains: Mapping[StateName, StateEntry],
+    functions: frozendict[FunctionName, UserFunction],
+    source_domains: frozendict[StateName, StateEntry],
     grid: Grid,
 ) -> bool:
     try:
@@ -264,7 +268,7 @@ def _preserves_input(
             for name, domain in domains.items()
             if domain is not None
         }
-        if returned_input(func=composed, dtypes=dtypes) == state:
+        if returned_input(func=composed, dtypes=dtypes, names=names) == state:
             return True
         if not isinstance(grid, DiscreteGrid) or any(
             not isinstance(domain, DiscreteGrid) for domain in domains.values()
@@ -272,6 +276,7 @@ def _preserves_input(
             return False
         outputs = finite_outputs(
             func=composed,
+            names=names,
             domains={
                 name: np.asarray(domain.codes, dtype=dtypes[name])
                 for name, domain in domains.items()

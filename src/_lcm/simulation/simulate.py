@@ -2944,14 +2944,19 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 next_states=next_states,
             )
             if new_entered_through is not None:
+                route_targets = tuple(
+                    sorted(
+                        route_delta, key=lambda target: int(regime_names_to_ids[target])
+                    )
+                )
                 new_entered_through = run_simulation_operation(
                     memory=memory,
                     function=record_open_entries,
                     arguments=frozendict(
                         {
                             "closed_masks": tuple(
-                                cast("Bool1D", edge_delta["closed"])
-                                for edge_delta in route_delta.values()
+                                cast("Bool1D", route_delta[target]["closed"])
+                                for target in route_targets
                             ),
                             "routed_ids": new_agent_regime_ids,
                             "agents_in_regime": agent_ids_in_regime,
@@ -2969,7 +2974,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                             "source_id": int(regime_names_to_ids[regime_name]),
                             "target_ids": tuple(
                                 int(regime_names_to_ids[target])
-                                for target in route_delta
+                                for target in route_targets
                             ),
                         }
                     ),

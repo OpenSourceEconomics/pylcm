@@ -104,11 +104,10 @@ type StatesPerRegime = frozendict[RegimeName, RegimeStates]
 
 # Post-canonicalization form — emitted by `canonicalize_initial_conditions`
 # and consumed by `validate_initial_conditions`, `simulate`, and persistence.
-# Read-protocol typing so callers don't have to wrap a dict in
-# `frozendict` before passing it in; pylcm producers still wrap on
-# the way out to preserve immutability at runtime. Values are 1-D arrays
+# Direct callers can supply a dictionary. Canonicalization returns
+# a frozen snapshot. Values are 1-D arrays
 # of length `n_agents`; the validator checks the rank-1 invariant.
-type InitialConditions = Mapping[
+type InitialConditions = JaxDict[
     StateName | Literal["regime_id", "own_member"], Float1D | Int1D
 ]
 
@@ -167,7 +166,7 @@ type QAndFArg = (
     | frozendict[QueryKey, QueryArguments]
     | StaticWidth
 )
-type QAndFKwargs = Mapping[ReferenceName, QAndFArg]
+type QAndFKwargs = JaxDict[ReferenceName, QAndFArg] | EconFunctionKwargs
 
 # A value tree as the engine hands it to JAX: arrays and Python scalars at the
 # leaves, nested in tuples, lists and string-keyed mappings. The beartype claw

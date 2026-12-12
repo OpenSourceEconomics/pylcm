@@ -420,7 +420,7 @@ class NodeSet:
     """Joint base coordinates, `(K,d)` in shock order."""
     weights: Float1D
     """Parameter-independent continuous-rule weights, `(K,)`."""
-    discrete_codes: Mapping[ShockName, IntND]
+    discrete_codes: frozendict[ShockName, IntND]
     """Exact category codes for discrete coordinates, rather than innovations."""
     group_name: ShockGroupName
     """Producer used in diagnostics and solve random addressing."""
@@ -480,7 +480,8 @@ class ShockGroup:
             raise ShockDeclarationError("Every shock must declare a supported law.")
         object.__setattr__(self, "shocks", frozendict(self.shocks))
         if not self.order and len(self.shocks) == 1:
-            object.__setattr__(self, "order", tuple(self.shocks))
+            (only,) = self.shocks
+            object.__setattr__(self, "order", (only,))
         _fail_if_order_is_no_permutation(
             order=self.order, shocks=frozenset(self.shocks)
         )
@@ -751,8 +752,11 @@ class ShockGroup:
                     parameters=parameters, group_name=scalar_cell_group, shock_name=name
                 )
             shapes = [
-                value.shape[:-1] if key == "probs" else value.shape
-                for key, value in parameters.items()
+                parameters[item.name].shape[:-1]
+                if item.name == "probs"
+                else parameters[item.name].shape
+                for item in fields(law)
+                if item.name != "categories"
             ]
             try:
                 cell_shape = np.broadcast_shapes(cell_shape, *shapes)
@@ -815,7 +819,7 @@ class ShockGroup:
             jnp.broadcast_to(value, shape) for value in weight_factors
         )
 
-    def validate_dependencies(  # noqa: C901 - traverse named callable and lookup dependencies
+    def validate_dependencies(
         self,
         *,
         states: frozenset[StateName],
@@ -824,45 +828,16 @@ class ShockGroup:
         shock_names: frozenset[ShockName] = frozenset(),
         downstream_nodes: frozenset[FunctionName] = frozenset(),
     ) -> frozenset[ReferenceName]:
-        """Return current-state inputs, refusing choice and realised-draw ancestry."""
-        forbidden = (
-            actions
-            | {f"{name}_code" for name in actions}
-            | self.shocks.keys()
-            | shock_names
-            | {f"{name}_code" for name in (*self.shocks, *shock_names)}
-            | downstream_nodes
+        """Return the current states the law reads, checking the dependency graph."""
+        state_order, _ = _dependency_order(
+            group=self,
+            states=states,
+            actions=actions,
+            functions=functions,
+            shock_names=shock_names,
+            downstream_nodes=downstream_nodes,
         )
-        leaves: set[ReferenceName] = set()
-
-        def visit(*, name: ReferenceName, stack: tuple[ReferenceName, ...]) -> None:
-            if (
-                name in forbidden
-                or name.startswith(("next_", "V_", "D_", "Q_"))
-                or name in {"V", "D", "Q", "CE", "policy"}
-            ):
-                raise ShockDeclarationError(
-                    f"Shock law cannot read choice or realised-shock input {name!r}."
-                )
-            if name in stack:
-                raise ShockDeclarationError(f"Cycle in shock law dependency {name!r}.")
-            if name in functions:
-                for argument in _arguments(functions[name]):
-                    visit(name=argument, stack=(*stack, name))
-            elif name.endswith("_code") and name[:-5] in states:
-                visit(name=name[:-5], stack=stack)
-            elif name in states:
-                leaves.add(name)
-
-        for law in self.shocks.values():
-            for item in fields(law):
-                value = getattr(law, item.name)
-                if isinstance(value, StateConditioned | _ConditionedLookup):
-                    visit(name=value.on, stack=())
-                elif callable(value) and item.name != "categories":
-                    for argument in _arguments(value):
-                        visit(name=argument, stack=())
-        return frozenset(leaves)
+        return frozenset(state_order)
 
     def bind_conditioning(
         self, *, state_grids: Mapping[StateName, DiscreteGrid]
@@ -893,6 +868,60 @@ class ShockGroup:
         prepared = replace(self, shocks=bound)
         object.__setattr__(prepared, "_correlation_support", self._correlation_support)
         return prepared
+
+
+def _dependency_order(  # noqa: C901 - traverse named callable and lookup dependencies
+    *,
+    group: ShockGroup,
+    states: frozenset[StateName],
+    actions: frozenset[ActionName],
+    functions: Mapping[FunctionName, LawCallable],
+    shock_names: frozenset[ShockName] = frozenset(),
+    downstream_nodes: frozenset[FunctionName] = frozenset(),
+) -> tuple[tuple[ReferenceName, ...], tuple[FunctionName, ...]]:
+    """Visit dependencies by shock column, law field and callable signature."""
+    forbidden = (
+        actions
+        | {f"{name}_code" for name in actions}
+        | group.shocks.keys()
+        | shock_names
+        | {f"{name}_code" for name in (*group.shocks, *shock_names)}
+        | downstream_nodes
+    )
+    helpers: list[FunctionName] = []
+    leaves: list[ReferenceName] = []
+
+    def visit(*, name: ReferenceName, stack: tuple[ReferenceName, ...]) -> None:
+        if (
+            name in forbidden
+            or name.startswith(("next_", "V_", "D_", "Q_"))
+            or name in {"V", "D", "Q", "CE", "policy"}
+        ):
+            raise ShockDeclarationError(
+                f"Shock law cannot read choice or realised-shock input {name!r}."
+            )
+        if name in stack:
+            raise ShockDeclarationError(f"Cycle in shock law dependency {name!r}.")
+        if name in helpers:
+            return
+        if name in functions:
+            for argument in _arguments(functions[name]):
+                visit(name=argument, stack=(*stack, name))
+            helpers.append(name)
+        elif name.endswith("_code") and name[:-5] in states:
+            visit(name=name[:-5], stack=stack)
+        elif name in states and name not in leaves:
+            leaves.append(name)
+
+    for _, law in _ordered_laws(group=group):
+        for item in fields(law):
+            value = getattr(law, item.name)
+            if isinstance(value, StateConditioned | _ConditionedLookup):
+                visit(name=value.on, stack=())
+            elif callable(value) and item.name != "categories":
+                for argument in _arguments(value):
+                    visit(name=argument, stack=())
+    return tuple(leaves), tuple(helpers)
 
 
 def _ordered_laws(*, group: ShockGroup) -> tuple[tuple[ShockName, Law], ...]:

@@ -58,7 +58,7 @@ class PrepareChunkArguments(TypedDict):
     flat_params: FlatParams
     values: StoredValues
     ages: TimeAxis
-    initial_conditions: Mapping[str, jax.Array]
+    initial_conditions: frozendict[str, jax.Array]
     regime_names_to_ids: RegimeNamesToIds
     original_population: int
     independent_taste: bool

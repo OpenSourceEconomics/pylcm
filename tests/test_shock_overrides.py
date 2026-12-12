@@ -44,7 +44,8 @@ def _plan(*, group: sh.ShockGroup) -> CurrentIIDDrawPlan:
             {
                 "risk": ShockBinding(
                     group=group,
-                    state_inputs=frozenset(),
+                    state_input_order=(),
+                    helper_order=(),
                     state_domains=frozendict(),
                     categorical_domains=frozendict(),
                     functions=frozendict(),
@@ -57,7 +58,7 @@ def _plan(*, group: sh.ShockGroup) -> CurrentIIDDrawPlan:
     )
 
 
-def _keys(*, group: sh.ShockGroup) -> Mapping[sh.ShockName, jax.Array]:
+def _keys(*, group: sh.ShockGroup) -> dict[sh.ShockName, jax.Array]:
     return {name: jax.random.key(index + 31) for index, name in enumerate(group.order)}
 
 
@@ -247,7 +248,7 @@ def test_partial_and_mixed_correlated_physical_refuse() -> None:
                     "period": jnp.asarray(0, dtype=jnp.int32),
                     "age": jnp.asarray(0.0),
                 },
-                overrides=overrides,
+                overrides=frozendict(overrides),
             )
 
 
@@ -335,7 +336,9 @@ def test_original_wrapper_keeps_decision_physical_status_contract() -> None:
     def choose(*, eps: FloatND) -> tuple[jax.Array, FloatND]:
         return jnp.asarray(eps > 2, dtype=jnp.int32), eps
 
-    arguments = {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    arguments = frozendict(
+        {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    )
     frame = plan.realise(keys=_keys(group=group), group_params={}, arguments=arguments)
     result = jax.jit(plan.wrap(choose))(
         **arguments, _lcm_current_iid={}, _lcm_current_iid_keys=_keys(group=group)
@@ -600,7 +603,9 @@ def test_exact_identity_allows_partial_physical_and_runtime_change_refuses(
         nodes=sh.MonteCarlo(1, seed=0),
     )
     plan = _plan(group=group)
-    arguments = {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    arguments = frozendict(
+        {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    )
     group_params = (
         {
             "risk": {
@@ -658,7 +663,7 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
     }
     physical, valid = supplied_group_values(
         group=group,
-        supplied=observed,
+        supplied=frozendict(observed),
         params={},
         inputs={},
         admitted_correlation_support=None,
@@ -673,7 +678,7 @@ def test_seedless_supplied_group_keeps_physical_bits_and_exact_joint_support(
         )
         _, consistent = supplied_group_values(
             group=group,
-            supplied=contradictory,
+            supplied=frozendict(contradictory),
             params={},
             inputs={},
             admitted_correlation_support=None,
@@ -734,7 +739,7 @@ def test_complete_mixed_frame_recovers_canonical_witness(
         recovered = apply_overrides(
             group=group,
             addressed=baseline,
-            overrides=supplied,
+            overrides=frozendict(supplied),
             params={},
             inputs={},
             admitted_correlation_support=None,
@@ -780,7 +785,9 @@ def test_complete_mixed_actual_frame_keeps_original_addressed_custody(
     )
     plan = _plan(group=group)
     keys = _keys(group=group)
-    arguments = {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    arguments = frozendict(
+        {"period": jnp.asarray(0, dtype=jnp.int32), "age": jnp.asarray(0.0)}
+    )
 
     # Draw the original in the replay's own mode; the comparison is bitwise.
     def realise() -> CurrentIIDDrawFrame:

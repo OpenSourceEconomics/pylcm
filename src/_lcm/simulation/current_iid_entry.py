@@ -1,6 +1,5 @@
 """Physical entry frames shared by seedless helpers and seeded preflight."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -39,6 +38,7 @@ from _lcm.simulation.random_address import RandomAddress, draw_row_keys
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     FlatParams,
+    JaxDict,
     PRNGKeyND,
     PytreeValue,
     QAndFArg,
@@ -98,7 +98,7 @@ class _SuppliedGroup:
         ) -> tuple[dict[ShockName, FloatND | IntND], BoolND]:
             inputs = _law_inputs(
                 binding=self.binding,
-                arguments=cast("Mapping[ReferenceName, QAndFArg]", state),
+                arguments=cast("JaxDict[ReferenceName, QAndFArg]", state),
                 params=law_params,
             )
             overrides = {
@@ -138,7 +138,7 @@ class SuppliedEntryFrames:
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: Mapping[ReferenceName, FloatND | IntND],
+        initial_states: JaxDict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
@@ -321,7 +321,7 @@ class SuppliedEntryFrames:
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: Mapping[ReferenceName, FloatND | IntND],
+        initial_states: JaxDict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
@@ -438,7 +438,7 @@ class SeededEntryFrames(SuppliedEntryFrames):
         *,
         regime: Regime,
         regime_name: RegimeName,
-        initial_states: Mapping[ReferenceName, FloatND | IntND],
+        initial_states: JaxDict[ReferenceName, FloatND | IntND],
         indices: list[int],
         periods: np.ndarray,
         ages: TimeAxis,
@@ -657,8 +657,8 @@ def _seeded_entry_draw(
 
 def _gather_entry_values(
     *,
-    arguments: Mapping[ReferenceName, FloatND | IntND | HostArray],
-    values: Mapping[ShockName, FloatND | IntND | HostArray],
+    arguments: JaxDict[ReferenceName, FloatND | IntND | HostArray],
+    values: JaxDict[ShockName, FloatND | IntND | HostArray],
     indices: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
     periods: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
     age_values: FloatND | IntND,
@@ -696,9 +696,9 @@ class _MappedEntryFrames:
         rows: UInt32[jax.Array | np.ndarray, "rows 2"],
     ) -> BoolND:
         def cell(payload: dict[str, PytreeValue]) -> BoolND:
-            state = cast("Mapping[ReferenceName, FloatND | IntND]", payload["state"])
-            physical = cast("Mapping[ShockName, FloatND | IntND]", payload["physical"])
-            supplied = cast("Mapping[ShockName, FloatND | IntND]", payload["values"])
+            state = cast("JaxDict[ReferenceName, FloatND | IntND]", payload["state"])
+            physical = cast("JaxDict[ShockName, FloatND | IntND]", payload["physical"])
+            supplied = cast("JaxDict[ShockName, FloatND | IntND]", payload["values"])
             row = cast('UInt32[jax.Array | np.ndarray, "2"]', payload["row"])
             bindings = query_producing_bindings(queries=self.queries)
             frame = CurrentIIDDrawFrame(

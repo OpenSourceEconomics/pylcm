@@ -45,6 +45,7 @@ from lcm.shocks import (
     Uniform,
     _arguments,
     _ConditionedLookup,
+    _dependency_order,
     _fingerprint,
 )
 from lcm.state_conditioned import StateConditioned
@@ -85,8 +86,11 @@ class ShockBinding:
 
     group: ShockGroup
     """Law with categorical conditioning bound to this phase's domain."""
-    state_inputs: frozenset[StateName]
-    """Transitive current-state inputs of the law."""
+    state_input_order: tuple[StateName, ...]
+    """Transitive inputs in order of first use."""
+
+    helper_order: tuple[FunctionName, ...]
+    """Dependencies precede consumers, breaking ties by law and argument position."""
     state_domains: frozendict[StateName, StateEntry]
     """Unpruned state domains, including carried-state phase declarations."""
     categorical_domains: frozendict[StateName, DiscreteGrid]
@@ -99,6 +103,11 @@ class ShockBinding:
     """Mapping of each group-local slot to the numeric role its value is cast to."""
     callable_parameters: frozenset[ParameterName]
     """Parameter leaves read by the law's transitive callable closure."""
+
+    @property
+    def state_inputs(self) -> frozenset[StateName]:
+        """The current states read by this law."""
+        return frozenset(self.state_input_order)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -333,7 +342,8 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
             functions = _phase_functions(regime=regime, phase=phase)
             for group_name in regime.shocks:
                 group = groups[group_name]
-                state_inputs = group.validate_dependencies(
+                state_inputs, helpers = _dependency_order(
+                    group=group,
                     states=frozenset(regime.states),
                     actions=all_actions,
                     functions=functions,
@@ -352,9 +362,6 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                         )
                     }
                 )
-                helpers = _law_helpers(
-                    group=group, functions=functions, states=frozenset(regime.states)
-                )
                 params_template, param_roles, callable_parameters = (
                     _create_group_template(
                         group=group,
@@ -367,7 +374,8 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                         group=group.bind_conditioning(state_grids=state_grids),
                         grids=frozendict({**state_grids, **clock_grids}),
                     ),
-                    state_inputs=state_inputs,
+                    state_input_order=state_inputs,
+                    helper_order=helpers,
                     state_domains=frozendict(
                         {name: regime.states[name] for name in state_inputs}
                     ),
@@ -383,7 +391,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                             name: cast(
                                 "LawCallable",
                                 adapt_user_function(
-                                    func=function,
+                                    func=functions[name],
                                     value_grids=frozendict(
                                         {**state_grids, **clock_grids}
                                     ),
@@ -394,7 +402,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                                     else None,
                                 ),
                             )
-                            for name, function in helpers.items()
+                            for name in helpers
                         }
                     ),
                     params_template=params_template,
@@ -435,35 +443,6 @@ def _adapt_law_values(
     adapted = replace(group, shocks=laws)
     object.__setattr__(adapted, "_correlation_support", group._correlation_support)  # noqa: SLF001 - preserve admitted support
     return adapted
-
-
-def _law_helpers(  # noqa: C901 - select helper closure while normalizing state-code aliases
-    *,
-    group: ShockGroup,
-    functions: frozendict[FunctionName, LawCallable],
-    states: frozenset[StateName],
-) -> frozendict[FunctionName, LawCallable]:
-    """Select the transitive callable closure without executing unrelated nodes."""
-    selected: dict[FunctionName, LawCallable] = {}
-
-    def visit(name: ReferenceName) -> None:
-        if name in functions:
-            if name not in selected:
-                selected[name] = functions[name]
-                for argument in _arguments(functions[name]):
-                    visit(argument)
-        elif name.endswith("_code") and name[:-5] in states:
-            visit(name[:-5])
-
-    for law in group.shocks.values():
-        for item in fields(law):
-            value = getattr(law, item.name)
-            if isinstance(value, StateConditioned | _ConditionedLookup):
-                visit(value.on)
-            elif item.name != "categories" and callable(value):
-                for argument in _arguments(value):
-                    visit(argument)
-    return frozendict(selected)
 
 
 def _create_group_template(  # noqa: C901 - enumerate law slots and callable leaves

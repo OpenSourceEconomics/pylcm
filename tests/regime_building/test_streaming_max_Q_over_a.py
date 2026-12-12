@@ -926,11 +926,13 @@ def test_streaming_width_keyword_stays_separate_from_Q_parameter(
         raw_streamed,
         **{selected_width_keyword: block_width},
     )
-    arguments = {
-        "action": jnp.arange(4, dtype=jnp.int32),
-        "_lcm_action_block_width": jnp.asarray(7.5),
-        "next_regime_to_V_arr": frozendict({}),
-    }
+    arguments = frozendict(
+        {
+            "action": jnp.arange(4, dtype=jnp.int32),
+            "_lcm_action_block_width": jnp.asarray(7.5),
+            "next_regime_to_V_arr": frozendict({}),
+        }
+    )
 
     expected = _evaluate_kernel(func=dense, arguments=arguments, execution=execution)
     actual = _evaluate_kernel(

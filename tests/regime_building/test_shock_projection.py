@@ -112,9 +112,9 @@ def test_formation_only_declaration_is_not_a_raw_read() -> None:
         target="alive",
         physical_inputs=frozenset(),
         source_physical_inputs=frozenset({"eps"}),
-        projection={"state": _changed},
-        source_bindings={"innovation": binding},
-        target_bindings={"innovation": binding},
+        projection=frozendict({"state": _changed}),
+        source_bindings=frozendict({"innovation": binding}),
+        target_bindings=frozendict({"innovation": binding}),
         source_domains=binding.state_domains,
         target_domains=binding.state_domains,
     )
@@ -158,9 +158,9 @@ def test_continuous_identity_is_not_a_grid_node_comparison(
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": project},
-            source_bindings={"innovation": binding},
-            target_bindings={"innovation": binding},
+            projection=frozendict({"state": project}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
             source_domains=binding.state_domains,
             target_domains=binding.state_domains,
         )
@@ -174,10 +174,10 @@ def test_effective_helper_composition_preserves_direct_return() -> None:
         target="alive",
         physical_inputs=frozenset({"eps"}),
         source_physical_inputs=frozenset({"eps"}),
-        projection={"state": _identity_through_helper},
-        projection_functions={"mapped": _identity},
-        source_bindings={"innovation": binding},
-        target_bindings={"innovation": binding},
+        projection=frozendict({"state": _identity_through_helper}),
+        projection_functions=frozendict({"mapped": _identity}),
+        source_bindings=frozendict({"innovation": binding}),
+        target_bindings=frozendict({"innovation": binding}),
         source_domains=binding.state_domains,
         target_domains=binding.state_domains,
     )
@@ -192,9 +192,11 @@ def test_discrete_identity_checks_the_complete_code_domain(*, preserves: bool) -
         "target": "alive",
         "physical_inputs": frozenset({"eps"}),
         "source_physical_inputs": frozenset({"eps"}),
-        "projection": {"state": _finite_identity if preserves else _finite_swap},
-        "source_bindings": {"innovation": binding},
-        "target_bindings": {"innovation": binding},
+        "projection": frozendict(
+            {"state": _finite_identity if preserves else _finite_swap}
+        ),
+        "source_bindings": frozendict({"innovation": binding}),
+        "target_bindings": frozendict({"innovation": binding}),
         "source_domains": binding.state_domains,
         "target_domains": binding.state_domains,
     }
@@ -220,9 +222,9 @@ def test_matching_codes_with_different_value_domains_are_refused() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _identity},
-            source_bindings={"innovation": source},
-            target_bindings={"innovation": target},
+            projection=frozendict({"state": _identity}),
+            source_bindings=frozendict({"innovation": source}),
+            target_bindings=frozendict({"innovation": target}),
             source_domains=source.state_domains,
             target_domains=target.state_domains,
         )
@@ -239,13 +241,13 @@ def test_matching_parameter_values_cannot_replace_binding_identity() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _identity},
-            source_bindings={"innovation": binding},
-            target_bindings={"innovation": binding},
+            projection=frozendict({"state": _identity}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
             source_domains=binding.state_domains,
             target_domains=binding.state_domains,
-            source_parameter_paths={"innovation__p": ("source", "p")},
-            target_parameter_paths={"innovation__p": ("target", "p")},
+            source_parameter_paths=frozendict({"innovation__p": ("source", "p")}),
+            target_parameter_paths=frozendict({"innovation__p": ("target", "p")}),
         )
 
 
@@ -257,9 +259,9 @@ def test_target_only_hidden_category_has_no_source_partition() -> None:
         target="alive",
         physical_inputs=frozenset({"eps"}),
         source_physical_inputs=frozenset(),
-        projection={"state": _changed},
-        source_bindings={"innovation": binding},
-        target_bindings={"innovation": binding},
+        projection=frozendict({"state": _changed}),
+        source_bindings=frozendict({"innovation": binding}),
+        target_bindings=frozendict({"innovation": binding}),
         source_domains=binding.state_domains,
         target_domains=binding.state_domains,
     )
@@ -298,9 +300,9 @@ def test_phase_specific_law_helper_bindings_must_match() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _identity},
-            source_bindings={"innovation": source},
-            target_bindings={"innovation": target},
+            projection=frozendict({"state": _identity}),
+            source_bindings=frozendict({"innovation": source}),
+            target_bindings=frozendict({"innovation": target}),
             source_domains=source.state_domains,
             target_domains=target.state_domains,
         )
@@ -322,9 +324,9 @@ def test_effectful_projection_is_not_an_identity_proof() -> None:
             target="alive",
             physical_inputs=frozenset({"eps"}),
             source_physical_inputs=frozenset({"eps"}),
-            projection={"state": _effectful_identity},
-            source_bindings={"innovation": binding},
-            target_bindings={"innovation": binding},
+            projection=frozendict({"state": _effectful_identity}),
+            source_bindings=frozendict({"innovation": binding}),
+            target_bindings=frozendict({"innovation": binding}),
             source_domains=binding.state_domains,
             target_domains=binding.state_domains,
         )
@@ -353,9 +355,9 @@ def test_large_finite_domains_need_a_direct_identity_proof(*, direct: bool) -> N
         "target": "alive",
         "physical_inputs": frozenset({"eps"}),
         "source_physical_inputs": frozenset({"eps"}),
-        "projection": {"state": _identity if direct else _bitwise_identity},
-        "source_bindings": {"innovation": binding},
-        "target_bindings": {"innovation": binding},
+        "projection": frozendict({"state": _identity if direct else _bitwise_identity}),
+        "source_bindings": frozendict({"innovation": binding}),
+        "target_bindings": frozendict({"innovation": binding}),
         "source_domains": binding.state_domains,
         "target_domains": binding.state_domains,
     }
@@ -977,9 +979,7 @@ def test_observed_group_with_different_laws_at_two_landings_is_refused(
             rf"projection \{{'x': '_to_zero'\}}.*member 'm' into '{other}' with "
             r"projection \{'x': '_to_one'\}.*reads state 'x'.*same law at landing.*"
             r"draw 'gg' in 'pair'"
-        )
-        if order == "fm"
-        else r"member 'm' into .*'_to_one'.*member 'f' into .*'_to_zero'",
+        ),
     ):
         _separating_pair(layout=layout, projections=(_to_zero, _to_one), order=order)
 

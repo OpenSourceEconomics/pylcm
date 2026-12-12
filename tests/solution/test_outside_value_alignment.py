@@ -263,9 +263,9 @@ def _reason(*, model: Model, root: RegimeName, key: str) -> str:
         key=key,
         definitions=_definitions(model=model, root=root),
         canonical_regimes=model._regimes,
-        value_periods_by_regime={
-            name: regime.active_periods for name, regime in model._regimes.items()
-        },
+        value_periods_by_regime=frozendict(
+            {name: regime.active_periods for name, regime in model._regimes.items()}
+        ),
     )
     return result.reason if isinstance(result, UnalignedOutsideRead) else ""
 

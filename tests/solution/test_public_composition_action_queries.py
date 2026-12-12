@@ -1708,7 +1708,7 @@ def test_static_single_sharing_preserves_uninstrumented_chunks(
         with jax.disable_jit(disable=not compiled):
             output = run(
                 bank=jnp.zeros((padded, 1)),
-                states=cast("Mapping[str, FloatND | IntND]", arguments["states"]),
+                states=cast("frozendict[str, FloatND | IntND]", arguments["states"]),
                 query_arguments=cast(
                     "frozendict[QueryKey, QueryArguments]",
                     arguments["query_arguments"],

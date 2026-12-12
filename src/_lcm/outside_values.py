@@ -22,7 +22,7 @@ table at its projected cell and at the nodes its caller's rows name.
 """
 
 import inspect
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -82,6 +82,7 @@ from _lcm.shock_projection import (
 from _lcm.time import describe_step
 from _lcm.typing import (
     AvailableOperands,
+    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QueryArguments,
@@ -138,8 +139,8 @@ def align_outside_read(
     *,
     key: str,
     definitions: frozendict[QueryKey, QueryNode],
-    canonical_regimes: Mapping[RegimeName, Regime],
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> OutsideValueRead | UnalignedOutsideRead:
     """Prove that the outside read `key` lands on its destination's stored nodes.
 
@@ -376,7 +377,7 @@ class OutsideValueTable:
     def __call__(
         self,
         *,
-        states: Mapping[StateName, FloatND | IntND],
+        states: JaxDict[StateName, FloatND | IntND],
         query_arguments: frozendict[QueryKey, QueryArguments],
     ) -> tuple[FloatND, BoolND, IntND]:
         """Return the values, the support and the reached-landing totals.
@@ -409,7 +410,7 @@ class OutsideValueTable:
         )
 
         def answer(
-            point: Mapping[StateName, FloatND | IntND],
+            point: JaxDict[StateName, FloatND | IntND],
         ) -> tuple[FloatND, BoolND, IntND]:
             result = (
                 InformationQueryCell(
@@ -461,8 +462,8 @@ class OutsideValueTable:
 def _unaligned_destination(
     *,
     node: QueryNode,
-    canonical_regimes: Mapping[RegimeName, Regime],
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
 ) -> str | None:
     """Why the destination cannot serve stored values in the read's period."""
     target, period = node.read.target, node.read.period
@@ -494,7 +495,7 @@ def _unaligned_state(
     state: StateName,
     node: QueryNode,
     definitions: frozendict[QueryKey, QueryNode],
-    canonical_regimes: Mapping[RegimeName, Regime],
+    canonical_regimes: frozendict[RegimeName, Regime],
 ) -> str | None:
     """Why the projected `state` is not provably a point of the destination's grid.
 
@@ -554,7 +555,7 @@ def _read_frame_shocks(
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
     definitions: frozendict[QueryKey, QueryNode],
-) -> Mapping[str, _FrameShock] | str:
+) -> dict[str, _FrameShock] | str:
     """The frame shocks a projection reads, by input name; else why they are unknown."""
     cells = (
         frozenset()
@@ -585,7 +586,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
     projection: Callable[..., PytreeValue],
     names: tuple[str, ...],
     root: QueryNode,
-    shocks: Mapping[str, _FrameShock],
+    shocks: dict[str, _FrameShock],
     specialized: frozenset[StateName],
 ) -> str | None:
     """Prove one projected state a grid point; None when proved, else the reason.
@@ -614,6 +615,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
     }
     returned = returned_input(
         func=projection,
+        names=names,
         dtypes={name: domain.dtype for name, domain in domains.items()},
     )
     if (
@@ -638,7 +640,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
                 f"the projection of state {state!r} reads {name!r}, whose points "
                 "are not fixed when the model is built"
             )
-    outputs = finite_outputs(func=projection, domains=domains)
+    outputs = finite_outputs(func=projection, domains=domains, names=names)
     if outputs is None:
         return (
             f"the projection of state {state!r} has more than "
@@ -666,7 +668,7 @@ def _flat_projection(
     *,
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
-    shocks: Mapping[str, _FrameShock],
+    shocks: dict[str, _FrameShock],
 ) -> Callable[..., PytreeValue]:
     """The projection with one scalar input per state, time and frame shock it reads.
 

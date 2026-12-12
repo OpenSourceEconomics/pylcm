@@ -5,7 +5,7 @@ import inspect
 import logging
 import math
 import weakref
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
@@ -88,6 +88,7 @@ from _lcm.typing import (
     FlatEdgeParams,
     FlatParams,
     FlatRegimeParams,
+    JaxDict,
     ProjectionOperands,
     PytreeValue,
     QAndFKwargs,
@@ -406,6 +407,17 @@ class QueryNode:
         )
 
     @property
+    def composition_routes(self) -> tuple[tuple[int, str, str], ...]:
+        """Resolve destinations by numeric action ID and declared member order."""
+        return tuple(
+            (identifier, member, targets[member])
+            for identifier in sorted(self.composition_action_targets)
+            for targets in (self.composition_action_targets[identifier],)
+            for member in self.context.members
+            if member in targets
+        )
+
+    @property
     def observation_groups(self) -> tuple[ShockGroupName, ...]:
         """Return the target-only observed groups in the order of their row axes."""
         return tuple(group for group, _ in self.observation_axes)
@@ -685,7 +697,7 @@ class ScalarPolicyQueries:
         self,
         *,
         query: str,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> dict[str, FloatND | IntND]:
@@ -710,7 +722,7 @@ class ScalarPolicyQueries:
         self,
         *,
         query: str,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
@@ -736,7 +748,7 @@ class ScalarPolicyQueries:
         *,
         query: str,
         group: ShockGroupName,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> BoolND:
@@ -761,7 +773,7 @@ class ScalarPolicyQueries:
         *,
         query: str,
         group: ShockGroupName,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> dict[str, FloatND | IntND]:
@@ -894,7 +906,7 @@ class ScalarPolicyQueries:
     def __call__(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> PolicyAnswer:
@@ -905,7 +917,7 @@ class ScalarPolicyQueries:
     def evaluate(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         arguments: frozendict[QueryKey, QueryArguments],
         frame: CurrentIIDDrawFrame | None = None,
     ) -> tuple[PolicyAnswer, dict[StateName, FloatND | IntND]]:
@@ -1501,7 +1513,7 @@ class _QueryChunks:
     def __call__(
         self,
         *,
-        states: Mapping[str, FloatND | IntND],
+        states: JaxDict[str, FloatND | IntND],
         bank: FloatND,
         query_arguments: frozendict[QueryKey, QueryArguments],
         **tables: FloatND | BoolND,
@@ -1593,7 +1605,7 @@ class _SourceChunk:
     """The source's state names in the order of its value axes."""
 
     def __call__(
-        self, *, states: Mapping[str, FloatND | IntND], start: IntND
+        self, *, states: JaxDict[str, FloatND | IntND], start: IntND
     ) -> tuple[dict[str, FloatND | IntND], BoolND]:
         # `states` is a compiled program's argument and has no order of its own.
         extents = tuple(states[name].size for name in self.names)
@@ -1829,13 +1841,13 @@ class _QueryCore:
             ),
             operands=(
                 cast("BoolND", arguments[_LIVE]),
-                cast("Mapping[str, FloatND | IntND]", arguments[_SOURCE]),
+                cast("JaxDict[str, FloatND | IntND]", arguments[_SOURCE]),
             ),
         )
 
     def __call__(self, **arguments: PytreeValue) -> PolicyAnswer:
         """Select target actions at mapped coordinates, retaining common tuples."""
-        source = cast("Mapping[str, FloatND | IntND]", arguments[_SOURCE])
+        source = cast("JaxDict[str, FloatND | IntND]", arguments[_SOURCE])
         live = cast("BoolND", arguments[_LIVE])
         dependencies = {
             name: cast("PolicyAnswer", arguments[name]) for name in self.node.inputs
@@ -1895,7 +1907,7 @@ class _QueryCore:
         def lane(
             item: tuple[
                 BoolND,
-                Mapping[str, FloatND | IntND],
+                JaxDict[str, FloatND | IntND],
                 dict[str, tuple[FloatND, IntND, BoolND]],
                 EvaluatedQAndF | None,
             ],
@@ -1953,7 +1965,7 @@ class _RawQueryEvaluation:
     projection_operands: ProjectionOperands
 
     def __call__(
-        self, item: tuple[BoolND, Mapping[str, FloatND | IntND]]
+        self, item: tuple[BoolND, JaxDict[str, FloatND | IntND]]
     ) -> EvaluatedQAndF:
         live, source = item
         arguments, _ = query_arguments(
@@ -2031,7 +2043,7 @@ def map_lanes[T: PytreeValue, R: PytreeValue](
 # keyword-only-exempt: library-callback=jax.vmap
 def _query_cell(
     live: BoolND,
-    source: Mapping[str, FloatND | IntND],
+    source: JaxDict[str, FloatND | IntND],
     dependencies: dict[QueryKey, PolicyAnswer],
     *,
     node: QueryNode,
@@ -2106,7 +2118,7 @@ def _query_cell(
 def _stored_cell(
     *,
     live: BoolND,
-    source: Mapping[str, FloatND | IntND],
+    source: JaxDict[str, FloatND | IntND],
     dependencies: dict[QueryKey, PolicyAnswer],
     node: QueryNode,
     table: OutsideTable,
@@ -2223,7 +2235,7 @@ def _observation_inputs(
 def query_arguments(
     *,
     guard: BoolND,
-    source: Mapping[str, FloatND | IntND],
+    source: JaxDict[str, FloatND | IntND],
     node: QueryNode,
     fixed: QueryArguments,
     projection_operands: ProjectionOperands,
@@ -2247,7 +2259,7 @@ def query_arguments(
     arguments = {**fixed, **projection_operands, **mapped}
     if node.gated_channels:
         values = dict(
-            cast("Mapping[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])
+            cast("JaxDict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])
         )
         for target, indices in node.gated_channels.items():
             value = values[target]
@@ -2350,7 +2362,7 @@ def _active_query_cell(
     *,
     live: BoolND,
     guard: BoolND,
-    source: Mapping[str, FloatND | IntND],
+    source: JaxDict[str, FloatND | IntND],
     dependencies: dict[QueryKey, PolicyAnswer],
     node: QueryNode,
     period: int,
@@ -2488,7 +2500,7 @@ def _landing_answer(
     interpolate = get_V_interpolator(
         v_interpolation_info=info, state_prefix="", V_arr_name="V_arr"
     )
-    stored = cast("Mapping[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])[
+    stored = cast("JaxDict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])[
         target
     ]
     value = jnp.stack(
@@ -2534,7 +2546,7 @@ def _landing_support(
         "period": cast("IntND", arguments["period"]) + (landing - node.read.period),
     }
 
-    def has_action(shocks: Mapping[ShockName, FloatND | IntND]) -> BoolND:
+    def has_action(shocks: JaxDict[ShockName, FloatND | IntND]) -> BoolND:
         feasible = cast(
             "Callable[..., BoolND]",
             productmap(
