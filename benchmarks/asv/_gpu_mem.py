@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, TypedDict
 if TYPE_CHECKING:
     from _lcm.typing import JSONValue
     from lcm import ExecutionConfig, Model, Regime
+    from lcm.solvers import Solver
     from lcm.typing import RegimeName
 
 
@@ -171,6 +172,61 @@ def lottery_contraction_kwargs(
     ):
         return {"lottery_contraction": True}
     return {}
+
+
+def has_factored_grid_search() -> bool:
+    """Return whether the revision under measurement has `FactoredGridSearch`."""
+    import lcm.solvers
+
+    return hasattr(lcm.solvers, "FactoredGridSearch")
+
+
+def factored_solver_kwargs(factory: Callable[..., Model] | None) -> dict[str, Solver]:
+    """Return `solver=FactoredGridSearch()` for an example factory that takes it."""
+    import inspect
+
+    if factory is None or not has_factored_grid_search():
+        return {}
+    if "solver" not in inspect.signature(factory).parameters:
+        return {}
+    from lcm.solvers import FactoredGridSearch
+
+    return {"solver": FactoredGridSearch()}
+
+
+def with_factored_grid_search(
+    regimes: Mapping[RegimeName, Regime],
+) -> Mapping[RegimeName, Regime]:
+    """Solve every grid-search regime with `FactoredGridSearch`.
+
+    Regimes of another solver (DC-EGM, say) keep it.
+    """
+    from lcm.solvers import FactoredGridSearch, GridSearch
+
+    return {
+        name: regime.replace(solver=FactoredGridSearch())
+        if isinstance(regime.solver, GridSearch)
+        else regime
+        for name, regime in regimes.items()
+    }
+
+
+class FactoredSolve:
+    """Mixin for a solve-only series of a model under `FactoredGridSearch`.
+
+    The model's own classes measure `GridSearch`, solve and simulate; the mixin's
+    class measures the solve alone with `FactoredGridSearch`. Its `setup_cache`
+    returns `None` on a revision without the solver, and `setup` then skips, so the
+    series never records a `GridSearch` number under its name.
+    """
+
+    factored = True
+
+    def setup(self, cache: dict[str, float | list[float]] | None) -> None:
+        if cache is None:
+            msg = "this revision has no FactoredGridSearch"
+            raise NotImplementedError(msg)
+        self._measurements = cache
 
 
 def with_lottery_contraction(

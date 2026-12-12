@@ -348,3 +348,20 @@ def test_terminal_regime_has_empty_canonical_transitions() -> None:
     specs = _two_regime_model_specs({"state_transitions": {"wealth": _next_wealth}})
     assert specs["dead"].solution.state_transitions == {}
     assert specs["dead"].solution.regime_transition is None
+
+
+def _next_pension(pension: float) -> float:
+    return pension * 1.03
+
+
+def test_law_for_a_state_some_target_carries_keeps_only_the_carriers() -> None:
+    """A law for a state only some targets carry is kept toward those targets."""
+    retire = _regime(
+        states={"wealth": _wealth_grid(), "pension": _wealth_grid()},
+        state_transitions={"wealth": _next_wealth, "pension": _next_pension},
+    )
+    work = _regime(state_transitions={"wealth": _next_wealth, "pension": _next_pension})
+    specs = _canonicalize({"work": work, "retire": retire, "dead": _dead()})
+    canonical = specs["work"].solution.state_transitions["pension"]
+    assert isinstance(canonical, Mapping)
+    assert dict(canonical) == {"retire": _next_pension}
