@@ -38,6 +38,8 @@ class _MockSolutionPhase:
     states: frozendict[str, jnp.ndarray]
     """State grids, sized to give the target's `Wbar` its axes."""
 
+    state_names: tuple[StateName, ...] = ()
+
     grids: frozendict[StateOrActionName, Grid] = frozendict({})
     """Grid objects the sharding plan is built from; empty means unsharded."""
 
@@ -63,7 +65,7 @@ class _MockSolutionPhase:
             discrete_actions=frozendict({}),
             continuous_actions=frozendict({}),
             states=self.states,
-            state_and_discrete_action_names=tuple(self.states),
+            state_and_discrete_action_names=self.state_names,
         )
 
 
@@ -113,7 +115,9 @@ def _two_sources_one_target() -> frozendict[str, Regime]:
                 gated_edges=frozendict({"shared_target": _edge()}),
             ),
             "shared_target": _MockRegime(
-                solution=_MockSolutionPhase(states=target_states),
+                solution=_MockSolutionPhase(
+                    states=target_states, state_names=("wealth",)
+                ),
                 gated_edges=frozendict({}),
             ),
         }

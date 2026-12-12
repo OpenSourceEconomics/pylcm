@@ -452,11 +452,14 @@ class OriginalCompositionDecision:
                     if helper is None
                     else jnp.where(
                         selected,
-                        helper(
-                            **{
-                                name: operands[name]
-                                for name in signature(helper).parameters
-                            }
+                        cast(
+                            "FloatND",
+                            helper(
+                                **{
+                                    name: operands[name]
+                                    for name in signature(helper).parameters
+                                }
+                            ),
                         ),
                         adjustments.get(query, 0.0),
                     )

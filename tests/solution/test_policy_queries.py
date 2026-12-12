@@ -112,10 +112,10 @@ def _read(*, kind: QueryKind, target: RegimeName, view: str = "own") -> QueryRea
         kind=kind,
         target=target,
         phase="solve",
-        projection={"wealth": _identity},
+        projection=frozendict({"wealth": _identity}),
         state_inputs=frozenset({"wealth"}),
         physical_inputs=frozenset(),
-        operand_paths={"wealth": (view, "wealth")},
+        operand_paths=frozendict({"wealth": (view, "wealth")}),
         policy_information=frozenset(),
         price_information=frozenset(),
     )
@@ -142,10 +142,10 @@ def test_a_query_identity_ignores_the_written_order_of_its_mappings() -> None:
             kind=QueryKind.RAW,
             target="single",
             phase="solve",
-            projection=projection,
+            projection=frozendict(projection),
             state_inputs=frozenset({"wealth", "income"}),
             physical_inputs=frozenset(),
-            operand_paths=operand_paths,
+            operand_paths=frozendict(operand_paths),
             policy_information=frozenset(),
             price_information=frozenset(),
         )
@@ -170,7 +170,9 @@ def test_typed_query_order_allows_reciprocal_regime_reads() -> None:
         "couple_full": ("single_raw", "couple_participating"),
     }
     assert demanded_query_order(
-        reads=reads, dependencies=dependencies, roots=("single_full", "couple_full")
+        reads=frozendict(reads),
+        dependencies=frozendict(dependencies),
+        roots=("single_full", "couple_full"),
     ) == ("single_raw", "couple_participating", "single_full", "couple_full")
 
 
@@ -182,12 +184,16 @@ def test_query_cycles_and_foreign_full_reads_refuse() -> None:
     }
     with pytest.raises(ValueError, match="cycle"):
         demanded_query_order(
-            reads=reads, dependencies={"a": ("b",), "b": ("a",)}, roots=("a",)
+            reads=frozendict(reads),
+            dependencies=frozendict({"a": ("b",), "b": ("a",)}),
+            roots=("a",),
         )
     with pytest.raises(ValueError, match="Full"):
         demanded_query_order(
-            reads={"a": reads["a"], "b": replace(reads["b"], kind=QueryKind.FULL)},
-            dependencies={"a": ("b",), "b": ()},
+            reads=frozendict(
+                {"a": reads["a"], "b": replace(reads["b"], kind=QueryKind.FULL)}
+            ),
+            dependencies=frozendict({"a": ("b",), "b": ()}),
             roots=("a",),
         )
 
@@ -201,12 +207,14 @@ def test_participating_query_reading_a_participating_query_refuses() -> None:
     }
     with pytest.raises(ValueError, match="Participating query 'single_participating'"):
         demanded_query_order(
-            reads=reads,
-            dependencies={
-                "couple_participating": ("single_participating",),
-                "single_participating": ("single_raw",),
-                "single_raw": (),
-            },
+            reads=frozendict(reads),
+            dependencies=frozendict(
+                {
+                    "couple_participating": ("single_participating",),
+                    "single_participating": ("single_raw",),
+                    "single_raw": (),
+                }
+            ),
             roots=("couple_participating",),
         )
 
@@ -217,7 +225,7 @@ def test_context_identity_preserves_roles_information_and_operand_paths() -> Non
     variants = (
         replace(read, kind=QueryKind.PARTICIPATING),
         replace(read, phase="simulate"),
-        replace(read, operand_paths={"wealth": ("partner", "wealth")}),
+        replace(read, operand_paths=frozendict({"wealth": ("partner", "wealth")})),
         replace(read, policy_information=frozenset({"job"})),
         replace(read, price_information=frozenset({"job"})),
     )
@@ -409,7 +417,9 @@ def _native_model(
     )
     target = replace(
         _read(kind=QueryKind.PARTICIPATING, target="target"),
-        projection={"wealth": _invalid_code if invalid_mapped_code else _half},
+        projection=frozendict(
+            {"wealth": _invalid_code if invalid_mapped_code else _half}
+        ),
     )
     root = _read(kind=QueryKind.FULL, target="root")
     kernel = build_policy_query_kernel(
@@ -421,7 +431,7 @@ def _native_model(
                 "root": QueryNode(
                     read=root,
                     context=_CONTEXTS["root"],
-                    inputs={"outside": "target"},
+                    inputs=frozendict({"outside": "target"}),
                     participation=_keep,
                 ),
             }
@@ -524,11 +534,11 @@ def test_one_raw_answer_feeds_both_readers_in_one_loop() -> None:
     assert isinstance(initial, queries._PolicyQueryKernel)
     target = initial.definitions["target"]
     raw = replace(target, read=replace(target.read, kind=QueryKind.RAW))
-    left = replace(target, inputs={"outside": "raw"}, participation=_keep)
+    left = replace(target, inputs=frozendict({"outside": "raw"}), participation=_keep)
     right = replace(left, read=replace(left.read, role="counterparty"))
     root = replace(
         initial.definitions["root"],
-        inputs={"left": "left", "right": "right"},
+        inputs=frozendict({"left": "left", "right": "right"}),
         participation=_keep_both,
     )
     kernel = build_policy_query_kernel(
@@ -1010,9 +1020,9 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
     )
     read = replace(
         _read(kind=QueryKind.RAW, target="root"),
-        projection={},
+        projection=frozendict({}),
         state_inputs=frozenset(),
-        operand_paths={},
+        operand_paths=frozendict({}),
     )
     context = _CONTEXTS["root"]
     kernel = build_policy_query_kernel(
@@ -1026,7 +1036,7 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
                 "root": QueryNode(
                     read=replace(read, kind=QueryKind.FULL),
                     context=context,
-                    inputs={"outside": "raw"},
+                    inputs=frozendict({"outside": "raw"}),
                     participation=_keep,
                 ),
             }
@@ -1066,9 +1076,9 @@ def test_tied_household_query_follows_the_members_not_the_grid(
     context = _CONTEXTS["couple"]
     read = replace(
         _read(kind=QueryKind.RAW, target="couple"),
-        projection={},
+        projection=frozendict({}),
         state_inputs=frozenset(),
-        operand_paths={},
+        operand_paths=frozendict({}),
     )
     scalar = queries.ScalarPolicyQueries(
         definitions=frozendict({"couple": QueryNode(read=read, context=context)}),
@@ -1113,12 +1123,12 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
     cheap = QueryNode(
         read=_read(kind=QueryKind.PARTICIPATING, target="root"),
         context=_CONTEXTS["root"],
-        inputs={"outside": "raw_a"},
+        inputs=frozendict({"outside": "raw_a"}),
         participation=_finite_heavy_outside,
     )
     root = replace(
         initial.definitions["root"],
-        inputs={"left": "left", "right": "right"},
+        inputs=frozendict({"left": "left", "right": "right"}),
         participation=_keep_both,
     )
     kernel = build_policy_query_kernel(
@@ -1131,7 +1141,7 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
                 "raw_a": raw,
                 "raw_b": replace(raw, read=replace(raw.read, role="other")),
                 "left": cheap,
-                "right": replace(cheap, inputs={"outside": "raw_b"}),
+                "right": replace(cheap, inputs=frozendict({"outside": "raw_b"})),
                 "root": root,
             }
         ),
@@ -1253,7 +1263,8 @@ def test_query_projection_cannot_add_an_undeclared_axis() -> None:
                 "target": replace(
                     target,
                     read=replace(
-                        target.read, projection={"wealth": _vector_projection}
+                        target.read,
+                        projection=frozendict({"wealth": _vector_projection}),
                     ),
                 ),
             }
@@ -1388,7 +1399,10 @@ def test_mapped_query_accepts_a_python_scalar_constant() -> None:
             {
                 **kernel.definitions,
                 "target": replace(
-                    target, read=replace(target.read, projection={"wealth": constant})
+                    target,
+                    read=replace(
+                        target.read, projection=frozendict({"wealth": constant})
+                    ),
                 ),
             }
         ),
@@ -1484,8 +1498,8 @@ def _information_mesh_inputs(
     node = QueryNode(
         read=replace(
             _read(kind=QueryKind.PARTICIPATING, target="target"),
-            projection={"wealth": transfer},
-            operand_paths={},
+            projection=frozendict({"wealth": transfer}),
+            operand_paths=frozendict({}),
         ),
         context=context,
         available=available if guarded else None,
@@ -1535,7 +1549,7 @@ def test_information_native_output_omits_hidden_policy_axes(
     parent = replace(
         original,
         read=replace(read, kind=QueryKind.FULL),
-        inputs={"outside": "child"},
+        inputs=frozendict({"outside": "child"}),
         participation=_information_native_keep,
     )
     child = replace(
@@ -1757,8 +1771,8 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
     _model, producer, fixed = _information_mesh_inputs(guarded=guarded, events=events)
     observer = replace(
         producer,
-        observation_sources={"innovation": "producer"},
-        observation_aliases={"innovation": ("producer",)},
+        observation_sources=frozendict({"innovation": "producer"}),
+        observation_aliases=frozendict({"innovation": ("producer",)}),
         observation_counts=(2,),
     )
     cell = InformationQueryCell(

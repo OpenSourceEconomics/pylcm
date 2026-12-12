@@ -178,13 +178,13 @@ class QueryRead:
     """Actual model regime, never a synthetic scheduler name."""
     phase: Literal["solve", "simulate"]
     """Physical-law and projection phase."""
-    projection: Mapping[str, UserFunction]
+    projection: frozendict[StateName, UserFunction]
     """Effective target-state helpers, including their canonical code adapters."""
     state_inputs: frozenset[str]
     """Actual state ancestors of the demanded action problem and laws."""
     physical_inputs: frozenset[str]
     """Demanded physical shocks; a regime's permission list is insufficient."""
-    operand_paths: Mapping[str, tuple[str | int, ...]]
+    operand_paths: frozendict[str, tuple[str | int, ...]]
     """Current-call binding paths, distinct even when their values happen to agree."""
     policy_information: frozenset[str]
     """Information prescribed for the target's action choice."""
@@ -198,17 +198,7 @@ class QueryRead:
     """Canonical law, node and information-representation declaration identities."""
 
     def __post_init__(self) -> None:
-        """Snapshot caller containers before any closure is constructed."""
-        object.__setattr__(self, "projection", frozendict(self.projection))
-        object.__setattr__(self, "operand_paths", frozendict(self.operand_paths))
-        for name in (
-            "state_inputs",
-            "physical_inputs",
-            "policy_information",
-            "price_information",
-        ):
-            object.__setattr__(self, name, frozenset(getattr(self, name)))
-        object.__setattr__(self, "law_identity", tuple(self.law_identity))
+        """Reject a missing owner or invalid period before building a closure."""
         if not self.target or isinstance(self.period, bool) or self.period < 0:
             raise ValueError("A query needs an actual target and nonnegative period.")
 
@@ -222,7 +212,7 @@ class QueryRead:
             self.period,
             self.role,
             frozendict({name: id(helper) for name, helper in self.projection.items()}),
-            frozendict(self.operand_paths),
+            self.operand_paths,
             self.state_inputs,
             self.physical_inputs,
             self.policy_information,
@@ -233,8 +223,8 @@ class QueryRead:
 
 def demanded_query_order(
     *,
-    reads: Mapping[str, QueryRead],
-    dependencies: Mapping[str, tuple[str, ...]],
+    reads: frozendict[QueryKey, QueryRead],
+    dependencies: frozendict[QueryKey, tuple[QueryKey, ...]],
     roots: tuple[str, ...],
 ) -> tuple[str, ...]:
     """Expand demanded roots and reject typed cycles and reads deeper than one step.
@@ -309,31 +299,33 @@ class QueryNode:
     """
     context: SolverBuildContext
     """Canonical target Q/F, grids, parameters and continuation declarations."""
-    inputs: Mapping[str, str] = frozendict({})
+    inputs: frozendict[str, QueryKey] = frozendict({})
     """Predicate operand name to demanded producer key."""
     participation: Callable[..., BoolND] | None = None
     """Canonical kept-set extension; never replaces ordinary feasibility."""
     decision: Callable[..., PolicyAnswer] | None = None
     """Shared scalar Full/Participating rule after canonical stay selection."""
-    state_updates: Mapping[StateName, Callable[..., IntND | FloatND]] = frozendict({})
+    state_updates: frozendict[StateName, Callable[..., IntND | FloatND]] = frozendict(
+        {}
+    )
     """Current coordinates selected together with the root's retained policy."""
-    gated_channels: Mapping[RegimeName, tuple[int, ...]] = frozendict({})
+    gated_channels: frozendict[RegimeName, tuple[int, ...]] = frozendict({})
     """Open-branch value components, stacked inside the admitted query core."""
     available: Callable[..., BoolND] | None = None
     """Caller-context guard evaluated before a demanded benchmark."""
-    composition_action_targets: Mapping[int, Mapping[str, str]] = frozendict({})
+    composition_action_targets: frozendict[int, frozendict[str, str]] = frozendict({})
     """Stable decision ID to source member and its exact destination query key."""
-    composition_action_adjustments: Mapping[
-        int, Mapping[str, Callable[..., PytreeValue]]
+    composition_action_adjustments: frozendict[
+        int, frozendict[str, Callable[..., PytreeValue]]
     ] = frozendict({})
     """The same bound once-paid source adjustments used by the decision."""
     ancestors: tuple[str, ...] = ()
     """Exact producing contexts along the mapped source path."""
-    source_projection: Mapping[str, UserFunction] = frozendict({})
+    source_projection: frozendict[StateName, UserFunction] = frozendict({})
     """Immediate caller-to-target binding for exact shared-law admission."""
-    observation_sources: Mapping[ShockGroupName, str] = frozendict({})
+    observation_sources: frozendict[ShockGroupName, QueryKey] = frozendict({})
     """Target-only observed group to its exact producing mapped query context."""
-    observation_aliases: Mapping[ShockGroupName, tuple[str, ...]] = frozendict({})
+    observation_aliases: frozendict[ShockGroupName, tuple[str, ...]] = frozendict({})
     """Equivalent producing contexts whose guarded availability is combined."""
     observation_counts: tuple[int, ...] = ()
     """Declared original row count of each target-only observation group, in the
@@ -386,53 +378,14 @@ class QueryNode:
     """
 
     def __post_init__(self) -> None:
-        """Freeze edges and require the actual canonical target authority."""
-        object.__setattr__(self, "inputs", frozendict(self.inputs))
-        object.__setattr__(self, "state_updates", frozendict(self.state_updates))
-        object.__setattr__(self, "gated_channels", frozendict(self.gated_channels))
-        object.__setattr__(self, "ancestors", tuple(self.ancestors))
-        object.__setattr__(
-            self, "source_projection", frozendict(self.source_projection)
-        )
-        object.__setattr__(
-            self,
-            "observation_sources",
-            frozendict(self.observation_sources),
-        )
-        object.__setattr__(self, "observation_counts", tuple(self.observation_counts))
+        """Require complete observation bindings and the canonical target owner."""
         if len(self.observation_sources) != len(self.observation_counts):
             raise ValueError("Every observation source needs its declared row count.")
-        aliases = {
-            group: tuple(names) for group, names in self.observation_aliases.items()
-        }
-        if aliases.keys() != self.observation_sources.keys() or any(
+        if self.observation_aliases.keys() != self.observation_sources.keys() or any(
             not names or self.observation_sources[group] not in names
-            for group, names in aliases.items()
+            for group, names in self.observation_aliases.items()
         ):
             raise ValueError("Every observation source needs its producing aliases.")
-        object.__setattr__(self, "observation_aliases", frozendict(aliases))
-        object.__setattr__(
-            self,
-            "composition_action_targets",
-            frozendict(
-                {
-                    identifier: frozendict(targets)
-                    for identifier, targets in self.composition_action_targets.items()
-                }
-            ),
-        )
-        object.__setattr__(
-            self,
-            "composition_action_adjustments",
-            frozendict(
-                {
-                    identifier: frozendict(adjustments)
-                    for identifier, adjustments in (
-                        self.composition_action_adjustments.items()
-                    )
-                }
-            ),
-        )
         if self.read.target != self.context.regime_name:
             raise ValueError("A query's target differs from its canonical Q/F owner.")
         if self.read.kind is QueryKind.RAW and self.participation is not None:
@@ -652,6 +605,33 @@ def _query_landing_totals(*, counts: IntND) -> IntND:
     return sum_counts(counts=counts, axis=tuple(range(counts.ndim - 1)))
 
 
+def _graph_order(
+    *, definitions: frozendict[QueryKey, QueryNode], root: QueryKey
+) -> tuple[QueryKey, ...]:
+    """Resolve the same producer sequence for scalar and chunked evaluation."""
+    return demanded_query_order(
+        reads=frozendict({name: node.read for name, node in definitions.items()}),
+        dependencies=frozendict(
+            {
+                name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
+                for name, node in definitions.items()
+            }
+        ),
+        roots=(root,),
+    )
+
+
+def _information_nodes(
+    *, node: QueryNode, definitions: frozendict[QueryKey, QueryNode]
+) -> frozendict[QueryKey, QueryNode]:
+    """Collect a query's ancestors and every producer of their observed shocks."""
+    keys = set(node.ancestors)
+    for reader in (node, *(definitions[key] for key in node.ancestors)):
+        for aliases in reader.observation_aliases.values():
+            keys.update(aliases)
+    return frozendict({key: definitions[key] for key in keys})
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class ScalarPolicyQueries:
     """The same bound decision at one original agent or mapped destination.
@@ -792,28 +772,8 @@ class ScalarPolicyQueries:
                     node=node,
                     base=_node_inputs(node=node, period=node.read.period)[0],
                     fixed_flat_params=fixed_flat_params,
-                    information_nodes=frozendict(
-                        {
-                            key: self.definitions[key]
-                            for key in dict.fromkeys(
-                                (
-                                    *node.ancestors,
-                                    *(
-                                        producer
-                                        for aliases in node.observation_aliases.values()
-                                        for producer in aliases
-                                    ),
-                                    *(
-                                        source
-                                        for ancestor in node.ancestors
-                                        for aliases in self.definitions[
-                                            ancestor
-                                        ].observation_aliases.values()
-                                        for source in aliases
-                                    ),
-                                )
-                            )
-                        }
+                    information_nodes=_information_nodes(
+                        node=node, definitions=self.definitions
                     ),
                 )(context)
                 for name, node in self.definitions.items()
@@ -849,17 +809,15 @@ class ScalarPolicyQueries:
             }
         )
 
+    @functools.cached_property
+    def _order(self) -> tuple[QueryKey, ...]:
+        """Resolve the demanded nodes once for landings and evaluation."""
+        return _graph_order(definitions=self.definitions, root=self.root)
+
     @property
     def landing_checks(self) -> tuple[QueryLandingCheck, ...]:
         """Match the reached-landing lane to each actual producing query/date."""
-        order = demanded_query_order(
-            reads={name: node.read for name, node in self.definitions.items()},
-            dependencies={
-                name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
-                for name, node in self.definitions.items()
-            },
-            roots=(self.root,),
-        )
+        order = self._order
         return tuple(
             query_landing_check(
                 check=check, source=node.read.target, period=node.read.period
@@ -873,6 +831,7 @@ class ScalarPolicyQueries:
     def _node_value_reads(self) -> tuple[tuple[str, ValueRead], ...]:
         """Each node's continuation reads, walked once per graph for every core key.
 
+        Include every node bound by `arguments`, even outside the root schedule.
         Nested graphs share query instances, so the walk is linear in the distinct
         graphs rather than in the paths through them.
         """
@@ -922,14 +881,7 @@ class ScalarPolicyQueries:
         frame: CurrentIIDDrawFrame | None = None,
     ) -> tuple[PolicyAnswer, dict[StateName, FloatND | IntND]]:
         """Resolve only demanded typed reads and invoke their shared scalar rule."""
-        order = demanded_query_order(
-            reads={name: node.read for name, node in self.definitions.items()},
-            dependencies={
-                name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
-                for name, node in self.definitions.items()
-            },
-            roots=(self.root,),
-        )
+        order = self._order
         prepared = frozendict(
             {
                 name: with_contracted_tables(
@@ -1079,14 +1031,7 @@ def build_policy_query_kernel(
     host_buffers = frozendict(
         {"query_banks": jax.ShapeDtypeStruct((2, *bank_shape), dtype)}
     )
-    order = demanded_query_order(
-        reads={name: node.read for name, node in definitions.items()},
-        dependencies={
-            name: tuple(node.inputs.values())  # noqa: MOR002 - evaluation order only; each query reads its inputs by name
-            for name, node in definitions.items()
-        },
-        roots=(root,),
-    )
+    order = _graph_order(definitions=definitions, root=root)
     if (
         definitions[root].read.kind is not QueryKind.FULL
         or definitions[root].read.target != root_context.regime_name
@@ -1103,29 +1048,7 @@ def build_policy_query_kernel(
         builders[name] = _QueryArguments(
             node=node,
             base=base,
-            information_nodes=frozendict(
-                {
-                    key: definitions[key]
-                    for key in dict.fromkeys(
-                        (
-                            *node.ancestors,
-                            *(
-                                producer
-                                for aliases in node.observation_aliases.values()
-                                for producer in aliases
-                            ),
-                            *(
-                                source
-                                for ancestor in node.ancestors
-                                for aliases in definitions[
-                                    ancestor
-                                ].observation_aliases.values()
-                                for source in aliases
-                            ),
-                        )
-                    )
-                }
-            ),
+            information_nodes=_information_nodes(node=node, definitions=definitions),
         )
         cores[name] = _QueryCore(
             node=node,

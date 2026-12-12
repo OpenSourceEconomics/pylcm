@@ -664,9 +664,9 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
     kernel = model._regimes["single_f"].solution.period_kernels[0]
     assert isinstance(kernel, _PolicyQueryKernel)
     definitions, root = bind_composition_query_graph(
-        contexts={
-            node.read.target: node.context for node in kernel.definitions.values()
-        },
+        contexts=frozendict(
+            {node.read.target: node.context for node in kernel.definitions.values()}
+        ),
         canonical_regimes=model._regimes,
         root="single_m",
         period=0,
@@ -941,7 +941,7 @@ def test_strict_tie_has_empty_participating_policy_and_full_composition_action()
         (QueryKind.FULL, 2, True),
     ]:
         definitions, root = bind_composition_query_graph(
-            contexts=contexts,
+            contexts=frozendict(contexts),
             canonical_regimes=model._regimes,
             root="single_f",
             period=0,
@@ -1748,7 +1748,9 @@ def test_static_single_sharing_requires_exact_provenance(changed: str) -> None:
     assert root.own_raw is not None
     raw = definitions[root.own_raw]
     if changed == "projection":
-        raw = replace(raw, read=replace(raw.read, projection={"wealth": _wealth}))
+        raw = replace(
+            raw, read=replace(raw.read, projection=frozendict({"wealth": _wealth}))
+        )
     elif changed == "guard":
         raw = replace(raw, available=_positive_wealth)
     elif changed == "context":
@@ -1757,7 +1759,8 @@ def test_static_single_sharing_requires_exact_provenance(changed: str) -> None:
         raw = replace(
             raw,
             read=replace(
-                raw.read, operand_paths={"extra": ("single_f", "utility__level")}
+                raw.read,
+                operand_paths=frozendict({"extra": ("single_f", "utility__level")}),
             ),
         )
     elif changed == "role":
@@ -1793,7 +1796,8 @@ def test_static_single_sharing_retains_guard_and_projection_fallback(
     if not guarded:
         own = definitions[root.own_raw]
         definitions[root.own_raw] = replace(
-            own, read=replace(own.read, projection={"wealth": _reversed_wealth})
+            own,
+            read=replace(own.read, projection=frozendict({"wealth": _reversed_wealth})),
         )
     kernel = build_policy_query_kernel(
         root_context=source.root_context,

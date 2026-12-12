@@ -464,7 +464,7 @@ def _tabulate(
     )
     assert read.outside_value is not None
     definitions, key = composition_queries.bind_composition_query_graph(
-        contexts={target: read.context},
+        contexts=frozendict({target: read.context}),
         canonical_regimes=model._regimes,
         root=target,
         period=kernel.period,
@@ -1196,8 +1196,8 @@ def test_a_table_marks_only_the_failed_kept_node_nan(
     *, case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The destination's table is NaN at `seen = -1` and its problem's value
-    `3 + wealth + 0.2 * other` at `seen = +1`; `other` and `seen` are the table's
-    kept axes in that order.
+    `3 + wealth + 0.2 * other` at `seen = +1`. The table follows the destination
+    declaration, with `seen` after wealth and then `other` when present.
     """
     values, support, _ = _solve_with_table(
         model=_kept_pair(case=case),
@@ -1208,7 +1208,7 @@ def test_a_table_marks_only_the_failed_kept_node_nan(
     wealth = np.linspace(0, 1, 3)
     other = np.asarray([-1.0, 1.0]) if case == "two kept" else np.zeros(())
     expected = np.stack(
-        np.broadcast_arrays(np.nan, 3.0 + np.add.outer(wealth, 0.2 * other)), axis=-1
+        np.broadcast_arrays(np.nan, 3.0 + np.add.outer(wealth, 0.2 * other)), axis=1
     )
     assert support.all()
     np.testing.assert_array_almost_equal(

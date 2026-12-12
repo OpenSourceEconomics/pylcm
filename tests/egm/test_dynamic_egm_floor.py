@@ -1009,7 +1009,7 @@ def test_dynamic_egm_unreached_demand_keeps_raw_capability_requirement() -> None
     graph = parent.solution.reachability
     declared = parent.solution.continuation_reader_capabilities
     assert declared is not None
-    other_edge = {0: {"done": declared[0]["saving"]}}
+    other_edge = frozendict({0: frozendict({"done": declared[0]["saving"]})})
     graph = replace(
         graph,
         targets_by_period=(

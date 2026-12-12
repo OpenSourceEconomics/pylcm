@@ -213,6 +213,7 @@ class MockRegime(Regime):
         active_periods: list[int],
     ) -> None:
         object.__setattr__(self, "solution", solution)
+        object.__setattr__(self, "regime_id", 0)
         object.__setattr__(self, "active_periods", active_periods)
         object.__setattr__(self, "members", ("self",))
         object.__setattr__(
