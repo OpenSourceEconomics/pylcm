@@ -430,6 +430,7 @@ class _HardMaxQOverA:
         action_axes = tuple(range(F_arr.ndim))
         member_Q = {name: Q_arr[..., index] for index, name in enumerate(self.members)}
         values, dissolution = collective_readout(
+            members=self.members,
             member_Q=member_Q,
             feasibility=F_arr,
             weights=_evaluate_pareto_weights(
@@ -1230,6 +1231,7 @@ class _HardMaxArgmaxQOverA:
         action_axes = tuple(range(F_arr.ndim))
         member_Q = {name: Q_arr[..., index] for index, name in enumerate(self.members)}
         argmax_flat, values, _dissolution = collective_argmax_and_readout(
+            members=self.members,
             member_Q=member_Q,
             feasibility=F_arr,
             weights=_evaluate_pareto_weights(

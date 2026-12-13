@@ -1792,7 +1792,9 @@ def _certainty_equivalent_entries(
     return dict(
         member_slots(
             base="certainty_equivalent",
-            declaration=declared,
+            declaration=frozendict(declared)
+            if isinstance(declared, Mapping)
+            else declared,
             members=user_regime.members,
         )
     )

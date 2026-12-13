@@ -60,7 +60,7 @@ def _edge(
                 source_member="self",
                 target_component_index=0,
                 fallback=ResolvedProjectedRegimeValue(
-                    regime=fallback, projection={}, member_index=0
+                    regime=fallback, projection=frozendict(), member_index=0
                 ),
             )
             for index, fallback in enumerate(fallbacks)

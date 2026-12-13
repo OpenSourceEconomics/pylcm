@@ -8,11 +8,9 @@ Engine modules may import directly from here.
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Annotated
 
 import jax.numpy as jnp
 from beartype import beartype
-from beartype.vale import IsInstance
 
 from _lcm.beartype_conf import PARAMS_CONF, REGIME_CONF
 from _lcm.power_mean import (
@@ -606,16 +604,11 @@ def _args_for(
 
 # A collective regime's certainty equivalents keyed by member, as `Regime` holds
 # them: a public `Mapping` that the regime freezes on construction.
-type MemberCertaintyEquivalents = Annotated[
-    Mapping[str, CertaintyEquivalent],  # noqa: EMA001 - the public `Regime` field
-    IsInstance[frozendict],
-]
+type MemberCertaintyEquivalents = frozendict[str, CertaintyEquivalent]
 
 
 def aggregates_nonlinearly(
-    certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
-    | None,
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
 ) -> bool:
     """Whether this certainty equivalent is anything other than the linear one.
 

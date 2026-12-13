@@ -277,7 +277,7 @@ def _leg(source_member: str) -> ResolvedMemberRoute:
         target_member=source_member,
         fallback=ResolvedProjectedRegimeValue(
             regime=f"single_{source_member}",
-            projection={},
+            projection=frozendict(),
             member_index=0,
         ),
     )

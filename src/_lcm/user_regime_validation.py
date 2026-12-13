@@ -895,7 +895,7 @@ def _fail_if_gated_edge_source_out_of_scope(regime: Regime) -> None:
             "aggregator are not implemented: which of its two values the gate "
             "compares is not yet defined."
         )
-    if aggregates_nonlinearly(regime.certainty_equivalent):
+    if aggregates_nonlinearly(regime._certainty_equivalent):  # noqa: SLF001 - frozen engine view
         raise NotImplementedError(
             "Gated edges on a certainty-equivalent source regime are not implemented."
         )
@@ -1437,7 +1437,7 @@ def _expected_utility_aggregator_errors(regime: Regime) -> tuple[str, ...]:
     its own `__call__` included.
     """
     if not isinstance(regime.solver, (NBEGM, NNBEGM)) or aggregates_nonlinearly(
-        regime.certainty_equivalent
+        regime._certainty_equivalent  # noqa: SLF001 - frozen engine view
     ):
         return ()
     solve_W = regime.get_koopmans_aggregator(phase="solve")

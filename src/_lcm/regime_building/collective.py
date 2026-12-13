@@ -20,6 +20,7 @@ action value under the deciding member's choice probabilities. `decider_choice`
 is the part the simulated draw shares with it.
 """
 
+import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -43,7 +44,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
 )
-from _lcm.utils.containers import values_in_order
+from _lcm.utils.containers import unique_in_order, values_in_order
 from _lcm.utils.functools import get_union_of_args, is_user_function
 from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
 from lcm.collective import ParetoObjective
@@ -59,9 +60,10 @@ from lcm.typing import (
 
 def collective_argmax_and_readout(
     *,
+    members: tuple[str, ...],
     member_Q: dict[str, FloatND],
     feasibility: BoolND,
-    weights: Mapping[str, FloatND | float],
+    weights: dict[str, FloatND] | dict[str, float],
     action_axes: tuple[int, ...],
 ) -> tuple[IntND, dict[str, FloatND], BoolND]:
     r"""Like `collective_readout`, but also returns the shared argmax index.
@@ -80,6 +82,8 @@ def collective_argmax_and_readout(
     if not member_Q:
         msg = "collective_argmax_and_readout requires at least one member."
         raise ValueError(msg)
+    if len(members) != len(member_Q) or set(members) != set(member_Q):
+        raise ValueError("Each member must occur exactly once in the tie order.")
     if set(member_Q) != set(weights):
         msg = (
             "member_Q and weights must have identical keys; got "
@@ -87,7 +91,7 @@ def collective_argmax_and_readout(
         )
         raise ValueError(msg)
 
-    objective = _weighted_sum(member_Q=member_Q, weights=weights)
+    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)
     feasible = _actions_last(
         a=jnp.broadcast_to(feasibility, objective.shape), action_axes=action_axes
     )
@@ -105,7 +109,10 @@ def collective_argmax_and_readout(
     (_, *best), argmax_flat, undefined = max_lexicographic_and_smallest_id(
         values=(
             objective,
-            *(_actions_last(a=q, action_axes=action_axes) for q in member_Q.values()),
+            *(
+                _actions_last(a=member_Q[name], action_axes=action_axes)
+                for name in members
+            ),
         ),
         ids=jnp.broadcast_to(
             jnp.arange(objective.shape[-1], dtype=jnp.int32), objective.shape
@@ -118,16 +125,17 @@ def collective_argmax_and_readout(
     dissolution = argmax_flat == NO_ID
     values = {
         name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, value))
-        for name, value in zip(member_Q, best, strict=True)
+        for name, value in zip(members, best, strict=True)
     }
     return jnp.where(undefined | dissolution, 0, argmax_flat), values, dissolution
 
 
 def collective_readout(
     *,
+    members: tuple[str, ...],
     member_Q: dict[str, FloatND],
     feasibility: BoolND,
-    weights: Mapping[str, FloatND | float],
+    weights: dict[str, FloatND] | dict[str, float],
     action_axes: tuple[int, ...],
 ) -> tuple[dict[str, FloatND], BoolND]:
     r"""Argmax of the Pareto-weighted scalarization, then per-member readout.
@@ -143,7 +151,7 @@ def collective_readout(
 
     All members share the same argmax `a*` (the members' joint choice). Ties in
     the objective go to the members in member order (`CollectiveUtility.tie_order`,
-    the order of `member_Q`): among its maximizers, the actions the first member
+    the explicit `members` sequence): among its maximizers, the actions the first member
     values most, then the second, and so on, then the
     first action in grid order. The steps before the last read no position of an
     action, and the actions left for the last step give every member the same
@@ -156,6 +164,7 @@ def collective_readout(
     never reads as a value.
 
     Args:
+        members: The tie-breaking order of the members.
         member_Q: Mapping member name -> its action-value array, each of
             shape `(*state_axes, *action_axes)` (identical shape across members).
         feasibility: Boolean mask of the same shape as each `Q^κ`; `True` where
@@ -173,6 +182,7 @@ def collective_readout(
         boolean all-infeasible flag of shape `(*state_axes,)`.
     """
     _argmax_flat, values, dissolution = collective_argmax_and_readout(
+        members=members,
         member_Q=member_Q,
         feasibility=feasibility,
         weights=weights,
@@ -383,8 +393,9 @@ def decider_expected_values(
 
 def _weighted_sum(
     *,
+    members: tuple[str, ...],
     member_Q: dict[str, FloatND],
-    weights: Mapping[str, FloatND | float],
+    weights: dict[str, FloatND] | dict[str, float],
 ) -> FloatND:
     """Scalarize the per-member Q into the Pareto-weighted objective Σ_κ λ_κ Q^κ.
 
@@ -396,7 +407,7 @@ def _weighted_sum(
     Each term goes through `zero_safe_weighted_term` so a zero-weight
     member contributes exactly `0.0` regardless of its own `Q^κ`.
     """
-    names = list(member_Q)
+    names = members
 
     # A Pareto weight may arrive as a plain Python float -- see this function's
     # own signature -- while the shared term takes arrays, so it is converted
@@ -482,7 +493,7 @@ def member_name(*, base: str, member: str) -> str:
 def member_slots[T](
     *,
     base: str,
-    declaration: T | Mapping[str, T],  # noqa: EMA001 - a public `Regime` slot keyed by member
+    declaration: T | frozendict[str, T],
     members: tuple[str, ...],
 ) -> tuple[tuple[str, T], ...]:
     """Return each member's params entry and declaration of a slot, in member order.
@@ -631,7 +642,7 @@ def build_pareto_weights(
                 state_names=state_names,
                 context=context,
             )
-        own_args = tuple(get_union_of_args([weight]))
+        own_args = tuple(inspect.signature(weight).parameters)
         renamed = {
             arg: arg
             if arg in state_names or arg in context or arg in imputation_params
@@ -647,7 +658,7 @@ def build_pareto_weights(
             values_in_order(mapping=renamed, names=own_args),
         )
 
-    arg_names = tuple(sorted({arg for _, args in per_member.values() for arg in args}))
+    arg_names = unique_in_order(arg for name in members for arg in per_member[name][1])
     normalization = "pointwise" if objective is None else objective.normalization
 
     @with_signature(args=list(arg_names), return_annotation="dict")
@@ -661,7 +672,7 @@ def build_pareto_weights(
     def compute(**kwargs: ParamsLeaf) -> dict[str, FloatND]:
         raw = declared_weights(**kwargs)
         if normalization == "pointwise" and len(raw) > 1:
-            names = tuple(raw)
+            names = members
             stacked = jnp.stack(
                 jnp.broadcast_arrays(*values_in_order(mapping=raw, names=names)),
                 axis=0,

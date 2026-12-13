@@ -752,7 +752,7 @@ def test_weighted_sum_zero_weight_minus_inf_member_stays_finite() -> None:
         "m": jnp.array([1.0, 5.0, 3.0]),
     }
     weights = {"f": 0.0, "m": 1.0}
-    objective = _weighted_sum(member_Q=member_Q, weights=weights)
+    objective = _weighted_sum(members=("f", "m"), member_Q=member_Q, weights=weights)
     assert bool(jnp.all(jnp.isfinite(objective)))
     np.testing.assert_allclose(np.asarray(objective), [1.0, 5.0, 3.0])
 
@@ -777,6 +777,7 @@ def test_zero_pareto_weight_with_minus_inf_does_not_flip_the_argmax() -> None:
     weights = {"f": 0.0, "m": 1.0}
 
     argmax_flat, values, dissolution = collective_argmax_and_readout(
+        members=("f", "m"),
         member_Q=member_Q,
         feasibility=feasibility,
         weights=weights,
@@ -798,6 +799,7 @@ def test_zero_pareto_weight_minus_inf_batched_over_states() -> None:
     weights = {"f": 0.0, "m": 1.0}
 
     argmax_flat, values, dissolution = collective_argmax_and_readout(
+        members=("f", "m"),
         member_Q={"f": q_f, "m": q_m},
         feasibility=feasibility,
         weights=weights,
@@ -820,6 +822,7 @@ def test_onpath_minus_inf_with_a_feasible_action_leaves_dissolution_false() -> N
     }
     feasibility = jnp.array([True, True, True])
     values, dissolution = collective_readout(
+        members=("f", "m"),
         member_Q=member_Q,
         feasibility=feasibility,
         weights={"f": 0.5, "m": 0.5},
@@ -836,6 +839,7 @@ def test_empty_feasible_mask_sets_dissolution_true() -> None:
     }
     feasibility = jnp.array([False, False, False])
     _values, dissolution = collective_readout(
+        members=("f", "m"),
         member_Q=member_Q,
         feasibility=feasibility,
         weights={"f": 0.5, "m": 0.5},

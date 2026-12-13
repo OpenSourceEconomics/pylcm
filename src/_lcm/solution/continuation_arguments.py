@@ -1,6 +1,6 @@
 """Expose one independently owned marginal without duplicating its input locator."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
 from typing import cast
 
@@ -27,7 +27,7 @@ class MarginalLeafArguments:
         arguments = dict(self.inner(context))
         carries = dict(
             cast(
-                "Mapping[RegimeName, PytreeValue]",
+                "frozendict[RegimeName, PytreeValue]",
                 arguments["next_regime_to_continuation"],
             )
         )
@@ -57,12 +57,12 @@ class MarginalLeafCore:
         marginal = cast("FloatND", arguments.pop(MARGINAL_ARGUMENT))
         carries = dict(
             cast(
-                "Mapping[RegimeName, PytreeValue]",
+                "frozendict[RegimeName, PytreeValue]",
                 arguments["next_regime_to_continuation"],
             )
         )
         residual = cast(
-            "Mapping[str, FloatND | EGMQueryData | None]", carries[self.target]
+            "frozendict[str, FloatND | EGMQueryData | None]", carries[self.target]
         )
         carries[self.target] = EGMCarry(
             endog_grid=cast("FloatND", residual["endog_grid"]),

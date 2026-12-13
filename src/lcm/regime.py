@@ -403,6 +403,14 @@ class Regime:
     on a state, or to estimate them.
     """
 
+    @property
+    def _certainty_equivalent(
+        self,
+    ) -> CertaintyEquivalent | frozendict[str, CertaintyEquivalent] | None:
+        """Read the member declarations during validation and after freezing."""
+        declared = self.certainty_equivalent
+        return frozendict(declared) if isinstance(declared, Mapping) else declared
+
     def _make_field_immutable(self, *, name: str) -> None:
         """Replace the named mapping field with its immutable form."""
         value = ensure_containers_are_immutable(getattr(self, name))

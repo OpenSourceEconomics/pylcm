@@ -12,7 +12,7 @@ import inspect
 import itertools
 import logging
 import time
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import (
     Literal,
@@ -2218,7 +2218,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     )
     if period in regime.simulation.programs.gate_fold:
         folded_gate_values = cast(
-            "Mapping[RegimeName, FloatND]",
+            "frozendict[RegimeName, FloatND]",
             execute_simulation_program(
                 programs=regime.simulation.programs,
                 family="gate_fold",
@@ -2505,7 +2505,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     )
                 indices, values, physical, invalid, *bound_records = decision_outputs
                 current_shocks = frozendict(
-                    cast("Mapping[str, FloatND | IntND]", physical)
+                    cast("dict[str, FloatND | IntND]", physical)
                 )
                 invalid = cast("BoolND", invalid)
                 if invalid.shape != in_regime.shape or invalid.dtype != jnp.bool_:
@@ -2767,7 +2767,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     )
 
     simulation_result = PeriodRegimeSimulationData(
-        shocks=prepared_decision.reported_shocks
+        shocks=frozendict(prepared_decision.reported_shocks)
         if prepared_decision is not None
         else current_shocks
         if regime.simulation.current_iid_draw_plan is not None
@@ -5066,7 +5066,7 @@ def _invert_nnbegm_outer_targets(
 class _NNBEGMOuterForward:
     """The declared outer target map over one candidate bank, per agent."""
 
-    target_function: Callable[..., Mapping[str, FloatND]]
+    target_function: Callable[..., dict[str, FloatND]]
     """The period's outer target function from the replay adapter."""
     accepted_names: frozenset[str]
     """Parameter names `target_function` accepts; every other input is dropped."""
@@ -5106,7 +5106,7 @@ class _NNBEGMOuterForward:
             name: value for name, value in pool.items() if name in self.accepted_names
         }
 
-    def evaluate(self, *, outer_action: FloatND) -> Mapping[str, FloatND]:
+    def evaluate(self, *, outer_action: FloatND) -> dict[str, FloatND]:
         """Evaluate every output of the map at `outer_action`."""
         return self.target_function(**self.bind(outer_action=outer_action))
 

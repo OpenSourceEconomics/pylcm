@@ -599,7 +599,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/step.py": "524b1001aacbaa9b1be54b9d007f33dc6b694977642f2208fe22935b82b041fa",
     "src/_lcm/egm/step_core.py": "01ef556f19aa4bf2de18bf217fdfdd31f9d92fa2b0cbf21d813d53c381c2a5af",
     "src/_lcm/solution/dcegm.py": "a460c7423ac0499e728d548374ee1b1401121653fc1a2a1ab88bd5f048aa0d16",
-    DECOUPLED_BOUND_SOURCE: "e3d456335aa34c5807f09bed65aa326167bb84be5651f60048ff179dce65d442",
+    DECOUPLED_BOUND_SOURCE: "e3c7a5601145ec9ab52f7701148888a2a5b0026702e6cde96bdf1f4f34904873",
     S03_EULER_SOURCE: "a5e95cde939adcefdf3d8310f6617df4f203ae3479bc318cd92ac51c020d0f55",
     S03_DECLARED_LAW_SOURCE: "7924bc4a90aeb352ebc447b7fea65d9e8bbe3bf4f1c0ad7ae8ed0fa904eb49a7",
     S03_INTERP_SOURCE: "5342395107f83af0473fcab69b8e73c5aae2f4024b67c0d0c00d33d543132159",
@@ -613,7 +613,7 @@ _SOURCE_SEALS = {
     S02__LCM_EGM_BUDGET_SOURCE: "49891e63ef3f8be0b02b538dde19c52051f0d529360aee305f711d464abf2813",
     S02__LCM_EGM_CARRY_SOURCE: "76c07e35518cd6fd5f5ecc51bf30abe71188cc07aa6fb29701b23ee2444b685d",
     S02__LCM_EGM_QUERY_DATA_SOURCE: "3292f84cf2c67bbbcd0ea64ccac06537977cbc6901e09a176bf33094e4fd9e5f",
-    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "dc700920cf0f1b38fc2646bc56ed9fdb3d015959b2ae9ffd608e214821ff37b8",
+    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "ac17e5006f56729a0ff0ee5f63e104d5be3cf1abeb8da463e846cbd72e5504ee",
     S02__LCM_SIMULATION_AGENT_PARALLEL_SOURCE: "ae48a8752f9c0356603a598a8023eb6a1eaeb87c53ab1ee8274b19dc2dd3ce3e",
     S02__LCM_SOLUTION_EGM_SOURCE: "628f4f241e9b1dd644fb1ea6b92e293de1263d2ef9d2344d52b80f30d2e14682",
     S02__LCM_SOLUTION_KERNEL_OUTPUT_SOURCE: "62ffa26cb0833fae0b191218e3baa9b1a60e1b1df54a7e70a6b709639bf7daed",
@@ -622,7 +622,7 @@ _SOURCE_SEALS = {
     POST_DECISION_BOUND_SOURCE: "4ff8b8c7b64be2395c821acb5f328765c7a9ac2c5198fd0b2be3960227837f6c",
     BOUND_PROOF_SOURCE: "b001df34cfbeff170c40f7d052de76408508e03b50395531d77122ae4279d72a",
     BOUND_NORMALIZATION_SOURCE: "08cb3f5e6e055dfabb5d37e8502e99c3605d051e998157b5ad35c93ab4a39e5f",
-    USER_REGIME_BOUND_SOURCE: "613880c1d58c5f8ff06e3ebef17c9786f0a0221ebc3b8a420c2179ac7de98aae",
+    USER_REGIME_BOUND_SOURCE: "495ac57ddab7d0dc2e86b97e746e6affb90873352e3d02afc046beeed0e742dd",
     LIQUID_BOUND_DECLARATION_SOURCE: "751e18767bccd13540094eb5e518503c0d029faed30bf05a818c1f8c1cc01e21",
     FEASIBILITY_SOURCE: "fb2a7f5cde266d3adaca0c45d42a517808297970a5251f64f5c9e1224a9e9153",
     ACTION_GRID_SOURCE: "a849b5ec0c94a3fcf46d2a1cd8c112ee4772f13d5aa4fea53ce9fd329fe15149",
@@ -663,7 +663,7 @@ _SOURCE_SEALS = {
     PUBLISHED_POLICY_SOURCE: "945b7561e8742d9a76fb744e16d816244a31d94c4c42329fb69ebdf873f9ed12",
     SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "069774ae975ba1caef96c7b57aa2f0d36d462f3b0d5fffdf9d1b77c863f9432b",
     NBEGM_SOURCE: "8c9e234b9e53d34211a406819607b48d22f1bb235f50e5084b655365b1347bca",
-    CONTINUATION_ARGUMENTS_SOURCE: "c84c9606eca73b484079e4ca5b55a1d49b2f6f23d26cff8b0752c51f2f4178a1",
+    CONTINUATION_ARGUMENTS_SOURCE: "c5a4a2f6ad4208e55aa4434aeea39d0822fbc5a5f46039f9d6dca28b64e00aca",
     SIMULATION_TASTE_STREAM_SOURCE: "fea06e3eb19ca8e7c46e3aacd0ee1162b22aa2740e049aa18bcc1787389c089f",
     SIMULATION_MEMBERSHIP_SOURCE: "fead1d8a7f075e67780bcfb337937a9fce1ab44a63d0bf9f86649dc8fdbf5bda",
     COMPILER_INPUTS_SOURCE: "03e364f76d7ac03e60913f52a58ab6e181250b6866784cb114531d65a9413d4b",
@@ -690,16 +690,16 @@ _SOURCE_SEALS = {
     SIMULATION_RUNTIME_SOURCE: "6ba0b38b189d6ff29eb011d0a6efdbbe1cf0d4c973f5a305cd349e8dc1caaea2",
     LOGSUM_SOURCE: "e12061dd4f0f0176324182a2eb875cb6ebe4b97174091c597d46a622df93ff1b",
     ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
-    COLLECTIVE_SOURCE: "3ea404c9c51b6d9082b4791aad874380db4b12a970d76cf37dcc4f8ff15c4408",
-    MAX_Q_SOURCE: "ed1ff8b9695c11834d58fedefa142ac1ef66cc77cf071498b72fb3b455fea88d",
-    PROCESSING_SOURCE: "78baa9d2fca568c518727c3957e7e247af42ca95dafec0fdc878cb76bde6a57e",
+    COLLECTIVE_SOURCE: "6a0f2e90e0d2dbdffe352e14a8a41f3af8b82fa257f206a38a03855349f30d2b",
+    MAX_Q_SOURCE: "94fdfa32bd4abf2d665f45feaf51d8cff234d82d79149c933077fe8eb282ca36",
+    PROCESSING_SOURCE: "7827d569dda675e15f473f4e0c71879bbabc407980ec2fc59ddec9677466cc21",
     GRID_SEARCH_SOURCE: "c332edfa9a2df2d615d00acef503dc9024dd68f2201d0349b36b04445b30542e",
     CORE_PROGRAM_SOURCE: "eec782bdad2ec42d8ea5d75ad3025b4201b1b81226972a1f87bd70b53d3879e5",
     OUTPUT_LAYOUT_SOURCE: "0bcd3ed13cfc838fccfb68ee19630b563b339c713d66de1d3c98f9b4a7a36e8e",
     VALUE_TRANSFER_SOURCE: "83c96f96cddb8aac5c85357a22e7ac13bab86d33f0aff22750b591cb0b84fc96",
     FOOTPRINT_SOURCE: "7246aad8340cfab039a2a24526d4e5f096e251e6f7b284a4366ccd2fcc44d619",
     INTERNAL_OUTPUTS_SOURCE: "b64721b7a50a1b130c434fda872588c3d1c1b6fb8046bb80827ff84c540aa86a",
-    ACTION_STREAMING_SOURCE: "0041c42200b8d71c7fda0af9fe7614b9e9508b757d066524e48f974991df2262",
+    ACTION_STREAMING_SOURCE: "d832ebb911fac66fffc96b89f4a9d2179345f490df82e20c044e211e0ffec64f",
     ACTION_REDUCTION_SOURCE: "bb61d2f5e9b8688fff218d2dd5f126b6f1fc45615036a87da40ecdb53573161e",
     COLLECTIVE_ACTION_REDUCTION_SOURCE: "828d0569b071704516d99a766f7c681b2278770ebaac231c27acc409dfdf1d8a",
     DISPATCHERS_SOURCE: "2d153ccb4d762c3167aa4f104ea188462c569d3f25a28953a6975204ccebe7e9",
@@ -707,9 +707,9 @@ _SOURCE_SEALS = {
     CONTAINERS_SOURCE: "a7b0c1cfeb6c15f4d7b65a3423ad16418508ba044816d42eabe105562567e21b",
     ZERO_SAFE_SOURCE: "3bb19cb1f62681dd9db9981fde1244e8b0d78247e3344c72fd195ba31594b0a0",
     PROBABILITY_SOURCE: "520eb5eaf1349a1eb40d927834168429c6830e61e17f5d2308cfe6a089f893d7",
-    ENGINE_SOURCE: "d782a538c4894bf3ee0aa3b9d9c5fb66975d55778bdc882dc4dd916bafee9014",
+    ENGINE_SOURCE: "4a3411c28a6f787c5fef6f83174e461f894506fcbb61022066b48f96c3bbfbdf",
     STATE_ACTION_SPACE_SOURCE: "3023a4a3aed57f38be1cdf0c21b8f302a8f1166c9559c48425c20dc0352bed27",
-    SIMULATION_SOURCE: "75f16dc633b7fc6451b00bc02264e734a6d8c959a828bec48e33800dfbc9cd6d",
+    SIMULATION_SOURCE: "f08fdc252e1c1d465093ad689fdebf14d9cfd664a17fb622047d5d0ea703548e",
     SIMULATION_TRANSITIONS_SOURCE: "03492c1bd30acc289a7d0b7eb1a61c3b171c5efe5a7edad9976709c63ef36089",
     SIMULATION_COMPILE_SOURCE: "898e187adca3a5ca41831faaf5e11cca8c58e2cae92942c2b3deb6cbeb1816a8",
     MODEL_SOURCE: "0bf0f990ce96f4fd10a72eaa561def09e58bbb2a7595244dc12b8a8053dd873f",
@@ -739,7 +739,7 @@ _SOURCE_SEALS = {
     LCM_PROCESSES_SOURCE: "eec5874e2002b939e1ad71b879767ebb19335d443fd19d420051b5d06e25d0b3",
     LCM_STATE_CONDITIONED_SOURCE: "3b349165b0375a10a66a5ad30293db33e93ba162bb1b54f4ee87f5c1233eff39",
     VARIABLES_SOURCE: "7b592669cfc52c73cd60ad8c99283afa8d1423d513ebdce0a9a9d0643b6f416a",
-    PARAMS_REGIME_TEMPLATE_SOURCE: "937a6484f36936df521c823634b4fc08a06354c51cb93cb97d26c4b0b4627281",
+    PARAMS_REGIME_TEMPLATE_SOURCE: "061e803b662a13c454254bfd9d148980c2d86515ef2ee8127194875562f193a7",
     PARAMS_PROCESSING_SOURCE: "9ca8ee29b8a796faf6f389408da4185273f61ed5ad92479740a651a7677b4713",
     DTYPES_SOURCE: "ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e",
     LCM_TYPING_SOURCE: "bd28e1cbdaea3ee5d31bd4a4df742d1f0c69716b61d0bb20ae62f8f2ead72b85",
@@ -1008,7 +1008,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     USER_REGIME_BOUND_SOURCE: (
-        "66e0274b025a8fba44d68a18b220890880258d7862bb62551cc38060860e5f1f",
+        "c9d8a77d6a9931de554e3e031d6a845faed58ee963e18f4059bfa742fed89968",
         {
             "Regime.decomposed_functions": "d2056e9c9202e76d04663f4bcb08ce5939516df6096a883245d443bdc061a6d6",
             "Regime.decomposed_constraints": "c2eb0670d4915b052ca3c633e74fe6f1ac4412fb7e98ef89deada53a8babcc86",
@@ -1552,10 +1552,10 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     SIMULATION_SOURCE: (
-        "2acc6228fce8c50835c81fc9ae4abaadb206a2086791b12b3582f89913100ae8",
+        "94ec640a327a594b23051a380afe498613b47b37ccd685f0c9a0dfcf9412c55c",
         {
             "simulate": "5e551fda02d9fab19f650f5679b1551e290bbca212944b6e3141a2128dee015c",
-            "_simulate_regime_in_period": "ae5c68a6ad1fb7400e5969eb478596af7f9583dc89f6aec84db9e37b608765ad",
+            "_simulate_regime_in_period": "49118a0411ab27613bdda3aa6f21c4e1005bee51f5bfb24029bfb31a1a15b233",
             "_execute_finite_replay": "8840140f012a83cbcf32f39311608d2df4c4ac31486524eee13be0a35d49a07f",
             "_compute_starting_periods": "6d0d5d135b870be4e7a5e9f02c930696fb62ad18ef0d6f921f7c5d8e2a8dcc5a",
             "_concatenate_chunk_results": "d648f052b778867ad2421929d7b3a0e4b7c542c18b94e678fd7615ea408e47e1",
@@ -2104,11 +2104,11 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     ENGINE_SOURCE: (
-        "5125004b6d86a9393ea11c2783d63bf206c28e57e15e7f8872e24eed29c5cdf2",
+        "5996ed4e61334f5d697dfc3194dfb9b105b2ace60d4bab896d72db6fc4f55b82",
         {
-            "SolutionPhase.resolve_process_grids": "de534eca96e60602ff4d9b91790574e60481525558536c81f34994d6420a6f1b",
+            "SolutionPhase.resolve_process_grids": "6c94025371d431ef6c8ce5fb1e643d1fb0a950b1d303885d9fc7b6492d08ba12",
             "SolutionPhase.state_action_space": "321ff4244b55e4646115ed05991ed9e96a078f8bf23c2abd0ad883f8113714e2",
-            "resolve_phase_process_grids": "8290ffbd53876513f3f4e44af809dc7b76c4a33e32b272e4e6f1f6aefb54c7ab",
+            "resolve_phase_process_grids": "848fe911b6515792aaf0a93a554e361458bf858e126b1b2e59ee1e628fad0d68",
             "phase_state_action_space": "7f3daa3879d55de47d830d8a09bf8424c415661306f87687ca4f3925dd8caae9",
         },
     ),
@@ -2334,8 +2334,8 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_StreamedMaxQOverA.__call__": "72168a0c1bc1ec6ea96ee23a2ec5aaf95d900e6c008e871b539c9df67417eb7d",
             "get_max_Q_over_a": "3a2bf1f405f4c71a033c1a7722e06b5cb5d3295b84097e8db160a2ee1c932ca6",
             "get_argmax_and_max_Q_over_a": "1f3347467867cd1c53f43787543525002b33a59eaf61ed6309ef1eaa7f12cac3",
-            "_HardMaxQOverA.__call__": "0c0a88e2ec6494e897333100cae7b1dcb025c416331caaac90ef7e44e25c456f",
-            "_HardMaxArgmaxQOverA.__call__": "9d3324bae73ef8d07e58902ea819be0ca9457b76f24044f1b4d91f4c380d7285",
+            "_HardMaxQOverA.__call__": "def6ebf575505b6786aaaec6d7ce7afeef9c4bd2cd85b993fcfda5b0d903f11a",
+            "_HardMaxArgmaxQOverA.__call__": "f93a0c32941116633ee40a2ebdd4596aa0d11ba731a4734469c7d5f847200fe0",
             "_SmoothedMaxQOverA.__call__": "75c0c504ea29b5392bd727e88eced2fda46dbb6b1136d91135d2fdff43249658",
             "_TasteShockArgmaxQOverA.__call__": "2496f1485202fdc49c75fc67950b2e35c7096471b82d4641a9c89d48e5354a75",
             "_with_bound_summary": "c0a119ac265b279281856f8f13f810026c4a5f4dfdc37196d520e6a4e6d0e208",
@@ -2369,9 +2369,9 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_evaluate_collective_block": "19e0b8d349547e4a861bf40aa2559259510f82f6a0932974f7f2e1700b5eb7f2",
             "_scan_blocks": "6b3117cd708be59b3ff503f988f8c7ed776705a2ca6306ce1ef0c455f1747ef3",
             "_reduce_collective_whole_product": "0b655da7cad263179444b690614d310d61cc0ba5835c434d3bb9f111bf7cbad4",
-            "_household_objectives": "fd64823223dafe94c2d85b5c1fdf09f708ac8cdb21772fe937a68c164ff9622a",
+            "_household_objectives": "04214c7cee7b6eb8b9123ab5e9c13cae090328398039ec639e5a95bf1da95e8c",
             "_start_collective_reduction": "6c14c52ebb5f462c67facac4ef31f402dd7a66a642bc9da107044916a2493ba5",
-            "_reduce_collective_no_action": "db5a8a461a98d1651524f9afdad1ded20fb76f7c0bc907ba3ee8e4d7ecd24fcf",
+            "_reduce_collective_no_action": "2b0aa055ea0374e11cdabbb4e80ba4133204d7b978ff299393227f712d9f660f",
             "_validate_collective_scalar_Q_and_F": "c38346031147e2c2ea9125885d30bfd785aa8fd68a4242dcaff37e653cc1323e",
             "_validate_collective_block_Q_and_F": "00d14eab20cc78cfbaba624ffbee889362995c6b62d689af4c0b676fd98f575f",
             "_bounded_hard_max": "4949824455aac1ed3ce1cd2c95717f18825eba8fa44dd4b3afdb3ef1cc58cede",
@@ -2421,7 +2421,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     PROCESSING_SOURCE: (
-        "a74b8bf30787598b76fa0d028174c4772f40e431213bb2cfa8744da01788540b",
+        "37e9501c4b88b6c3cc50d12505e51ef4e4df9084c27c1d5b9030abfcd4d76209",
         {
             "_build_per_agent_decisions_per_period": "8a4adbac761fc142bf67bc85288d2de1506e8bd20ae7461dff2a63fd12ed4c3d",
             "process_regimes": "c4e5b448891c788925f00434daa29530d7762016f850f928c95d0fd7b970741a",
@@ -2433,7 +2433,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "_prepare_scalar_egm_query_models": "1e12b31f6da668e0b34063ec0002a2621018d474f6d68878fd6491fb5fa98684",
             "_fail_if_a_declaration_moved_more_than_the_kernels": "8f9e6f646a1b97d6f59578fb39227f6ec70b4bb3f65b85a103aad3108e461a69",
             "_fail_if_a_continuation_demand_is_unmet": "85564bf3a1fdc7423d5b6145a442182ee880f716ea7669faa5f1381aec2ac962",
-            "_process_regime_core": "f54c9c5a9053a76169c35645b7db7579e0c7338ff822f496a7f8a56f50a78c8d",
+            "_process_regime_core": "2bdea7930dc1f4f781926d788e485c4d913ba06922c69f27d6d5573f33d35c7c",
             "_prepare_dcegm_query_models": "5edf75d3c545610a17cbcb2f3470225751c73dd7b14d6ece52374e19ef33e971",
             "_canonical_constraint_routing_inputs": "5f2fba1443ea2d8768083d8b723671f1cb858b56e502b52f5dcd62e791ca93f0",
             "_prepare_nbegm_query_models": "0acffa76f7e85df37cfd41825f86621618d42bcf03a8a92cc0ed97b3d780b9d2",
@@ -2515,10 +2515,10 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     CONTINUATION_ARGUMENTS_SOURCE: (
-        "a99a17752902fbb5fd3a9e7c7bcf94ea3e48a31ea5e20a17243b9fa9fb30c18e",
+        "0c5324b6124e53cb8ccac16bad42fc739fa2c1a2620ecb2c1ae0790177fb8c16",
         {
-            "MarginalLeafArguments.__call__": "3b5f089f887fd58973a67ce1195dfdde2bd31711f68b732f044973ab0ccf9bad",
-            "MarginalLeafCore.__call__": "57ac398df83d788f43ed560f1e46f4fb8ebb5a62fdfc433e6a79d4d636c6792d",
+            "MarginalLeafArguments.__call__": "7673d9a020cb7696317b277ee074bbc3c675a19c89b836777d0e4e8d902dc440",
+            "MarginalLeafCore.__call__": "cda104322e75f493a9c5c56cbd91efc8d8befa1f3fe17f7ab05af0f37bd5ac11",
             "marginal_leaf_reads": "475c99ed90e4d5809c551a67ae821645bc84e9089ecafee591d7acd3d3cd526a",
         },
     ),
@@ -2626,7 +2626,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     "src/_lcm/regime_building/Q_and_F.py": (
-        "808c05413b12145fad58a08a569b7682c7f573bb49b33a4e0d678a756f9143f2",
+        "094d0f5001cc43df7f4c41d3b01d853e22d937d31558f1184db14db1f8dd066a",
         {
             "runtime_bound_specs": "2c313af78cc0c0d2e39517a700690392ac1ffd824413bf8bb185be23a29d2796",
             "BoundedQAndF.__post_init__": "172b7e529ba282844e872f10e960bf635e0fa1212291424048804197eb1c3cb2",
@@ -2642,7 +2642,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "get_Q_and_F_parts": "ccaae5458ee8146215f75591351bb7a44cf77378bafde339bd26eb74e0d8d011",
             "has_objective_profile": "29babbe03ca88af12db2c145d6c28e50689a2103d0143f2ef710c32c83b38c72",
             "_CollectiveQAndF.parts": "ae7132cf80fd26d3e83cdefd43ff59c94b00e4e3d706b79b262856d80f5d3b30",
-            "_CollectiveQAndF._parts_from_utilities": "1622fbf0ccbeff447955c8251aca9418c7b1effa5edfd4b2346a5f90761b91d4",
+            "_CollectiveQAndF._parts_from_utilities": "9105f93efeb1e697d5ca451e9feefa1bbf97ff872d4613eb03cb3f0e635bbee3",
         },
     ),
     "src/_lcm/state_action_space.py": (
@@ -3033,7 +3033,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "decoupled_logsum": "7fe9c05bdd5981b614392813874602296365e448053649b1816e5b22d0aa7146",
             "get_decoupled_Q_over_a": "5945c2594a3dd4361b9cfd8e8e94679ac39e06dde0a9ea65398743da41b858e3",
             "get_decoupled_max_Q_over_a": "e42b516470534989416b583430e449553fed4a49e074da52b170212db617e420",
-            "household_argmax_and_readout": "76c7dad4b56660cc1e52ba0885d1e78975af23c5a1f33b1166a930d0fc6b50e3",
+            "household_argmax_and_readout": "d8208f1438b9262540d04132c694fe70c31dbcc304e3268501d29452fd9a65c8",
             "smoothed_profiles": "b196c72d24d53ef0a40f79c63c303f87bfd76b664d83cdb89deb892a49ee64ae",
         },
     ),
@@ -4786,12 +4786,14 @@ def _exact_collective_reducer_assignment(
         _target_names(statement.targets[0]) == expected_targets
         and _call_name(call) == expected_call
         and not call.args
+        and (members := _keyword(call=call, name="members")) is not None
+        and ast.unparse(members) == "self.members"
         and _name(node=_keyword(call=call, name="member_Q"), expected="member_Q")
         and _name(node=_keyword(call=call, name="feasibility"), expected="F_arr")
         and _exact_weights_call(_keyword(call=call, name="weights"))
         and _name(node=_keyword(call=call, name="action_axes"), expected="action_axes")
         and {item.arg for item in call.keywords}
-        == {"member_Q", "feasibility", "weights", "action_axes"}
+        == {"members", "member_Q", "feasibility", "weights", "action_axes"}
     )
 
 
@@ -9790,15 +9792,15 @@ def _collective_reducer_errors(tree: ast.Module) -> list[str]:
     signatures = (
         (
             argmax_node,
-            ("member_Q", "feasibility", "weights", "action_axes"),
+            ("members", "member_Q", "feasibility", "weights", "action_axes"),
             "argmax/readout",
         ),
         (
             readout_node,
-            ("member_Q", "feasibility", "weights", "action_axes"),
+            ("members", "member_Q", "feasibility", "weights", "action_axes"),
             "readout delegation",
         ),
-        (weighted, ("member_Q", "weights"), "weighted scalarization"),
+        (weighted, ("members", "member_Q", "weights"), "weighted scalarization"),
         (layout, ("a", "action_axes"), "action layout"),
     )
     for node, names, label in signatures:
@@ -9808,13 +9810,15 @@ def _collective_reducer_errors(tree: ast.Module) -> list[str]:
     expected_argmax = r"""if not member_Q:
     msg = "collective_argmax_and_readout requires at least one member."
     raise ValueError(msg)
+if len(members) != len(member_Q) or set(members) != set(member_Q):
+    raise ValueError("Each member must occur exactly once in the tie order.")
 if set(member_Q) != set(weights):
     msg = (
         "member_Q and weights must have identical keys; got "
         f"{sorted(member_Q)} vs {sorted(weights)}."
     )
     raise ValueError(msg)
-objective = _weighted_sum(member_Q=member_Q, weights=weights)
+objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)
 feasible = _actions_last(
     a=jnp.broadcast_to(feasibility, objective.shape), action_axes=action_axes
 )
@@ -9830,7 +9834,7 @@ objective = _actions_last(a=objective, action_axes=action_axes)
 (_, *best), argmax_flat, undefined = max_lexicographic_and_smallest_id(
     values=(
         objective,
-        *(_actions_last(a=q, action_axes=action_axes) for q in member_Q.values()),
+        *(_actions_last(a=member_Q[name], action_axes=action_axes) for name in members),
     ),
     ids=jnp.broadcast_to(
         jnp.arange(objective.shape[-1], dtype=jnp.int32), objective.shape
@@ -9840,11 +9844,12 @@ objective = _actions_last(a=objective, action_axes=action_axes)
 dissolution = argmax_flat == NO_ID
 values = {
     name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, value))
-    for name, value in zip(member_Q, best, strict=True)
+    for name, value in zip(members, best, strict=True)
 }
 return jnp.where(undefined | dissolution, 0, argmax_flat), values, dissolution
 """
     expected_readout = r"""_argmax_flat, values, dissolution = collective_argmax_and_readout(
+    members=members,
     member_Q=member_Q,
     feasibility=feasibility,
     weights=weights,
@@ -9852,7 +9857,7 @@ return jnp.where(undefined | dissolution, 0, argmax_flat), values, dissolution
 )
 return values, dissolution
 """
-    expected_weighted = r"""names = list(member_Q)
+    expected_weighted = r"""names = members
 def _term(name: str) -> FloatND:
     return zero_safe_weighted_term(
         weight=jax.lax.stop_gradient(jnp.asarray(weights[name])),
@@ -15189,6 +15194,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             source=action_streaming_source,
             old=(
                 "    return _weighted_sum(\n"
+                "        members=members,\n"
                 "        member_Q={\n"
                 "            name: member_values[..., index] for index, name in "
                 "enumerate(members)\n"
@@ -15871,8 +15877,10 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     collective_cases = {
         "shared_collective:q_gap_filter": replace_once(
             source=collective_source,
-            old=("    objective = _weighted_sum(member_Q=member_Q, weights=weights)"),
-            new="    objective = _weighted_sum(member_Q=member_Q, weights=weights)\n"
+            old=(
+                "    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)"
+            ),
+            new="    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)\n"
             "    objective = jnp.where(\n"
             "        objective.reshape(-1)[0] - objective.reshape(-1)[1] > 0.5,\n"
             "        objective.reshape(-1).at[0].set(-jnp.inf).reshape(\n"
@@ -15907,28 +15915,22 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         ),
         "shared_collective:gather_next_candidate": replace_once(
             source=collective_source,
-            old=(
-                "            *(_actions_last(a=q, action_axes=action_axes) "
-                "for q in member_Q.values()),"
-            ),
-            new=(
-                "            *(\n"
-                "                jnp.roll(_actions_last(a=q, action_axes=action_axes), -1, -1)\n"
-                "                for q in member_Q.values()\n"
-                "            ),"
-            ),
+            old="_actions_last(a=member_Q[name], action_axes=action_axes)",
+            new="jnp.roll(_actions_last(a=member_Q[name], action_axes=action_axes), -1, -1)",
             label="collective member readout",
         ),
         "shared_collective:early_candidate_return": replace_once(
             source=collective_source,
-            old=("    objective = _weighted_sum(member_Q=member_Q, weights=weights)"),
+            old=(
+                "    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)"
+            ),
             new="    if jnp.all(feasibility):\n"
             "        return (\n"
             "            jnp.array(1, dtype=jnp.int32),\n"
             "            {name: q.reshape(-1)[1] for name, q in member_Q.items()},\n"
             "            jnp.array(False),\n"
             "        )\n"
-            "    objective = _weighted_sum(member_Q=member_Q, weights=weights)",
+            "    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)",
             label="collective early return",
         ),
         "shared_collective:argmax_module_shadow": replace_once(

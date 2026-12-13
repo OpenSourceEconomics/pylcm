@@ -676,7 +676,7 @@ class SolutionPhase:
         *,
         regime_params: FlatRegimeParams,
         process_grid_resolver: ProcessGridResolver,
-    ) -> Mapping[StateName, FloatND]:
+    ) -> frozendict[StateName, FloatND]:
         """Use the shared genuine phase-support resolver."""
         return resolve_phase_process_grids(
             phase=self,
@@ -737,7 +737,7 @@ def resolve_phase_process_grids(
     phase: PhaseSupport,
     regime_params: FlatRegimeParams,
     process_grid_resolver: ProcessGridResolver,
-) -> Mapping[StateName, FloatND]:
+) -> frozendict[StateName, FloatND]:
     """Resolve only process producers covered by the explicit admission owner."""
     required: jax.sharding.Sharding | None = None
     all_params = {**phase.resolved_fixed_params, **regime_params}
@@ -1088,9 +1088,7 @@ class NBEGMPolicyRead:
 class NNBEGMPolicyRead:
     """Realized-state adapter for the NNBEGM joint replay payload."""
 
-    outer_target_function_by_period: frozendict[
-        int, Callable[..., Mapping[str, FloatND]]
-    ]
+    outer_target_function_by_period: frozendict[int, Callable[..., dict[str, FloatND]]]
     """Resolved simulate-phase target DAG for each active period."""
 
     outer_post_decision: FunctionName
@@ -1521,7 +1519,9 @@ class Regime:
     has_taste_shocks: bool = False
     """Whether the regime declares EV1 taste shocks on its discrete actions."""
 
-    certainty_equivalent: CertaintyEquivalent | Mapping[str, CertaintyEquivalent] | None
+    certainty_equivalent: (
+        CertaintyEquivalent | frozendict[str, CertaintyEquivalent] | None
+    )
     """Nonlinear certainty equivalent declared by the regime, if any; a
     regime with several members may key it by member."""
 
@@ -1931,7 +1931,7 @@ _MAX_SIMULATED_V_RANK = 2
 class PeriodRegimeSimulationData:
     """Raw simulation data for one period in one regime."""
 
-    shocks: Mapping[str, FloatND | IntND] = dataclasses.field(
+    shocks: frozendict[str, FloatND | IntND] = dataclasses.field(
         default=frozendict({}),
         kw_only=True,
         metadata={"fingerprint_omit_if_default": True},

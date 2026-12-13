@@ -114,6 +114,7 @@ def household_argmax_and_readout(
     stored = jnp.reshape(readout, (-1, n_members))
     feasible = jnp.ravel(jnp.broadcast_to(where, selection.shape[:-1]))
     objective = _weighted_sum(
+        members=tuple(str(m) for m in range(n_members)),
         member_Q={str(m): objectives[m] for m in range(n_members)},
         weights={str(m): weights[m] for m in range(n_members)},
     )

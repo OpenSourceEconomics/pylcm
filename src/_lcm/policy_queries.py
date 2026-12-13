@@ -2421,6 +2421,7 @@ def _active_query_cell(
     else:
         pareto_weights = context.pareto_weights
         action, values, _ = collective_argmax_and_readout(
+            members=context.members,
             member_Q={
                 name: q[..., index] for index, name in enumerate(context.members)
             },

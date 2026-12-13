@@ -739,6 +739,7 @@ def _household_objectives(
 ) -> jax.Array:
     """Return the collective objective of each action's trailing member values."""
     return _weighted_sum(
+        members=members,
         member_Q={
             name: member_values[..., index] for index, name in enumerate(members)
         },
@@ -1000,6 +1001,7 @@ def _reduce_collective_no_action(
         n_members=len(members),
     )
     objective = _weighted_sum(
+        members=members,
         member_Q={name: member_values[index] for index, name in enumerate(members)},
         weights=weights,
     )

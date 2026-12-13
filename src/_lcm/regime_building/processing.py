@@ -1551,7 +1551,7 @@ class _CanonicalRegimeBuilder:
             sharded_state_names=self.sharded_state_names_by_regime[regime_name],
             ages=self.ages,
             enable_jit=self.enable_jit,
-            certainty_equivalent=user_regime.certainty_equivalent,
+            certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             solver=user_regime.solver,
             continuation_demanded=regime_name in self.egm_continuation_targets,
             has_taste_shocks=user_regime.taste_shocks is not None,
@@ -1669,7 +1669,7 @@ class _CanonicalRegimeBuilder:
             replay_unsupported=solution.replay_unsupported,
             has_taste_shocks=user_regime.taste_shocks is not None,
             solver=solution_build.solver,
-            certainty_equivalent=user_regime.certainty_equivalent,
+            certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             members=members,
             pareto_weights=pareto_weights,
             post_decision_shocks=self.post_decision_shocks.get(
@@ -1697,7 +1697,7 @@ class _CanonicalRegimeBuilder:
             stochastic_state_transitions=stochastic_state_transitions,
             granular_param_expansions=granular_param_expansions,
             has_taste_shocks=user_regime.taste_shocks is not None,
-            certainty_equivalent=user_regime.certainty_equivalent,
+            certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             members=members,
             member_names_to_ids=member_names_to_ids,
             edge_reference_regimes=edge_reference_regimes,
@@ -3025,7 +3025,7 @@ def _resolve_gated_edge(
     def _resolve_ref(ref: ProjectedRegimeValue) -> ResolvedProjectedRegimeValue:
         return ResolvedProjectedRegimeValue(
             regime=ref.regime,
-            projection=ref.projection,
+            projection=frozendict(ref.projection),
             member_index=landing_member_index(
                 members=user_regimes[ref.regime].members,
                 role=ref.member,
@@ -5355,8 +5355,8 @@ def _gated_edge_group_components(
 
 
 def _filter_kwargs_for_func[T](
-    *, func: EGMCarryProducer, kwargs: Mapping[ReferenceName, T]
-) -> Mapping[ReferenceName, T]:
+    *, func: EGMCarryProducer, kwargs: dict[ReferenceName, T]
+) -> dict[ReferenceName, T]:
     """Filter kwargs to only those accepted by func's signature."""
     try:
         sig = inspect.signature(func)
@@ -6914,7 +6914,7 @@ def _process_regime_core(
     functions: frozendict[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
     evaluated_constraint_names: frozenset[FunctionName],
-    koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None,
+    koopmans_aggregator: UserFunction | frozendict[str, UserFunction] | None,
     objective_aggregator: UserFunction | None,
     state_transitions: frozendict[StateName, _PhaseStateTransition],
     markov_draw_laws: frozendict[StateName, StochasticTransition],
@@ -8179,11 +8179,11 @@ def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBu
     ] = {}
     for state_name, canonical in phase_slice.state_transitions.items():
         for target_regime_name, law in cast(
-            "Mapping[RegimeName, UserFunction]", canonical
+            "frozendict[RegimeName, UserFunction]", canonical
         ).items():
             per_target.setdefault(target_regime_name, {})[f"next_{state_name}"] = law
     for target_regime_name, cell in cast(
-        "Mapping[RegimeName, UserFunction | _CoarseTransitionCell]",
+        "frozendict[RegimeName, UserFunction | _CoarseTransitionCell]",
         phase_slice.regime_transition,
     ).items():
         per_target.setdefault(target_regime_name, {})["next_regime"] = cell
@@ -10404,7 +10404,7 @@ def _build_nnbegm_outer_target_functions(
     functions: EconFunctionsMapping,
     outer_post_decision: FunctionName,
     outer_no_adjustment_target: FunctionName | None,
-) -> frozendict[int, Callable[..., Mapping[str, FloatND]]]:
+) -> frozendict[int, Callable[..., dict[str, FloatND]]]:
     """Build the smallest period-resolved DAG needed for replay inversion."""
     configs = group_periods_by_key(
         active_periods=active_periods,
@@ -10414,7 +10414,7 @@ def _build_nnbegm_outer_target_functions(
     if outer_no_adjustment_target is not None:
         targets.append(outer_no_adjustment_target)
 
-    built: dict[Hashable, Callable[..., Mapping[str, FloatND]]] = {}
+    built: dict[Hashable, Callable[..., dict[str, FloatND]]] = {}
     for key, periods in configs.items():
         representative_period = periods[0]
         target_function = concatenate_functions(
@@ -10428,7 +10428,7 @@ def _build_nnbegm_outer_target_functions(
             return_type="dict",
             set_annotations=True,
         )
-        built[key] = cast("Callable[..., Mapping[str, FloatND]]", target_function)
+        built[key] = cast("Callable[..., dict[str, FloatND]]", target_function)
 
     return expand_groups_to_periods(grouped_periods=configs, built_by_group=built)
 

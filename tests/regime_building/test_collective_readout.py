@@ -30,6 +30,7 @@ def test_feasibility_mask_changes_the_joint_choice() -> None:
     feas = jnp.array([False, True, True])
 
     values, dissolution = collective_readout(
+        members=("f", "m"),
         member_Q={"f": q_f, "m": q_m},
         feasibility=feas,
         weights={"f": 0.5, "m": 0.5},
@@ -46,6 +47,7 @@ def test_empty_feasible_set_sets_dissolution_flag() -> None:
     feas = jnp.array([False, False, False])
 
     _, dissolution = collective_readout(
+        members=("f", "m"),
         member_Q={"f": q_f, "m": q_m},
         feasibility=feas,
         weights={"f": 0.5, "m": 0.5},
@@ -62,6 +64,7 @@ def test_unequal_weights_shift_the_choice() -> None:
     feas = jnp.array([True, True])
     #   O = [0.1*10, 0.9*10] = [1.0, 9.0] -> a*=1 -> Vf=0, Vm=10
     values, _ = collective_readout(
+        members=("f", "m"),
         member_Q={"f": q_f, "m": q_m},
         feasibility=feas,
         weights={"f": 0.1, "m": 0.9},
@@ -79,6 +82,7 @@ def test_two_action_axes_are_flattened_consistently() -> None:
     #   O = [[0.5,1.0],[2.0,4.0]] -> argmax at (1,1) -> Vf=0.0, Vm=8.0
     feas = jnp.ones((2, 2), dtype=bool)
     values, _ = collective_readout(
+        members=("f", "m"),
         member_Q={"f": q_f, "m": q_m},
         feasibility=feas,
         weights={"f": 0.5, "m": 0.5},
@@ -94,6 +98,7 @@ def test_two_action_axes_are_flattened_consistently() -> None:
 def test_mismatched_keys_raise() -> None:
     with pytest.raises(ValueError, match="identical keys"):
         collective_readout(
+            members=("f", "m"),
             member_Q={"f": jnp.array([1.0]), "m": jnp.array([1.0])},
             feasibility=jnp.array([True]),
             weights={"f": 0.5},
@@ -128,6 +133,7 @@ def test_multi_party_household_choice_is_invariant_to_member_order() -> None:
         # last permutation for every one of them.
         objective = jax.jit(
             lambda *arrays, _order=order, _w=w: _weighted_sum(
+                members=_order,
                 member_Q=dict(zip(_order, arrays, strict=True)),
                 weights=_w,
             )
@@ -150,6 +156,7 @@ def test_nan_household_objective_at_a_feasible_action_publishes_nan(
     hide that from the solve's NaN check.
     """
     values, _ = collective_readout(
+        members=("f", "m"),
         member_Q={
             "f": jnp.array([1.0, jnp.inf]),
             "m": jnp.array([1.0, -jnp.inf]),
@@ -164,6 +171,7 @@ def test_nan_household_objective_at_a_feasible_action_publishes_nan(
 def test_nan_household_objective_at_an_infeasible_action_is_not_read() -> None:
     """An undefined objective outside the feasible set leaves the readout alone."""
     values, _ = collective_readout(
+        members=("f", "m"),
         member_Q={
             "f": jnp.array([1.0, jnp.inf]),
             "m": jnp.array([2.0, -jnp.inf]),
@@ -187,6 +195,7 @@ def test_tied_objective_goes_to_the_next_member(
 ) -> None:
     """Under a tied objective the next member decides; NaN ranks below a number."""
     values, _ = collective_readout(
+        members=("f", "m"),
         member_Q={"f": jnp.array(q_f), "m": jnp.array(q_m)},
         feasibility=jnp.array([True, True]),
         weights={"f": 1.0, "m": 0.0},
@@ -217,6 +226,20 @@ def test_decider_tie_over_continuous_actions_goes_to_the_members_in_order() -> N
     np.testing.assert_array_equal(at_choice, [[1.0, 4.0]])
 
 
+def test_member_tie_order_is_independent_of_value_and_weight_key_order() -> None:
+    index, values, dissolved = collective_argmax_and_readout(
+        members=("m", "f"),
+        member_Q={"f": jnp.array([2.0, 0.0]), "m": jnp.array([0.0, 2.0])},
+        feasibility=jnp.array([True, True]),
+        weights={"m": 0.5, "f": 0.5},
+        action_axes=(0,),
+    )
+    assert int(index) == 1
+    assert not bool(dissolved)
+    assert float(values["m"]) == 2.0
+    assert float(values["f"]) == 0.0
+
+
 def test_one_candidate_value_carries_the_derivative_of_the_selected_candidate() -> None:
     """With no action axis, a member's published value differentiates as its own Q.
 
@@ -231,6 +254,7 @@ def test_one_candidate_value_carries_the_derivative_of_the_selected_candidate() 
     # keyword-only-exempt: library-callback=jax.jvp
     def published(q: jax.Array, weight: jax.Array) -> jax.Array:
         _argmax, values, _dissolution = collective_argmax_and_readout(
+            members=("self", "other"),
             member_Q={"self": q, "other": q_other},
             feasibility=feasibility,
             weights={"self": weight, "other": 1.0 - weight},

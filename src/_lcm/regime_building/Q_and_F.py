@@ -939,7 +939,7 @@ class ResolvedProjectedRegimeValue:
     regime: RegimeName
     """Name of the reference regime whose same-period V is read."""
 
-    projection: Mapping[StateName, UserFunction]  # noqa: EMA001 - the public `ProjectedRegimeValue.projection`
+    projection: frozendict[StateName, UserFunction]
     """Per-reference-state projection functions (user vocabulary, DAG-resolved).
 
     This is the mapping the author declared on the reference.
@@ -1150,7 +1150,9 @@ class _SamePeriodReferenceReader:
 
     @no_type_check
     def __call__(self, **kwargs: ParamsLeaf) -> FloatND:
-        regime_to_V = cast("Mapping[RegimeName, FloatND]", kwargs[self.v_mapping_arg])
+        regime_to_V = cast(
+            "frozendict[RegimeName, FloatND]", kwargs[self.v_mapping_arg]
+        )
         # Read the declared member's slice of the reference V (state axes only
         # remain).
         V_ref = regime_to_V[self.ref.regime][..., self.ref.member_index]
@@ -1619,10 +1621,7 @@ class _CollectiveQAndF:
         Q_arr = self.koopmans_aggregator(
             utility=U_stack,
             CE=CE,
-            **cast(
-                "Mapping[QualifiedName, EconFunctionArg]",
-                self.build_W_kwargs(states_actions_params),
-            ),
+            **self.build_W_kwargs(states_actions_params),
         )
         Q_objective = (
             None
