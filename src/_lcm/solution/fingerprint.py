@@ -3920,7 +3920,11 @@ def _ordinary_getattr(*, instructions: tuple[dis.Instruction, ...], index: int) 
     end = index + 3
     default = instructions[end]
     arity = _GETATTR_WITHOUT_DEFAULT
-    if default.opname in loads or default.opname == "LOAD_CONST":
+    if default.opname in loads or default.opname in {
+        "LOAD_CONST",
+        "LOAD_COMMON_CONSTANT",
+        "LOAD_SMALL_INT",
+    }:
         arity = _GETATTR_WITH_DEFAULT
         end += 1
         if default.opname == "LOAD_GLOBAL" and (default.arg or 0) & 1:

@@ -66,7 +66,7 @@ def check(*, root: Path) -> int:
     messages = []
     for path in sorted((root / ENGINE).rglob("*.py")):
         result = count_source(source=path.read_text(encoding="utf-8"))
-        relative = path.relative_to(root)
+        relative = path.relative_to(root).as_posix()
         messages.extend(
             f"{relative}:{line}: EMA001 use the concrete mapping type"
             for line in result.lines
