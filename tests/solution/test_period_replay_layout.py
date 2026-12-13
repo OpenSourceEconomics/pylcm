@@ -497,7 +497,6 @@ def test_capture_preserves_consumer_layout_under_device_substitution(
 ) -> None:
     """Replay genuine captures with full continuations and renamed physical devices."""
     body = f"""
-    from dataclasses import replace
     from lcm import (
         DiscreteGrid, ExecutionConfig, LinSpacedGrid, Model, fixed_transition,
     )
@@ -524,8 +523,9 @@ def test_capture_preserves_consumer_layout_under_device_substitution(
         model = Model(
             edges=template.edges,
             regimes={{
-                name: replace(regime, states={{
-                    key: grid for key, grid in regime.states.items() if key != "liquid"
+                name: regime.rebuild(states={{
+                    key: regime.states[key]
+                    for key in regime.state_order if key != "liquid"
                 }})
                 for name, regime in template.user_regimes.items()
             }},
@@ -581,12 +581,16 @@ two_mesh_params["alive"]["consumption"] = {"points": jnp.linspace(0.1, 30.0, 16)
 simulated = Model(
     edges=template.edges,
     regimes={
-        name: dataclasses.replace(
-            regime,
-            states={key: grid for key, grid in regime.states.items() if key != "kind"},
+        name: regime.rebuild(
+            states={
+                key: regime.states[key] for key in regime.state_order if key != "kind"
+            },
             actions={
-                key: IrregSpacedGrid(n_points=16) if key == "consumption" else grid
-                for key, grid in regime.actions.items()
+                key: (
+                    IrregSpacedGrid(n_points=16) if key == "consumption"
+                    else regime.actions[key]
+                )
+                for key in regime.action_order
             },
         )
         for name, regime in template.user_regimes.items()
