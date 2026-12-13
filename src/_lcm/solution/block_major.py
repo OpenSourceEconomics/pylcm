@@ -493,8 +493,10 @@ class RetainedComponentValues:
             )
         )
         copied: dict[_Coordinate, np.ndarray | jax.Array] = {
-            coordinate: block if is_host_value(block) else jax.device_get(block)
-            for coordinate, block in flat.items()
+            coordinate: flat[coordinate]
+            if is_host_value(flat[coordinate])
+            else jax.device_get(flat[coordinate])
+            for coordinate in self._coordinates
         }
         self._device_to_host_bytes += sum(
             int(array.nbytes) for array in copied.values()
@@ -696,17 +698,19 @@ class RetainedComponentValues:
 
         """
         blocks = self._blocks[code]
-        placed = {
-            coordinate: place_stored_leaf(
-                array=_block_array(array),
+        placed: dict[int, dict[RegimeName, jax.Array]] = {}
+        for period, regime in self._coordinates:
+            coordinate = (period, regime)
+            placed.setdefault(period, {})[regime] = place_stored_leaf(
+                array=_block_array(blocks[coordinate]),
                 sharding=self._layouts[coordinate].sharding,
                 weak_type=False,
                 label=f"block of code {code} of value {coordinate!r}",
             )
-            for coordinate, array in blocks.items()
-        }
         self._host_to_device_bytes += sum(array.nbytes for array in blocks.values())
-        return _nested(flat=placed)
+        return frozendict(
+            {period: frozendict(placed[period]) for period in sorted(placed)}
+        )
 
     def value_store(self) -> _ValueStoreBoundary:
         """Return the complete logical store, one lazy entry per solved value."""
@@ -876,16 +880,6 @@ def delete_blocks(*, blocks: _ComponentBlocks) -> None:
                 and not is_host_value(block)
             ):
                 block.delete()
-
-
-def _nested(*, flat: dict[_Coordinate, jax.Array]) -> StoredValues:
-    """Return `(period, regime) -> array` as `period -> regime -> array`."""
-    nested: dict[int, dict[RegimeName, jax.Array]] = {}
-    for (period, regime), array in sorted(flat.items()):
-        nested.setdefault(period, {})[regime] = array
-    return frozendict(
-        {period: frozendict(regimes) for period, regimes in nested.items()}
-    )
 
 
 class ComponentSchedule:

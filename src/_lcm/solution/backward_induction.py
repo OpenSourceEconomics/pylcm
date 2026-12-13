@@ -6112,7 +6112,7 @@ def _lower_and_compile_candidate(
             internal_templates=internal_templates,
             donations=variant_donations,
             ages=ages,
-            n_triples_per_lowering=frozendict.fromkeys(new, 1),
+            n_triples_per_lowering=frozendict({key: 1 for key, _ in new}),
             log_kernel_memory=budget_bytes is None,
             n_workers=n_workers,
             logger=logger,

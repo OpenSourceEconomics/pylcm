@@ -2590,6 +2590,32 @@ def _life_cycle(
 _LIFE_CYCLE_PARAMS = life_cycle._params(typed_dead=True)
 
 
+def test_component_upload_follows_publication_coordinates() -> None:
+    """The host blocks can arrive in the opposite order to the regime IDs."""
+    layout = block_major.ValueLayout(shape=(1,), axis=0, sharding=jnp.ones(1).sharding)
+    owner = block_major.RetainedComponentValues(
+        state_name="kind",
+        codes=(0,),
+        layouts=frozendict({(0, "a"): layout, (0, "z"): layout}),
+        regime_names=("z", "a"),
+        n_steps=1,
+        budget_bytes=None,
+    )
+    owner.retain_host(
+        code=0,
+        blocks=frozendict(
+            {
+                (0, "a"): np.array([1.0], dtype=np.float32),
+                (0, "z"): np.array([2.0], dtype=np.float32),
+            }
+        ),
+        coordinates=((0, "z"), (0, "a")),
+    )
+    uploaded = owner.upload(code=0)
+    assert tuple(uploaded[0]) == ("z", "a")
+    np.testing.assert_array_equal(uploaded[0]["z"], [2.0])
+
+
 def _life_cycle_values(solution: SolutionResult) -> dict[tuple[int, str], np.ndarray]:
     return {
         (period, regime): np.asarray(solution.value(step=period, regime=regime))
