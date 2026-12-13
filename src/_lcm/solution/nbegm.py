@@ -231,6 +231,7 @@ from _lcm.typing import (
     FrozenEconFunctionKwargs,
     NextStateSolutionFunction,
     ParamsLeaf,
+    PytreeChild,
     PytreeValue,
     QualifiedName,
     RegimeName,
@@ -4097,11 +4098,15 @@ class _ProbeMappingLeaf(MappingLeaf):
     entries to appear does not.
     """
 
-    __slots__ = ("value",)
+    __slots__ = ()
 
-    def __init__(self, value: FloatND) -> None:
-        self.value = value
+    def __init__(self, value: PytreeChild) -> None:
         self._data = _ConstantKeyMapping(value)
+
+    @property
+    def value(self) -> PytreeChild:
+        """Give JAX and symbolic lookups the same fill, even for placeholders."""
+        return cast("PytreeChild", self.data["value"])
 
 
 # Registered in its own right: JAX matches a pytree node by exact type, so

@@ -87,6 +87,20 @@ def test_probe_leaf_maps_its_single_fill_by_name() -> None:
     assert float(doubled.data["arbitrary"]) == 4.0
 
 
+def test_probe_leaf_reconstructs_abstract_children_without_rebinding() -> None:
+    value = jnp.array([2.0, 3.0])
+    structure = jax.tree.structure(_ProbeMappingLeaf(value))
+    abstract = jax.ShapeDtypeStruct(value.shape, value.dtype)
+    for child in (abstract, object()):
+        probe = structure.unflatten([child])
+        assert probe.value is probe.data["symbolic"] is child
+        with pytest.raises(AttributeError):
+            setattr(probe, "value", value)  # noqa: B010 - exercise the read-only binding
+
+    result = jax.eval_shape(lambda leaf: leaf, structure.unflatten([abstract]))
+    assert result.value == abstract
+
+
 def test_mapping_leaf_keeps_named_jax_paths() -> None:
     for wrapper in (UserMappingLeaf, MappingLeaf):
         leaf = wrapper({"b": jnp.array(2.0), "a": jnp.array(1.0)})
