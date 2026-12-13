@@ -153,7 +153,12 @@ def gate_reads(
     """
     landing_values = values.get(period + 1, {})
     reads: list[ValueRead] = []
-    for target, edge in regime.gated_edges.items():
+    if not regime.gated_edges:
+        return ()
+    for target in regime.simulation.reachability.regime_names_by_id:
+        if target not in regime.gated_edges:
+            continue
+        edge = regime.gated_edges[target]
         if not edge_may_fold_at_period(
             edge=edge,
             source_name=name,

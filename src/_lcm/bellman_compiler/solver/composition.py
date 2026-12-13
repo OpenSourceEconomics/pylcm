@@ -234,7 +234,7 @@ def _bound(*, fn: Function, path: str, ctx: ModelContext) -> Bound:
     It may read the regime's states, the period and the age; anything else must be a
     parameter (`composition_action__<path>__<argument>`).
     """
-    return bind(fn=fn, name=path, ctx=ctx, dag_names=set())
+    return bind(fn=fn, name=path, ctx=ctx, dag_names=frozenset())
 
 
 def _substituted(
@@ -697,8 +697,8 @@ def build(  # noqa: C901, PLR0915 - one sub-problem per role of the rule
         if fn is None:
             return None
         plan = ctx.current_plan
-        dag = set(ctx.functions) | (
-            set(plan.physical_names) if plan is not None else set()
+        dag = frozenset(ctx.functions) | (
+            frozenset(plan.physical_names) if plan is not None else frozenset()
         )
         return bind(fn=fn, name=path, ctx=ctx, dag_names=dag), path
 

@@ -156,8 +156,8 @@ def _module(*, node: ast.expr, names: _Names) -> str | None:
         if names.imported.get(node.id) == "abc":
             return "collections.abc"
         return names.module(node.id)
-    if isinstance(node, ast.Attribute):
-        return ast.unparse(node)
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return f"{names.module(node.value.id)}.{node.attr}"
     return None
 
 

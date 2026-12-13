@@ -199,6 +199,15 @@ def _run_guard(module, node, routes):
     return {"status": "ACCEPTED"}
 
 
+def _coalesced_admission(api, guard, routes, *, keep, remove):
+    altered = copy.deepcopy(routes)
+    for route in altered.values():
+        for phase in ("solve_fallback", "simulate_fallback"):
+            if route[phase]["regime"] == remove:
+                route[phase]["regime"] = keep
+    return _run_guard(api, guard, altered)
+
+
 def analyze_routing_source(source_path, api_path, config=None):
     """Discover local equal-payload pairs and test actual API routing admission.
 
@@ -226,7 +235,7 @@ def analyze_routing_source(source_path, api_path, config=None):
     original_routes = gate.fields.get("routes")
     if not isinstance(original_routes, dict): raise SourceAdapterError("Gate routes must be a finite source dictionary")
     source_regimes = scope.lookup("regimes")
-    routes, records = {}, []
+    routes, by_leg = {}, {}
     for leg, route in original_routes.items():
         # `StakeholderRoute` and `target_stakeholder` spell the route in sources
         # written before it was named `MemberRoute`.
@@ -238,34 +247,38 @@ def analyze_routing_source(source_path, api_path, config=None):
         name = fallback.fields.get("regime")
         routes[leg] = {"solve_fallback": {"regime": name}, "simulate_fallback": {"regime": name}}
         payload = _terminal_payload(source_regimes.get(name))
-        records.append({"leg": leg, "target_member": route.fields.get("target_member", route.fields.get("target_stakeholder")),
+        by_leg[leg] = {"leg": leg, "target_member": route.fields.get("target_member", route.fields.get("target_stakeholder")),
                         "fallback_regime": name,
                         "projection_coordinates": sorted(fallback.fields.get("projection", {})),
                         "routing_owner": f"{factory_name}:{json.dumps(parameters,sort_keys=True)}:{leg}",
                         "local_terminal_payload": payload,
-                        "source_anchor": route.anchor})
+                        "source_anchor": route.anchor}
     api, guard = _read_api_function(api_path, config.get("api_guard", "_fail_if_duplicate_fallback_regimes"))
     baseline = _run_guard(api, guard, routes)
     if baseline["status"] != "ACCEPTED":
         raise SourceAdapterError("The original selected routing factory already fails its pinned API guard")
+    # Preserve the selected factory's inputs for the API interpreter.
+    # Only the report and its unordered candidate pairs use leg IDs.
+    records = [by_leg[leg] for leg in sorted(by_leg)]
     candidates = []
     for left, right in itertools.combinations(records, 2):
         lp, rp = left["local_terminal_payload"], right["local_terminal_payload"]
         if lp is None or rp is None: continue
         signature = lambda p: (p["state_axes"],p["action_axes"],p["literal_payoff"])
         if signature(lp) != signature(rp): continue
-        altered = copy.deepcopy(routes)
-        for route in altered.values():
-            for phase in ("solve_fallback", "simulate_fallback"):
-                if route[phase]["regime"] == right["fallback_regime"]:
-                    route[phase]["regime"] = left["fallback_regime"]
-        admission = _run_guard(api, guard, altered)
+        # A guard can distinguish the surviving fallback. Only two rejections
+        # rule out both ways of coalescing the pair.
+        a, b = left["fallback_regime"], right["fallback_regime"]
+        admission = _coalesced_admission(api, guard, routes, keep=a, remove=b)
+        reverse = _coalesced_admission(api, guard, routes, keep=b, remove=a)
+        rejected = admission["status"] == reverse["status"] == "REJECTED"
         candidates.append({"fallback_regimes": [left["fallback_regime"], right["fallback_regime"]],
                            "legs": [left["leg"], right["leg"]],
                            "local_payload_check": "EQUAL_LITERAL_TERMINAL_PAYLOAD",
                            "implementation_admission": admission,
-                           "decision": "RETAIN" if admission["status"] == "REJECTED" else "UNRESOLVED",
-                           "reason": "Pinned per-leg fallback admission rejects coalescing." if admission["status"] == "REJECTED"
+                           "reverse_implementation_admission": reverse,
+                           "decision": "RETAIN" if rejected else "UNRESOLVED",
+                           "reason": "Pinned per-leg fallback admission rejects coalescing." if rejected
                                      else "Local equality and this guard alone do not prove a whole-model merge."})
     return {"schema_version": 1, "analysis": "source_factory_routing_admission",
             "status": "COMPLETE_FOR_SELECTED_FACTORY",

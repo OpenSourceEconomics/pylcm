@@ -23,6 +23,8 @@ from .records import canonical
 
 type Point = tuple[tuple[str, int], ...]
 type Fibre = tuple[str, Point]
+type Lane = tuple[str, Point]
+type StatusValue = int | float | str | bool
 
 
 class _Model:
@@ -109,7 +111,7 @@ class _Model:
     def actions(self, cid: str) -> set[str]:
         return set(self.cells[cid]["actions"]) - set(self.facts.forced.get(cid, {}))
 
-    def value(self, members: tuple[str, ...], fibre: Fibre, name: str) -> object:
+    def value(self, members: tuple[str, ...], fibre: Fibre, name: str) -> StatusValue:
         cid, point = fibre
         cell = self.cells[cid]
         if name in cell["states"]:
@@ -155,7 +157,7 @@ def literal_block_payload(*, model: _Model, members: tuple[str, ...], fibres: li
     present = {c["regime"] for c in cells}
     live = set().union(*(model.live(f) for f in fibres))
     statuses = {name for cid, _ in fibres for name in model.axes[cid]}
-    states: Record = {"regime": sorted(present)} if len(members) > 1 else {}
+    states: dict[str, list[StatusValue] | int] = {"regime": sorted(present)} if len(members) > 1 else {}
     for name in sorted(live):
         if name in statuses:
             states[name] = sorted({model.value(members, f, name) for f in fibres}, key=repr)
@@ -166,7 +168,7 @@ def literal_block_payload(*, model: _Model, members: tuple[str, ...], fibres: li
                for name in sorted(action_names)}
     hull_actions = {name for c in model.cells.values()
                     if c["regime"] in present and c["period"] in periods for name in c["actions"]}
-    excluded = {}
+    excluded: dict[str, list[StatusValue]] = {}
     for cell in model.cells_by_regime_period:
         if cell["regime"] in members:
             for name, did in cell["actions"].items():
@@ -239,7 +241,7 @@ def check_layouts(declarations: Record, facts: Facts, result: Record, guard: Cal
     contracted = inert | set(result["restricted_statuses"])
     if (result["status"] == "RESTRICTED") != bool(result["restricted_statuses"]):
         errors.append("status does not say whether the family is restricted")
-    lanes: dict[int, dict[tuple, list[Fibre]]] = {i: defaultdict(list) for i in range(len(dense))}
+    lanes: dict[int, dict[Lane, list[Fibre]]] = {i: defaultdict(list) for i in range(len(dense))}
     home = {r: i for i, members in enumerate(dense) for r in members}
     for cid, point in sorted(kept):
         regime = model.cells[cid]["regime"]
@@ -275,7 +277,7 @@ def check_layouts(declarations: Record, facts: Facts, result: Record, guard: Cal
         errors.append("dense count differs from ev^0")
 
     def layout_cost(layout: list[Record], where: str) -> tuple[int, int, int]:
-        used: dict[int, list[tuple]] = defaultdict(list)
+        used: dict[int, list[Lane]] = defaultdict(list)
         evaluations = storage = blocks = 0
         for group in layout:
             guard()

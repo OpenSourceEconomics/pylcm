@@ -8,6 +8,7 @@ from jax import vmap
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.utils.functools import (
+    _split_bound_arguments,
     all_as_kwargs,
     allow_args,
     allow_only_kwargs,
@@ -15,6 +16,27 @@ from _lcm.utils.functools import (
     get_union_of_args,
 )
 from lcm.typing import IntND
+
+
+def test_positional_forwarding_follows_the_signature() -> None:
+    signature = inspect.Signature(
+        [
+            inspect.Parameter("z", inspect.Parameter.POSITIONAL_ONLY),
+            inspect.Parameter("a", inspect.Parameter.POSITIONAL_ONLY),
+            inspect.Parameter(
+                "optional", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=0
+            ),
+        ]
+    )
+    bound = inspect.BoundArguments(signature, {"a": 2, "z": 7})
+    args, kwargs = _split_bound_arguments(
+        bound=bound,
+        n_positional=2,
+        original_signature=signature,
+        adapted_signature=signature,
+    )
+    assert args == (7, 2)
+    assert not kwargs
 
 
 def test_get_union_of_args() -> None:

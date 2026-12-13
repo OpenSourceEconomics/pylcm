@@ -200,18 +200,19 @@ def _record_frame_codes(*, monkeypatch: pytest.MonkeyPatch) -> _Tally:
     def checked_realise(
         self: InformationQueryCell,
         *,
-        node: query_information.QueryNode,
+        key: str,
         fixed: QueryArguments,
         source: query_information.SourceStates,
         frames: query_information.Frames,
         guard: BoolND,
     ) -> tuple[CurrentIIDDrawFrame, FloatND, Mapping[ShockGroupName, IntND]]:
+        node = self.definitions[key]
         frame, factors, codes = realise(
-            self, node=node, fixed=fixed, source=source, frames=frames, guard=guard
+            self, key=key, fixed=fixed, source=source, frames=frames, guard=guard
         )
         _check_codes(
             cell=self,
-            key=next(name for name, other in self.definitions.items() if other is node),
+            key=key,
             frame=frame,
             codes=codes,
             previous=frames[node.ancestors[-1]] if node.ancestors else None,

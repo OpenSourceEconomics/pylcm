@@ -18,6 +18,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A regime records its state, action and constraint declarations in `state_order`,
   `action_order` and `constraint_order`. Use the returned layout for each array.
   Discrete actions precede continuous ones on a policy grid.
+- When an NB-EGM budget uses several piecewise-affine schedules, each schedule
+  contributes its breakpoints once, at its first use when following the budget
+  function's arguments recursively in signature order. Each schedule must be
+  reachable from that budget.
+- Factored grid search refuses an argument that could bind to several other
+  regimes' runtime parameters. Supply the parameter in the source regime or
+  use an unambiguous qualified name.
+- A saved solution now distinguishes callbacks that read the same entries in
+  different orders, including data stored on a callable's class. Rebuild saved
+  results when the model fingerprint changes. For a durable callback, prefer
+  direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
+  establish what a receiver contributes, for example through dynamic
+  `getattr(self, name)`, it raises an error during model construction.
 
 ### A kernel names the order of its programs; solvers hand over frozendicts
 

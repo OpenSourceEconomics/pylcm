@@ -121,7 +121,7 @@ class Fragment:
     """Every solved `(period, regime)`, in the order the solve published them."""
 
     values: frozendict[int, frozendict[Coordinate, np.ndarray]]
-    """Per code, its value block at each coordinate, in `coordinates` order."""
+    """Per code, its value blocks indexed by solved coordinate."""
 
     panel: FragmentPanel | None
     """The job's simulated rows, or `None` when the plan does not simulate."""
@@ -221,9 +221,9 @@ def array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
 class _FragmentWriter:
     """Write one fragment without retaining its arrays in a function closure."""
 
-    header: dict[str, JSONValue]
+    header: frozendict[str, JSONValue]
     coordinates: tuple[Coordinate, ...]
-    values: dict[int, frozendict[Coordinate, np.ndarray]]
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]]
     panel: FragmentPanel | None
 
     def __call__(self, path: Path) -> None:
@@ -240,9 +240,9 @@ class _FragmentWriter:
 def write_fragment(
     *,
     path: Path,
-    header: dict[str, JSONValue],
+    header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: dict[int, frozendict[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Publish one job's fragment at `path` through an atomic rename.
@@ -286,12 +286,20 @@ def read_fragment(*, path: Path) -> Fragment:
         raise SolutionIntegrityError(msg) from error
 
 
+def _fragment_codes(raw: JSONValue) -> tuple[int, ...]:
+    """Read the job's declared block order on either side of the file boundary."""
+    return tuple(
+        _require_nonnegative_exact_int(value=code, label="fragment code")
+        for code in _require_exact_list(value=raw, label="fragment codes")
+    )
+
+
 def _write_fragment_file(
     *,
     path: Path,
-    header: dict[str, JSONValue],
+    header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: dict[int, frozendict[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, np.ndarray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Write the complete fragment to a path that is not yet public."""
@@ -306,8 +314,19 @@ def _write_fragment_file(
     with h5py.File(path, "w") as file:
         value_group = file.create_group(_VALUES)
         value_entries = cast("list[JSONValue]", manifest["values"])
-        for code, blocks in values.items():
-            for (period, regime), block in blocks.items():
+        codes = _fragment_codes(header["codes"])
+        if len(codes) != len(values) or set(codes) != values.keys():
+            raise SolutionIntegrityError(
+                "Fragment blocks must cover the declared codes."
+            )
+        for code in codes:
+            blocks = values[code]
+            if len(coordinates) != len(blocks) or set(coordinates) != blocks.keys():
+                raise SolutionIntegrityError(
+                    f"Code {code} must cover the declared fragment coordinates."
+                )
+            for period, regime in coordinates:
+                block = blocks[period, regime]
                 address = f"{len(value_entries):06d}"
                 identity: dict[str, JSONValue] = {
                     "kind": "value",
@@ -403,10 +422,7 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
             )
         )
     )
-    codes = tuple(
-        _require_nonnegative_exact_int(value=code, label="fragment code")
-        for code in _require_exact_list(value=manifest["codes"], label="fragment codes")
-    )
+    codes = _fragment_codes(manifest["codes"])
     blocks: dict[int, dict[Coordinate, np.ndarray]] = {code: {} for code in codes}
     listed_coordinates: dict[int, list[Coordinate]] = {code: [] for code in codes}
     for entry in cast("list[dict[str, JSONValue]]", manifest["values"]):

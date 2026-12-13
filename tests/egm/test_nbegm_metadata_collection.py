@@ -1,9 +1,13 @@
 """NB-EGM metadata collection sees phased declarations and rejects bad schedules."""
 
+from typing import cast
+
 import pytest
 
 import lcm
 from _lcm.egm.nbegm import collect_nbegm_metadata
+from _lcm.solution.nbegm import build_nbegm_interval_recipe
+from _lcm.typing import EconFunctionsMapping
 from lcm.exceptions import NBEGMCaseError
 from lcm.phased import Phased
 from lcm.typing import FloatND
@@ -45,7 +49,7 @@ def test_collect_reads_a_schedule_declared_on_a_phased_solve_variant() -> None:
             {"subsidy": Phased(solve=subsidy, simulate=simulate_subsidy)}
         )
     )
-    assert registry.piecewise_affine_schedules[0].output == "subsidy"
+    assert registry.piecewise_affine_schedules["subsidy"].output == "subsidy"
 
 
 def test_collect_ignores_a_none_entry() -> None:
@@ -98,4 +102,44 @@ def test_referenced_boundary_requires_one_name(*, reverse: bool) -> None:
         condition=lcm.ref("income") < lcm.ref("cutoff"), kind="jump"
     )
     registry = collect_nbegm_metadata(functions=frozendict({**aliases, **pieces}))
-    assert registry.piece_sets[0].predicate_name == "z"
+    (piece_set,) = registry.piece_sets
+    assert piece_set.predicate_name == "z"
+
+
+def test_interval_sources_follow_budget_dependencies() -> None:
+    """A shared schedule has one position at its first signature reference."""
+
+    @lcm.piecewise_affine(
+        output="tax",
+        variable="income",
+        breakpoints=(lcm.affine_breakpoint(threshold="limit", kind="jump"),),
+    )
+    def tax(*, income: FloatND, limit: FloatND) -> FloatND:
+        return income - limit
+
+    def net(*, tax: FloatND, subsidy: FloatND) -> FloatND:
+        return subsidy - tax
+
+    def resources(*, net: FloatND, tax: FloatND) -> FloatND:
+        return net - tax
+
+    entries = (
+        ("subsidy", subsidy),
+        ("tax", tax),
+        ("net", net),
+        ("resources", resources),
+    )
+    for sequence in (entries, entries[::-1]):
+        pool = cast("EconFunctionsMapping", frozendict(sequence))
+        recipe = build_nbegm_interval_recipe(
+            budget_target="resources",
+            declarations=pool,
+            functions=pool,
+            liquid_name="income",
+            state_names=("income",),
+            action_names=(),
+        )
+        assert recipe.source_identity == (
+            ("tax", "income", "tax__limit", "jump", "above", None, None, None),
+            ("subsidy", "income", "subsidy__cutoff", "jump", "above", None, None, None),
+        )

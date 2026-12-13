@@ -1929,9 +1929,9 @@ def _fail_if_feasibility_composition_is_unsupported(
         )
         raise RegimeInitializationError(msg)
 
-    schedule_kinds = tuple(
+    schedule_kinds = frozenset(
         breakpoint_meta.kind
-        for schedule in registry.piecewise_affine_schedules
+        for schedule in registry.piecewise_affine_schedules.values()
         for breakpoint_meta in schedule.breakpoints
     )
     if "jump" in schedule_kinds:
@@ -3288,7 +3288,7 @@ def _collect_nbegm_case_spec(
             f"{len(registry.piece_sets)}."
         )
         raise RegimeInitializationError(msg)
-    piece_set = registry.piece_sets[0]
+    (piece_set,) = registry.piece_sets
     space = context.state_action_space
     liquid_state_name = _single_liquid_state_name(
         context=context, declared=continuous_state, path="case-piece path"
@@ -5759,7 +5759,9 @@ def _collect_nbegm_schedule_spec(
     registry = collect_nbegm_metadata(functions=user_functions)
     # Zero declared schedules produce an empty breakpoint partition: one
     # interval covering the whole liquid axis, solved as plain EGM.
-    schedules = registry.piecewise_affine_schedules
+    schedules = registry.ordered_schedules(
+        functions=context.functions, budget_target=budget_target
+    )
     state_names = context.state_action_space.state_names
     # The Euler axis is one continuous state, not the first state axis: the
     # canonical order leads with discrete states, so a ride-along co-state sorts
@@ -10075,7 +10077,9 @@ def _collect_nbegm_schedule_discrete_spec(
         name: func for name, func in context.functions.items() if callable(func)
     }
     registry = collect_nbegm_metadata(functions=frozendict(user_functions))
-    schedules = registry.piecewise_affine_schedules
+    schedules = registry.ordered_schedules(
+        functions=context.functions, budget_target=budget_target
+    )
     if any(schedule.variable != liquid_state_name for schedule in schedules):
         msg = (
             "NBEGM schedule+discrete path handles schedules on the liquid state "
@@ -10992,6 +10996,7 @@ class _NBEGMQueryIntervalEvaluators:
 
 def build_nbegm_interval_recipe(
     *,
+    budget_target: FunctionName,
     declarations: frozendict[FunctionName, UserFunction],
     functions: EconFunctionsMapping,
     liquid_name: StateName,
@@ -11003,7 +11008,9 @@ def build_nbegm_interval_recipe(
     sources = []
     identities = []
     inputs = set()
-    for schedule in registry.piecewise_affine_schedules:
+    for schedule in registry.ordered_schedules(
+        functions=functions, budget_target=budget_target
+    ):
         derived = (
             None
             if schedule.variable == liquid_name
@@ -11053,7 +11060,11 @@ def build_nbegm_interval_recipe(
     )
     if registry.piece_sets:
         # The admitted case route has one state-independent liquid comparison.
-        piece = registry.piece_sets[0]
+        if sources or len(registry.piece_sets) != 1:
+            raise RegimeInitializationError(
+                "The admitted NB case route requires its single canonical boundary."
+            )
+        (piece,) = registry.piece_sets
         threshold, _when_below, owner = _normalize_case_boundary(
             boundary=registry.boundaries[piece.predicate_name],
             predicate_name=piece.predicate_name,
@@ -11083,10 +11094,6 @@ def build_nbegm_interval_recipe(
             liquid_name=liquid_name,
             equal_above=owner == "otherwise",
         )
-        if sources or len(registry.piece_sets) != 1:
-            raise RegimeInitializationError(
-                "The admitted NB case route requires its single canonical boundary."
-            )
         return NBEGMIntervalRecipe(
             source_identity=(
                 ("case", piece.predicate_name, threshold_identity, owner),

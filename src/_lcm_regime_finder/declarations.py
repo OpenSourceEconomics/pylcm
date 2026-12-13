@@ -924,7 +924,12 @@ def normalize_declarations(snapshot,production_contract=None):
         # the Pareto objective and the discount; the simulated choice prices
         # their simulate variants. A state that either variant reads is live.
         # Constraints are phase-invariant; reported outputs are simulated.
-        for output,value in declaration.get('constraints',{}).items():
+        constraints = declaration.get('constraints', {})
+        # Keep declared constraint order. Older snapshots may omit it or
+        # inherit constraints from the model outside the local declaration.
+        declared = declaration.get('constraint_order') or ()
+        for output in unique_in_order([*declared, *sorted(constraints.keys() - set(declared))]):
+            value = constraints.get(output)
             if value is not None:
                 cell['consumers'].append({'kind':'feasible','callback':normal.callback(_select(value,'simulation',period,date),pointer(pointer(fp,'constraints'),output),'simulation'),
                                           'phase':'simulation','decision_phases':['solve','simulation']})
@@ -945,7 +950,10 @@ def normalize_declarations(snapshot,production_contract=None):
                 cell['consumers'].append({'kind':'discount','callback':normal.callback(_select(declaration['functions']['discount_factor'],phase,period,date),pointer(pointer(fp,'functions'),'discount_factor')),'phase':phase})
         if declaration.get('certainty_equivalent') is not None:
             cell['consumers'].append({'kind':'certainty_equivalent','callback':normal.callback(_select(declaration['certainty_equivalent'],'solve',period,date),pointer(fp,'certainty_equivalent')),'phase':'solve'})
-        for slot,value in cell['structural_roles'].items():
+        for slot in ('liquid','outer_continuous'):
+            if slot not in cell['structural_roles']:
+                continue
+            value = cell['structural_roles'][slot]
             cid=normal.callback(value,pointer(fp,slot));f=fields(value) or {};names=[]
             for key in ('state','action','resources','post_decision_state','no_adjustment'):
                 entry=f.get(key)
@@ -958,8 +966,9 @@ def normalize_declarations(snapshot,production_contract=None):
                      'output_only_functions','koopmans_aggregator','certainty_equivalent','pareto_objective',
                      'composition_action','description','solver','taste_shocks','shocks','members','liquid','outer_continuous',
                      'semantic_role','stage','state_order','action_order','constraint_order'}
-        for slot,value in declaration.items():
-            if slot not in known_slots and value is not None and value!={} and value!=[]:
+        for slot in sorted(declaration.keys() - known_slots):
+            value = declaration[slot]
+            if value is not None and value!={} and value!=[]:
                 cid=normal.callback(value,pointer(fp,slot));normal.callbacks[cid]['status']='unresolved'
                 cell['consumers'].append({'kind':'unresolved_declaration_slot','callback':cid,'phase':'both'})
                 normal.obligation('declaration_slot',pointer(fp,slot),'Original slot has no established consumer interpretation; all local coordinates retained')

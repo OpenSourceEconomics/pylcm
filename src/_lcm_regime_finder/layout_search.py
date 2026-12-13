@@ -8,12 +8,20 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from itertools import product
 from math import prod
+from typing import TypedDict
 
 from .facts import FibreMemo, Facts, FactsBackendName, Record, count_limit, fibre_live, linked_points, live_relations, status_axes
-from .records import unique_in_order, canonical
+from .records import JSONValue, unique_in_order, canonical
 
 
-def regime_kinds(declarations: Record) -> dict[str, Record]:
+class RegimeKind(TypedDict):
+    terminal: bool
+    key: str
+    taste_shocks: JSONValue
+    discrete_choice: bool
+
+
+def regime_kinds(declarations: Record) -> dict[str, RegimeKind]:
     """Return each original regime's pooling attributes.
 
     A regime is terminal if none of its cells has a successor. Its kind is its
@@ -31,7 +39,7 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
     of every action they share are equal.
     """
     domains = declarations["domains"]
-    kinds: dict[str, Record] = {}
+    kinds: dict[str, RegimeKind] = {}
     grids: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     for cell in declarations["cells"]:
         operators = cell.get("operators", {})
@@ -62,7 +70,7 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
     return kinds
 
 
-def dense_regimes(kinds: dict[str, Record]) -> list[tuple[str, ...]]:
+def dense_regimes(kinds: dict[str, RegimeKind]) -> list[tuple[str, ...]]:
     """Pool the nonterminal regimes of each kind by Def. "Dense model" (:126-146).
 
     (i) Regimes with equal laws pool. Only the degenerate law (no taste shocks)
@@ -99,6 +107,19 @@ def member_count(cell: Record) -> int:
 type Point = tuple[tuple[str, int], ...]
 type FibreKey = tuple[str, Point]
 type StatusValue = int | float | str | bool
+type Lane = tuple[str, Point]
+type Groups = tuple[tuple[int, int, tuple[int, ...]], ...]
+type ExactRank = tuple[int, int, Groups]
+type BudgetRank = tuple[int, int, int, Groups]
+
+
+class _BlockPrice(TypedDict):
+    periods: list[int]
+    states: dict[str, list[StatusValue] | int]
+    actions: dict[str, int]
+    excluded_actions: dict[str, list[StatusValue]]
+    evaluations: int
+    storage: int
 
 
 @dataclass(frozen=True)
@@ -107,14 +128,14 @@ class Choice:
 
     evaluations: int
     storage: int
-    groups: tuple[tuple[int, int, tuple[int, ...]], ...] = ()
+    groups: Groups = ()
 
     @property
     def blocks(self) -> int:
         return sum(len(cuts) - 1 for _, _, cuts in self.groups)
 
     @property
-    def key(self) -> tuple:
+    def key(self) -> Groups:
         return tuple(sorted(self.groups))
 
 
@@ -123,7 +144,9 @@ def _plus(left: Choice, right: Choice) -> Choice:
                   left.groups + right.groups)
 
 
-def _lexmin(items: Iterable[Choice | None], key: Callable[[Choice], tuple]) -> Choice | None:
+def _lexmin[Rank: (ExactRank, BudgetRank)](
+    items: Iterable[Choice | None], key: Callable[[Choice], Rank]
+) -> Choice | None:
     best = None
     for item in items:
         if item is not None and (best is None or key(item) < key(best)):
@@ -294,9 +317,9 @@ class LayoutProblem:
             candidate -= implicated
         return frozenset()
 
-    def _lanes(self, contracted: frozenset[str]) -> list[list[tuple[str, Point]]]:
+    def _lanes(self, contracted: frozenset[str]) -> list[list[Lane]]:
         home = {r: i for i, members in enumerate(self.dense) for r in members}
-        lanes: list[set] = [set() for _ in self.dense]
+        lanes: list[set[Lane]] = [set() for _ in self.dense]
         for cid, point in self.kept:
             regime = self.cells[cid]["regime"]
             lanes[home[regime]].add((regime, tuple((n, c) for n, c in point if n not in contracted)))
@@ -340,7 +363,7 @@ class LayoutProblem:
                 return domain["values"][0]
         return self.fill[(index, name)]
 
-    def price(self, index: int, fibres: list[FibreKey]) -> Record:
+    def price(self, index: int, fibres: list[FibreKey]) -> _BlockPrice:
         """Price one block (Defs. "Blocks" :516-566 and "Counts" :843-859).
 
         The block keeps the union of its fibres' coordinates. A status is
@@ -355,7 +378,7 @@ class LayoutProblem:
         keeps = set().union(*(self.live(f) for f in fibres))
         actions = set().union(*(self.kept_actions(cid) for cid, _ in fibres))
         statuses = {n for cid, _ in fibres for n in self.axes[cid]}
-        grids: dict[str, list | int] = {}
+        grids: dict[str, list[StatusValue] | int] = {}
         if len(self.dense[index]) > 1:
             grids["regime"] = sorted({c["regime"] for c in cells})
         for name in sorted(keeps):
@@ -372,7 +395,7 @@ class LayoutProblem:
         # without action j every value but the first is infeasible. A block in
         # whose hull no member has j excludes them, so j is not among its actions.
         present = {c["regime"] for c in cells}
-        excluded = {}
+        excluded: dict[str, list[StatusValue]] = {}
         for c in self.cells_by_regime_period:
             if c["regime"] in self.dense[index]:
                 for name, did in c["actions"].items():

@@ -118,6 +118,10 @@ _BEARTYPE_CLAW_STATE = vars(certainty_equivalent_declarations).get(
 )
 _INSPECT_SIGNATURE_FUNCTION = inspect.signature
 _INSPECT_SIGNATURE_CODE = inspect.signature.__code__
+_BUILTIN_TYPE = type
+_BUILTIN_VARS = vars
+_BUILTIN_NEXT = next
+_BUILTIN_ITER = iter
 _DATACLASSES_MISSING = dataclasses.MISSING
 # A value the hasher walks: what a hashed callable's globals, closure cells,
 # defaults, fields and instance state hold, or what a pylcm module binds.
@@ -2341,30 +2345,53 @@ class _SemanticHasher:
                 value=function,
                 _ignore_beartype_guards=ignore_beartype_guards,
             )
-            receiver_name = _bound_method_receiver_name(function)
-            paths, has_opaque_use = _referenced_receiver_attribute_paths(
-                code=function.__code__,
-                receiver_name=receiver_name,
+            reads = _receiver_reads(
+                receiver=receiver,
+                function=function,
                 ignore_beartype_guards=ignore_beartype_guards,
             )
-            if has_opaque_use:
+            if reads.full:
                 _validate_static_attribute_access(value=receiver, path=("__dict__",))
                 _validate_receiver_namespace(receiver)
                 self.frame(label="bound-receiver-full")
                 self.visit(value=receiver, executable=True)
+            if reads.class_fields:
+                self._visit_receiver_class_fields(
+                    receiver=receiver, names=reads.class_fields
+                )
+            for helper in reads.helpers:
+                self._visit_referenced_bound_method(types.MethodType(helper, receiver))
             receiver_type = receiver if isinstance(receiver, type) else type(receiver)
             self.frame(
                 label="bound-receiver-type",
                 payload=f"{receiver_type.__module__}.{receiver_type.__qualname__}".encode(),
             )
-            if paths:
+            if reads.paths:
                 self._visit_object_reference(
                     value=receiver,
-                    attribute_paths=paths,
+                    attribute_paths=reads.paths,
                 )
             self.frame(label="referenced-bound-method-end")
         finally:
             del self._active_bound_methods[identity]
+
+    def _visit_receiver_class_fields(
+        self, *, receiver: _Reachable, names: frozenset[str]
+    ) -> None:
+        """Bind static MRO lookups separately from the receiver's own attributes."""
+        owner = type(receiver)
+        _validate_static_attribute_access(value=receiver, path=("__class__",))
+        if (
+            type(owner) is not type
+            or inspect.getattr_static(receiver, "__class__")
+            is not object.__dict__["__class__"]
+        ):
+            raise TypeError("Unsupported durable receiver use: dynamic receiver class.")
+        self.frame(label="receiver-class-fields")
+        self._visit_object_reference(
+            value=owner,
+            attribute_paths=frozenset((name,) for name in names),
+        )
 
     def _resolve_referenced_attribute(
         self,
@@ -3519,40 +3546,215 @@ def _beartype_local_annotation_guard_offsets(
     return frozenset(guarded)
 
 
-def _referenced_receiver_attribute_paths(
-    *,
-    code: types.CodeType,
-    receiver_name: str,
-    ignore_beartype_guards: bool = False,
-) -> tuple[frozenset[tuple[str, ...]], bool]:
-    """Collect static receiver paths and flag any opaque receiver consumption."""
-    instructions = tuple(dis.get_instructions(code))
-    ignored_offsets = (
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _ReceiverReads:
+    """Closed dependency projection of one Python receiver argument."""
+
+    paths: frozenset[tuple[str, ...]]
+    class_fields: frozenset[str]
+    helpers: tuple[types.FunctionType, ...]
+    full: bool
+
+
+def _receiver_reads(
+    *, receiver: _Reachable, function: types.FunctionType, ignore_beartype_guards: bool
+) -> _ReceiverReads:
+    """Require a known consumer for every load of the first argument.
+
+    An attribute consumes the last operand of a fused load. Passing a receiver
+    as a value instead requires a proven call target and argument position.
+    Helpers are traversed as bound methods, so the same rules and cycle guards
+    apply transitively. Never guess a consumer across a control-flow join.
+    """
+    name = _bound_method_receiver_name(function)
+    instructions = tuple(dis.get_instructions(function))
+    ignored = (
         _beartype_local_annotation_guard_offsets(instructions)
         if ignore_beartype_guards
         else frozenset()
     )
-    collected, has_opaque_use = _receiver_paths_from_instructions(
-        instructions=instructions,
-        receiver_name=receiver_name,
-        ignored_offsets=ignored_offsets,
+    paths: set[tuple[str, ...]] = set()
+    class_fields: set[str] = set()
+    helpers: list[types.FunctionType] = []
+    full = False
+    for index, instruction in enumerate(instructions):
+        loaded = _loaded_local_names(instruction)
+        if name not in loaded or instruction.offset in ignored:
+            continue
+        if name in loaded[:-1]:
+            raise _unsupported_receiver(function)
+        path = _receiver_attribute_path(instructions[index + 1 :])
+        if path:
+            if path[0] == "__class__":
+                if len(path) == 1:
+                    raise _unsupported_receiver(function)
+                class_fields.add(path[1])
+            else:
+                paths.add(path)
+            continue
+        target = _receiver_consumer(
+            receiver=receiver, function=function, instructions=instructions, index=index
+        )
+        if target == "class":
+            # Resolve the selected field, including inherited data, before
+            # methods on the field (e.g. dict.values) can obscure the read.
+            path = _receiver_attribute_path(instructions[index + 2 :])
+            if not path:
+                raise _unsupported_receiver(function)
+            class_fields.add(path[0])
+        elif isinstance(target, types.FunctionType):
+            helpers.append(target)
+        else:
+            full = True
+    return _ReceiverReads(
+        paths=frozenset(paths),
+        class_fields=frozenset(class_fields),
+        helpers=tuple(helpers),
+        full=full,
     )
 
-    for constant in code.co_consts:
-        if not isinstance(constant, types.CodeType):
-            continue
-        if _is_annotationlib_thunk(constant):
-            continue
-        if receiver_name not in constant.co_freevars:
-            continue
-        nested_paths, nested_opaque = _referenced_receiver_attribute_paths(
-            code=constant,
-            receiver_name=receiver_name,
-            ignore_beartype_guards=ignore_beartype_guards,
+
+def _receiver_attribute_path(
+    instructions: tuple[dis.Instruction, ...],
+) -> tuple[str, ...]:
+    names: list[str] = []
+    for op in instructions:
+        if op.opname not in {"LOAD_ATTR", "LOAD_METHOD"} or op.is_jump_target:
+            break
+        names.append(str(op.argval))
+    return tuple(names)
+
+
+def _unsupported_receiver(function: types.FunctionType) -> TypeError:
+    return TypeError(
+        f"Unsupported durable receiver use in {function.__qualname__}: "
+        "use named attributes, vars(receiver) or a static type(receiver).field."
+    )
+
+
+def _receiver_consumer(
+    *,
+    receiver: _Reachable,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> types.FunctionType | Literal["class", "full"]:
+    """Recognize direct receiver dispatch and exact unary function application."""
+    load = instructions[index]
+    call = instructions[index + 1]
+    if call.opname == "PUSH_NULL" and not call.is_jump_target:
+        # The receiver itself is invoked. Its __call__ is part of the full walk.
+        return "full"
+    target = instructions[index - 1]
+    if (
+        len(_loaded_local_names(load)) != 1
+        or load.is_jump_target
+        or target.opname != "LOAD_GLOBAL"
+        or not ((target.arg or 0) & 1)
+        or call.is_jump_target
+        or call.opname != "CALL"
+        or call.arg != 1
+    ):
+        raise _unsupported_receiver(function)
+    consumer = _resolved_global(function=function, instruction=target)
+    if consumer is _BUILTIN_TYPE:
+        return "class"
+    if consumer is _BUILTIN_VARS:
+        _validate_namespace_read(
+            receiver=receiver, function=function, instructions=instructions, index=index
         )
-        collected.update(nested_paths)
-        has_opaque_use |= nested_opaque
-    return frozenset(collected), has_opaque_use
+        return "full"
+    if type(consumer) is types.FunctionType and consumer.__code__.co_argcount == 1:
+        return consumer
+    raise _unsupported_receiver(function)
+
+
+def _resolved_global(
+    *, function: types.FunctionType, instruction: dis.Instruction
+) -> _Reachable:
+    name = str(instruction.argval)
+    return function.__globals__.get(name, function.__builtins__.get(name))
+
+
+def _validate_namespace_read(
+    *,
+    receiver: _Reachable,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> None:
+    """A namespace must not leak an alias carrying unprojected class state.
+
+    Arbitrary consumers may see closed data. With back-references we require
+    a proven observation of a closed entry. In both cases the executable walk
+    still binds the whole ordered namespace, including its cycle anchors.
+    """
+    _validate_static_attribute_access(value=receiver, path=("__dict__",))
+    namespace = _instance_namespace(receiver)
+    if type(namespace) is not dict:
+        raise _unsupported_receiver(function)
+    if _namespace_data(namespace):
+        return
+    view = _first_namespace_view(
+        function=function, instructions=instructions, index=index
+    )
+    if view is None:
+        raise _unsupported_receiver(function)
+    key, entry = next(iter(namespace.items()))
+    if view != "values" and not _namespace_data(key):
+        raise _unsupported_receiver(function)
+    if view != "keys" and not _namespace_data(entry):
+        raise _unsupported_receiver(function)
+
+
+def _namespace_data(value: _Reachable) -> bool:
+    """Only acyclic trees of data can escape as arbitrary namespace observations."""
+    if not _is_closed_terminal_reference(value=value):
+        return False
+    if isinstance(value, tuple | list | frozenset | set):
+        return all(_namespace_data(item) for item in value)
+    if isinstance(value, Mapping):
+        return all(_namespace_data(item) for pair in value.items() for item in pair)
+    return (
+        value is None
+        or _has_exact_type(
+            value=value, candidates=(bool, int, float, str, bytes, Fraction)
+        )
+        or isinstance(value, Array | np.ndarray | np.generic)
+    )
+
+
+def _first_namespace_view(
+    *,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> str | None:
+    """Recognize a straight-line first-element observation on an exact dict."""
+    outer_index = index - 3
+    if outer_index < 0 or index + 5 >= len(instructions):
+        return None
+    outer, inner = instructions[outer_index : index - 1]
+    if any(op.is_jump_target for op in instructions[index - 2 : index + 6]):
+        return None
+    for target, expected in ((outer, _BUILTIN_NEXT), (inner, _BUILTIN_ITER)):
+        if (
+            target.opname != "LOAD_GLOBAL"
+            or not ((target.arg or 0) & 1)
+            or _resolved_global(function=function, instruction=target) is not expected
+        ):
+            return None
+    view = instructions[index + 2]
+    calls = instructions[index + 3 : index + 6]
+    if (
+        view.opname == "LOAD_ATTR"
+        and (view.arg or 0) & 1
+        and view.argval in {"keys", "items", "values"}
+        and all(op.opname == "CALL" for op in calls)
+        and tuple(op.arg for op in calls) == (0, 1, 1)
+    ):
+        return str(view.argval)
+    return None
 
 
 def _referenced_closure_attribute_paths(  # noqa: C901
@@ -3601,43 +3803,11 @@ def _referenced_closure_attribute_paths(  # noqa: C901
     return frozendict({name: frozenset(paths) for name, paths in collected.items()})
 
 
-def _receiver_paths_from_instructions(
-    *,
-    instructions: tuple[dis.Instruction, ...],
-    receiver_name: str,
-    ignored_offsets: frozenset[int] = frozenset(),
-) -> tuple[set[tuple[str, ...]], bool]:
-    """Extract immediate attribute chains rooted at one loaded local name."""
-    collected: set[tuple[str, ...]] = set()
-    has_opaque_use = False
-    for index, instruction in enumerate(instructions):
-        if instruction.offset in ignored_offsets:
-            continue
-        loaded_names = _loaded_local_names(instruction)
-        if receiver_name not in loaded_names:
-            continue
-        # A fused load pushes its names in order. Only the final value can be
-        # the receiver consumed by an immediately following attribute chain.
-        if receiver_name in loaded_names[:-1]:
-            has_opaque_use = True
-        if loaded_names[-1] != receiver_name:
-            continue
-        attributes: list[str] = []
-        for following in instructions[index + 1 :]:
-            if following.offset in ignored_offsets:
-                break
-            if following.opname not in {"LOAD_ATTR", "LOAD_METHOD"}:
-                break
-            attributes.append(str(following.argval))
-        if attributes:
-            collected.add(tuple(attributes))
-        else:
-            has_opaque_use = True
-    return collected, has_opaque_use
-
-
 def _loaded_local_names(instruction: dis.Instruction) -> tuple[str, ...]:
     """Return local/cell names pushed by one regular or fused load opcode."""
+    if instruction.opname == "STORE_FAST_LOAD_FAST":
+        # The first operand is a destination, only the second is read.
+        return (str(instruction.argval[1]),)
     is_local_load = instruction.opname.startswith("LOAD_FAST")
     is_cell_load = instruction.opname in {
         "LOAD_DEREF",

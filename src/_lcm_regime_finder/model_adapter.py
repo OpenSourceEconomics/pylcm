@@ -15,7 +15,7 @@ import math
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
-from .records import JSONValue, Record
+from .records import JSONValue, Record, unique_in_order
 
 from .source_adapter import CallbackAnalysis, Function, SourceAdapterError
 from .callable_identity import primitive_operation
@@ -382,12 +382,11 @@ def _rewrite(expr: JSONValue, replacements: dict[str, str], scalar_replacements:
     return ast.unparse(Rename().visit(ast.parse(expr, mode="eval")).body)
 
 
-def _lanes(nodes: dict[str, list[int]]) -> dict[str, int]:
+def _lanes(nodes: dict[str, list[int]], order: tuple[str, ...]) -> dict[str, int]:
     """Sequential nonoverlapping modes can share a lane; parallel modes cannot."""
     occupied: list[set[int]] = []
     result = {}
-    intervals = sorted((min(ages), max(ages), name) for name, ages in nodes.items())
-    for _, _, name in intervals:
+    for name in order:
         ages = set(nodes[name])
         lane = next((i for i, admitted in enumerate(occupied) if not ages & admitted), len(occupied))
         if lane == len(occupied):
@@ -517,9 +516,21 @@ def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -
            for key in ('composition_action',)):
         raise ModelAdapterError('Legacy scalar adapter cannot represent policy-query owners; use find_regimes(native_snapshot) production normalization')
     ages = sorted({a for aa in nodes.values() for a in aa})
-    lanes = _lanes(nodes)
+    # Native IDs resolve parallel intervals. Older snapshots instead carry
+    # an explicit sequence of admitted nodes in the effective graph.
+    ids = snapshot.get("regime_names_to_ids")
+    if ids is None:
+        labels = unique_in_order(regime for _, regime in rational)
+        ids = {label: index for index, label in enumerate(labels)}
+    if (not isinstance(ids, dict) or any(type(ids.get(key)) is not int for key in nodes)
+            or len({ids[key] for key in nodes}) != len(nodes)):
+        raise ModelAdapterError("Effective nodes require distinct integer regime IDs")
+    intervals = sorted((min(ages), max(ages), ids[name], name) for name, ages in nodes.items())
+    order = tuple(regime for _, _, _, regime in intervals)
+    rank = {name: index for index, name in enumerate(order)}
+    lanes = _lanes(nodes, order)
     count_lanes = max(lanes.values()) + 1
-    phase_graphs = {phase: fields(reach.get(phase)) for phase in ("solution", "simulation")}
+    phase_graphs = tuple((phase, fields(reach.get(phase))) for phase in ("solution", "simulation"))
     regimes = {n: dict(fields(r)) for n, r in snapshot["user_regimes"].items() if n in nodes}
     routing_owners, protected_value_routes = _value_route_obligations(snapshot, regimes)
     for regime_name, declaration in regimes.items():
@@ -563,7 +574,10 @@ def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -
             period_expression = repr(len(all_ticks) - 1)
             for index in reversed(range(len(all_ticks) - 1)):
                 period_expression = f"({index} if age == {all_ticks[index]} else {period_expression})"
-    for regime, declaration in regimes.items():
+    for regime in order:
+        if regime not in regimes:
+            raise ModelAdapterError("Effective node lacks its finalized regime: " + regime)
+        declaration = regimes[regime]
         state_names = set(declaration.get("states", {}))
         action_names = set(declaration.get("actions", {}))
         coordinates = state_names | action_names
@@ -616,7 +630,7 @@ def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -
             outputs["unlowered_structural_consumers"] = {"opaque": digest({"special": special, "value_route": regime in protected_value_routes}), "reads": sorted(coordinates)}
             local_notes.append("Value/joint/composition_action consumers retained conservatively; semantic bridge unresolved")
         rows: list[dict[str, JSONValue]] = []
-        for phase, graph_phase in phase_graphs.items():
+        for phase, graph_phase in phase_graphs:
             targets_by_period = graph_phase.get("targets_by_period", [])
             if len(targets_by_period) not in {snapshot["n_periods"], snapshot["n_periods"] - 1}:
                 raise ModelAdapterError("Effective phase graph has no full period-indexed target list")
@@ -632,9 +646,11 @@ def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -
             law = fields(laws.get(regime)).get("transition")
             probability = {"opaque": "original-routing-law:" + digest(law), "reads": [],
                            "arguments": [expression(law)]}
-            for target, source_ages in target_ages.items():
-                if target not in regimes:
-                    raise ModelAdapterError("Effective target lacks its finalized regime: " + target)
+            missing = target_ages.keys() - regimes.keys()
+            if missing:
+                raise ModelAdapterError("Effective target lacks its finalized regime: " + min(missing))
+            for _, target in sorted((rank[key], key) for key in target_ages):
+                source_ages = target_ages[target]
                 updates = {}
                 for state in regimes[target].get("states", {}):
                     law_entry = transitions.get(state)

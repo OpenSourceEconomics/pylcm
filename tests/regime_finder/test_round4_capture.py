@@ -181,3 +181,24 @@ def test_partial_keyword_order_in_source_identity() -> None:
     forward = source_function(functools.partial(read, a=1, b=2))
     reverse = source_function(functools.partial(read, b=2, a=1))
     assert forward["identity_sha256"] != reverse["identity_sha256"]
+
+
+def test_mapping_order_does_not_change_incomplete_capture() -> None:
+    from _lcm_regime_finder.callable_identity import CaptureSession
+    from _lcm_regime_finder.facts import Record
+
+    def captured(*refs: str) -> Record:
+        session = CaptureSession()
+        for ref in refs:
+            session.records[ref] = {"capture_status": "INCOMPLETE", "capture_ref": ref}
+        session.records["owner"] = {
+            "capture_status": "COMPLETE",
+            "capture_ref": "owner",
+            "bindings": [
+                {"kind": "callable-reference", "capture_ref": ref} for ref in ("a", "b")
+            ],
+        }
+        session.finish()
+        return session.records["owner"]
+
+    assert captured("a", "b") == captured("b", "a")

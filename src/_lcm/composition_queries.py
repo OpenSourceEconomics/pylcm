@@ -2333,7 +2333,8 @@ def install_composition_policy_queries(
         ] = []
         traced_at: dict[int, int] = {}
         attached = False
-        for period, period_kernel in solution.period_kernels.items():
+        for period in sorted(solution.period_kernels):
+            period_kernel = solution.period_kernels[period]
             if (
                 value_periods_by_regime is not None
                 and period not in value_periods_by_regime.get(owner, ())

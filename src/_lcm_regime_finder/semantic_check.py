@@ -920,16 +920,36 @@ def _wrapped_array_formals(
     return frozenset(accepted)
 
 
-class _DerivedCodeProvider(TypedDict):
+class _DerivedCodeProvider(TypedDict, closed=True):
     derived_code_of: str
     values: Sequence[JSONValue]
     codes: Sequence[int]
+
+
+class _CallbackSource(TypedDict, total=False):
+    source: str
+    arguments: Sequence[str]
+    raw_arguments: Sequence[str]
+    bindings: Record
+    call_targets: Mapping[str, JSONValue]
+    dtype_references: Mapping[str, JSONValue]
+    defaults: Mapping[str, JSONValue]
+    partial_bindings: Mapping[str, JSONValue]
+    partial_keywords: Mapping[str, JSONValue]
+
+
+_COMPARISONS: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({
+    ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
+    ast.Gt: operator.gt, ast.GtE: operator.ge, ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b,  # codespell:ignore
+})
 
 
 class SourceProof:
     """Abstract interpretation of ORIGINAL callbacks, with bounded recursion.
 
     ``static`` contains dates, fixed parameters or a single characteristic input.
+    Its values are untrusted. Unsupported objects must reach the conservative
+    proof boundary without invoking their truth or comparison methods.
     ``providers`` is the original named function DAG. ``stop`` maps a certified
     characteristic's original provider name to its retained projected axis.
     Unknown calls remain conservative and are never interpreted by spelling.
@@ -948,7 +968,7 @@ class SourceProof:
         self.steps = 0
         self.active: list[str] = []
         self.resolving_inputs: set[str] = set()
-        self._array_context: list[tuple[Record, frozenset[str]]] = []
+        self._array_context: list[tuple[_CallbackSource, frozenset[str]]] = []
 
     def _binding(self, value):
         try:
@@ -980,7 +1000,7 @@ class SourceProof:
             return self.callback(target)
         return _Abstract(frozenset({name}))
 
-    def callback(self, callback: str | Mapping[str, Any], supplied: Mapping[str, _Abstract] | None = None,
+    def callback(self, callback: str | Mapping[str, JSONValue], supplied: Mapping[str, _Abstract] | None = None,
                  *, _checked_array_formals: frozenset[str] = frozenset()) -> _Abstract:
         if self.steps > 100_000 or len(self.active) > 32:
             self.notes.add("source proof budget exhausted")
@@ -1003,7 +1023,6 @@ class SourceProof:
         if meta.get("callable_records") and not self.callable_records.records:
             self.callable_records = _CallableRecords(meta["callable_records"])
         resolved = self.callable_records.resolve(meta)
-        invalid_capture = resolved is None
         if resolved is None:
             self.notes.add("shared original callback reference is unavailable or changed")
         else:
@@ -1048,7 +1067,7 @@ class SourceProof:
                       and not unresolved_specialization and not unresolved_inputs)
         fallback_names = effective if structural else input_names
         fallback = _join(*(env[name] for name in fallback_names), *provided.values(), proved=structural)  # noqa: MOR001 - join unions read sets and checks all proofs
-        if invalid_capture or self.callable_records.errors or meta.get("capture_status", "COMPLETE") != "COMPLETE":
+        if resolved is None or self.callable_records.errors or meta.get("capture_status", "COMPLETE") != "COMPLETE":
             self.notes.add("original compact capture is incomplete or its identity changed")
             return _join(fallback, proved=False)
         if unresolved_specialization:
@@ -1114,9 +1133,9 @@ class SourceProof:
             self.notes.add("captured signature/source mismatch " + ident)
             return fallback
         self.active.append(ident)
-        self._array_context.append((meta, _checked_array_formals))
+        self._array_context.append((resolved, _checked_array_formals))
         try:
-            answer = self._body(fn.body, env, meta)
+            answer = self._body(fn.body, env, resolved)
             return fallback if answer is None or (structural and not answer.proved) else answer
         except (ValueError, TypeError, KeyError, ZeroDivisionError, OverflowError, IndexError):
             self.notes.add("unsupported original scalar operation " + ident)
@@ -1125,7 +1144,7 @@ class SourceProof:
             self._array_context.pop()
             self.active.pop()
 
-    def _body(self, statements: list[ast.stmt], env: dict[str, _Abstract], meta: Record) -> _Abstract | None:
+    def _body(self, statements: list[ast.stmt], env: dict[str, _Abstract], meta: _CallbackSource) -> _Abstract | None:
         for index, stmt in enumerate(statements):
             self.steps += 1
             if self.steps > 100_000: return None
@@ -1160,7 +1179,7 @@ class SourceProof:
                 return None
         return None
 
-    def _size_operand(self, node: ast.AST, meta: Record) -> bool:
+    def _size_operand(self, node: ast.AST, meta: _CallbackSource) -> bool:
         """Recognize only a checked unchanged formal/subscript or array producer."""
         if isinstance(node, ast.Subscript):
             return self._size_operand(node.value, meta)
@@ -1175,7 +1194,7 @@ class SourceProof:
         return not any(isinstance(item, ast.Name) and item.id == node.id
                        and isinstance(item.ctx, (ast.Store, ast.Del)) for item in ast.walk(fn))
 
-    def _dtype_operand(self, node: ast.AST, env: Mapping[str, _Abstract], meta: Record) -> _Abstract:
+    def _dtype_operand(self, node: ast.AST, env: Mapping[str, _Abstract], meta: _CallbackSource) -> _Abstract:
         reference = meta.get('dtype_references', {}).get(ast.unparse(node))
         target = self.callable_records.resolve(reference)
         fn = self.callable_records.function(meta.get('source', ''))
@@ -1195,7 +1214,7 @@ class SourceProof:
         operand = self._expr(node, env, meta)
         return _Abstract(operand.reads, proved=False)
 
-    def _native_array_chain(self, node: ast.AST, meta: Record) -> bool:
+    def _native_array_chain(self, node: ast.AST, meta: _CallbackSource) -> bool:
         """Type authority comes from captured actual array producers, not names."""
         if not isinstance(node, ast.Call):
             return False
@@ -1212,7 +1231,7 @@ class SourceProof:
                    for name in ('maximum', 'minimum', 'exp', 'clip', 'stack', 'sum', 'log', 'sqrt')}}
         return canonical in allowed and allowed[canonical] == operation
 
-    def _expr(self, node: ast.AST | None, env: Mapping[str, _Abstract], meta: Record) -> _Abstract:
+    def _expr(self, node: ast.AST | None, env: Mapping[str, _Abstract], meta: _CallbackSource) -> _Abstract:
         self.steps += 1
         if self.steps > 100_000: raise ValueError("source budget")
         e = lambda child: self._expr(child, env, meta)
@@ -1301,10 +1320,8 @@ class SourceProof:
             return _join(*values)
         if isinstance(node, ast.Compare):
             values = [e(node.left)] + [e(child) for child in node.comparators]
-            operations: Mapping[type[ast.cmpop], Callable[..., bool]] = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt, ast.LtE: operator.le,
-                          ast.Gt: operator.gt, ast.GtE: operator.ge, ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}  # codespell:ignore
-            if all(value.value is not _UNKNOWN for value in values) and all(type(op) in operations for op in node.ops):
-                answer = _constant(all(operations[type(op)](a.value, b.value) for op, a, b in zip(node.ops, values, values[1:])))
+            if all(value.value is not _UNKNOWN for value in values) and all(type(op) in _COMPARISONS for op in node.ops):
+                answer = _constant(all(_COMPARISONS[type(op)](a.value, b.value) for op, a, b in zip(node.ops, values, values[1:])))
             else:
                 answer = _join(*values)
             images = _support_comparison(left=values[0], right=values[1], operation=type(node.ops[0])) if len(node.ops) == 1 else None
@@ -1528,7 +1545,7 @@ def _identity_callback(callback: Record, state: str, captures=None) -> bool:
     return False
 
 
-def _closed_native_constant(original: Mapping[str, Any], captures=None) -> bool:
+def _closed_native_constant(original: Mapping[str, JSONValue], captures=None) -> bool:
     """Prove only the absence of cell inputs for a captured routing constant.
 
     The numerical array constructor stays opaque and unchanged. This bridge
@@ -1583,7 +1600,7 @@ _IN_ROLE_BODY = tuple(ast.dump(node) for node in ast.parse(
     'return _ADAPTERS[self.role](value=value, source=self.source)\n').body)
 
 
-def _closed_in_role_constant(original: Mapping[str, Any], captures=None) -> bool:
+def _closed_in_role_constant(original: Mapping[str, JSONValue], captures=None) -> bool:
     """Prove that an `InRole` adapter around a closed native constant reads nothing."""
     inner = original.get("fields", {}).get("func")
     meta = original.get("callable", {})

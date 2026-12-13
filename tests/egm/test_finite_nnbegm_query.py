@@ -91,6 +91,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
         declaration_names=("borrowing",),
     )
     recipe = build_nbegm_interval_recipe(
+        budget_target="resources",
         declarations=functions,
         functions=functions,
         liquid_name="liquid",
@@ -172,6 +173,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
             interval_source_identity=(),
         )
         role_recipe = build_nbegm_interval_recipe(
+            budget_target="resources",
             declarations=role_pool,
             functions=role_pool,
             liquid_name="liquid",

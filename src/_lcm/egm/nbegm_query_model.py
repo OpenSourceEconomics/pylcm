@@ -156,6 +156,7 @@ def _derive_inner_models(
         recipes = frozendict(
             {
                 period: build_nbegm_interval_recipe(
+                    budget_target=spec.bound.resources_target,
                     declarations=declarations_by_period[period],
                     functions=pools[period],
                     liquid_name=spec.bound.liquid_state,

@@ -24,6 +24,7 @@ import pytest
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
+from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir import params as ir_params
@@ -69,6 +70,63 @@ from tests.test_models import factored_grid_search_models as fm
 from tests.test_models import processes
 
 type ModelAndParams = tuple[Model, UserParams]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("transition", [False, True])
+def test_foreign_parameter_requires_a_unique_owner(
+    *, reverse: bool, transition: bool
+) -> None:
+    def probability(*, weight: FloatND) -> frozendict[str, FloatND]:
+        return frozendict({"destination": weight})
+
+    owners = (("z", 0.3), ("a", 0.7))
+    flat: FlatParamsView = frozendict(
+        {
+            name: frozendict({"weight": jnp.asarray(value)})
+            for name, value in (owners[::-1] if reverse else owners)
+        }
+    )
+    ctx = ModelContext(
+        regime="source",
+        user=Regime(),
+        functions=frozendict(),
+        constraints=frozendict(),
+        lottery_order=frozendict(),
+        transitions=frozendict(),
+        regime_transition_probs=probability,
+        current_plan=None,
+        state_names=(),
+        action_names=(),
+        grids=frozendict(),
+        fixed=frozendict(),
+        terminal=False,
+        targets=frozendict(),
+        flat=flat,
+        ages=jnp.arange(2),
+        aggregator=None,
+        certainty_equivalent=None,
+    )
+
+    def resolve(context: ModelContext) -> tuple[str, str]:
+        with ir_params.runtime(context.flat):
+            selected = (
+                regime_probabilities(context)["destination"].probabilities
+                if transition
+                else bind(
+                    fn=probability,
+                    name="probability",
+                    ctx=context,
+                    dag_names=frozenset(),
+                )
+            )
+        return selected.runtime["weight"]
+
+    with pytest.raises(NotRepresentable, match="weight"):
+        resolve(ctx)
+    assert resolve(dataclasses.replace(ctx, regime="z")) == ("z", "weight")
+    unique = dataclasses.replace(ctx, flat=frozendict({"a": flat["a"]}))
+    assert resolve(unique) == ("a", "weight")
 
 
 def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:

@@ -542,3 +542,49 @@ def test_finder_static_tables_are_immutable() -> None:
     ):
         assert isinstance(table, frozendict)
     assert all(isinstance(rows, tuple) for rows in production_render.FONT.values())
+
+
+@pytest.mark.parametrize("slot", ["regimes", "targets"])
+def test_mapping_order_does_not_change_source_programs(
+    monkeypatch: pytest.MonkeyPatch, slot: str
+) -> None:
+    from _lcm_regime_finder.source_adapter import Declaration
+
+    manifest = PROJECT / "examples/fetter-source.json"
+    expected = adapt_manifest(manifest)
+    keyword = Declaration.keyword
+
+    def reversed_keyword(
+        declaration: Declaration, name: str, default: Record | None = None
+    ) -> ProgramNode:
+        value = keyword(declaration, name, default)
+        if name == slot and isinstance(value, dict):
+            return dict(reversed(value.items()))
+        return value
+
+    monkeypatch.setattr(Declaration, "keyword", reversed_keyword)
+    assert adapt_manifest(manifest) == expected
+
+
+def test_regime_ids_bind_source_modes_to_categorical_codes() -> None:
+    problem = adapt_manifest(PROJECT / "examples/fetter-source.json")
+    assert {
+        row["program"]: row["status"]["source_mode"] for row in problem["starts"]
+    } == {"working_life": 0, "retirement": 1}
+
+
+def test_regime_ids_legacy_literal_can_share_declarations(tmp_path: Path) -> None:
+    config = json.loads((PROJECT / "examples/fetter-source.json").read_text())
+    path = PROJECT / "examples" / config["source"]
+    source = (
+        path.read_text()
+        .replace("regime_id_class=RegimeId,", "")
+        .replace('"retirement": retirement,', '"retirement": working_life,')
+    )
+    revised = tmp_path / "model.py"
+    revised.write_text(source)
+    shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
+    problem = adapt_source(revised, config)
+    assert {
+        row["program"]: row["status"]["source_mode"] for row in problem["starts"]
+    } == {"working_life": 0, "retirement": 1}

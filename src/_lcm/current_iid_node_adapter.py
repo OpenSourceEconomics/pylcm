@@ -275,6 +275,9 @@ class NodeAxisInputs:
             if isinstance(agent_slice, AgentRows)
             else np.arange(agent_slice.start or 0, agent_slice.stop)
         )
+        targets = by_position(
+            items=transition_plans, position=regime_names_to_ids.__getitem__
+        )
         physical = self.realise(
             key=key,
             rows=rows,
@@ -286,10 +289,7 @@ class NodeAxisInputs:
                 {
                     shock: tuple(
                         int(regime_names_to_ids[target])
-                        for target in sorted(
-                            transition_plans,
-                            key=lambda target: int(regime_names_to_ids[target]),
-                        )
+                        for target in targets
                         if f"next_{shock}" in transition_plans[target].lotteries
                     )
                     for name in names

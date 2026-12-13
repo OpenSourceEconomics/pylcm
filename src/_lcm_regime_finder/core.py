@@ -474,10 +474,15 @@ def total_cost(segments):
 
 def original_partition(problem, model):
     groups = defaultdict(list)
+    order = []
     for a in model['atoms']:
-        groups[(a['original_regime'],canonical(a['role']),a['routing_owner'],a['terminal'],a['allocation'])].append(a['id'])
+        key = (a['original_regime'],canonical(a['role']),a['routing_owner'],a['terminal'],a['allocation'])
+        if key not in groups:
+            order.append(key)
+        groups[key].append(a['id'])
     result = []
-    for ids in groups.values():
+    for key in order:
+        ids = groups[key]
         s,reason=segment(problem,model,ids,0,len(ids),original=True)
         if s is None: raise AdmissionError('Original grouping is not admissible: '+reason)
         result.append(s)
@@ -493,7 +498,8 @@ def original_admissibility(problem,model,original):
             reasons.append('original allocation exceeds declared new-layout limit')
     membership={x:i for i,s in enumerate(original) for x in s['atoms']}
     saving=set(problem.get('clarity',{}).get('endpoint_saving_actions',['saving','savings','assets_next','assets_end']))
-    for lane in model['lanes'].values():
+    for key in sorted(model['lanes']):
+        lane = model['lanes'][key]
         alive=[model['by_id'][x] for x in lane if not model['by_id'][x]['terminal']]
         if len(alive)<2:continue
         prev,last=alive[-2:]
@@ -525,7 +531,8 @@ def reported_transitions(model,selected):
 def _diagnostics(problem, model, chosen):
     result=[]
     atom_to_block={a:i for i,s in enumerate(chosen) for a in s['atoms']}
-    for lane in model['lanes'].values():
+    for key in sorted(model['lanes']):
+        lane = model['lanes'][key]
         for left,right in zip(lane,lane[1:]):
             a,b=model['by_id'][left],model['by_id'][right]
             before=a['original_regime']!=b['original_regime']
@@ -594,7 +601,8 @@ def find_regimes(problem, budget=None):
         max_seconds=float(budget.get('seconds',problem.get('limits',{}).get('seconds',60)))
         if max_segments<0 or max_seconds<0: raise AdmissionError('Invalid negative search budget')
         all_candidates: dict[str, list[IntervalCandidate]]={}; rejected=[]; count=0; complete=True
-        for key,lane in model['lanes'].items():
+        for key in sorted(model['lanes']):
+            lane = model['lanes'][key]
             entries: list[IntervalCandidate]=[]
             for i in range(len(lane)):
                 for j in range(i+1,len(lane)+1):
@@ -610,7 +618,8 @@ def find_regimes(problem, budget=None):
         chosen=original
         potentials={}; refined=[]; chosen_indices={}; feasible=True
         if complete:
-            for key,lane in model['lanes'].items():
+            for key in sorted(model['lanes']):
+                lane = model['lanes'][key]
                 n=len(lane); best=[None]*(n+1); best[n]=(0,0,())
                 successors=defaultdict(list)
                 for entry in all_candidates[key]: successors[entry['start']].append(entry)

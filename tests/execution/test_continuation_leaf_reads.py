@@ -467,7 +467,9 @@ def test_an_egm_node_declares_exactly_the_continuation_leaves_it_reads() -> None
         )
     }
 
-    declared, declares_no_reads = _classify_dispatch_value_artifacts(programs=programs)
+    declared, declares_no_reads = _classify_dispatch_value_artifacts(
+        programs=(("main", programs["main"]),)
+    )
 
     assert declares_no_reads is False
     assert {artifact.leaf_path for artifact in declared} == {

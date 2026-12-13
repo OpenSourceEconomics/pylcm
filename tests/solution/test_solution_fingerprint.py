@@ -9,7 +9,7 @@ from enum import Enum
 from fractions import Fraction
 from functools import partial, singledispatch
 from types import CodeType, FunctionType, ModuleType, SimpleNamespace
-from typing import NotRequired, TypeAliasType, TypedDict, Unpack, cast
+from typing import ClassVar, NotRequired, TypeAliasType, TypedDict, Unpack, cast
 
 import dags.exceptions as dags_exceptions
 import jax
@@ -2941,3 +2941,212 @@ def test_captured_receiver_lookup_does_not_evaluate_its_namespace() -> None:
 
     with pytest.raises(TypeError, match="dynamic receiver __dict__"):
         fingerprints._semantic_fingerprint(call)
+
+
+class _WeightedUtility:
+    weights: ClassVar[dict[str, int]] = {"positive": 1, "negative": -1}
+
+    def __init__(self) -> None:
+        self.marker = 0
+
+    def __call__(self) -> int:
+        return next(iter(type(self).weights.values()))
+
+    def by_class(self) -> int:
+        return next(iter(self.__class__.weights.values()))
+
+    def by_helper(self) -> int:
+        return _first_class_weight(self)
+
+    def aliased(self) -> int:
+        alias = self
+        return next(iter(type(alias).weights.values()))
+
+    def dynamic(self, *, field: str = "weights") -> int:
+        return next(iter(getattr(type(self), field).values()))
+
+    def forward(self) -> int:
+        return _return_receiver(self)()
+
+    def conditional(self, *, select: bool, other: _WeightedUtility) -> int:
+        return next(iter(type(self if select else other).weights.values()))
+
+
+def _first_class_weight(receiver: _WeightedUtility) -> int:
+    return next(iter(type(receiver).weights.values()))
+
+
+def _return_receiver(receiver: _WeightedUtility) -> _WeightedUtility:
+    return receiver
+
+
+@pytest.mark.parametrize("operation", ["__call__", "by_class", "by_helper"])
+def test_inherited_class_mapping_identity(operation: str) -> None:
+    """Distinct class factories can share code and unequal inherited observations."""
+
+    def make(*, reverse: bool) -> Callable[[], int]:
+        class Base(_WeightedUtility):
+            weights = (
+                {"negative": -1, "positive": 1}
+                if reverse
+                else {"positive": 1, "negative": -1}
+            )
+
+        class Utility(Base):
+            pass
+
+        instance = Utility()
+        return {
+            "__call__": instance.__call__,
+            "by_class": instance.by_class,
+            "by_helper": instance.by_helper,
+        }[operation]
+
+    digest = fingerprints._semantic_fingerprint
+    left, right = make(reverse=False), make(reverse=True)
+    assert (left(), right()) == (1, -1)
+    assert digest(left) == digest(make(reverse=False))
+    assert digest(left) != digest(right)
+
+
+@pytest.mark.parametrize("operation", ["aliased", "dynamic", "forward", "conditional"])
+def test_receiver_escape_fails_closed(operation: str) -> None:
+    """An unproven consumer must not fall back to an instance-only seal."""
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(getattr(_WeightedUtility(), operation))
+
+
+def test_dynamic_class_receiver_is_refused_before_solve() -> None:
+    """A dynamic lookup cannot produce a persistable model."""
+
+    class Utility:
+        weights = frozendict({"positive": 1, "negative": -1})
+        field = "weights"
+
+        def __call__(self, *, wealth: ContinuousState) -> FloatND:
+            return next(iter(getattr(type(self), self.field).values())) * wealth
+
+    with pytest.raises(
+        ModelInitializationError, match="Unsupported durable receiver use"
+    ):
+        lcm_model.Model(
+            regimes={
+                "alive": UserRegime(
+                    states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                    functions={"utility": Utility()},
+                )
+            },
+            n_periods=1,
+            regime_id_class=_PartialRegime,
+            initial_nodes=InitialNodes(by_period={0: "alive"}),
+            edges={},
+        )
+
+
+class _OpaqueAliases(_WeightedUtility):
+    def fused(self) -> int:
+        aliases = [self for _ in range(1)]
+        return next(iter(type(aliases[0]).weights.values()))
+
+    def nested(self) -> int:
+        def inner() -> int:
+            return self.marker
+
+        return inner()
+
+
+@pytest.mark.parametrize("operation", ["fused", "nested"])
+def test_receiver_capture_is_refused(operation: str) -> None:
+    """Fused store/load and closure capture both transfer the receiver."""
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(getattr(_OpaqueAliases(), operation))
+
+
+@pytest.mark.parametrize("name", ["type", "vars"])
+def test_static_receiver_class_requires_the_real_builtin(
+    *, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The spelling of a global cannot establish the consuming operation."""
+    callback = _WeightedUtility().__call__ if name == "type" else _Receiver().first
+    monkeypatch.setitem(globals(), name, _return_receiver)
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(callback)
+
+
+class _NamespaceAlias(_WeightedUtility):
+    def __init__(self) -> None:
+        super().__init__()
+        self.alias = self
+
+    def attribute(self) -> int:
+        return next(iter(type(self.alias).weights.values()))
+
+    def dictionary(self) -> int:
+        return next(iter(type(self.__dict__["alias"]).weights.values()))
+
+    def namespace(self) -> int:
+        return next(iter(type(vars(self)["alias"]).weights.values()))
+
+    def first(self) -> int:
+        alias = next(iter(vars(self).values()))
+        return next(iter(type(alias).weights.values()))
+
+
+@pytest.mark.parametrize("operation", ["attribute", "dictionary", "namespace", "first"])
+def test_namespace_cannot_return_a_receiver_alias(operation: str) -> None:
+    """A cycle anchor is insufficient if a consumer can read through the cycle."""
+    receiver = _NamespaceAlias()
+    if operation == "first":
+        del receiver.marker
+    callback = {
+        "attribute": receiver.attribute,
+        "dictionary": receiver.dictionary,
+        "namespace": receiver.namespace,
+        "first": receiver.first,
+    }[operation]
+    assert callback() == 1
+    with pytest.raises(TypeError, match=r"Unsupported durable receiver|Cannot durably"):
+        fingerprints._semantic_fingerprint(callback)
+
+
+def _shadow_iter(values: tuple[int, ...]) -> tuple[int, ...]:
+    return values[::-1]
+
+
+class _NamespaceViews(_WeightedUtility):
+    def key(self) -> str:
+        return next(iter(vars(self).keys()))
+
+    def item(self) -> tuple[str, int]:
+        return next(iter(vars(self).items()))
+
+    def value(self) -> int:
+        return next(iter(vars(self).values()))
+
+    def nested(self) -> int:
+        return next(iter(type(vars(self)["pair"][0]).weights.values()))
+
+
+@pytest.mark.parametrize("operation", ["key", "item", "value"])
+def test_first_namespace_read_preserves_later_cycles(operation: str) -> None:
+    """A later back-reference is not returned by the first-entry observation."""
+    receiver = _NamespaceViews()
+    vars(receiver)["pair"] = (receiver,)
+    callback = getattr(receiver, operation)
+    digest = fingerprints._semantic_fingerprint
+    observed = callback()
+    assert observed == {"key": "marker", "item": ("marker", 0), "value": 0}[operation]
+    baseline = digest(callback)
+    receiver.marker = 1
+    assert digest(callback) != baseline
+
+
+def test_nested_receiver_escape_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A nested alias must not escape through a subscript or an unknown iterator."""
+    receiver = _NamespaceViews()
+    vars(receiver)["pair"] = (receiver,)
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(receiver.nested)
+    monkeypatch.setitem(globals(), "iter", _shadow_iter)
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(receiver.value)

@@ -449,7 +449,7 @@ class RetainedComponentValues:
         self._host_to_device_bytes = 0
         self._archive = archive
         if archive is not None:
-            archive.prepare(codes=codes)
+            archive.prepare(codes=codes, coordinates=self._coordinates)
 
     @property
     def archive_file(self) -> _ArchiveFile | None:
@@ -594,7 +594,7 @@ class RetainedComponentValues:
     def host_blocks(
         self, *, code: int
     ) -> frozendict[_Coordinate, np.ndarray | jax.Array]:
-        """Return one retained component's host blocks in publication order."""
+        """Return one retained component's host blocks by coordinate."""
         blocks = self._blocks[code]
         return frozendict(
             {

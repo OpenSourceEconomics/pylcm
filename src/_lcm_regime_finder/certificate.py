@@ -44,7 +44,8 @@ def verify_certificate(problem, report):
         require(report.get('status')=='OPTIMAL' and report['search'].get('complete') is True,'complete result has inconsistent status')
         rebuilt={}; chosen=[]; refined_score=[0,0]; all_reachable=True
         inequality_count=0; segment_count=0
-        for key,lane in model['lanes'].items():
+        for key in sorted(model['lanes']):
+            lane = model['lanes'][key]
             n=len(lane)
             pot=cert['potentials'].get(key)
             require(isinstance(pot,list) and len(pot)==n+1,f'{key}: invalid potential table length')

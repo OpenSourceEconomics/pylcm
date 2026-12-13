@@ -1595,7 +1595,7 @@ class InformationQueryCell:
     def _realise(
         self,
         *,
-        node: QueryNode,
+        key: QueryKey,
         fixed: QueryArguments,
         source: SourceStates,
         frames: Frames,
@@ -1609,9 +1609,7 @@ class InformationQueryCell:
         index, which need not be the node of the caller's values it holds. A
         realised root holds realised shocks, not nodes, and names none.
         """
-        key = next(
-            name for name, candidate in self.definitions.items() if candidate is node
-        )
+        node = self.definitions[key]
         if key == self.realised_root:
             if self.root_frame is None:
                 raise ValueError(
@@ -1692,6 +1690,7 @@ class InformationQueryCell:
                 codes,
             )
         return self._observations(
+            key=key,
             node=node,
             primary=_batch_metadata(frame=frame, size=factors.shape[1]),
             factors=factors,
@@ -1795,6 +1794,7 @@ class InformationQueryCell:
     def _observations(
         self,
         *,
+        key: QueryKey,
         node: QueryNode,
         primary: CurrentIIDDrawFrame,
         factors: FloatND,
@@ -1809,9 +1809,6 @@ class InformationQueryCell:
         each row then meets the one observation row its uniforms select. Each
         row names its primary row's nodes and the observed node it meets.
         """
-        key = next(
-            name for name, candidate in self.definitions.items() if candidate is node
-        )
         extents = (factors.shape[1], *node.observation_counts)
 
         def point(flat: IntND) -> tuple[CurrentIIDDrawFrame, FloatND, Codes]:
@@ -2046,7 +2043,7 @@ class InformationQueryCell:
 
         def admitted() -> PolicyAnswer:
             frame, factors, named = self._realise(
-                node=node, fixed=fixed, source=source, frames=frames, guard=guard
+                key=name, fixed=fixed, source=source, frames=frames, guard=guard
             )
             if not _has_local_information(node=node, period=node.read.period):
                 return self._ancestors(
@@ -2243,7 +2240,7 @@ class InformationQueryCell:
 
         def admitted() -> PolicyAnswer:
             frame, factors, _ = self._realise(
-                node=self.node,
+                key=self.name,
                 fixed=self.fixed,
                 source=source,
                 frames=frames,

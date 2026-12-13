@@ -8,6 +8,8 @@ family's host read of the target's `breakpoints` leaf, and every read of a
 program that declares none — and those are pinned so no release can free them.
 """
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import pytest
@@ -18,6 +20,7 @@ from _lcm.execution.core_program import (
     ProgramScope,
     ValueRead,
     core_program_graph,
+    core_program_order,
 )
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
@@ -269,16 +272,54 @@ def _nested_source_and_period(*, model: Model) -> tuple[RegimeName, int]:
     return source, active[len(active) // 2]
 
 
+def test_planned_accesses_follow_the_kernel_program_order() -> None:
+    """Distinct reads of two programs retain their positions after a keyed rebuild."""
+    model = _build_nnbegm_model(variant="n_nbegm", outer_search=_MESH)
+    source, period = _nested_source_and_period(model=model)
+    kernel = model._regimes[source].solution.period_kernels[period]
+    order = core_program_order(kernel=kernel)
+    programs = _metadata(model=model)
+    keys = [(source, period, name) for name in order]
+    readers = [key for key in keys if programs[key].requirements.value_reads]
+    assert len(readers) >= 2
+    selected = {}
+    expected = []
+    for key in readers[:2]:
+        program = programs[key]
+        read = program.requirements.value_reads[len(expected)]
+        expected.append(read.target)
+        selected[key] = replace(
+            program,
+            requirements=replace(program.requirements, value_reads=(read,)),
+            input_transfer_plan=tuple(
+                transfer
+                for transfer in program.input_transfer_plan
+                if transfer.source == read.source
+            ),
+        )
+    assert expected[0] != expected[1]
+    ledger = _build_planned_input_liveness(
+        regimes=model._regimes,
+        program_metadata=frozendict(
+            {key: selected[key] for key in reversed(readers[:2])}
+        ),
+        persistable_artifact_refs=frozenset(),
+    )
+    assert ledger.accesses_of(dispatch=(period, source)) == tuple(expected)
+
+
 def _nested_dispatch_programs(
     *, model: Model, scope_suffix: str
-) -> dict[str, _ProgramExecutionMetadata]:
+) -> tuple[tuple[str, _ProgramExecutionMetadata], ...]:
     """Return one nested regime-period's programs of one dispatch scope."""
     source, period = _nested_source_and_period(model=model)
-    return {
-        core_key: metadata
-        for (name, at, core_key), metadata in _metadata(model=model).items()
-        if name == source and at == period and core_key.endswith(f":{scope_suffix}")
-    }
+    kernel = model._regimes[source].solution.period_kernels[period]
+    metadata = _metadata(model=model)
+    return tuple(
+        (key, metadata[source, period, key])
+        for key in core_program_order(kernel=kernel)
+        if key.endswith(f":{scope_suffix}")
+    )
 
 
 def test_the_adaptive_nested_dispatch_has_no_undeclared_reader() -> None:

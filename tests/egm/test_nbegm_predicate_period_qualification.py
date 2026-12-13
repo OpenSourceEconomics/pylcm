@@ -255,10 +255,12 @@ def _assert_period_pools(
     assert pools.keys() == {0, 1}
     for period, expected_kind in enumerate(expected_kinds):
         registry = collect_nbegm_metadata(functions=pools[period])
-        assert registry.piece_sets == ()
+        assert not registry.piece_sets
         assert tuple(
             point.kind
-            for schedule in registry.piecewise_affine_schedules
+            for schedule in registry.ordered_schedules(
+                functions=pools[period], budget_target="resources"
+            )
             for point in schedule.breakpoints
         ) == (expected_kind,)
         resources = pools[period]["resources"]

@@ -158,7 +158,7 @@ def test_unplanned_programs_without_declared_accesses_declare_no_reads(
     """A program the engine does not plan and that declares no value reads is
     flagged so the caller pins whatever it may reach conservatively."""
     declared, declares_no_reads = _classify_dispatch_value_artifacts(
-        programs={"main": _metadata(disposition=disposition)}
+        programs=(("main", _metadata(disposition=disposition)),)
     )
 
     assert (declared, declares_no_reads) == ((), True)
@@ -173,7 +173,7 @@ def test_unplanned_programs_with_declared_accesses_declare_exactly_those_values(
     access = _access()
 
     declared, declares_no_reads = _classify_dispatch_value_artifacts(
-        programs={"main": _metadata(disposition=disposition, accesses=(access,))}
+        programs=(("main", _metadata(disposition=disposition, accesses=(access,))),)
     )
 
     assert (declared, declares_no_reads) == ((access.target,), False)

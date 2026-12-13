@@ -18,6 +18,7 @@ from _lcm_regime_finder.facts import (
 from _lcm_regime_finder.graph_scope import apply_scope
 from _lcm_regime_finder.layout_search import (
     LayoutProblem,
+    RegimeKind,
     dense_regimes,
     regime_kinds,
     search_layouts,
@@ -45,7 +46,7 @@ def _kind(
     key: str = "k",
     taste: JSONValue = None,
     discrete: bool = True,
-) -> Record:
+) -> RegimeKind:
     return {
         "terminal": terminal,
         "key": key,

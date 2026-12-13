@@ -166,8 +166,11 @@ def _split_bound_arguments[T](
 
     forwarded_args: list[T] = []
     forwarded_kwargs: dict[ReferenceName, T] = {}
-    for name, value in bound.arguments.items():
-        kind = original_signature.parameters[name].kind
+    for name, parameter in original_signature.parameters.items():
+        if name not in bound.arguments:
+            continue
+        value = bound.arguments[name]
+        kind = parameter.kind
         if kind == inspect.Parameter.VAR_POSITIONAL:
             forwarded_args.extend(value)
         elif kind == inspect.Parameter.VAR_KEYWORD:

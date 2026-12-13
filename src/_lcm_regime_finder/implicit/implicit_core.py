@@ -104,6 +104,14 @@ def pack(value: object) -> JSONValue:
     raise TypeError("Unsupported terminal payload type: " + type(value).__name__)
 
 
+type _TerminalCollection = (
+    tuple[object, ...] | list[object] | set[object] | frozenset[object]
+)
+_CONSTRUCTORS: frozendict[str, Callable[[Iterator[object]], _TerminalCollection]] = (
+    frozendict({"tuple": tuple, "list": list, "set": set, "frozenset": frozenset})
+)
+
+
 def unpack(data: JSONValue) -> object:
     """Decode internal terminals; published certificates use a separate verifier."""
     if not isinstance(data, (list, tuple)) or len(data) != 2:
@@ -123,14 +131,8 @@ def unpack(data: JSONValue) -> object:
         return float.fromhex(value) if tag == "float" else Fraction(value)
     if not isinstance(value, (list, tuple)):
         raise ValueError("Bad terminal field sequence")
-    if tag in ("tuple", "list", "set", "frozenset"):
-        constructors: Mapping[str, Callable[..., object]] = {
-            "tuple": tuple,
-            "list": list,
-            "set": set,
-            "frozenset": frozenset,
-        }
-        return constructors[tag](unpack(item) for item in value)
+    if tag in _CONSTRUCTORS:
+        return _CONSTRUCTORS[tag](unpack(item) for item in value)
     if tag == "dict":
         result: dict[Hashable, object] = {}
         for pair in value:

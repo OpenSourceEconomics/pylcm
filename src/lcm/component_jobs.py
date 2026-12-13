@@ -474,23 +474,27 @@ def run_component_job(
         path = fragments / fragment_name(job=job)
         write_fragment(
             path=path,
-            header={
-                "plan_sha256": plan.digest,
-                "plan_id": plan.plan_id,
-                "job": job,
-                "codes": list(codes),
-                "identity": dict(plan.identity),
-                "execution": _execution_record(model=model, log_level=log_level),
-            },
+            header=frozendict(
+                {
+                    "plan_sha256": plan.digest,
+                    "plan_id": plan.plan_id,
+                    "job": job,
+                    "codes": list(codes),
+                    "identity": dict(plan.identity),
+                    "execution": _execution_record(model=model, log_level=log_level),
+                }
+            ),
             coordinates=retained.coordinates,
             # Jobs run with device value storage only, so every block is NumPy.
-            values={
-                code: cast(
-                    "frozendict[Coordinate, np.ndarray]",
-                    retained.host_blocks(code=code),
-                )
-                for code in codes
-            },
+            values=frozendict(
+                {
+                    code: cast(
+                        "frozendict[Coordinate, np.ndarray]",
+                        retained.host_blocks(code=code),
+                    )
+                    for code in codes
+                }
+            ),
             panel=panel,
         )
     except BaseException as error:

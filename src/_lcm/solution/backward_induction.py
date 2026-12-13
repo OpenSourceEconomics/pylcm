@@ -2980,8 +2980,18 @@ def _build_planned_input_liveness(
         metadata_by_dispatch.setdefault((regime_name, period), {})[core_name] = metadata
 
     for (regime_name, period), programs in metadata_by_dispatch.items():
+        if len(programs) == 1:
+            (only,) = programs
+            order = (only,)
+        else:
+            order = core_program_order(
+                kernel=regimes[regime_name].solution.period_kernels[period]
+            )
+        ordered = tuple((name, programs[name]) for name in order if name in programs)
+        if len(ordered) != len(programs):
+            raise ExecutionPlanningError("Undeclared programs in dispatch metadata.")
         declared, declares_no_reads = _classify_dispatch_value_artifacts(
-            programs=programs,
+            programs=ordered,
         )
         undeclared = undeclared_read_pins(
             regimes=regimes,
@@ -3283,7 +3293,7 @@ def _retire_donated_inputs(
 
 def _classify_dispatch_value_artifacts(
     *,
-    programs: dict[str, _ProgramExecutionMetadata],
+    programs: tuple[tuple[str, _ProgramExecutionMetadata], ...],
 ) -> tuple[tuple[ValueArtifactAddress, ...], bool]:
     """Collect one dispatch's declared reads and whether any program declares none.
 
@@ -3295,7 +3305,7 @@ def _classify_dispatch_value_artifacts(
     declared: list[ValueArtifactAddress] = []
     declares_no_reads = False
 
-    for core_name, metadata in programs.items():
+    for core_name, metadata in programs:
         declared_targets = tuple(
             read.target for read in metadata.requirements.value_reads
         )
@@ -3450,8 +3460,12 @@ def gated_edge_fold_value_reads(
     counted consumer of that period's value.
     """
     reads: list[ValueRead] = []
-    for source_name, source in regimes.items():
-        for target_name, edge in source.gated_edges.items():
+    for source_name in _by_regime_id(regimes=regimes):
+        source = regimes[source_name]
+        for target_name in by_position(
+            items=source.gated_edges, position=lambda name: regimes[name].regime_id
+        ):
+            edge = source.gated_edges[target_name]
             readers = (edge.target, *edge.reference_regimes)
             if not all(period in regimes[name].active_periods for name in readers):
                 continue

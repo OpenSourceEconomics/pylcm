@@ -2155,6 +2155,7 @@ def _prepare_nbegm_query_models(
         recipes = frozendict(
             {
                 period: build_nbegm_interval_recipe(
+                    budget_target=solver.budget_target,
                     declarations=declarations_by_period[period],
                     functions=by_period[period],
                     liquid_name=solver.continuous_state,
@@ -2172,6 +2173,7 @@ def _prepare_nbegm_query_models(
         registry = registries_by_period[periods[0]]
         source_variables, case_targets, case_threshold_targets, n_jumps = (
             _nbegm_query_evaluator_targets(
+                budget_target=solver.budget_target,
                 registry=registry,
                 liquid_name=solver.continuous_state,
                 state_names=state_names,
@@ -2191,7 +2193,7 @@ def _prepare_nbegm_query_models(
                 not period_registry.piece_sets
                 and not any(
                     point.kind == "jump"
-                    for schedule in period_registry.piecewise_affine_schedules
+                    for schedule in period_registry.piecewise_affine_schedules.values()
                     for point in schedule.breakpoints
                 )
                 for period_registry in registries_by_period.values()
@@ -2403,6 +2405,7 @@ def _nbegm_query_function_pools(
 
 def _nbegm_query_evaluator_targets(
     *,
+    budget_target: FunctionName,
     registry: NBEGMRegistry,
     liquid_name: StateName,
     state_names: tuple[StateName, ...],
@@ -2411,10 +2414,11 @@ def _nbegm_query_evaluator_targets(
     jump_read: str,
 ) -> tuple[tuple[FunctionName, ...], tuple[FunctionName, ...], list[FunctionName], int]:
     """Resolve source, case and threshold targets from the original declarations."""
+    schedules = registry.ordered_schedules(
+        functions=functions, budget_target=budget_target
+    )
     source_variables = unique_in_order(
-        schedule.variable
-        for schedule in registry.piecewise_affine_schedules
-        if schedule.variable != liquid_name
+        schedule.variable for schedule in schedules if schedule.variable != liquid_name
     )
     case_targets = unique_in_order(
         piece.predicate_name for piece in registry.piece_sets
@@ -2432,7 +2436,7 @@ def _nbegm_query_evaluator_targets(
     n_jumps = (
         sum(
             schedule_breakpoint.kind == "jump"
-            for schedule in registry.piecewise_affine_schedules
+            for schedule in schedules
             for schedule_breakpoint in schedule.breakpoints
         )
         if jump_read == "one_sided"

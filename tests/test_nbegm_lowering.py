@@ -54,13 +54,15 @@ def _covered_pool() -> dict[FunctionName, UserFunction]:
 def test_collect_records_the_piece_set_and_its_boundary() -> None:
     """A fully-covered split yields one `PieceSet` and registers its boundary."""
     registry = collect_nbegm_metadata(functions=frozendict(_covered_pool()))
-    assert registry.piece_sets == (
-        PieceSet(
-            output="oop",
-            predicate_name="medicaid_eligible",
-            when_func="oop_medicaid",
-            otherwise_func="oop_private",
-        ),
+    assert registry.piece_sets == frozenset(
+        {
+            PieceSet(
+                output="oop",
+                predicate_name="medicaid_eligible",
+                when_func="oop_medicaid",
+                otherwise_func="oop_private",
+            ),
+        }
     )
     assert set(registry.boundaries) == {"medicaid_eligible"}
 
@@ -114,6 +116,7 @@ def test_a_literal_case_threshold_is_bound_once_when_the_recipe_is_built() -> No
         {"eligible": literal_boundary, "oop_low": oop_low, "oop_high": oop_high}
     )
     recipe = build_nbegm_interval_recipe(
+        budget_target="resources",
         declarations=pool,
         functions=cast("EconFunctionsMapping", pool),
         liquid_name="assets",

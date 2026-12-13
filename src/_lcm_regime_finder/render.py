@@ -3,6 +3,8 @@ import json
 from fractions import Fraction
 from pathlib import Path
 
+from .core import LAYERS
+
 
 def _label(text):
     return str(text).replace('"', "'").replace('\n',' ').replace('`','').replace('<','(').replace('>',')')
@@ -79,7 +81,11 @@ def markdown(problem,report):
         if d['kind']=='RETAIN' and d.get('proposed_change')=='specialize function signatures and project boundary state':continue
         lines.append(f"- **{d['kind']}** at tick {d.get('at_age','n/a')}: {d.get('reason','')}. Proposed change: {d.get('proposed_change','')}.")
     lines += ['', 'Full per-atom liveness, retained-history witnesses, and specialized argument lists are in report.json.','', '## Claims and limits','']
-    for name,layer in report['layers'].items():
+    layers = report['layers']
+    for name in (*LAYERS, *sorted(layers.keys() - set(LAYERS))):
+        if name not in layers:
+            continue
+        layer = layers[name]
         lines.append(f"- **{name}: {layer['status']}** — {' '.join(layer.get('notes',[]))}")
     transport=report.get('generated_transport')
     if transport:lines += ['',f"Generated finite transport verification: **{transport['status']}**. See transport-check.json for the exact materialization scope."]

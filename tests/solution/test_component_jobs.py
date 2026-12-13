@@ -24,6 +24,7 @@ from _lcm.egm.upper_envelope._exact_affine import ffi
 from _lcm.engine import PERSISTED_FIELD_NAMES
 from _lcm.persistence.solution import _array_checksum
 from _lcm.simulation.current_iid_entry import SuppliedEntryFrames
+from _lcm.solution.component_fragments import read_fragment, write_fragment
 from _lcm.typing import FlatParams, InitialConditions, PytreeValue
 from lcm import InvariantBlockSchedule, Model
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
@@ -37,6 +38,46 @@ from tests.solution import test_block_major_lifetime as lifetime
 pytestmark = pytest.mark.coverage(backends=("cpu",), precisions="both")
 
 type CompleteCampaign = tuple[Path, Model, UserParams, SimulationResult]
+
+
+def test_fragment_publication_uses_plan_order(tmp_path: Path) -> None:
+    """The writer and reader agree even when both storage levels are reversed."""
+    path = tmp_path / "fragment.h5"
+    coordinates = ((0, "z"), (0, "a"), (1, "z"))
+    codes = (8, 3)
+    values = {
+        code: frozendict(
+            {
+                (step, regime): np.array([code, step, int(regime == "z")])
+                for step, regime in reversed(coordinates)
+            }
+        )
+        for code in reversed(codes)
+    }
+    write_fragment(
+        path=path,
+        header=frozendict(
+            {
+                "plan_sha256": "digest",
+                "plan_id": "id",
+                "job": 0,
+                "codes": list(codes),
+                "identity": {},
+                "execution": {},
+            }
+        ),
+        coordinates=coordinates,
+        values=frozendict(values),
+        panel=None,
+    )
+    fragment = read_fragment(path=path)
+    assert fragment.coordinates == coordinates
+    assert fragment.codes == codes
+    for code in codes:
+        for coordinate in coordinates:
+            np.testing.assert_array_equal(
+                fragment.values[code][coordinate], values[code][coordinate]
+            )
 
 
 def _model(*, enable_jit: bool = True) -> Model:

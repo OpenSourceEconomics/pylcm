@@ -391,3 +391,25 @@ def test_nested_callback_indices_are_stable_across_field_order() -> None:
             item = entries[str(index)]
             assert isinstance(item, Function)
             assert item.node.name == name
+
+
+def test_mapping_order_does_not_change_effective_programs() -> None:
+    source = _create_alternating()
+    expected = adapt_snapshot(source)
+    regimes = source["user_regimes"]
+    source["user_regimes"] = {"B": regimes["B"], "A": regimes["A"]}
+    assert adapt_snapshot(source) == expected
+
+
+def test_regime_ids_break_parallel_interval_ties() -> None:
+    source = _create_alternating()
+    source["regime_names_to_ids"] = {"A": 1, "B": 0}
+    source["reachability"]["fields"]["nodes"] = [
+        [period, name] for period in range(6) for name in ("A", "B")
+    ]
+    source["graph"]["fields"]["initial_nodes"] = [[0, "A"], [0, "B"]]
+    result = adapt_snapshot(source)
+    assert [row["id"] for row in result["programs"]] == ["B", "A"]
+    assert {
+        row["program"]: row["status"]["graph_lane"] for row in result["starts"]
+    } == {"A": 1, "B": 0}

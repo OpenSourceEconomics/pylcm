@@ -93,6 +93,19 @@ def _aligned_transfer(*, read: ValueRead) -> ResolvedValueTransfer:
     )
 
 
+def test_fold_declarations_ignore_regime_storage_order() -> None:
+    regimes = _model()._regimes
+    names = sorted(regimes, key=lambda name: regimes[name].regime_id)
+    expected = gated_edge_fold_value_reads(
+        regimes=frozendict({name: regimes[name] for name in names}), period=_PERIOD
+    )
+    actual = gated_edge_fold_value_reads(
+        regimes=frozendict({name: regimes[name] for name in reversed(names)}),
+        period=_PERIOD,
+    )
+    assert actual == expected
+
+
 def test_a_fold_declares_a_read_of_every_regime_it_evaluates() -> None:
     """A period's folds declare a read of exactly the regimes they evaluate on.
 

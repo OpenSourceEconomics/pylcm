@@ -3370,12 +3370,16 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
             budget_bytes=budget_bytes,
         )
         self._codes: tuple[int, ...] = ()
+        self._coordinates: tuple[tuple[int, RegimeName], ...] = ()
         self._datasets: dict[tuple[int, RegimeName], tuple[str, int]] = {}
         self._written_codes: list[int] = []
 
-    def prepare(self, *, codes: tuple[int, ...]) -> None:
-        """Record the codes in the order their blocks sit along the blocked axis."""
+    def prepare(
+        self, *, codes: tuple[int, ...], coordinates: tuple[tuple[int, RegimeName], ...]
+    ) -> None:
+        """Record the block axis and the time and regime layout for publication."""
         self._codes = codes
+        self._coordinates = coordinates
 
     def write_block(
         self,
@@ -3445,7 +3449,12 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         written: dict[tuple[int, RegimeName], jax.ShapeDtypeStruct] = {}
         with self._file.lock:
             handle = cast("h5py.File", self._file.handle)
-            for (period, regime), (address, _) in self._datasets.items():
+            if self._datasets.keys() != set(self._coordinates):
+                raise SolutionIntegrityError(
+                    "Blocked archive is missing solved values."
+                )
+            for period, regime in self._coordinates:
+                address, _ = self._datasets[period, regime]
                 array = np.asarray(handle[f"{_PAYLOAD_GROUP}/{address}/leaf_0000"][()])
                 identity: dict[str, JSONValue] = {
                     "kind": "value",

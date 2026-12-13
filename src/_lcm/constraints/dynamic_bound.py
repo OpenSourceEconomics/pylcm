@@ -203,7 +203,8 @@ def validate_declared_bounds(
     if coordinate_kind(ages) == "age":
         known_dtypes["age"] = ages.values.dtype
     specs = []
-    for name, constraint in normalized.items():
+    for name in user_regime.constraint_order:
+        constraint = normalized[name]
         recognized = _bound_surface(
             user_regime=user_regime,
             regime_name=regime_name,

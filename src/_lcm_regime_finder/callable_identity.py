@@ -521,11 +521,13 @@ class CaptureSession:
                         reverse.setdefault(value.get('capture_ref'), set()).add(owner)
                     else:
                         pending.extend(value.values())
-        invalid = deque(ref for ref, record in self.records.items() if record.get('capture_status') != 'COMPLETE')
+        # Bind each failure to a nearest invalid child, breaking simultaneous
+        # causes by stable capture references rather than traversal order.
+        invalid = deque(sorted(ref for ref, record in self.records.items() if record.get('capture_status') != 'COMPLETE'))
         notified = set(invalid)
         while invalid:
             child = invalid.popleft()
-            for owner in reverse.get(child, ()):
+            for owner in sorted(reverse.get(child, ())):
                 if owner in notified:
                     continue
                 notified.add(owner)

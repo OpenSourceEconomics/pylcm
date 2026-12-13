@@ -666,6 +666,27 @@ def _identity_law(entry, state):
     return False
 
 
+def _regime_labels(model, regimes):
+    """Use authored category codes or recover the original declaration sequence."""
+    category = model.keyword("regime_id_class")
+    if isinstance(category, Category) and set(category.members) == regimes.keys():
+        return category.members
+    # A legacy source can rename keys or bind several keys to one Regime.
+    # A literal's key nodes preserve the source positions even for aliases.
+    entry = next(item.value for item in model.node.keywords if item.arg == "regimes")
+    if isinstance(entry, ast.Name):
+        entry = model.scope.bindings.get(entry.id, entry)
+    if isinstance(entry, ast.Dict) and None not in entry.keys:
+        labels = tuple(model.scope.evaluate(key) for key in entry.keys)
+        if len(labels) == len(regimes) and set(labels) == regimes.keys():
+            return labels
+    by_position = {(regime.node.lineno, regime.node.col_offset): name
+                   for name, regime in regimes.items()}
+    if len(by_position) != len(regimes):
+        raise SourceAdapterError("Shared declaration positions require explicit regime IDs")
+    return tuple(by_position[position] for position in sorted(by_position))
+
+
 def adapt_source(source_path, config=None, *, reads=None):
     """Derive one conservative finder input from original pylcm source.
 
@@ -721,11 +742,18 @@ def adapt_source(source_path, config=None, *, reads=None):
                 nxt = (age_list[i+1], target)
                 if nxt not in source_nodes: source_nodes.add(nxt); todo.append(nxt)
     overlapping = any(sum((tick, name) in source_nodes for name in regimes)>1 for tick in age_list)
-    # Assign stable IDs when importing source without runtime regime IDs.
-    modes = {name:i for i,name in enumerate(sorted(regimes))} if overlapping else {}
+    regime_ids = {name: i for i, name in enumerate(_regime_labels(model, regimes))}
+    modes = regime_ids if overlapping else {}
+    admitted = {name: [] for name in regimes}
+    for tick, name in sorted(source_nodes):
+        admitted[name].append(tick)
+    schedule = sorted((ticks[0] if ticks else age_list[-1]+1, regime_ids[name], name)
+                      for name, ticks in admitted.items())
+    rank = {name: index for index, (_, _, name) in enumerate(schedule)}
     states, actions, programs = {}, {}, []
     external_parameters = {}
-    for name, declaration in regimes.items():
+    for _, _, name in schedule:
+        declaration = regimes[name]
         _validate_declaration(declaration)
         state_entries = declaration.keyword("states", {})
         action_entries = declaration.keyword("actions", {})
@@ -742,7 +770,7 @@ def adapt_source(source_path, config=None, *, reads=None):
                     if old != new: raise SourceAdapterError(f"Different original grids for {coordinate} require per-program domains")
                 target[coordinate] = info
         analysis = CallbackAnalysis(module, functions, state_entries, action_entries, divisor)
-        ticks = sorted(t for t, n in source_nodes if n == name)
+        ticks = admitted[name]
         if not ticks: continue
         when = f"age in {ticks!r}"
         if overlapping: when += f" and source_mode == {modes[name]}"
@@ -750,9 +778,13 @@ def adapt_source(source_path, config=None, *, reads=None):
                            for c in edge_rows[name].values() for t in ticks)
         reward = analysis.opaque(functions.get("utility"))
         rows = []
-        for target, condition in edge_rows[name].items():
+        targets = edge_rows[name]
+        for _, target in sorted((rank.get(key, len(rank)), key) for key in targets):
+            condition = targets[target]
             valid = [t for t in ticks if _in_range(condition,t/divisor,age_list[0]/divisor)]
             if not valid: continue
+            if target not in regimes:
+                raise SourceAdapterError(f"Unknown source target {target}")
             updates = {}
             for coordinate in regimes[target].keyword("states", {}):
                 entry = transitions.get(coordinate)
@@ -815,7 +847,7 @@ def adapt_source(source_path, config=None, *, reads=None):
               "external_parameters": sorted(external_parameters),
               "programs": programs, "external_report_tags": tags,
               "starts": [{"age":t,"program":n,**({"status":{"source_mode":modes[n]}} if overlapping else {})}
-                         for t,n in sorted({(int(Fraction(str(a))*divisor),n) for a,n in starts})],
+                         for t,_,n in sorted({(int(Fraction(str(a))*divisor),regime_ids[n],n) for a,n in starts})],
               "source_adapter": {"kind":"pylcm_ast", "status":"SUPPORTED_STATIC",
                 "execution_status":"STRUCTURAL_SOURCE_TRANSLATION_EXECUTED",
                 "native_model_execution":"NOT_RUN", "constructor":constructor,

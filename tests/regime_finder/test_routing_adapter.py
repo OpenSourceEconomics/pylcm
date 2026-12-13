@@ -153,3 +153,24 @@ def test_foerster_fixture_records_current_and_original_bytes() -> None:
         1,
         original_hash,
     )
+
+
+def test_mapping_order_asymmetric_api_cannot_prove_retention(tmp_path: Path) -> None:
+    config = json.loads(MANIFEST.read_text())
+    source = MANIFEST.parent / config["source"]
+    first = analyze_routing_manifest(MANIFEST)["candidate_checks"][0]
+    left, right = first["legs"]
+    api = tmp_path / "guard.py"
+    for fallback in first["fallback_regimes"]:
+        api.write_text(
+            f"def {config['api_guard']}(edge):\n"
+            f"    if edge.legs[{left!r}].solve_fallback.regime == "
+            f"edge.legs[{right!r}].solve_fallback.regime == {fallback!r}:\n"
+            "        raise ModelInitializationError('one direction rejected')\n"
+        )
+        check = analyze_routing_source(source, api, config)["candidate_checks"][0]
+        assert check["decision"] == "UNRESOLVED"
+        assert {
+            check["implementation_admission"]["status"],
+            check["reverse_implementation_admission"]["status"],
+        } == {"REJECTED", "ACCEPTED"}

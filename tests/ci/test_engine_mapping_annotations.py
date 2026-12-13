@@ -86,6 +86,12 @@ COUNTED = (
         id="collections-abc-attribute",
     ),
     pytest.param(
+        "import collections as c\nx: c.abc.Mapping[str, int]\n"
+        "y: 'c.abc.MutableMapping[str, int]'",
+        (2, 3),
+        id="collections-root-alias",
+    ),
+    pytest.param(
         "import typing\nx: typing.MutableMapping[str, int]\n", (2,), id="typing"
     ),
     pytest.param(
@@ -130,6 +136,14 @@ COUNTED = (
 )
 
 NOT_COUNTED = (
+    pytest.param(
+        "import unrelated as c\nx: c.abc.Mapping[str, int]",
+        id="unrelated-abc-attribute",
+    ),
+    pytest.param(
+        "import collections as c\nok = isinstance(value, c.abc.Mapping)",
+        id="collections-alias-runtime-check",
+    ),
     pytest.param(
         IMPORT + "from typing import ParamSpec, Annotated as Marked, Literal as Tag\n"
         "P = ParamSpec('P', default=[Tag['Mapping'], "
@@ -223,6 +237,9 @@ def test_checks_every_engine_file(
         ("from typing import Mapping as Table\n", "Table"),
         ("import typing as tp\n", "tp.Mapping"),
         ("import collections.abc as abc\n", "abc.Mapping"),
+        ("import collections as c\n", "c.abc.Mapping"),
+        ("import collections as c\n", "c.abc.MutableMapping"),
+        ("from collections import abc as a\n", "a.MutableMapping"),
     ],
 )
 @pytest.mark.parametrize(
