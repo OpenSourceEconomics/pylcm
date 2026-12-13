@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from copy import deepcopy
 
+import pytest
+
 from _lcm_regime_finder import find_regimes, verify_certificate
 from _lcm_regime_finder.model_adapter import adapt_snapshot
 from _lcm_regime_finder.facts import Record
@@ -401,9 +403,18 @@ def test_mapping_order_does_not_change_effective_programs() -> None:
     assert adapt_snapshot(source) == expected
 
 
-def test_regime_ids_break_parallel_interval_ties() -> None:
+@pytest.mark.parametrize("native", [False, True])
+def test_regime_ids_break_parallel_interval_ties(*, native: bool) -> None:
     source = _create_alternating()
-    source["regime_names_to_ids"] = {"A": 1, "B": 0}
+    ids = {"A": 1, "B": 0}
+    source["regime_names_to_ids"] = (
+        {
+            key: {"kind": "array", "shape": [], "dtype": "int32", "values": value}
+            for key, value in ids.items()
+        }
+        if native
+        else ids
+    )
     source["reachability"]["fields"]["nodes"] = [
         [period, name] for period in range(6) for name in ("A", "B")
     ]

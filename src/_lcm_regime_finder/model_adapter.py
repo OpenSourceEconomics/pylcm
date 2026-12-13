@@ -522,6 +522,9 @@ def adapt_snapshot(snapshot: Record, *, name: str = "Constructed pylcm model") -
     if ids is None:
         labels = unique_in_order(regime for _, regime in rational)
         ids = {label: index for index, label in enumerate(labels)}
+    elif isinstance(ids, dict):
+        # Native categorical codes are captured as scalar int32 arrays.
+        ids = {key: plain(ids.get(key)) for key in nodes}
     if (not isinstance(ids, dict) or any(type(ids.get(key)) is not int for key in nodes)
             or len({ids[key] for key in nodes}) != len(nodes)):
         raise ModelAdapterError("Effective nodes require distinct integer regime IDs")
