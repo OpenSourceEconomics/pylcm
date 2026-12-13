@@ -407,13 +407,13 @@ def _joint_function(
     # start with `_`, which no state, action, function or parameter may, so no
     # economic name can capture them; `_lcm_law_arguments` binds each public
     # field to its argument for parameter discovery and renaming.
-    law_arguments = {
-        field: argument
-        for field, argument in _LAW_ARGUMENTS.items()
-        if getattr(process, field) is None
-    }
+    law_arguments = {}
     arguments = dict.fromkeys(names, "ContinuousState")
-    arguments.update(dict.fromkeys(law_arguments.values(), "FloatND"))
+    for field in ("mean", "cov"):
+        if getattr(process, field) is None:
+            argument = _LAW_ARGUMENTS[field]
+            law_arguments[field] = argument
+            arguments[argument] = "FloatND"
 
     # The DAG publishes the precise scalar-coordinate signature on this variadic body.
     @no_type_check

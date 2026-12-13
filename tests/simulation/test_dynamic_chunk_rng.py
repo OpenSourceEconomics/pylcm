@@ -48,7 +48,7 @@ def test_budgeted_chunk_windows_share_one_profile_and_preserve_every_key(
                 expected[f"key_{name}"] = padded[start : start + width]
             actual_carry, actual = generate_simulation_keys(
                 key=key,
-                names=["health", "shock"],
+                names=("health", "shock"),
                 n_initial_states=9,
                 original_n_agents=original,
                 agent_slice=slice(start, start + width),
@@ -76,7 +76,7 @@ def test_dynamic_rng_windows_refuse_clamping_or_striding(window: slice) -> None:
     with pytest.raises(ExecutionPlanningError, match="window"):
         generate_simulation_keys(
             key=key,
-            names=["health"],
+            names=("health",),
             n_initial_states=9,
             original_n_agents=7,
             agent_slice=window,

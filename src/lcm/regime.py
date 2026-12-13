@@ -127,8 +127,8 @@ class RegimeReplacement(_SlotsBesideFunctions, total=False):
 def _declaration_order[V](
     *, slot: Mapping[str, V], order: tuple[str, ...]
 ) -> tuple[str, ...]:
-    """Capture authored names or validate the layout retained with a frozen slot."""
-    if not order or not isinstance(slot, frozendict):
+    """Use an explicit layout on any mapping, or capture a fresh declaration."""
+    if not order:
         return tuple(slot)  # noqa: MOR002 - public declaration boundary
     if len(order) != len(slot) or set(order) != slot.keys():
         raise RegimeInitializationError(
@@ -985,6 +985,11 @@ class Regime:
 
     def replace(self, **kwargs: Unpack[RegimeReplacement]) -> Regime:
         """Replace the attributes of the regime.
+
+        A new states, actions or constraints mapping declares a new order unless
+        a nonempty layout is supplied alongside it. Direct `dataclasses.replace`
+        inherits the previous layout. When changing keys, use this method or
+        pass the corresponding order to `dataclasses.replace` as well.
 
         Replacing a slot that carries a `CollectiveUtility` replaces the
         declaration itself, and the members are derived again from what the

@@ -60,9 +60,15 @@ def ensure_containers_are_immutable[K, V](
 
 def freeze_json(value: _Items[str, JSONValue]) -> frozendict[str, FrozenJSONValue]:
     """Snapshot a decoded JSON object, including nested arrays and objects."""
-    return cast(
-        "frozendict[str, FrozenJSONValue]", ensure_containers_are_immutable(value)
-    )
+    return frozendict((key, _freeze_json_value(child)) for key, child in value.items())
+
+
+def _freeze_json_value(value: JSONValue) -> FrozenJSONValue:
+    if value is None or isinstance(value, str | int | float):
+        return value
+    if isinstance(value, _Items):
+        return freeze_json(value)
+    return tuple(_freeze_json_value(child) for child in value)
 
 
 def by_position[Item](

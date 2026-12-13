@@ -499,10 +499,10 @@ def test_rowed_keys_are_the_full_population_keys_of_those_rows() -> None:
 
     key = jax.random.key(3)
     rows = np.asarray([9, 0, 4, 4], dtype=np.int32)
-    _, full = generate_simulation_keys(key=key, names=["x"], n_initial_states=11)
+    _, full = generate_simulation_keys(key=key, names=("x",), n_initial_states=11)
     _, rowed = generate_simulation_keys(
         key=key,
-        names=["x"],
+        names=("x",),
         n_initial_states=11,
         agent_slice=AgentRows(rows=rows),
     )

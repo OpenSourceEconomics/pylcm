@@ -39,9 +39,12 @@ def normalize_conditions(
     conditions: dict[ActionName, frozenset[DiscreteGridValue]] = {}
     for name, values in active_when.items():
         listed = values if isinstance(values, Sequence | AbstractSet) else (values,)
-        normalized = frozenset(_as_python_number(value) for value in listed)
-        if any(isinstance(value, float) for value in normalized):
-            normalized = frozenset(float(value) for value in normalized)
+        numbers = tuple(_as_python_number(value) for value in listed)
+        normalized = (
+            frozenset(float(value) for value in numbers)
+            if any(isinstance(value, float) for value in numbers)
+            else frozenset(numbers)
+        )
         if not normalized:
             raise GridInitializationError(
                 f"The condition on {name!r} lists no value, so the action would "

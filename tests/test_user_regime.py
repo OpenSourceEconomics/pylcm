@@ -1064,6 +1064,57 @@ def _a_guard(a_action: ContinuousAction) -> BoolND:
     return a_action >= 0
 
 
+def test_explicit_layouts_override_slot_traversal() -> None:
+    """An explicit layout applies to a plain dict as well as a frozen one."""
+    actions = {"a_action": CONSUMPTION_GRID, "z_action": CONSUMPTION_GRID}
+    states = {"a_state": WEALTH_GRID, "z_state": WEALTH_GRID}
+    constraints = {"a_guard": _a_guard, "z_guard": _z_guard}
+    regime = UserRegime(
+        functions={"utility": _layout_utility},
+        states=states,
+        state_order=("z_state", "a_state"),
+        actions=actions,
+        action_order=("z_action", "a_action"),
+        constraints=constraints,
+        constraint_order=("z_guard", "a_guard"),
+    )
+    for declared in (
+        regime,
+        regime.replace(actions=actions, action_order=("z_action", "a_action")),
+        dataclasses.replace(regime, states=states, constraints=constraints),
+    ):
+        assert declared.state_order == ("z_state", "a_state")
+        assert declared.action_order == ("z_action", "a_action")
+        assert declared.constraint_order == ("z_guard", "a_guard")
+
+
+@pytest.mark.parametrize("order", [("missing",), ("a_action", "a_action")])
+def test_explicit_layout_rejects_mismatched_names(*, order: tuple[str, ...]) -> None:
+    """Validation runs before a mapping can hide an invalid declaration."""
+    with pytest.raises(RegimeInitializationError, match="each slot entry exactly once"):
+        UserRegime(
+            functions={"utility": _layout_utility},
+            actions={"a_action": CONSUMPTION_GRID, "z_action": CONSUMPTION_GRID},
+            action_order=order,
+        )
+
+
+def test_changing_slot_names_requires_a_new_layout() -> None:
+    """Direct dataclass replacement inherits an order unless explicitly changed."""
+    regime = UserRegime(
+        functions={"utility": _layout_utility},
+        actions={"a_action": CONSUMPTION_GRID},
+    )
+    actions = {"z_action": CONSUMPTION_GRID, "a_action": CONSUMPTION_GRID}
+    with pytest.raises(RegimeInitializationError, match="each slot entry exactly once"):
+        dataclasses.replace(regime, actions=actions)
+    public = regime.replace(actions=actions)
+    explicit = dataclasses.replace(
+        regime, actions=actions, action_order=("z_action", "a_action")
+    )
+    assert public.action_order == explicit.action_order == ("z_action", "a_action")
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_regime_replacement_preserves_unchanged_layouts(*, reverse: bool) -> None:
     """Only a newly supplied slot takes its order from a new declaration."""

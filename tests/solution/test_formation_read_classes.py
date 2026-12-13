@@ -341,6 +341,7 @@ def _model(
     if lasting_match:
         regimes["couple_terminal"] = replace(
             regimes["couple_terminal"],
+            state_order=(*regimes["couple"].state_order, "last_match"),
             states={
                 **regimes["couple"].states,
                 "last_match": LinSpacedGrid(start=-1.0, stop=1.0, n_points=2),

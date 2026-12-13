@@ -69,12 +69,18 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
     pieces = _expand(ir=ir, name=utility, sign=1)
     # merge pieces over the same scope
     groups: dict[frozenset[VarName], list[_Piece]] = {}
+    scopes: list[frozenset[VarName]] = []
     for p in pieces:
-        groups.setdefault(_piece_scope(ir=ir, piece=p), []).append(p)
+        scope = _piece_scope(ir=ir, piece=p)
+        if scope not in groups:
+            scopes.append(scope)
+            groups[scope] = []
+        groups[scope].append(p)
     new_factors: list[Factor] = []
     labels: list[str] = []
     counts: dict[FunctionName, int] = {}
-    for i, (scope, group) in enumerate(groups.items()):  # noqa: MOR004 - local grouping; keys in the order of the utility's terms
+    for i, scope in enumerate(scopes):
+        group = groups[scope]
         functions: list[tuple[FactorFunction, int]] = []
         names = []
         for p in group:

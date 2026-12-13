@@ -120,8 +120,8 @@ class _ConditionalActionPin:
     """The mask `conditions hold | action == inactive node`, read by name.
 
     Every field is a plain number, string or immutable container, so the model's
-    durable fingerprint covers the mask completely; it reads `active_when` by key,
-    so the order the conditions were written in does not reach it. A shipped
+    durable fingerprint covers the mask completely. Conditions follow the
+    action axes regardless of the order the conditions were written in. A shipped
     callable dataclass is how the fingerprint admits engine-built callables; a
     closure defined in this package is wrapped by beartype, which the fingerprint
     refuses.
@@ -130,10 +130,8 @@ class _ConditionalActionPin:
     action_name: ActionName
     """Name of the conditional action."""
 
-    condition_names: tuple[ActionName, ...]
-    """Condition inputs in action axis order."""
-    active_when: frozendict[ActionName, frozenset[DiscreteGridValue]]
-    """Mapping of discrete action names to the values that activate the action."""
+    conditions: tuple[tuple[ActionName, frozenset[DiscreteGridValue]], ...]
+    """Discrete action names and their activating values in action axis order."""
 
     inactive_node: float
     """The inactive node as the grid generates it at the model's build precision."""
@@ -148,10 +146,14 @@ class _ConditionalActionPin:
             self, "__qualname__", f"conditional_action_{self.action_name}"
         )
 
+    @property
+    def condition_names(self) -> tuple[ActionName, ...]:
+        """Argument names for the pin's keyword-only signature."""
+        return tuple(name for name, _ in self.conditions)
+
     def __call__(self, **actions: FloatND | IntND) -> BoolND:
         active = jnp.asarray(True)  # noqa: FBT003
-        for name in self.condition_names:
-            values = self.active_when[name]
+        for name, values in self.conditions:
             matches = jnp.asarray(False)  # noqa: FBT003
             for listed in values:
                 matches = matches | (actions[name] == listed)
@@ -216,10 +218,11 @@ def _create_pin(
     """
     pin = _ConditionalActionPin(
         action_name=action_name,
-        condition_names=tuple(
-            name for name in action_order if name in action.active_when
+        conditions=tuple(
+            (name, action.active_when[name])
+            for name in action_order
+            if name in action.active_when
         ),
-        active_when=action.active_when,
         inactive_node=float(nodes[action.inactive_index]),
         node_dtype=str(nodes.dtype),
     )

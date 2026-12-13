@@ -7,7 +7,6 @@ from typing import cast
 import jax
 import jax.numpy as jnp
 import numpy as np
-from dags.tree import qname_from_tree_path
 
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.published_policy import NNBEGMSimPolicy
@@ -43,6 +42,7 @@ from _lcm.simulation.shock_paths import (
     parse_supplied_shock_argument,
     supplied_shock_argument_names,
 )
+from _lcm.simulation.transitions import transition_lottery_names
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import CompilationWave, _states_for_period
 from _lcm.solution.host_values import DeclaredValues
@@ -780,12 +780,7 @@ def _stochastic_keys(
     *, regime: Regime, key: jax.ShapeDtypeStruct
 ) -> frozendict[str, jax.ShapeDtypeStruct]:
     """Use the same canonical stochastic transition key names as runtime."""
-    names = sorted(
-        qname_from_tree_path((target, name))
-        for target, bundle in regime.simulation.transitions.items()
-        for name in bundle
-        if regime.simulation.transition_plans[target].is_lottery(name)
-    )
+    names = transition_lottery_names(regime)
     return frozendict({f"key_{name}": key for name in names})
 
 

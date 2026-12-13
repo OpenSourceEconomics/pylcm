@@ -13,6 +13,7 @@ by regime id, then by each regime's member order.
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import jax.numpy as jnp
 import numpy as np
@@ -21,6 +22,7 @@ import pytest
 
 from _lcm.engine import StateActionSpace
 from _lcm.regime_building.processing import _route_target_regime_names
+from _lcm.simulation import transitions
 from _lcm.solution.nbegm import _discrete_actions_of
 from _lcm.typing import EconFunctionArg
 from lcm import (
@@ -656,6 +658,34 @@ def _three_markov_laws_model(*, law_order: tuple[str, ...]) -> Model:
         initial_nodes={0: "source"},
         edges={"source": {"target": 0}},
     )
+
+
+def test_draw_addresses_follow_the_target_lottery_axes() -> None:
+    """Replay binds named draws by the lottery plan even for permuted laws."""
+    model = _three_markov_laws_model(law_order=("b", "g", "a"))
+    plan = model._regimes["source"].simulation.transition_plans["target"]
+    assert plan.lottery_order == ("next_g", "next_a", "next_b")
+    with patch.object(
+        transitions,
+        "transition_random_addresses",
+        wraps=transitions.transition_random_addresses,
+    ) as addresses:
+        model.simulate(
+            params={"source": {"koopmans_aggregator": {"discount_factor": 0.95}}},
+            initial_conditions={
+                "age": jnp.array([0]),
+                "regime_id": jnp.array([_JointRegimeId.source]),
+            },
+            seed=23,
+            log_level="off",
+        )
+    assert addresses.call_count
+    for call in addresses.call_args_list:
+        assert call.kwargs["names"] == (
+            "target__next_g",
+            "target__next_a",
+            "target__next_b",
+        )
 
 
 def test_written_order_of_markov_laws_changes_no_bit() -> None:

@@ -102,7 +102,7 @@ def _create_simulation_key(
 def generate_simulation_keys(
     *,
     key: PRNGKeyND,
-    names: list[str],
+    names: tuple[str, ...],
     n_initial_states: int,
     agent_slice: slice | AgentRows | None = None,
     original_n_agents: int | None = None,
@@ -128,7 +128,7 @@ def generate_simulation_keys(
         for name in names
     )
     static_arguments = {
-        "names": tuple(names),
+        "names": names,
         "n_initial_states": n_initial_states,
         "original_n_agents": real,
         "partitionable": jax.config.jax_threefry_partitionable,

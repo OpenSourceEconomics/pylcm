@@ -211,14 +211,14 @@ def test_cached_ordinary_keys_follow_current_threefry_partition_mode() -> None:
         with jax.threefry_partitionable(partitionable):
             expected_carry, expected = generate_simulation_keys(
                 key=key,
-                names=["taste_shock"],
+                names=("taste_shock",),
                 n_initial_states=8,
                 agent_slice=slice(4, 8),
                 original_n_agents=7,
             )
             actual_carry, actual = generate_simulation_keys(
                 key=key,
-                names=["taste_shock"],
+                names=("taste_shock",),
                 n_initial_states=8,
                 agent_slice=slice(4, 8),
                 original_n_agents=7,

@@ -64,7 +64,6 @@ from _lcm.simulation.entry_allocations import _pad_initial_leaf
 from _lcm.simulation.forward_program_profiles import (
     ForwardProgramProfile,
     _profile_program,
-    _stochastic_keys,
     profile_forward_unit,
 )
 from _lcm.simulation.gated_routing import (
@@ -103,6 +102,7 @@ from _lcm.simulation.transitions import (
     _draw_random_regime_ids_from_scalars,
     _update_regime_ids,
     drawn_code_checks,
+    transition_lottery_names,
     transition_random_addresses,
 )
 from _lcm.simulation.value_placement import simulation_value_sharding
@@ -698,10 +698,7 @@ def _profile_next_agents(
     jax.ShapeDtypeStruct,
 ]:
     """Advance state, membership and ordinary-key metadata in actual dispatch order."""
-    stochastic_names = tuple(
-        binding.removeprefix("key_")
-        for binding in _stochastic_keys(regime=regime, key=key)
-    )
+    stochastic_names = transition_lottery_names(regime)
     _profile_keys(
         inventory=inventory,
         key=key,

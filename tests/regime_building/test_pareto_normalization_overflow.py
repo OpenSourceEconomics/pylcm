@@ -24,12 +24,12 @@ def _working_float_max() -> float:
 
 
 def _normalized(
-    *, declared: dict[str, float], members: tuple[str, ...] = ("f", "m")
+    *, declared: dict[str, float], member_order: tuple[str, ...] = ("f", "m")
 ) -> dict[str, float]:
     """Compute the normalized share of each member in `declared`."""
     built = build_pareto_weights(
         objective=ParetoObjective(weights=dict(declared)),
-        members=members,
+        members=member_order,
         state_names=frozenset(),
     )
     return {name: float(share) for name, share in built.compute().items()}
@@ -92,7 +92,7 @@ def test_equal_weights_at_the_format_maximum_share_evenly_at_any_household_size(
     """
     names = [f"s{index}" for index in range(n_members)]
     weights = _normalized(
-        declared=dict.fromkeys(names, _working_float_max()), members=tuple(names)
+        declared=dict.fromkeys(names, _working_float_max()), member_order=tuple(names)
     )
 
     aaae(
@@ -114,12 +114,12 @@ def test_relabelling_the_household_leaves_every_share_untouched(
     maximum = _working_float_max()
     declared = {"f": maximum, "m": maximum / 2, "k": maximum / 4}
     members = ("f", "m", "k")
-    expected = _normalized(declared=declared, members=members)
+    expected = _normalized(declared=declared, member_order=members)
 
     permuted_names = tuple(members[index] for index in order)
     changed = {name: declared[name] for name in permuted_names}
-    reordered = _normalized(declared=changed, members=members)
-    permuted = _normalized(declared=changed, members=permuted_names)
+    reordered = _normalized(declared=changed, member_order=members)
+    permuted = _normalized(declared=changed, member_order=permuted_names)
 
     assert reordered == expected
     aaae(

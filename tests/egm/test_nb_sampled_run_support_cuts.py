@@ -183,7 +183,9 @@ def excluded_cores() -> dict[str, nb._NBEGMContinuousCore | nb._NBEGMCaseCore]:
     base = _model(kind="continuous_kink", callable_floor=False)
     child = base.user_regimes["child"]
     child = replace(
-        child, constraints={**child.constraints, "eligible": ref("liquid") >= 1.0}
+        child,
+        constraint_order=(*child.constraint_order, "eligible"),
+        constraints={**child.constraints, "eligible": ref("liquid") >= 1.0},
     )
     boundary_model = Model(
         regimes={**base.user_regimes, "child": child},

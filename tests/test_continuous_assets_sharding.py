@@ -1111,8 +1111,7 @@ def _renamed_public_model(*, original: Model) -> Model:
             },
         )
     terminal = original.user_regimes["terminal"]
-    regimes["terminal"] = dataclasses.replace(
-        terminal,
+    regimes["terminal"] = terminal.replace(
         states={},
         functions=_renamed_functions(regime=terminal),
     )

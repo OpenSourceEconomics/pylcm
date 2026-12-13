@@ -257,6 +257,7 @@ def _renegotiating_couples(*, grid_m: type[_Binary | _Three]) -> Model:
     for name, grid in (("couple_u", _Three), ("couple_m", grid_m)):
         regimes[name] = replace(
             couple,
+            state_order=(*couple.state_order, "theta"),
             states={**couple.states, "theta": DiscreteGrid(grid)},
             functions={
                 "utility": CollectiveUtility(

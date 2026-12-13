@@ -462,6 +462,7 @@ def test_supplied_shock_keeps_unnamed_seeded_draws() -> None:
             "dead": base.user_regimes["dead"],
             "alive": dataclasses.replace(
                 alive,
+                state_order=(*alive.state_order, "noise"),
                 states=dict(alive.states)
                 | {
                     "noise": NormalIIDProcess(

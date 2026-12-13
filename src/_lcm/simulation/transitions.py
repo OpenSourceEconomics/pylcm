@@ -353,6 +353,18 @@ def create_regime_state_action_space(
     return base.replace(states=frozendict(states_for_state_action_space))
 
 
+def transition_lottery_names(regime: Regime) -> tuple[str, ...]:
+    """Bind replay and profiling keys by target ID, then lottery axis."""
+    simulation = regime.simulation
+    return tuple(
+        qname_from_tree_path((target, name))
+        for target in simulation.reachability.regime_names_by_id
+        if target in simulation.transitions
+        for name in simulation.transition_plans[target].lottery_order
+        if name in simulation.transitions[target]
+    )
+
+
 def calculate_next_states(
     *,
     current_shocks: frozendict[str, FloatND | IntND] = frozendict({}),
@@ -404,15 +416,7 @@ def calculate_next_states(
         entries for other agents are left untouched.
 
     """
-    transition_plans = regime.simulation.transition_plans
-    # Sorted to fix a downstream-ordering bug when the nested iteration
-    # yields names in a non-deterministic order.
-    stochastic_next_function_names = sorted(
-        qname_from_tree_path((target_regime_name, transition_name))
-        for target_regime_name, bundle in (regime.simulation.transitions.items())
-        for transition_name in bundle
-        if transition_plans[target_regime_name].is_lottery(transition_name)
-    )
+    stochastic_next_function_names = transition_lottery_names(regime)
 
     key, stochastic_variables_keys = generate_simulation_keys(
         key=key,
@@ -423,7 +427,7 @@ def calculate_next_states(
         memory=memory,
         period=period + 1,
         addresses=transition_random_addresses(
-            regime=regime, regimes=regimes, names=tuple(stochastic_next_function_names)
+            regime=regime, regimes=regimes, names=stochastic_next_function_names
         ),
     )
 
@@ -642,7 +646,7 @@ def calculate_next_regime_membership(
 
     key, regime_transition_key = generate_simulation_keys(
         key=key,
-        names=["regime_transition"],
+        names=("regime_transition",),
         n_initial_states=n_agents,
         agent_slice=agent_slice,
         original_n_agents=original_n_agents,
