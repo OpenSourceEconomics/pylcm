@@ -784,12 +784,12 @@ def _edge_reference_regimes_for_targets(
 ) -> tuple[RegimeName, ...]:
     """Return only edge references read by targets reachable this period."""
     law = context.laws[context.regime_name]
-    references: list[RegimeName] = []
+    references: set[RegimeName] = set()
     for target in target_regimes:
         edge = law.gated_edges.get(target)
         if edge is not None:
-            references.extend(edge.reference_regimes(phases=("solve",)))
-    return tuple(dict.fromkeys(references))
+            references.update(edge.reference_regimes(phases=("solve",)))
+    return tuple(name for name in context.regime_names_by_id if name in references)
 
 
 def _value_reads(

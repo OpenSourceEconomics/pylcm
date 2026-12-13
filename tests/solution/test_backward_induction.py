@@ -131,6 +131,7 @@ class MockSolutionPhase:
 def _single_regime_reachability(*, n_periods: int) -> PhaseReachability:
     """The regime graph of a model whose only regime is `default`."""
     return PhaseReachability(
+        regime_names_by_id=("default",),
         n_steps=n_periods,
         active_regimes_by_period=tuple(
             frozenset({"default"}) for _period in range(n_periods)

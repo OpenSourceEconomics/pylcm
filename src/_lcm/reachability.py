@@ -61,6 +61,7 @@ class PhaseReachability:
     """
 
     n_steps: int
+    regime_names_by_id: tuple[RegimeName, ...]
     active_regimes_by_period: tuple[frozenset[RegimeName], ...]
     candidate_targets_by_source: frozendict[RegimeName, tuple[RegimeName, ...]]
     targets_by_period: tuple[frozendict[RegimeName, tuple[RegimeName, ...]], ...]
@@ -253,6 +254,7 @@ def build_phase_reachability(
         target_maps.append(frozendict(period_targets))
 
     return PhaseReachability(
+        regime_names_by_id=regime_names_by_id,
         n_steps=n_steps,
         active_regimes_by_period=active_by_period,
         candidate_targets_by_source=candidates,

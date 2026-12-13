@@ -109,6 +109,7 @@ def test_get_next_state_function_with_simulate_target() -> None:
         functions=functions,  # ty: ignore[invalid-argument-type]
         all_grids=all_grids,
         transition_plans=_build_transition_plans(
+            carried_order=frozendict({"mock": ("a",)}),
             source_regime_name="source",
             transitions=transitions,  # ty: ignore[invalid-argument-type]
             processed_functions=functions,

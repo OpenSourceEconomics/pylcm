@@ -15,6 +15,7 @@ from typing import Protocol, TypeVar, cast, overload, runtime_checkable
 from _lcm.params.mapping_leaf import LeafEntry
 from _lcm.typing import JaxDict
 from lcm.params import UserMappingLeaf, UserSequenceLeaf
+from lcm.phased import Phased
 from lcm.typing import ScalarInt
 
 T = TypeVar("T")
@@ -159,13 +160,22 @@ def _make_immutable(value: _ContainerValue) -> _ContainerValue:
     """
     if isinstance(value, (UserMappingLeaf, UserSequenceLeaf)):
         return value  # already immutable by construction
+    if isinstance(value, Phased):
+        solve = _make_immutable(value.solve)
+        simulate = (
+            solve if value.simulate is value.solve else _make_immutable(value.simulate)
+        )
+        return (
+            value
+            if solve is value.solve and simulate is value.simulate
+            else Phased(solve=solve, simulate=simulate)
+        )
     if isinstance(value, Mapping):
         children = {key: _make_immutable(child) for key, child in value.items()}
-        if isinstance(value, frozendict) and all(
+        unchanged = isinstance(value, frozendict) and all(
             child is value[key] for key, child in children.items()
-        ):
-            return value
-        return frozendict(children)
+        )
+        return value if unchanged else frozendict(children)
     if type(value) is tuple or isinstance(value, list):
         items = tuple(_make_immutable(child) for child in value)
         return (

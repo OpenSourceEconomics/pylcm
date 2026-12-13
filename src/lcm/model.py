@@ -1562,7 +1562,7 @@ class Model:
             model_slots=model_slots,
             output_only_functions=output_only_functions,
         )
-        merged_regimes, post_decision_shocks = lower_post_decision_shocks(
+        merged_regimes, post_decision_shocks, shock_order = lower_post_decision_shocks(
             regimes=merged_regimes, laws=laws, groups=frozendict(shocks)
         )
         # A user function reads the period of the step the engine runs.
@@ -1666,6 +1666,9 @@ class Model:
             active_periods_by_regime=schedules.context_periods_by_regime,
             visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             discrete_names=discrete_names,
+        )
+        state_orders = frozendict(
+            {name: regime.state_order for name, regime in pruned_regimes.items()}
         )
         pruned_regimes, post_decision_states = split_post_decision_states(
             user_regimes=pruned_regimes,
@@ -1847,6 +1850,19 @@ class Model:
                 declared_transitions=prepared_graph.declarations,
             ),
             declared_edge_vocabulary=declared_edge_vocabulary,
+            post_decision_order=frozendict(
+                {
+                    name: (
+                        *(
+                            state
+                            for state in state_orders[name]
+                            if state in post_decision_states.get(name, {})
+                        ),
+                        *shock_order.get(name, ()),
+                    )
+                    for name in post_decision_shock_processes
+                }
+            ),
             post_decision_shocks=post_decision_shock_processes,
             # The pruning candidates combine state and action names. Only the
             # model state slot establishes a state's diagnostic provenance.

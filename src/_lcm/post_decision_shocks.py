@@ -22,6 +22,7 @@ from _lcm.processes import _IIDProcess
 from _lcm.regime_building.broadcast import root_functions
 from _lcm.regime_law import RegimeLaws
 from _lcm.typing import PRNGKeyND
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ModelInitializationError
 from lcm.phased import Phased
@@ -57,12 +58,16 @@ def lower_post_decision_shocks(
     regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
     groups: frozendict[ShockGroupName, ShockGroup],
-) -> tuple[frozendict[RegimeName, Regime], PostDecisionShocks]:
+) -> tuple[
+    frozendict[RegimeName, Regime],
+    PostDecisionShocks,
+    frozendict[RegimeName, tuple[ShockName, ...]],
+]:
     """Take every group a regime reads only as its draw out of `Regime.shocks`.
 
     Returns:
         Tuple of the regimes without their post-decision groups and, per regime that
-        has any, its post-decision shocks lowered to their nodes.
+        has any, the lowered shock nodes and declared draw order.
 
     Raises:
         ModelInitializationError: If a regime reads a group both as its value and
@@ -96,18 +101,28 @@ def lower_post_decision_shocks(
         else regime
         for name, regime in regimes.items()
     }
-    return frozendict(stripped), frozendict(
-        {
-            regime_name: frozendict(
-                {
-                    shock: process
-                    for group_name in names
-                    for shock, process in lowered[group_name].items()
-                }
-            )
-            for regime_name, names in post_decision_groups.items()
-            if names
-        }
+    return (
+        frozendict(stripped),
+        frozendict(
+            {
+                regime_name: frozendict(
+                    {
+                        shock: process
+                        for group_name in names
+                        for shock, process in lowered[group_name].items()
+                    }
+                )
+                for regime_name, names in post_decision_groups.items()
+                if names
+            }
+        ),
+        frozendict(
+            {
+                name: tuple(shock for group in names for shock in groups[group].order)
+                for name, names in post_decision_groups.items()
+                if names
+            }
+        ),
     )
 
 
@@ -143,7 +158,7 @@ def _post_decision_groups(
         if isinstance(regime.shocks, Phased)
         else regime.shocks
     )
-    listed = {name: groups[name] for name in dict.fromkeys(names) if name in groups}
+    listed = tuple(name for name in unique_in_order(names) if name in groups)
     if not listed:
         return ()
     reads: set[str] = set()
@@ -158,7 +173,8 @@ def _post_decision_groups(
             reads |= _reads(root_name=root_name, root=root, functions=functions)
     post_decision_groups: list[ShockGroupName] = []
     errors: list[str] = []
-    for group_name, group in listed.items():
+    for group_name in listed:
+        group = groups[group_name]
         values = sorted(shock for shock in group.shocks if shock in reads)
         draws = sorted(
             f"next_{shock}" for shock in group.shocks if f"next_{shock}" in reads
@@ -235,7 +251,7 @@ class PostDecisionShock(_IIDProcess):
         params: frozendict[str, ScalarFloat],  # noqa: ARG002
         key: PRNGKeyND,
     ) -> ScalarFloat:
-        ((name, law),) = self.group.shocks.items()
+        ((name, law),) = _ordered_laws(group=self.group)
         base = _draw_base_value(key=key, uniform=isinstance(law, Uniform))
         realisation = self.group.transform(base_nodes=jnp.reshape(base, (1, 1)))
         return realisation.values[name][0]

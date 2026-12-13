@@ -304,7 +304,11 @@ from _lcm.typing import (
     TransitionFunctionsMapping,
     VmappedRegimeTransitionFunction,
 )
-from _lcm.utils.containers import ensure_containers_are_immutable, values_in_order
+from _lcm.utils.containers import (
+    ensure_containers_are_immutable,
+    unique_in_order,
+    values_in_order,
+)
 from _lcm.utils.dispatchers import simulation_spacemap, vmap_1d
 from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import get_union_of_args, is_user_function, publish_signature
@@ -470,6 +474,9 @@ class PreparedModelStructure:
     """Per regime, the names it declares before demand prunes any, which the
     declared laws read as variables rather than parameters."""
 
+    post_decision_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict()
+    """Removed state names followed by post-decision shocks in group order."""
+
     post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]] = (
         frozendict({})
     )
@@ -515,6 +522,7 @@ def prepare_model_structure(
         str, frozendict[RegimeName, tuple[int, ...]]
     ] = frozendict({}),
     composition_action_function_demand: CompositionActionFunctionDemand | None = None,
+    post_decision_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
     post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     | None = None,
     broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]]
@@ -590,6 +598,7 @@ def prepare_model_structure(
         declared_transitions=frozendict(declared_transitions),
         demanded_edge_laws=frozendict(demanded_edge_laws),
         declared_edge_vocabulary=frozendict(declared_edge_vocabulary),
+        post_decision_order=post_decision_order,
         post_decision_shocks=frozendict(
             {
                 name: frozendict(processes)
@@ -807,7 +816,7 @@ def prepare_regime_builder(
                         _declared_extent(
                             grid=all_grids[regime_name][name],
                         )
-                        for name in all_grids[regime_name]
+                        for name in regime_to_variables[regime_name].state_names
                         if name in sharded_state_names_by_regime[regime_name]
                     ),
                     active_periods=tuple(regimes_to_active_periods[regime_name]),
@@ -818,7 +827,7 @@ def prepare_regime_builder(
                         regime_name=regime_name
                     ),
                 )
-                for regime_name in user_regimes
+                for regime_name in reachability.solution.regime_names_by_id
             ),
             n_devices=len(resolved_execution.device_ids),
         ),
@@ -1058,6 +1067,7 @@ def prepare_regime_builder(
         egm_continuation_targets=egm_continuation_targets,
         continuation_demands=continuation_demands,
         enable_jit=enable_jit,
+        post_decision_order=prepared_structure.post_decision_order,
         post_decision_shocks=prepared_structure.post_decision_shocks,
         grid_schedule=grid_schedule,
         period_regimes=prepared_structure.period_regimes,
@@ -1340,6 +1350,9 @@ class _CanonicalRegimeBuilder:
     enable_jit: bool
     """Whether to jit the functions of the canonical regimes."""
 
+    post_decision_order: frozendict[RegimeName, tuple[StateName, ...]]
+    """Source-state and shock group order for transition-local draws."""
+
     post_decision_shocks: frozendict[RegimeName, frozendict[StateName, _IIDProcess]]
     """Per regime, the post-decision shocks its transitions read."""
 
@@ -1474,7 +1487,12 @@ class _CanonicalRegimeBuilder:
         # induction has already solved that period, so these regimes need
         # no ordering constraint, only their own grid params threaded to
         # the kernel beside the rolled V arrays.
-        edge_reference_regimes = _edge_reference_regimes(law=self.laws[regime_name])
+        references = _edge_reference_regimes(law=self.laws[regime_name])
+        edge_reference_regimes = tuple(
+            name
+            for name in self.reachability.solution.regime_names_by_id
+            if name in references
+        )
         invariant_bindings = bound_state_names(
             user_regime=user_regime,
             law=self.laws[regime_name],
@@ -1558,9 +1576,14 @@ class _CanonicalRegimeBuilder:
             members=members,
             pareto_weights=pareto_weights,
             edge_reference_regimes=edge_reference_regimes,
-            edge_target_regimes=tuple(self.laws[regime_name].gated_edges),
+            edge_target_regimes=tuple(
+                name
+                for name in self.reachability.solution.regime_names_by_id
+                if name in self.laws[regime_name].gated_edges
+            ),
             invariant_bindings=invariant_bindings,
             action_partitions=self.action_partitions.get(regime_name, 1),
+            post_decision_order=self.post_decision_order.get(regime_name, ()),
             post_decision_shocks=self.post_decision_shocks.get(
                 regime_name, frozendict({})
             ),
@@ -1618,6 +1641,16 @@ class _CanonicalRegimeBuilder:
             regime_name=regime_name,
             solution_reachability=self.reachability.solution,
             simulation_reachability=self.reachability.simulation,
+            carried_order=frozendict(
+                {
+                    name: tuple(
+                        state
+                        for state in regime.state_order
+                        if state in self.specs[name].carried_only_state_names
+                    )
+                    for name, regime in self.representative_user_regimes.items()
+                }
+            ),
             nested_transitions=self.simulate_nested_transitions[regime_name],
             all_grids=frozendict(
                 {
@@ -1672,6 +1705,7 @@ class _CanonicalRegimeBuilder:
             certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             members=members,
             pareto_weights=pareto_weights,
+            post_decision_order=self.post_decision_order.get(regime_name, ()),
             post_decision_shocks=self.post_decision_shocks.get(
                 regime_name, frozendict({})
             ),
@@ -2088,7 +2122,9 @@ def _prepare_nbegm_query_models(
             target for bound in bounds for target in bound.declaration_names
         }
         predicate_names = tuple(
-            target for target in phase.constraints if target not in declaration_names
+            target
+            for target in user_regime.constraint_order
+            if target in phase.constraints and target not in declaration_names
         )
         if not dynamic_floor and not predicate_names:
             continue
@@ -2943,7 +2979,7 @@ def _edge_grid_group_key(
     *,
     period: int,
     grid_schedule: AgeGridSchedule | None,
-    read_regimes: tuple[RegimeName, ...],
+    read_regimes: Collection[RegimeName],
 ) -> Hashable:
     """Fingerprint the grids of `read_regimes` at `period`.
 
@@ -2963,15 +2999,15 @@ def _edge_grid_group_key(
     if grid_schedule is None:
         return ()
     at_period = grid_schedule.by_period.get(period, {})
-    return tuple(
+    return frozenset(
         (
             regime_name,
             state_name,
             resolved.signature,
             np.asarray(resolved.nodes).tobytes(),
         )
-        for regime_name in sorted(set(read_regimes))
-        for state_name, resolved in sorted(at_period.get(regime_name, {}).items())
+        for regime_name in read_regimes
+        for state_name, resolved in at_period.get(regime_name, {}).items()
     )
 
 
@@ -3036,10 +3072,12 @@ def _resolve_gated_edge(
     # The source's legs are iterated in its member order so `Wbar`'s trailing
     # axis matches the source's member axis. The member `"self"` follows the
     # one leg under whatever key it was declared.
-    leg_order = [
-        (next(iter(edge.legs)) if s == "self" and s not in edge.legs else s, s)
-        for s in user_regimes[source_name].members
-    ]
+    source_members = user_regimes[source_name].members
+    if source_members == ("self",):
+        (key,) = edge.legs
+        leg_order = ((key, "self"),)
+    else:
+        leg_order = tuple((member, member) for member in source_members)
 
     legs: list[ResolvedMemberRoute] = []
     for leg_key, source_member in leg_order:
@@ -3069,7 +3107,7 @@ def _resolve_gated_edge(
     # re-derive what those consumers hold.
     reference_regimes = tuple(
         regime_name
-        for regime_name in dict.fromkeys(leg.fallback.regime for leg in legs)
+        for regime_name in unique_in_order(leg.fallback.regime for leg in legs)
         if regime_name != target_name
     )
     return ResolvedGatedEdge(
@@ -3082,28 +3120,14 @@ def _resolve_gated_edge(
 
 def _edge_reference_regimes(
     *, law: RegimeLaw, targets: Collection[RegimeName] | None = None
-) -> tuple[RegimeName, ...]:
-    """Return the regimes one regime's gated edges read a projected value from.
-
-    A leg fallback names another regime's CURRENT period value at projected
-    coordinates. It is not tabulated on the target's grid, so it is read where
-    the source lands, and the reading happens in the source's own kernel.
-
-    Args:
-        law: The regime's law, bound from `Model(edges=...)`.
-        targets: The edge targets to inspect, or `None` for every declared
-            edge. A period reads only the edges landing in a target solved at
-            that period, so its reference set is the union over those edges.
-
-    Returns:
-        Tuple of referenced regime names, deduplicated, in declaration order.
-
-    """
-    names: list[RegimeName] = []
-    for target, edge in law.gated_edges.items():
-        if targets is None or target in targets:
-            names.extend(edge.reference_regimes(phases=("solve", "simulate")))
-    return tuple(dict.fromkeys(names))
+) -> frozenset[RegimeName]:
+    """Collect all current-value reads of the selected gates in either phase."""
+    return frozenset(
+        name
+        for target, edge in law.gated_edges.items()
+        if targets is None or target in targets
+        for name in edge.reference_regimes(phases=("solve", "simulate"))
+    )
 
 
 def _resolve_pareto_weights(
@@ -3300,6 +3324,7 @@ def _fail_if_gated_edges_invalid(
                         projection_phase="simulate",
                     )
             _fail_if_duplicate_fallback_regimes(
+                members=user_regimes[regime_name].members if len(edge.legs) > 1 else (),
                 prefix=prefix,
                 edge=edge,
                 target_state_names=simulate_variables_from_regime(
@@ -3413,7 +3438,11 @@ def _fail_if_gated_edge_references_inactive(
 
 
 def _fail_if_duplicate_fallback_regimes(
-    *, prefix: str, edge: GatedEdge, target_state_names: Collection[StateName]
+    *,
+    prefix: str,
+    edge: GatedEdge,
+    target_state_names: Collection[StateName],
+    members: tuple[str, ...],
 ) -> None:
     """Reject an edge whose legs share a fallback regime they may write apart.
 
@@ -3442,8 +3471,8 @@ def _fail_if_duplicate_fallback_regimes(
     params_read: dict[StateName, list[str]] = {}
     declarations_differ = False
     for phase_refs in (
-        [leg.solve_fallback for leg in edge.legs.values()],
-        [leg.simulate_fallback for leg in edge.legs.values()],
+        (edge.legs[key].solve_fallback for key in members),
+        (edge.legs[key].simulate_fallback for key in members),
     ):
         first_by_regime: dict[RegimeName, ProjectedRegimeValue] = {}
         for ref in phase_refs:
@@ -4052,12 +4081,12 @@ def _continuation_demands(
     """
     return tuple(
         (source, target, key)
-        for source, source_regime in user_regimes.items()
+        for source in phase_reachability.regime_names_by_id
         for key in sorted(
-            source_regime.solver.required_continuation_keys,
+            user_regimes[source].solver.required_continuation_keys,
             key=lambda key: (key.type_id, key.schema_version),
         )
-        for target in sorted(phase_reachability.union_targets(source=source))
+        for target in phase_reachability.union_targets(source=source)
     )
 
 
@@ -4399,6 +4428,7 @@ def _prepare_solution_phase(
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
     action_partitions: int = 1,
+    post_decision_order: tuple[StateName, ...] = (),
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
     gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
@@ -4432,7 +4462,7 @@ def _prepare_solution_phase(
                     or bool(laws[regime_name].gated_edges)
                     or any(
                         regime_name
-                        in (*law.gated_edges, *_edge_reference_regimes(law=law))
+                        in law.gated_edges.keys() | _edge_reference_regimes(law=law)
                         for law in laws.values()
                     ),
                     "gated value channel",
@@ -4486,6 +4516,7 @@ def _prepare_solution_phase(
         edge_target_regimes=edge_target_regimes,
         invariant_bindings=invariant_bindings,
         action_partitions=action_partitions,
+        post_decision_order=post_decision_order,
         post_decision_shocks=post_decision_shocks,
         gated_continuations=gated_continuations,
         post_decision_bounds=post_decision_bounds,
@@ -4539,6 +4570,7 @@ def _prepare_numerical_solution_phase(
     edge_target_regimes: tuple[RegimeName, ...] = (),
     invariant_bindings: tuple[StateName, ...] = (),
     action_partitions: int = 1,
+    post_decision_order: tuple[StateName, ...] = (),
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
     gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
@@ -4578,7 +4610,7 @@ def _prepare_numerical_solution_phase(
                     or bool(laws[regime_name].gated_edges)
                     or any(
                         regime_name
-                        in (*law.gated_edges, *_edge_reference_regimes(law=law))
+                        in law.gated_edges.keys() | _edge_reference_regimes(law=law)
                         for law in laws.values()
                     ),
                     "gated value channel",
@@ -4621,6 +4653,7 @@ def _prepare_numerical_solution_phase(
     )
 
     core = _process_regime_core(
+        members=user_regimes[regime_name].members,
         source_regime_name=regime_name,
         scalar_query_model=query_model,
         koopmans_aggregator=spec.solution.koopmans_aggregator,
@@ -4643,6 +4676,7 @@ def _prepare_numerical_solution_phase(
         regime_params_template=regime_params_template,
         edge_params_template=edge_params_template,
         variables=variables,
+        post_decision_order=post_decision_order,
         post_decision_shocks=post_decision_shocks,
         phase_reachability=phase_reachability,
         # `source_regime_name` is already passed above; only `phase_name` is new.
@@ -4703,7 +4737,7 @@ def _prepare_numerical_solution_phase(
         compute_regime_transition_probs = build_regime_transition_probs_functions(
             functions=core.functions,
             compute_regime_transition_probs=core.next_regime_func,
-            grids=all_grids[regime_name],
+            grid_order=(),
             regime_names_to_ids=regime_names_to_ids,
             flat_param_names=flat_param_names,
             is_stochastic=spec.solution.stochastic_regime_transition,
@@ -4720,7 +4754,6 @@ def _prepare_numerical_solution_phase(
             declared_regime_transition=declared_regime_transition,
             compute_regime_transition_probs=compute_regime_transition_probs,
             functions=core.functions,
-            grids=all_grids[regime_name],
             edge_params_template=edge_params_template,
             regime_names_to_ids=regime_names_to_ids,
             flat_param_names=flat_param_names,
@@ -4926,6 +4959,7 @@ def _prepare_numerical_solution_phase(
         edge_target_regimes=edge_target_regimes,
     )
     _fail_if_solver_cannot_consume_transition_local_lotteries(
+        target_order=phase_reachability.regime_names_by_id,
         solver=solver,
         regime_name=regime_name,
         transition_plans=core.transition_plans,
@@ -5327,7 +5361,7 @@ def _gated_edge_group_components(
         period: The source regime's period.
 
     Returns:
-        Tuple of per-target fold and gate-evaluator fingerprints, or `None` for a
+        Set of per-target fold and gate-evaluator fingerprints, or `None` for a
         regime declaring no gated edge.
 
     """
@@ -5335,7 +5369,7 @@ def _gated_edge_group_components(
         return None
     landing_period = period + 1
     components: list[Hashable] = []
-    for target in sorted(law.gated_edges):
+    for target in law.gated_edges:
         read_regimes = _edge_reference_regimes(law=law, targets=(target,))
         components.append(
             (
@@ -5348,11 +5382,11 @@ def _gated_edge_group_components(
                 _edge_grid_group_key(
                     period=landing_period,
                     grid_schedule=grid_schedule,
-                    read_regimes=(target, *read_regimes),
+                    read_regimes=read_regimes | {target},
                 ),
             )
         )
-    return tuple(components)
+    return frozenset(components)
 
 
 def _filter_kwargs_for_func[T](
@@ -5791,6 +5825,7 @@ def _share_finite_nbegm_policy_floor(
 
 def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     *,
+    carried_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
     current_iid_bindings: frozendict[ShockGroupName, ShockBinding] = frozendict({}),
     query_periods: tuple[int, ...] = (),
     acting_periods: tuple[int, ...] = (),
@@ -5831,6 +5866,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
+    post_decision_order: tuple[StateName, ...] = (),
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
     gated_continuations: frozendict[RegimeName, GatedContinuationSchedule] = (
         frozendict({})
@@ -5956,6 +5992,8 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     )
 
     core = _process_regime_core(
+        members=user_regime.members,
+        carried_order=carried_order,
         source_regime_name=regime_name,
         koopmans_aggregator=spec.simulation.koopmans_aggregator,
         objective_aggregator=spec.simulation.objective_aggregator,
@@ -5977,6 +6015,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         regime_params_template=regime_params_template,
         edge_params_template=edge_params_template,
         variables=variables,
+        post_decision_order=post_decision_order,
         post_decision_shocks=post_decision_shocks,
         phase_reachability=simulation_reachability,
         # `source_regime_name` is already passed above; only `phase_name` is new.
@@ -6097,7 +6136,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         compute_regime_transition_probs = build_regime_transition_probs_functions(
             functions=simulate_functions,
             compute_regime_transition_probs=core.next_regime_func,
-            grids=simulate_grids,
+            grid_order=simulation_variables.order,
             regime_names_to_ids=regime_names_to_ids,
             flat_param_names=flat_param_names,
             is_stochastic=spec.simulation.stochastic_regime_transition,
@@ -6125,7 +6164,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             else build_regime_transition_probs_functions(
                 functions=simulate_functions,
                 compute_regime_transition_probs=core.next_regime_func,
-                grids=simulate_grids,
+                grid_order=simulation_variables.order,
                 regime_names_to_ids=regime_names_to_ids,
                 flat_param_names=flat_param_names,
                 is_stochastic=spec.simulation.stochastic_regime_transition,
@@ -6142,7 +6181,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         per_agent_route = build_per_agent_regime_transition_probs(
             functions=simulate_functions,
             compute_regime_transition_probs=core.next_regime_func,
-            grids=simulate_grids,
+            grid_order=simulation_variables.order,
             regime_names_to_ids=regime_names_to_ids,
             flat_param_names=flat_param_names,
             is_stochastic=spec.simulation.stochastic_regime_transition,
@@ -6686,13 +6725,19 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         # names exactly the regimes that period's readers interpolate.
         edge_reference_regimes_by_period=frozendict(
             {
-                step: _edge_reference_regimes(
-                    law=law,
-                    targets=tuple(
-                        target
-                        for target, schedule in gated_continuations.items()
-                        if step + 1 in schedule.by_period
-                    ),
+                step: tuple(
+                    sorted(
+                        _edge_reference_regimes(
+                            law=law,
+                            targets=tuple(
+                                target
+                                for target in simulation_reachability.regime_names_by_id
+                                if target in gated_continuations
+                                and step + 1 in gated_continuations[target].by_period
+                            ),
+                        ),
+                        key=regime_names_to_ids.__getitem__,
+                    )
                 )
                 for step, func in per_agent_decisions.items()
                 if EDGE_REF_V_ARG in get_union_of_args([func])
@@ -6753,17 +6798,20 @@ def _regime_has_passive_state(
 
 def _fail_if_solver_cannot_consume_transition_local_lotteries(
     *,
+    target_order: tuple[RegimeName, ...],
     solver: Solver,
     regime_name: RegimeName,
     transition_plans: TargetTransitionPlans,
 ) -> None:
     """Reject a solver that would ignore transition-local lottery axes."""
     lotteries = tuple(
-        (target, lottery.name)
-        for target, plan in transition_plans.items()
-        for lottery in plan.lotteries.values()
-        if lottery.lifetime is LotteryLifetime.TRANSITION_LOCAL
-        and lottery.support_origin not in solver.transition_local_lottery_origins
+        (target, name)
+        for target in target_order
+        if (plan := transition_plans.get(target)) is not None
+        for name in plan.lottery_order
+        if plan.lotteries[name].lifetime is LotteryLifetime.TRANSITION_LOCAL
+        and plan.lotteries[name].support_origin
+        not in solver.transition_local_lottery_origins
     )
     if not lotteries:
         return
@@ -6912,6 +6960,8 @@ def _partition_phase_functions(
 
 def _process_regime_core(
     *,
+    carried_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
+    members: tuple[str, ...],
     source_regime_name: RegimeName,
     functions: frozendict[FunctionName, UserFunction],
     constraints: ProcessedConstraintsMapping,
@@ -6928,6 +6978,7 @@ def _process_regime_core(
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
     variables: Variables,
+    post_decision_order: tuple[StateName, ...] = (),
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
     phase_reachability: PhaseReachability,
     phase_name: PhaseName,
@@ -7315,6 +7366,7 @@ def _process_regime_core(
     transitions = _wrap_transitions(nested_transitions_by_target)
 
     transition_plans = _build_transition_plans(
+        carried_order=carried_order,
         source_regime_name=source_regime_name,
         transitions=transitions,
         processed_functions=frozendict(processed_functions),
@@ -7328,6 +7380,7 @@ def _process_regime_core(
         state_order_by_regime=state_order_by_regime,
         phase_name=phase_name,
         original_lottery_layouts=frozendict(original_lottery_layouts),
+        source_order=(*variables.state_names, *post_decision_order),
         source_draws=frozenset(source_draw_grids),
         post_decision_shocks=post_decision_shocks,
     )
@@ -7353,11 +7406,11 @@ def _process_regime_core(
         else get_member_aggregator(
             aggregators=tuple(
                 _process_one_function(
-                    func=func,
+                    func=koopmans_aggregator[member],
                     regime_params_template=regime_params_template,
                     param_key=member_name(base="koopmans_aggregator", member=member),
                 )
-                for member, func in koopmans_aggregator.items()
+                for member in members
             )
         )
         if isinstance(koopmans_aggregator, Mapping)
@@ -7398,13 +7451,13 @@ def _process_joint_transitions(
     processed_functions: dict[str, EconFunction],
     regime_params_template: RegimeParamsTemplate,
     flat_grids: frozendict[str, Grid],
-) -> tuple[str, ...]:
+) -> frozenset[str]:
     """Compile joint kernels into target-local DAG nodes and output laws.
 
     The probabilities and each output take their role's kind where the engine
     receives them, so a kernel may return integer weights or a constant `1`.
     """
-    transition_keys: dict[str, None] = {}
+    transition_keys: set[str] = set()
     for target, kernels in joint_transitions.items():
         for kernel_name, kernel in kernels.items():
             axis_name = qname_from_tree_path((target, kernel_name))
@@ -7439,7 +7492,7 @@ def _process_joint_transitions(
                 role=OutputRole.FLOAT,
                 kind="Law",
             )
-            transition_keys.update(dict.fromkeys((axis_name, support_name)))
+            transition_keys.update((axis_name, support_name))
 
             for state_name in kernel.output_order:
                 output = kernel.outputs[state_name]
@@ -7452,8 +7505,8 @@ def _process_joint_transitions(
                     ),
                     grid=flat_grids.get(qname_from_tree_path((target, state_name))),
                 )
-                transition_keys[output_name] = None
-    return tuple(transition_keys)
+                transition_keys.add(output_name)
+    return frozenset(transition_keys)
 
 
 def _source_draws_read_by_target_laws(
@@ -7695,6 +7748,7 @@ def _continuous_post_decision_draw(
 
 def _build_transition_plans(
     *,
+    carried_order: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(),
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     processed_functions: frozendict[str, UserFunction],
@@ -7706,6 +7760,7 @@ def _build_transition_plans(
     state_order_by_regime: frozendict[RegimeName, tuple[StateName, ...]],
     phase_name: PhaseName,
     original_lottery_layouts: frozendict[str, OriginalLotteryLayout] = frozendict({}),
+    source_order: tuple[StateName, ...] = (),
     source_draws: frozenset[tuple[RegimeName, ProcessName]] = frozenset(),
     post_decision_shocks: frozendict[StateName, _IIDProcess] = frozendict({}),
 ) -> TargetTransitionPlans:
@@ -7924,28 +7979,19 @@ def _build_transition_plans(
         frozen_lotteries = frozendict(lotteries)
         lottery_order = _lottery_order(
             target=target,
-            bundle_lotteries=tuple(name for name in bundle if name in lotteries),
+            source_order=source_order,
             lotteries=frozen_lotteries,
             joint_kernels=joint_kernels,
             state_order=state_order,
             grids=all_grids.get(target, frozendict({})),
         )
-        joint_outputs = tuple(
-            state
-            for name in lottery_order
-            if name in joint_kernels
-            for state in joint_kernels[name].output_order
-        )
-        ordinary = tuple(
-            state
-            for state in state_order
-            if state in outputs and state not in joint_outputs
-        )
-        # Carried-only states have no value axis. The DAG returns them by name.
-        carried = tuple(
-            state
-            for state in outputs
-            if state not in state_order and state not in joint_outputs
+        output_order = _transition_output_order(
+            target=target,
+            lottery_order=lottery_order,
+            joint_kernels=joint_kernels,
+            state_order=state_order,
+            carried_order=carried_order.get(target, ()),
+            outputs=frozenset(outputs),
         )
         plans[target] = TargetTransitionPlan(
             source=source_regime_name,
@@ -7953,16 +7999,47 @@ def _build_transition_plans(
             phase="solve" if phase_name == "solution" else "simulate",
             lotteries=frozen_lotteries,
             outputs=frozendict(outputs),
-            output_order=(*joint_outputs, *ordinary, *carried),
+            output_order=output_order,
             lottery_order=lottery_order,
         )
     return frozendict(plans)
 
 
+def _transition_output_order(
+    *,
+    target: RegimeName,
+    lottery_order: tuple[str, ...],
+    joint_kernels: frozendict[str, JointTransition],
+    state_order: tuple[StateName, ...],
+    carried_order: tuple[StateName, ...],
+    outputs: frozenset[StateName],
+) -> tuple[StateName, ...]:
+    """Place joint outputs first, then value axes and simulation-only states."""
+    joint = tuple(
+        state
+        for name in lottery_order
+        if name in joint_kernels
+        for state in joint_kernels[name].output_order
+    )
+    order = (
+        *joint,
+        *(
+            state
+            for state in (*state_order, *carried_order)
+            if state in outputs and state not in joint
+        ),
+    )
+    if len(order) != len(outputs) or frozenset(order) != outputs:
+        raise ModelInitializationError(
+            f"Missing declared state layout for transitions to {target!r}."
+        )
+    return order
+
+
 def _lottery_order(
     *,
     target: RegimeName,
-    bundle_lotteries: tuple[str, ...],
+    source_order: tuple[StateName, ...],
     lotteries: frozendict[str, TransitionLotteryInfo],
     joint_kernels: frozendict[str, JointTransition],
     state_order: tuple[StateName, ...],
@@ -7976,7 +8053,7 @@ def _lottery_order(
     3. The joint kernels, each at the place of its earliest output in the
        target's state order, so the written order of `joint_transitions` does
        not matter.
-    4. The draws local to the transition, as the target's bundle holds them.
+    4. The draws local to the transition, in source-state and shock group order.
 
     Raises:
         ModelInitializationError: If two joint kernels toward `target` set no
@@ -8007,9 +8084,9 @@ def _lottery_order(
         )
         for kernel_name, kernel in joint_kernels.items()
     }
-    unplaced = [
+    unplaced = {
         name for name, position in positions.items() if position == len(state_order)
-    ]
+    }
     if len(unplaced) > 1:
         msg = (
             f"The joint kernels {sorted(unplaced)} toward regime '{target}' set no "
@@ -8019,9 +8096,10 @@ def _lottery_order(
         raise ModelInitializationError(msg)
     joint = tuple(sorted(joint_kernels, key=positions.__getitem__))
     local = tuple(
-        name
-        for name in bundle_lotteries
-        if lotteries[name].support_origin is SupportOrigin.SOURCE_PROCESS
+        f"next_{state}"
+        for state in source_order
+        if f"next_{state}" in lotteries
+        and lotteries[f"next_{state}"].support_origin is SupportOrigin.SOURCE_PROCESS
     )
     order = (*markov, *processes, *joint, *local)
     if len(order) != len(lotteries) or frozenset(order) != frozenset(lotteries):
@@ -8123,7 +8201,6 @@ def _build_validation_regime_transition_probs(
     declared_regime_transition: _PhaseRegimeTransition,
     compute_regime_transition_probs: RegimeTransitionFunction,
     functions: EconFunctionsMapping,
-    grids: frozendict[StateOrActionName, Grid],
     edge_params_template: EdgeParamsTemplate,
     regime_names_to_ids: RegimeNamesToIds,
     flat_param_names: frozenset[QualifiedName],
@@ -8144,7 +8221,7 @@ def _build_validation_regime_transition_probs(
     return build_regime_transition_probs_functions(
         functions=functions,
         compute_regime_transition_probs=None,
-        grids=grids,
+        grid_order=(),
         regime_names_to_ids=regime_names_to_ids,
         flat_param_names=flat_param_names,
         is_stochastic=True,
@@ -8309,10 +8386,10 @@ def _rename_params_to_qnames(
     # `Phased` state transition holds the union of both phases' parameters, so a law
     # that takes none of its own must not be stamped with one the other phase
     # contributed.
-    own_args = get_union_of_args([func])
+    own_args = inspect.signature(func).parameters
     # A generated function may bind a public field to a private argument.
     arguments = getattr(func, "_lcm_law_arguments", {})
-    param_names = [p for p in branch if arguments.get(p, p) in own_args]
+    param_names = [p for arg in own_args for p in branch if arguments.get(p, p) == arg]
     if not param_names:
         return cast("EconFunction", func)
     mapper = {
@@ -9398,7 +9475,7 @@ def build_regime_transition_probs_functions(
     *,
     functions: EconFunctionsMapping,
     compute_regime_transition_probs: TransitionFunction | None,
-    grids: frozendict[StateOrActionName, Grid],
+    grid_order: tuple[StateOrActionName, ...],
     regime_names_to_ids: RegimeNamesToIds,
     flat_param_names: frozenset[QualifiedName],
     is_stochastic: bool,
@@ -9412,7 +9489,7 @@ def build_regime_transition_probs_functions(
         functions: Immutable mapping of function names to internal user functions.
         compute_regime_transition_probs: The user's coarse next_regime
             function; `None` for per-target regime transitions.
-        grids: Immutable mapping of state and action variable names to grid objects.
+        grid_order: State and action names in the phase layout.
         regime_names_to_ids: Immutable mapping of regime names to integer indices.
         flat_param_names: Frozenset of flat parameter names in the engine's
             binding vocabulary.
@@ -9437,7 +9514,7 @@ def build_regime_transition_probs_functions(
 
     per_agent = per_agent_regime_transition_probs(
         next_regime=next_regime,
-        grids=grids,
+        grid_order=grid_order,
         flat_param_names=flat_param_names,
         target_regime_names=_route_target_regime_names(
             regime_names_to_ids=regime_names_to_ids,
@@ -9463,7 +9540,11 @@ def _concatenated_regime_transition_probs(
     """Compose one regime's transition probabilities out of the model DAG."""
     if next_regime_cells is not None:
         wrapped_regime_transition_probs = _assemble_granular_regime_transition_probs(
-            next_regime_cells=next_regime_cells
+            target_order=_route_target_regime_names(
+                regime_names_to_ids=regime_names_to_ids,
+                next_regime_cells=next_regime_cells,
+            ),
+            next_regime_cells=next_regime_cells,
         )
     else:
         if compute_regime_transition_probs is None:
@@ -9499,7 +9580,7 @@ def build_per_agent_regime_transition_probs(
     *,
     functions: EconFunctionsMapping,
     compute_regime_transition_probs: TransitionFunction | None,
-    grids: frozendict[StateOrActionName, Grid],
+    grid_order: tuple[StateOrActionName, ...],
     regime_names_to_ids: RegimeNamesToIds,
     flat_param_names: frozenset[QualifiedName],
     is_stochastic: bool,
@@ -9514,7 +9595,7 @@ def build_per_agent_regime_transition_probs(
             is_stochastic=is_stochastic,
             next_regime_cells=next_regime_cells,
         ),
-        grids=grids,
+        grid_order=grid_order,
         flat_param_names=flat_param_names,
         target_regime_names=_route_target_regime_names(
             regime_names_to_ids=regime_names_to_ids,
@@ -9530,24 +9611,19 @@ def _route_target_regime_names(
 ) -> tuple[RegimeName, ...]:
     """Return the regimes a transition body publishes a probability for, in order.
 
-    A per-target transition publishes exactly its declared cells, in declaration
-    order; a coarse one publishes every regime, in regime-id order, because that
-    is the order its probability vector is indexed by.
+    Both forms follow regime IDs. A granular transition omits undeclared cells.
     """
-    if next_regime_cells is not None:
-        return tuple(next_regime_cells)
     return tuple(
         name
-        for _, name in sorted(
-            (int(idx), name) for name, idx in regime_names_to_ids.items()
-        )
+        for name in sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+        if next_regime_cells is None or name in next_regime_cells
     )
 
 
 def per_agent_regime_transition_probs(
     *,
     next_regime: RegimeTransitionFunction,
-    grids: frozendict[StateOrActionName, Grid],
+    grid_order: tuple[StateOrActionName, ...],
     flat_param_names: frozenset[QualifiedName],
     target_regime_names: tuple[RegimeName, ...],
 ) -> _PerAgentFunction:
@@ -9561,7 +9637,7 @@ def per_agent_regime_transition_probs(
     sig_args = list(inspect.signature(next_regime).parameters)
     next_regime_accepting_all = with_signature(
         next_regime,
-        args=sig_args + [state for state in grids if state not in sig_args],
+        args=sig_args + [state for state in grid_order if state not in sig_args],
     )
     return _PerAgentFunction(
         function=next_regime_accepting_all,
@@ -9575,6 +9651,7 @@ def per_agent_regime_transition_probs(
 
 def _assemble_granular_regime_transition_probs(
     *,
+    target_order: tuple[RegimeName, ...],
     next_regime_cells: frozendict[RegimeName, EconFunction],
 ) -> Callable[..., frozendict[RegimeName, FloatND]]:
     """Assemble per-target probability cells into the probs-dict contract.
@@ -9585,6 +9662,7 @@ def _assemble_granular_regime_transition_probs(
     unreachable.
 
     Args:
+        target_order: Declared cells in regime ID order.
         next_regime_cells: Per-target probability functions with qname params.
 
     Returns:
@@ -9593,16 +9671,14 @@ def _assemble_granular_regime_transition_probs(
 
     """
     cell_arg_names = {
-        target_regime_name: tuple(
-            name for name in get_annotations(cell) if name != "return"
-        )
-        for target_regime_name, cell in next_regime_cells.items()
+        target: tuple(inspect.signature(next_regime_cells[target]).parameters)
+        for target in target_order
     }
     merged_annotations: dict[str, str] = {}
-    for cell in next_regime_cells.values():
-        annotations = get_annotations(cell)
-        annotations.pop("return", None)
-        merged_annotations |= annotations
+    for target in target_order:
+        annotations = get_annotations(next_regime_cells[target])
+        for name in cell_arg_names[target]:
+            merged_annotations[name] = annotations[name]
     return_annotation = frozendict[RegimeName, FloatND]
 
     @with_signature(args=merged_annotations, return_annotation=return_annotation)
@@ -9612,14 +9688,14 @@ def _assemble_granular_regime_transition_probs(
         return frozendict(
             {
                 target_regime_name: jnp.asarray(
-                    cell(
+                    next_regime_cells[target_regime_name](
                         **{
                             name: kwargs[name]
                             for name in cell_arg_names[target_regime_name]
                         }
                     )
                 )
-                for target_regime_name, cell in next_regime_cells.items()
+                for target_regime_name in target_order
             }
         )
 
@@ -9704,9 +9780,10 @@ class _RegimeTransitionProbsByName:
                     inspect.Parameter(
                         name,
                         inspect.Parameter.POSITIONAL_OR_KEYWORD,
-                        annotation=annotation,
+                        annotation=self.annotations[name],
                     )
-                    for name, annotation in self.annotations.items()
+                    for name in inspect.signature(self.func).parameters
+                    if name in self.annotations
                 ],
                 return_annotation=return_annotation,
             ),
@@ -9885,11 +9962,10 @@ def _co_map_state_names(
         if name not in sharded_state_names or not isinstance(grids[name], DiscreteGrid):
             continue
         next_key = f"next_{name}"
-        carrying = [
-            bundle[next_key] for bundle in transitions.values() if next_key in bundle
-        ]
-        if carrying and all(
-            getattr(law, "_is_auto_identity", False) for law in carrying
+        if any(next_key in bundle for bundle in transitions.values()) and all(
+            getattr(bundle[next_key], "_is_auto_identity", False)
+            for bundle in transitions.values()
+            if next_key in bundle
         ):
             co_map.append(name)
     return tuple(co_map)

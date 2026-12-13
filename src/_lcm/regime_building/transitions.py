@@ -101,7 +101,8 @@ def _select_phase(
 ) -> _StateLaw | None:
     """Select one phase for evaluation, or retain both for parameter discovery."""
     if isinstance(law, Phased) and phase is not None:
-        return law.solve if phase == "solve" else law.simulate
+        selected = law.solve if phase == "solve" else law.simulate
+        return frozendict(selected) if isinstance(selected, Mapping) else selected
     return law
 
 

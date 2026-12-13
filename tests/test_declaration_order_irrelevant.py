@@ -20,7 +20,9 @@ import pandas as pd
 import pytest
 
 from _lcm.engine import StateActionSpace
+from _lcm.regime_building.processing import _route_target_regime_names
 from _lcm.solution.nbegm import _discrete_actions_of
+from _lcm.typing import EconFunctionArg
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -714,3 +716,17 @@ def test_nbegm_branch_actions_follow_the_variable_order() -> None:
         ("retire", (0, 1, 2)),
         ("work", (0, 1)),
     )
+
+
+def test_granular_probability_cells_follow_regime_ids() -> None:
+    """A missing middle cell does not reorder the two declared destinations."""
+
+    def probability(*_args: EconFunctionArg, **_kwargs: EconFunctionArg) -> FloatND:
+        return jnp.asarray(0.5)
+
+    assert _route_target_regime_names(
+        regime_names_to_ids=frozendict(
+            {"a": jnp.asarray(2), "b": jnp.asarray(1), "z": jnp.asarray(0)}
+        ),
+        next_regime_cells=frozendict({"a": probability, "z": probability}),
+    ) == ("z", "a")
