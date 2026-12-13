@@ -44,7 +44,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
 )
-from _lcm.utils.containers import unique_in_order, values_in_order
+from _lcm.utils.containers import by_position, unique_in_order, values_in_order
 from _lcm.utils.functools import get_union_of_args, is_user_function
 from _lcm.zero_safe import sum_in_value_order, zero_safe_weighted_term
 from lcm.collective import ParetoNormalization, ParetoObjective
@@ -535,7 +535,9 @@ def build_role_vocabulary(
         Immutable mapping of role name to code.
     """
     roles: list[str] = []
-    for regime_name in sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__):
+    for regime_name in by_position(
+        items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+    ):
         roles.extend(
             name
             for name in members_by_regime[regime_name]

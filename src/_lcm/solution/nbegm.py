@@ -1988,7 +1988,7 @@ def _resolve_nbegm_feasibility(
     liquid: Float1D,
     schedule_breakpoints: Float1D,
     schedule_kinds: tuple[str, ...],
-    params: dict[str, ValueND],
+    params: frozendict[str, ValueND],
 ) -> _ResolvedNBEGMFeasibility:
     """Resolve one owner-aware partition and evaluate every interval predicate."""
     schedule_sources = tuple(
@@ -2010,7 +2010,7 @@ def _resolve_nbegm_feasibility(
             for constraint in constraints
             for surface in _required_bound_surfaces(constraint=constraint)
         ),
-        params=frozendict(params),
+        params=params,
     )
     partition = resolve_axis_partition(
         start=liquid[0],
@@ -6300,7 +6300,7 @@ class _NBEGMContinuousCore:
             liquid=liquid,
             schedule_breakpoints=breakpoints,
             schedule_kinds=kinds,
-            params=params,
+            params=frozendict(params),
         )
         query_liquid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -9138,8 +9138,8 @@ class _NBEGMCellGrid(NamedTuple):
 def _nbegm_cell_publication_grid(
     *,
     binder: _NBEGMCellBinder,
-    kwargs: EconFunctionKwargs,
-    cell: EconFunctionKwargs,
+    kwargs: FrozenEconFunctionKwargs,
+    cell: FrozenEconFunctionKwargs,
     liquid: Float1D,
     dtype: DTypeLike,
 ) -> _NBEGMCellGrid:
@@ -9177,7 +9177,7 @@ def _nbegm_cell_publication_grid(
             liquid=liquid,
             schedule_breakpoints=cell_breakpoints,
             schedule_kinds=binder.schedule_kinds,
-            params=cast("dict[str, ValueND]", kwargs),
+            params=cast("frozendict[str, ValueND]", kwargs),
         )
         query_grid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,

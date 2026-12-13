@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "fff7fcd3e72c1afb0055fce85e6c088e96359f957bb07bfd9258ddc8fbde8e5f",
+  "source_inventory_sha256": "d6529616f110ccff5489ead250aef01a97d90bb36f6bba1e05d4240a50546c90",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -270,7 +270,7 @@
     },
     {
       "path": "src/_lcm/pandas_utils.py",
-      "sha256": "423321071a2ee047178fef70fd6fcfa5241d308516650c7c7caf911f932e0093"
+      "sha256": "85d83255c26a2402587f6de70611101c612a85ede656ac21752a2d5d4fe8c9af"
     },
     {
       "path": "src/_lcm/params/processing.py",
@@ -334,7 +334,7 @@
     },
     {
       "path": "src/_lcm/regime_building/collective.py",
-      "sha256": "f47ed62dda96d9ed34a0243b271f413483450c54355c3f93a60601fc134ed38f"
+      "sha256": "bd9b0f5dfca47334e00f1c7002819bc0c41bc549fc6e92a46cc6b0d0b71e48c5"
     },
     {
       "path": "src/_lcm/regime_building/decoupled.py",
@@ -506,7 +506,7 @@
     },
     {
       "path": "src/_lcm/simulation/result_metadata.py",
-      "sha256": "6786ae54a6cc6f970262b88b7dae77f2c14b05e545f174abbfcc9c10f03c3e09"
+      "sha256": "8a5dec09b62b6d86c364ee40f036b9f994234ed76b432a905fda958d1372feab"
     },
     {
       "path": "src/_lcm/simulation/runtime.py",
@@ -586,7 +586,7 @@
     },
     {
       "path": "src/_lcm/solution/fingerprint.py",
-      "sha256": "f617417dab1de123f835c5ae54be1c65337e8f1df4404a9476f0d343f421c5c7"
+      "sha256": "10d30624dd66cef2f2f3b522d173bbec332ee385abb99d31dd7c19e2c8b2a8bd"
     },
     {
       "path": "src/_lcm/solution/grid_search.py",
@@ -610,7 +610,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "f994dd5fc00270d2f5724152d6e3f4a86df7b6389570cc3031237d28a4d2f632"
+      "sha256": "b1188a86460992d9356c26c745a316fae4d1a7777129079acb18c67fd9721b9a"
     },
     {
       "path": "src/_lcm/solution/negm.py",
@@ -714,7 +714,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "2fd55e06a57581e464418b91ef906d274bc2cec16c948ffc22c356335571b7f2"
+      "sha256": "27679657d70cebf723e597284e275f5cb1c082ae0e9c324232208a83b3757463"
     },
     {
       "path": "src/lcm/processes.py",

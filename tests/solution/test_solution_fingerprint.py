@@ -2860,7 +2860,10 @@ def test_partial_subclass_is_rejected_at_model_construction() -> None:
     ordinary = partial(_scaled_wealth, scale=1.0)
     shifted = _ShiftedPartial(_scaled_wealth, scale=1.0)
     model(ordinary)
-    with pytest.raises(ModelInitializationError, match="partial subclass"):
+    with pytest.raises(
+        ModelInitializationError,
+        match="Unsupported durable callback identity: a partial subclass",
+    ):
         model(shifted)
 
 
@@ -2886,3 +2889,55 @@ def test_executable_namespace_order_is_preserved_in_nested_state(
     assert fingerprints._semantic_fingerprint(left) != (
         fingerprints._semantic_fingerprint(right)
     )
+
+
+def test_named_callable_fields_are_independent_of_assignment_order() -> None:
+    """A transparent callable reads named fields, without observing their order."""
+
+    class Named:
+        a: int
+        b: int
+
+        def __call__(self) -> int:
+            return self.a - self.b
+
+    left, right = Named(), Named()
+    left.a, left.b = 1, 2
+    right.b, right.a = 2, 1
+    digest = fingerprints._semantic_fingerprint
+    assert digest(left) == digest(right)
+    right.a = 3
+    assert digest(left) != digest(right)
+
+
+def test_dynamic_receiver_namespace_is_never_evaluated() -> None:
+    """Namespace inspection cannot call an arbitrary property."""
+
+    class Dynamic:
+        @property
+        def __dict__(self) -> dict[str, int]:
+            raise AssertionError
+
+        def __call__(self) -> int:
+            return len(vars(self))
+
+    for callback in (Dynamic(), Dynamic().__call__):
+        with pytest.raises(TypeError, match="dynamic receiver __dict__"):
+            fingerprints._semantic_fingerprint(callback)
+
+
+def test_captured_receiver_lookup_does_not_evaluate_its_namespace() -> None:
+    """Looking up a captured method must not run a namespace property."""
+
+    class Dynamic(_Receiver):
+        @property
+        def __dict__(self) -> dict[str, int]:
+            raise AssertionError
+
+    receiver = Dynamic()
+
+    def call() -> int:
+        return receiver.first()
+
+    with pytest.raises(TypeError, match="dynamic receiver __dict__"):
+        fingerprints._semantic_fingerprint(call)

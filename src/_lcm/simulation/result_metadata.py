@@ -13,6 +13,7 @@ from _lcm.processes.joint_normal_lowering import (
 from _lcm.regime_building.processing import compute_merged_discrete_categories
 from _lcm.time import TimeAxis, stages_per_period, step_count
 from _lcm.typing import ActionName, ProcessName, RegimeName, RegimeNamesToIds, StateName
+from _lcm.utils.containers import by_position
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.processes import JointNormalIIDProcess
@@ -154,7 +155,9 @@ def _get_output_dtypes(
                 )
 
     dtypes["regime_name"] = pd.CategoricalDtype(
-        categories=sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__),
+        categories=by_position(
+            items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+        ),
         ordered=False,
     )
 

@@ -11,7 +11,10 @@ from jax import Array
 from pandas.api.types import CategoricalDtype
 
 from _lcm.pandas_utils import (
+    _age_level_mapping,
     _build_discrete_grid_lookup,
+    _grid_level_mapping,
+    _map_level,
     _scheduled_consumer,
     array_from_series,
     convert_series_in_params,
@@ -61,6 +64,23 @@ _NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
 class Occupation:
     blue_collar: ScalarInt
     white_collar: ScalarInt
+
+
+def test_level_code_lookups_hold_immutable_snapshots() -> None:
+    age = _age_level_mapping(AgeGrid(start=60, inclusive_stop=62, step="Y"))
+    occupation = _grid_level_mapping(
+        name="occupation", grid=DiscreteGrid(category_class=Occupation)
+    )
+    for mapping, labels, expected in (
+        (age, (62.0, 60.0, 62.0, 61.0), (2, 0, 2, 1)),
+        (occupation, ("white_collar", "blue_collar", "white_collar"), (1, 0, 1)),
+    ):
+        assert isinstance(
+            getattr(mapping.get_code_from_label, "__self__", None), frozendict
+        )
+        np.testing.assert_array_equal(
+            _map_level(mapping=mapping, level_values=pd.Index(labels)), expected
+        )
 
 
 def test_to_categorical_dtype_returns_correct_type() -> None:

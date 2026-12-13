@@ -1720,9 +1720,9 @@ class _SemanticHasher:
                 self._visit_dataclass(value=value, executable=executable)
                 return
             if callable(value):
-                self._visit_callable_object(value)
+                self._visit_callable_object(value=value, executable=executable)
                 return
-            state = getattr(value, "__dict__", None)
+            state = _instance_namespace(value)
             slots = _slot_state(value)
             if state or slots:
                 self.frame(
@@ -2225,7 +2225,8 @@ class _SemanticHasher:
         """Fail closed when a partial binds an argument with unsealed semantics."""
         if type(value) is not functools.partial:
             msg = (
-                "Cannot durably fingerprint a partial subclass with unsealed behavior."
+                "Unsupported durable callback identity: a partial subclass can "
+                "override the wrapped function."
             )
             raise TypeError(msg)
         for index, argument in enumerate(value.args):
@@ -2347,6 +2348,8 @@ class _SemanticHasher:
                 ignore_beartype_guards=ignore_beartype_guards,
             )
             if has_opaque_use:
+                _validate_static_attribute_access(value=receiver, path=("__dict__",))
+                _validate_receiver_namespace(receiver)
                 self.frame(label="bound-receiver-full")
                 self.visit(value=receiver, executable=True)
             receiver_type = receiver if isinstance(receiver, type) else type(receiver)
@@ -2439,7 +2442,7 @@ class _SemanticHasher:
         )
         # An extension can inspect the runtime namespace, including extra
         # attributes absent from fields() and assignment order unlike field order.
-        state = self._visit_extension_namespace(value) if executable_fields else None
+        state = self._visit_extension_namespace(value) if executable else None
         for declaration in dataclasses.fields(value):
             if state and declaration.name in state:
                 continue
@@ -2474,7 +2477,9 @@ class _SemanticHasher:
 
     def _visit_callable_object(
         self,
+        *,
         value: Callable[..., _CallResult],
+        executable: bool,
     ) -> None:
         self.frame(
             label="callable-object-start",
@@ -2487,13 +2492,15 @@ class _SemanticHasher:
                 getattr(value, "__qualname__", getattr(value, "__name__", ""))
             ).encode(),
         )
-        if self._visit_extension_namespace(value) is None:
+        # A named __call__ uses the keyed projection. An opaque use below
+        # revisits the receiver in executable mode, as does a nested capture.
+        if not executable or self._visit_extension_namespace(value) is None:
             # Shipped adapters use these attributes solely for introspection.
             # Their annotations are already bound by _visit_signature.
             self._visit_named_state(
                 state={
                     name: member
-                    for name, member in (getattr(value, "__dict__", None) or {}).items()
+                    for name, member in (_instance_namespace(value) or {}).items()
                     if name not in {"__annotations__", "__signature__"}
                 }
             )
@@ -2551,7 +2558,7 @@ class _SemanticHasher:
                 self.visit(value=getattr(value, declaration.name), executable=True)
         else:
             if state is None:
-                self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
+                self._visit_named_state(state=_instance_namespace(value) or {})
             self._visit_named_state(state=_slot_state(value))
         self.frame(label="solver-end")
 
@@ -2567,7 +2574,7 @@ class _SemanticHasher:
             payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
         if self._visit_extension_namespace(value) is None:
-            self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
+            self._visit_named_state(state=_instance_namespace(value) or {})
         self._visit_named_state(state=_slot_state(value))
 
         # Shipped implementations are sealed by the exact pylcm version checked
@@ -2617,7 +2624,7 @@ class _SemanticHasher:
         Shipped adapters are sealed by package version and use named fields.
         Return the visited state so declared fields stored there are walked once.
         """
-        state = getattr(value, "__dict__", None)
+        state = _instance_namespace(value)
         if not state or _is_shipped_pylcm_type(type(value)):
             return None
         self.visit(value=state, executable=True)
@@ -2985,7 +2992,7 @@ def _dependency_seal(value: _Reachable) -> str | None:
     elif callable(value):
         # An instance's own `__module__`; a wrapper such as `jax.jit` of a model
         # function records the model's module there, not the wrapper's.
-        state = getattr(value, "__dict__", None)
+        state = _instance_namespace(value)
         module = state.get("__module__") if isinstance(state, dict) else None
         if module is None and type(value) is _JAX_UFUNC_TYPE:
             module = type(value).__module__
@@ -3269,6 +3276,26 @@ def _dataclasses_field_marker_name(value: _Reachable) -> str | None:
     )
 
 
+def _validate_receiver_namespace(value: _Reachable) -> None:
+    """Refuse dynamic namespaces before reading a receiver's dictionary."""
+    descriptor = inspect.getattr_static(type(value), "__dict__", None)
+    if descriptor is None or isinstance(
+        descriptor, types.GetSetDescriptorType | types.MemberDescriptorType
+    ):
+        return
+    msg = "Unsupported durable receiver state: dynamic receiver __dict__."
+    raise TypeError(msg)
+
+
+def _instance_namespace(value: _Reachable) -> dict[str, _Reachable] | None:
+    """Read ordinary instance state without running user-defined accessors."""
+    _validate_receiver_namespace(value)
+    try:
+        return object.__getattribute__(value, "__dict__")
+    except AttributeError:
+        return None
+
+
 def _validate_static_attribute_access(
     *,
     value: _Reachable,
@@ -3411,10 +3438,7 @@ def _descriptor_binding_context(
 ) -> tuple[_Reachable | None, type[_Reachable]] | None:
     """Return the standard descriptor arguments when ``member`` comes from a type."""
     if not isinstance(value, type):
-        try:
-            instance_state = object.__getattribute__(value, "__dict__")
-        except AttributeError:
-            instance_state = None
+        instance_state = _instance_namespace(value)
         if isinstance(instance_state, Mapping) and (
             instance_state.get(attribute, _MISSING) is member
         ):

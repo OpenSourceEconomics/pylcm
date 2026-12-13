@@ -1043,7 +1043,7 @@ class Model:
     def _regime_names_by_id(self) -> tuple[RegimeName, ...]:
         """The regime names in the order of their ids, not of `regimes`."""
         ids = self.regime_names_to_ids
-        return tuple(sorted(ids, key=ids.__getitem__))
+        return tuple(by_position(items=ids, position=ids.__getitem__))
 
     @property
     def n_periods(self) -> int:

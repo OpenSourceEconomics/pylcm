@@ -53,6 +53,7 @@ from _lcm.typing import (
     StateName,
 )
 from _lcm.utils.ast_inspection import _get_func_indexing_params, time_index_names
+from _lcm.utils.containers import by_position
 from _lcm.utils.functools import is_user_function
 from _lcm.utils.namespace import ParamsQnameDepth
 from _lcm.value_grid_inputs import encode_grid_codes, encode_grid_values
@@ -1483,7 +1484,7 @@ def _age_level_mapping(ages: TimeAxis) -> _LevelMapping:
     return _LevelMapping(
         name=coordinate_kind(ages),
         size=step_count(ages),
-        get_code_from_label=labels.__getitem__,
+        get_code_from_label=frozendict(labels).__getitem__,
     )
 
 
@@ -1502,7 +1503,7 @@ def _grid_level_mapping(
         `_LevelMapping` mapping the level's labels, values or codes to codes.
 
     """
-    label_to_code = dict(zip(grid.categories, grid.codes, strict=True))
+    label_to_code = frozendict(zip(grid.categories, grid.codes, strict=True))
     return _LevelMapping(
         name=name,
         size=len(grid.categories),
@@ -1589,7 +1590,9 @@ def _build_outcome_mapping(
             size=len(regime_names_to_ids),
             get_code_from_label=_RegimeIdCode(regime_names_to_ids=regime_names_to_ids),
             valid_labels=tuple(
-                sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+                by_position(
+                    items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+                )
             ),
         )
 

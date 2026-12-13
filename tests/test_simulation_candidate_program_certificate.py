@@ -73,6 +73,11 @@ _RANDOM_HELPER_MUTATIONS = {
 }
 
 _PROFILED_HELPER_MUTATIONS = {
+    "transition_lotteries:active_keys_dropped": (
+        "src/_lcm/simulation/transitions.py",
+        "for name in simulation.transition_plans[target].lottery_order",
+        "for name in ()",
+    ),
     "automatic_params:consumer_devices_ignored": (
         "src/_lcm/simulation/entry_allocations.py",
         (
