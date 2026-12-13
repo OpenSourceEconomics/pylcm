@@ -13,6 +13,29 @@ IMPORT = "from collections.abc import Mapping\n"
 
 COUNTED = (
     pytest.param(
+        "from typing import ParamSpec as Parameters, Mapping as Table\n"
+        "P = Parameters('P', default=[Table[str, int]])",
+        (2,),
+        id="legacy-paramspec-default",
+    ),
+    pytest.param(
+        "import typing as tp\n"
+        "Ts = tp.TypeVarTuple('Ts', default=tp.Unpack[tuple[tp.Mapping[str, int]]])",
+        (2,),
+        id="legacy-typevartuple-default",
+    ),
+    pytest.param(
+        IMPORT + "def f(): ...\nf.__annotations__: dict[str, str] = "
+        "{'return': 'Mapping[str, int]'}",
+        (3,),
+        id="generated-annotated-dictionary",
+    ),
+    pytest.param(
+        IMPORT + "def f(): ...\nf.__annotations__['return']: str = 'Mapping[str, int]'",
+        (3,),
+        id="generated-annotated-entry",
+    ),
+    pytest.param(
         "from typing import cast as narrow, Mapping as Table\n"
         "value = narrow(typ='Table[str, int]', val={})",
         (2,),
@@ -107,6 +130,17 @@ COUNTED = (
 )
 
 NOT_COUNTED = (
+    pytest.param(
+        IMPORT + "from typing import ParamSpec, Annotated as Marked, Literal as Tag\n"
+        "P = ParamSpec('P', default=[Tag['Mapping'], "
+        "Marked[int, 'Mapping[str, int]']])",
+        id="legacy-paramspec-default-metadata",
+    ),
+    pytest.param(
+        IMPORT + "from typing import TypeVarTuple, Unpack, Literal as Tag\n"
+        "Ts = TypeVarTuple('Ts', default=Unpack[tuple[Tag['Mapping']]])",
+        id="legacy-typevartuple-default-metadata",
+    ),
     pytest.param(IMPORT + "class Table(Mapping[str, int]): ...", id="base-class"),
     pytest.param(
         IMPORT + "from typing import Literal as Tag\nx: Tag['Mapping']",

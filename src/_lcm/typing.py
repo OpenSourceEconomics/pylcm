@@ -131,6 +131,8 @@ type EconFunctionArg = (
 )
 
 # The arguments of a user economic function, keyed by the names they reference.
+type FrozenEconFunctionKwargs = frozendict[ReferenceName, EconFunctionArg]
+
 type EconFunctionKwargs = (
     JaxDict[ReferenceName, EconFunctionArg]
     | dict[ReferenceName, ValueND]

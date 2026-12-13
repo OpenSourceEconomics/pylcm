@@ -548,3 +548,41 @@ def test_native_gate_reward_contrast_retains_the_decisive_history() -> None:
         expected = ["history"] if cell["regime"] in {"source", "landing"} else []
         assert (closure[str(cell["id"])]) == (expected)
     assert (check["status"]) == ("PASS"), check
+
+
+def test_conflicting_characteristic_witnesses_are_rejected_in_either_order() -> None:
+    from _lcm_regime_finder.semantic_check import _check_function_interfaces
+
+    record = {
+        "original_callback": "f",
+        "source_identity": "source",
+        "original_arguments": [],
+        "implementation": {"kind": "read_reduced_coordinate", "coordinate": "x"},
+        "arguments": ["x"],
+    }
+    for targets in (("x",), ("x", "y"), ("y", "x")):
+        errors: list[str] = []
+
+        def fail(reason: str, **_details: str) -> None:
+            errors.append(reason)
+
+        _check_function_interfaces(
+            cell={"id": "c", "functions": {"f": "f"}},
+            option={
+                "states": {"x": "dx", "y": "dy"},
+                "function_interfaces": {
+                    phase: {"f": record} for phase in ("solve", "simulation")
+                },
+                "state_projection": {
+                    axis: {"kind": "characteristic", "callback": "f", "target": axis}
+                    for axis in targets
+                },
+            },
+            callbacks={"f": {"identity": "source"}},
+            domains={},
+            static={},
+            fail=fail,
+            unknown=fail,
+        )
+        expected = ["ambiguous characteristic function replacement"] * 2
+        assert errors == (expected if len(targets) > 1 else [])

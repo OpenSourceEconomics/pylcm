@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from itertools import product
 from math import prod
 
-from .facts import Facts, FactsBackendName, Record, fibre_live, linked_points, live_relations, status_axes
+from .facts import FibreMemo, Facts, FactsBackendName, Record, count_limit, fibre_live, linked_points, live_relations, status_axes
 from .records import unique_in_order, canonical
 
 
@@ -62,7 +62,7 @@ def regime_kinds(declarations: Record) -> dict[str, Record]:
     return kinds
 
 
-def dense_regimes(kinds: Mapping[str, Record]) -> list[tuple[str, ...]]:
+def dense_regimes(kinds: dict[str, Record]) -> list[tuple[str, ...]]:
     """Pool the nonterminal regimes of each kind by Def. "Dense model" (:126-146).
 
     (i) Regimes with equal laws pool. Only the degenerate law (no taste shocks)
@@ -154,7 +154,7 @@ class LayoutProblem:
     (Remark "Restricted and heuristic searches", :2005-2021).
     """
 
-    def __init__(self, declarations: Record, facts: Facts, limits: Mapping, guard: Callable[[], None]) -> None:
+    def __init__(self, declarations: Record, facts: Facts, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self.facts, self.guard = facts, guard
         self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
         self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
@@ -169,7 +169,7 @@ class LayoutProblem:
         self.axes = {cid: dict(status_axes(facts, cell)) for cid, cell in self.cells.items()}
         self._check_marked_links()
         self.kept = self._kept_fibres()
-        self.memo: dict = {}
+        self.memo: FibreMemo = {}
         member_test = self._inert_statuses()
         # (I1) takes the parts of a fibre over the dense regime's grid (:1743-1747).
         # The test above takes them over each member's own grid, so a status
@@ -201,7 +201,6 @@ class LayoutProblem:
         self.notes: set[str] = set()
         self.fill = self._fill_values()
         self._lane_fibres = [self._fibres_by_lane(i) for i in range(len(self.dense))]
-        self._prices: dict = {}
 
     def _check_marked_links(self) -> None:
         """Refuse a within-date link inside one dense regime: (A1) would bind (:540)."""
@@ -596,7 +595,7 @@ DEVIATIONS = (
 def search_layouts(
     declarations: Record,
     facts: Facts,
-    limits: Mapping,
+    limits: Mapping[str, int | float],
     guard: Callable[[], None],
     price: Iterable[Record] = (),
 ) -> Record:
@@ -610,7 +609,7 @@ def search_layouts(
     priced = [problem.price(*problem.select(spec)) for spec in price]
     searches = [_RegimeSearch(problem, i) for i in range(len(problem.dense))]
     first = len(searches)
-    largest = limits.get("max_blocks", first + 12)
+    largest = count_limit(limits, "max_blocks", first + 12)
     table: dict[int, Choice] = {0: Choice(0, 0)}
     for search in searches:
         full = (1 << search.size) - 1
@@ -675,7 +674,7 @@ def analyze_layouts(
     model: object,
     *,
     facts_backend: FactsBackendName = "dense",
-    limits: Mapping | None = None,
+    limits: Mapping[str, int | float] | None = None,
     price: Iterable[Record] = (),
 ) -> Record:
     """Read a model, compile its facts and return its layout curve with timings."""

@@ -375,3 +375,19 @@ def test_value_gate_targets_and_fallback_owners_are_preserved() -> None:
         != (problem["programs"][1]["routing_owner"])
     )
     assert all("history" in atom["live_states"] for atom in result["analysis"]["atoms"])
+
+
+def test_nested_callback_indices_are_stable_across_field_order() -> None:
+    from _lcm_regime_finder.model_adapter import _callback
+    from _lcm_regime_finder.source_adapter import Function
+
+    for keys in (("x", "y"), ("y", "x")):
+        fields = {key: function(f"def {key}(): return 1", []) for key in keys}
+        entries = _callback(
+            {"kind": "object", "type": "Carrier", "fields": fields}, set(), []
+        )
+        assert isinstance(entries, dict)
+        for index, name in enumerate(("x", "y")):
+            item = entries[str(index)]
+            assert isinstance(item, Function)
+            assert item.node.name == name

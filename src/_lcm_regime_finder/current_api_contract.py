@@ -42,7 +42,7 @@ _SCHEDULES_FILES = (
     '4c54020709d30dd2844645294cb0241a0136e41b1916f7f6b6406615fca7f0d7',
     '747831f0f704b437939484f98e9efa0163c4ff5c37598dedf65695567eb4058f',
 )
-_AUTHORITIES = {
+_AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
         ('e20e034a51b1280119819b4215d3e19cbae960e7f1baba2c10ea731e1b94b4f7',
          ('a6d5b3e9a861607d4e77f1b686e54ef817811db3b30dc8dbe474fd433ca6c64e',)),
@@ -94,7 +94,7 @@ _AUTHORITIES = {
         "15a71ffc7516ce6bcc9d5c8accf1a7fdfef89a352d2a84ba655e6d5b6203fcec",
         (_TRANSITION_FILE,),
     ),
-}
+})
 
 _NATIVE_CALL_SOURCES = frozendict({
     '_lcm.regime_building.value_adapter.ValueAdapter': frozenset({

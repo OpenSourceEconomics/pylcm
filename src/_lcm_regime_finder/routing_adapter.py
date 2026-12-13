@@ -23,9 +23,9 @@ from .source_adapter import (Declaration, Function, Module, Scope,
 @dataclass(frozen=True)
 class Constructed:
     kind: str
-    fields: dict
-    arguments: list
-    anchor: dict
+    fields: dict[str, object]
+    arguments: list[object]
+    anchor: dict[str, str | int]
 
 
 def _materialize(value):

@@ -53,7 +53,7 @@ class Declaration:
         return default
 
 
-_CONSTRUCTORS = {
+_CONSTRUCTORS = frozenset({
     "Regime", "Model", "AgeGrid", "AgeRange", "PeriodRange", "Periods",
     "DiscreteGrid", "LinSpacedGrid", "IrregSpacedGrid", "NormalIIDProcess",
     "TauchenAR1Process", "Phased", "Transition", "StochasticTransition",
@@ -62,7 +62,7 @@ _CONSTRUCTORS = {
     "ProjectedRegimeValue", "MemberRoute", "Gate",
     # The route's spelling in sources written before it was named `MemberRoute`.
     "StakeholderRoute",
-}
+})
 _BINARY = frozendict({ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
            ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
            ast.Mod: operator.mod, ast.Pow: operator.pow,
@@ -71,23 +71,23 @@ _COMPARISON: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({ast.
                ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne,
                ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b})  # codespell:ignore
 
-_SUPPORTED_KEYWORDS = {
-    "Model": {"ages", "regimes", "edges", "initial_nodes", "fixed_params", "regime_id_class", "enable_jit", "description"},
-    "Regime": {"states", "state_transitions", "actions", "functions", "constraints", "taste_shocks", "description"},
-    "AgeGrid": {"start", "inclusive_stop", "step"},
-    "AgeRange": {"start", "exclusive_stop"},
-    "Periods": {"values"},
-    "Transition": {"targets", "law"},
-    "DiscreteGrid": {"category_class", "values"},
-    "LinSpacedGrid": {"start", "stop", "n_points"},
-    "IrregSpacedGrid": {"points", "n_points"},
-    "NormalIIDProcess": {"mu", "sigma", "n_points", "gauss_hermite"},
-    "TauchenAR1Process": {"n_points", "mean", "rho", "sigma", "width"},
-    "Phased": {"solve", "simulate"},
-    "StochasticTransition": {"func"},
-    "ExtremeValueTasteShocks": set(),
-    "fixed_transition": set(),
-}
+_SUPPORTED_KEYWORDS = frozendict({
+    "Model": frozenset({"ages", "regimes", "edges", "initial_nodes", "fixed_params", "regime_id_class", "enable_jit", "description"}),
+    "Regime": frozenset({"states", "state_transitions", "actions", "functions", "constraints", "taste_shocks", "description"}),
+    "AgeGrid": frozenset({"start", "inclusive_stop", "step"}),
+    "AgeRange": frozenset({"start", "exclusive_stop"}),
+    "Periods": frozenset({"values"}),
+    "Transition": frozenset({"targets", "law"}),
+    "DiscreteGrid": frozenset({"category_class", "values"}),
+    "LinSpacedGrid": frozenset({"start", "stop", "n_points"}),
+    "IrregSpacedGrid": frozenset({"points", "n_points"}),
+    "NormalIIDProcess": frozenset({"mu", "sigma", "n_points", "gauss_hermite"}),
+    "TauchenAR1Process": frozenset({"n_points", "mean", "rho", "sigma", "width"}),
+    "Phased": frozenset({"solve", "simulate"}),
+    "StochasticTransition": frozenset({"func"}),
+    "ExtremeValueTasteShocks": frozenset(),
+    "fixed_transition": frozenset(),
+})
 
 
 def _validate_declaration(decl):

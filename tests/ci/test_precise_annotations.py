@@ -1,4 +1,5 @@
 import json
+import types
 from pathlib import Path
 
 import pytest
@@ -9,6 +10,10 @@ from tests.ci.precise_annotations import (
     main,
 )
 
+(_NAMESPACE_TYPE,) = (
+    name for name, cls in vars(types).items() if cls is type(vars(type))
+)
+
 SPELLINGS = (
     pytest.param("object", ("PAN001",), id="object"),
     pytest.param("Any", ("PAN002",), id="Any"),
@@ -16,6 +21,32 @@ SPELLINGS = (
 )
 
 CONSTRUCTS = (
+    pytest.param(
+        "from typing import ParamSpec as Parameters\n"
+        "P = Parameters('P', default=[{T}])\n",
+        2,
+        "type-param",
+        id="legacy-paramspec-default",
+    ),
+    pytest.param(
+        "import typing as tp\n"
+        "Ts = tp.TypeVarTuple('Ts', default=tp.Unpack[tuple[{T}]])\n",
+        2,
+        "type-param",
+        id="legacy-typevartuple-default",
+    ),
+    pytest.param(
+        "f.__annotations__: dict[str, str] = {'return': '{T}'}\n",
+        1,
+        "generated",
+        id="annotated-annotation-dict",
+    ),
+    pytest.param(
+        "f.__annotations__['return']: str = '{T}'\n",
+        1,
+        "generated",
+        id="annotated-annotation-entry",
+    ),
     pytest.param(
         "f.__annotations__ = {'return': {T}}\n", 1, "generated", id="annotation-dict"
     ),
@@ -183,6 +214,14 @@ QUALIFIED_SPELLINGS = (
 )
 
 IGNORED_POSITIONS = (
+    pytest.param(
+        "from typing import ParamSpec, TypeVarTuple, Unpack, "
+        "Annotated as Marked, Literal as Tag\n"
+        "P = ParamSpec('P', default=[Tag['object', 'Any'], "
+        "Marked[int, object, dict]])\n"
+        "Ts = TypeVarTuple('Ts', default=Unpack[tuple[Tag['object', 'Any']]])\n",
+        id="legacy-generic-default-metadata",
+    ),
     pytest.param("def f(*, value: int = object()) -> None: ...\n", id="default-value"),
     pytest.param("def f(*, value: int = dict()) -> None: ...\n", id="generic-default"),
     pytest.param("flag = isinstance(1, object)\n", id="isinstance-argument"),
@@ -305,6 +344,12 @@ NARROWED_PARAMETERS = (
 )
 
 LABEL_NAMES = (
+    pytest.param(
+        "by_regime",
+        f"{_NAMESPACE_TYPE}[str, int]",
+        "annotate the keys of `by_regime` as `RegimeName`, not `str`",
+        id="namespace-proxy-domain-keys",
+    ),
     pytest.param(
         "regime_name",
         "str",
@@ -586,7 +631,7 @@ LABEL_NAME_POSITIONS = (
 
 BARE_GENERICS = (
     pytest.param(
-        "from types import " + "Mapping" + "ProxyType as ReadOnly\nvalue: ReadOnly",
+        f"from types import {_NAMESPACE_TYPE} as ReadOnly\nvalue: ReadOnly",
         [(2, "PAN006", "variable")],
         id="read-only-mapping",
     ),

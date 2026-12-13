@@ -14,13 +14,13 @@ from collections.abc import Callable, Hashable, Mapping, Sequence, Set
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
-from .records import unique_in_order, SemanticCheck, Diagnostic, JSONValue
+from .records import CoordinateValues, Record, unique_in_order, SemanticCheck, Diagnostic, JSONValue
 import hashlib
 import json
 import math
 import operator
 import sys
-from typing import Any, Mapping, TypedDict
+from typing import Any, TypedDict
 
 
 _UNKNOWN = object()
@@ -28,11 +28,11 @@ _SUPPORT_IMAGE_LIMIT = 64
 type _SupportElement = bool | int
 
 
-def _digest(value: Any) -> str:
+def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
-def _decode(value: Any) -> Any:
+def _decode(value: object) -> Any:
     if isinstance(value, list): return [_decode(item) for item in value]
     if not isinstance(value, dict): return value
     if set(value) == {"fraction"}: return Fraction(value["fraction"])
@@ -41,7 +41,7 @@ def _decode(value: Any) -> Any:
     return {key: _decode(item) for key, item in value.items()}
 
 
-def _value_key(value: Any) -> Any:
+def _value_key(value: object) -> tuple[str, object]:
     """Exact scalar image identity, with no categorical-code reinterpretation.
 
     The admitted scalar expression language uses rational numeric literals, so
@@ -61,7 +61,7 @@ def _value_key(value: Any) -> Any:
 @dataclass(frozen=True)
 class _Abstract:
     reads: frozenset[str] = frozenset()
-    value: Any = _UNKNOWN
+    value: Any = _UNKNOWN  # Dynamic scalar operators include an unknown sentinel.
     proved: bool = True
     # Element images do not assert scalar shape or change the scalar proof.
     support_images: tuple[_SupportElement, ...] | None = None
@@ -69,7 +69,7 @@ class _Abstract:
     support_comparison_images: tuple[_SupportElement, ...] | None = None
 
 
-def _constant(value: Any) -> _Abstract:
+def _constant(value: object) -> _Abstract:
     return _Abstract(value=value)
 
 
@@ -582,7 +582,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             notes.add('native forwarder: ' + reason)
         return None
 
-    def complete(value: JSONValue, kind: str) -> Mapping[str, Any] | None:
+    def complete(value: JSONValue, kind: str) -> Record | None:
         record = captures.resolve(value)
         return record if (isinstance(record, Mapping) and record.get('kind') == kind
                           and record.get('capture_status', 'COMPLETE') == 'COMPLETE') else None
@@ -592,7 +592,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
         return (record.get('value') if record is not None
                 and record.get('binding_type') in types else None)
 
-    def bare_leaf(value: JSONValue) -> Mapping[str, Any] | None:
+    def bare_leaf(value: JSONValue) -> Record | None:
         record = complete(value, 'callable')
         seen: set[str] = set()
         while record is not None and record.get('wrapped_target_contract') == 'regenerated-beartype-wrapper/v1':
@@ -615,7 +615,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return None
         return record
 
-    def temporal_inputs(record: Mapping[str, Any]) -> tuple[str, ...] | None:
+    def temporal_inputs(record: Record) -> tuple[str, ...] | None:
         authority = record.get('native_temporal_source')
         if (not isinstance(authority, Mapping)
                 or not matches_temporal_source(authority=authority, source=record.get('source'),
@@ -657,7 +657,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return unknown('temporal complete target/period/schedule interface differs')
         return expected
 
-    def leaf(value: JSONValue) -> Mapping[str, Any] | None:
+    def leaf(value: JSONValue) -> Record | None:
         record = complete(value, 'callable')
         if record is not None and record.get('native_temporal_source') is not None:
             return record if temporal_inputs(record) is not None else None
@@ -935,8 +935,8 @@ class SourceProof:
     Unknown calls remain conservative and are never interpreted by spelling.
     """
 
-    def __init__(self, callbacks: Mapping[str, dict], providers: Mapping[str, str | _DerivedCodeProvider] | None = None,
-                 static: Mapping[str, Any] | None = None, stop: Mapping[str, str] | None = None,
+    def __init__(self, callbacks: Mapping[str, Record], providers: Mapping[str, str | _DerivedCodeProvider] | None = None,
+                 static: Mapping[str, object] | None = None, stop: Mapping[str, str] | None = None,
                  callable_records=None):
         self.callbacks = callbacks
         self.providers = providers or {}
@@ -948,7 +948,7 @@ class SourceProof:
         self.steps = 0
         self.active: list[str] = []
         self.resolving_inputs: set[str] = set()
-        self._array_context: list[tuple[Mapping, frozenset[str]]] = []
+        self._array_context: list[tuple[Record, frozenset[str]]] = []
 
     def _binding(self, value):
         try:
@@ -1125,19 +1125,23 @@ class SourceProof:
             self._array_context.pop()
             self.active.pop()
 
-    def _body(self, statements: list, env: dict, meta: Mapping) -> _Abstract | None:
+    def _body(self, statements: list[ast.stmt], env: dict[str, _Abstract], meta: Record) -> _Abstract | None:
         for index, stmt in enumerate(statements):
             self.steps += 1
             if self.steps > 100_000: return None
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str): continue
             if isinstance(stmt, ast.Return): return self._expr(stmt.value, env, meta)
-            if isinstance(stmt, ast.Assign) and all(isinstance(target, ast.Name) for target in stmt.targets):
+            if isinstance(stmt, ast.Assign):
+                names = [target.id for target in stmt.targets if isinstance(target, ast.Name)]
+                if len(names) != len(stmt.targets): return None
                 value = self._expr(stmt.value, env, meta)
-                for target in stmt.targets: env[target.id] = value
+                for name in names: env[name] = value
             elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
                 env[stmt.target.id] = self._expr(stmt.value, env, meta)
-            elif isinstance(stmt, ast.Delete) and all(isinstance(target, ast.Name) for target in stmt.targets):
-                for target in stmt.targets: env.pop(target.id, None)
+            elif isinstance(stmt, ast.Delete):
+                for target in stmt.targets:
+                    if not isinstance(target, ast.Name): return None
+                    env.pop(target.id, None)
             elif isinstance(stmt, ast.If):
                 test = self._expr(stmt.test, env, meta)
                 remaining = statements[index + 1:]
@@ -1156,7 +1160,7 @@ class SourceProof:
                 return None
         return None
 
-    def _size_operand(self, node: ast.AST, meta: Mapping) -> bool:
+    def _size_operand(self, node: ast.AST, meta: Record) -> bool:
         """Recognize only a checked unchanged formal/subscript or array producer."""
         if isinstance(node, ast.Subscript):
             return self._size_operand(node.value, meta)
@@ -1171,7 +1175,7 @@ class SourceProof:
         return not any(isinstance(item, ast.Name) and item.id == node.id
                        and isinstance(item.ctx, (ast.Store, ast.Del)) for item in ast.walk(fn))
 
-    def _dtype_operand(self, node: ast.AST, env: Mapping[str, _Abstract], meta: Mapping) -> _Abstract:
+    def _dtype_operand(self, node: ast.AST, env: Mapping[str, _Abstract], meta: Record) -> _Abstract:
         reference = meta.get('dtype_references', {}).get(ast.unparse(node))
         target = self.callable_records.resolve(reference)
         fn = self.callable_records.function(meta.get('source', ''))
@@ -1191,7 +1195,7 @@ class SourceProof:
         operand = self._expr(node, env, meta)
         return _Abstract(operand.reads, proved=False)
 
-    def _native_array_chain(self, node: ast.AST, meta: Mapping) -> bool:
+    def _native_array_chain(self, node: ast.AST, meta: Record) -> bool:
         """Type authority comes from captured actual array producers, not names."""
         if not isinstance(node, ast.Call):
             return False
@@ -1208,7 +1212,7 @@ class SourceProof:
                    for name in ('maximum', 'minimum', 'exp', 'clip', 'stack', 'sum', 'log', 'sqrt')}}
         return canonical in allowed and allowed[canonical] == operation
 
-    def _expr(self, node: ast.AST, env: Mapping[str, _Abstract], meta: Mapping) -> _Abstract:
+    def _expr(self, node: ast.AST | None, env: Mapping[str, _Abstract], meta: Record) -> _Abstract:
         self.steps += 1
         if self.steps > 100_000: raise ValueError("source budget")
         e = lambda child: self._expr(child, env, meta)
@@ -1413,21 +1417,23 @@ class SourceProof:
         return _join(*env.values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
 
 
-def _pointer(value: Any, path: str) -> Any:
+def _pointer(value: JSONValue, path: str) -> JSONValue:
     if path == "": return value
     for part in path.lstrip("/").split("/"):
         key = part.replace("~1", "/").replace("~0", "~")
-        value = value[int(key)] if isinstance(value, list) else value[key]
+        if isinstance(value, list): value = value[int(key)]
+        elif isinstance(value, Mapping): value = value[key]
+        else: raise TypeError("Source path crosses a scalar")
     return value
 
 
-def _identity_update(update: Any, state: str) -> bool:
+def _identity_update(update: object, state: str) -> bool:
     return update == state or (isinstance(update, dict) and
         ((update.get("kind") == "identity" and update.get("state", update.get("source")) == state)
          or update.get("unchanged") == state))
 
 
-def _dated(cell: dict) -> dict:
+def _dated(cell: Record) -> CoordinateValues:
     """Bind the cell's dates; a rational age label is the exact age it names."""
     result = {key: cell[key] for key in ("age", "period") if cell.get(key) is not None}
     if isinstance(result.get("age"), str):
@@ -1435,7 +1441,7 @@ def _dated(cell: dict) -> dict:
     return result
 
 
-def _static(cell: dict, domains: dict) -> dict:
+def _static(cell: Record, domains: Mapping[str, Record]) -> CoordinateValues:
     result = _dated(cell)
     for axis, did in cell.get("states", {}).items():
         domain = domains.get(did, {})
@@ -1446,7 +1452,7 @@ def _static(cell: dict, domains: dict) -> dict:
     return result
 
 
-def _codes(cell: dict, domains: dict, static: dict) -> dict:
+def _codes(cell: Record, domains: Mapping[str, Record], static: CoordinateValues) -> CoordinateValues:
     result = dict(static)
     for axis, domain_id in {**cell.get("states", {}), **cell.get("actions", {})}.items():
         if axis not in static: continue
@@ -1459,7 +1465,7 @@ def _codes(cell: dict, domains: dict, static: dict) -> dict:
     return result
 
 
-def _providers(cell: dict, domains: dict, phase: str = "solve") -> dict:
+def _providers(cell: Record, domains: Mapping[str, Record], phase: str = "solve") -> dict[str, str | _DerivedCodeProvider]:
     result = dict(cell.get("phase_functions", {}).get(phase, cell.get("functions", {})))
     for alias, output in cell.get("derived_code_providers", {}).items():
         domain = domains.get(cell.get("derived_categoricals", {}).get(output), {})
@@ -1497,7 +1503,7 @@ def _original_transition_contexts(*, relations: Sequence[Mapping[str, JSONValue]
     return result
 
 
-def _identity_callback(callback: dict, state: str, captures=None) -> bool:
+def _identity_callback(callback: Record, state: str, captures=None) -> bool:
     """Syntactic alias proof, not a one-point numerical identity test."""
     original = callback.get("original", callback)
     if not isinstance(original, dict): return False
@@ -1572,9 +1578,9 @@ def _closed_native_constant(original: Mapping[str, Any], captures=None) -> bool:
             and isinstance(call.args[0].value, ast.Name) and call.args[0].value.id == "self")
 
 
-_IN_ROLE_BODY = [ast.dump(node) for node in ast.parse(
+_IN_ROLE_BODY = tuple(ast.dump(node) for node in ast.parse(
     'value = cast("UserOutput", self.func(*args, **kwargs))\n'
-    'return _ADAPTERS[self.role](value=value, source=self.source)\n').body]
+    'return _ADAPTERS[self.role](value=value, source=self.source)\n').body)
 
 
 def _closed_in_role_constant(original: Mapping[str, Any], captures=None) -> bool:
@@ -1588,10 +1594,10 @@ def _closed_in_role_constant(original: Mapping[str, Any], captures=None) -> bool
     if meta.get("bound_self", {}).get("type") != original["type"]:
         return False
     fn = (captures or _CallableRecords()).function(meta.get("source", ""))
-    return fn is not None and [ast.dump(node) for node in fn.body] == _IN_ROLE_BODY
+    return fn is not None and tuple(ast.dump(node) for node in fn.body) == _IN_ROLE_BODY
 
 
-def _feasibility_channels(consumer: Mapping[str, Any], decision_phase: str) -> tuple[str, ...]:
+def _feasibility_channels(consumer: Record, decision_phase: str) -> tuple[str, ...]:
     """Independent applicability interpretation; absent phases have no constraint.
 
     Native current truth constraints explicitly apply in both decision modes,
@@ -1605,7 +1611,7 @@ def _feasibility_channels(consumer: Mapping[str, Any], decision_phase: str) -> t
     return channels if decision_phase in applicability else ()
 
 
-def check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=None) -> SemanticCheck:
+def check_semantics(original: Record, normalized: Record, analysis: Record, *, facts=None) -> SemanticCheck:
     """Reject malformed certificates as data; never promote unchecked input.
 
     Dependencies are read from `facts`, the backend that produced the analysis,
@@ -1618,7 +1624,7 @@ def check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=N
                 "unresolved": [], "checks": 0, "dense_cartesian_rows_evaluated": 0}
 
 
-def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=None) -> SemanticCheck:
+def _check_semantics(original: Record, normalized: Record, analysis: Record, *, facts=None) -> SemanticCheck:
     """Verify source retention, dependencies, projections and future closure.
 
     PASS is relative to the supplied original declaration/capture contract.
@@ -1736,7 +1742,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
                     fail("callback declaration differs from the original capture", callback=key)
         facts = make_facts(analysis.get("facts_backend", "metadata"), dict(normalized, callbacks=authentic_callbacks),
                            {"seconds": float("inf"), "metadata_categories": 100_000}, lambda: None)
-    checked_options: dict[str, list[dict]] = {}
+    checked_options: dict[str, list[Record]] = {}
     for cell_id, cell in cells.items():
         diagnostic_scope = {"scope": "source", "cell": cell_id}
         options = analysis.get("interfaces", {}).get(cell_id, {}).get("options", [])
@@ -1880,7 +1886,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
             "trusted_boundary": ["supplied original declaration/capture", "captured actual-object primitive identity", "pure deterministic scalar callback contract", "original joint law retained as one relation"]}
 
 
-def _check_closure_and_forced(analysis: dict, fail, facts) -> None:
+def _check_closure_and_forced(analysis: Record, fail, facts) -> None:
     """Replay the claimed dependency closure and forced choices from the facts."""
     from .facts import live_states
     if analysis.get("discovery_complete"):
@@ -1931,12 +1937,20 @@ def _check_function_interfaces(cell, option, callbacks, domains, static, fail, u
                 if callback_id in reachable: fail("consumed original provider was omitted", cell=cell["id"], phase=phase, function=name)
                 if record.get("arguments") != []: fail("omitted provider retains an interface", cell=cell["id"], function=name)
                 continue
-            replacement = next((item for item in projection.values() if item.get("kind") == "characteristic" and
-                                (item.get("callback") == callback_id or callbacks.get(item.get("callback"), {}).get("identity") == callback.get("identity"))), None)
             if kind in {"read_reduced_coordinate", "bound_constant"}:
-                if replacement is None:
+                targets = {
+                    item["target"] for item in projection.values()
+                    if item.get("kind") == "characteristic" and (
+                        item.get("callback") == callback_id or
+                        callbacks.get(item.get("callback"), {}).get("identity") == callback.get("identity")
+                    )
+                }
+                if not targets:
                     fail("function replaced without an original characteristic witness", cell=cell["id"], function=name); continue
-                target = replacement["target"]
+                if len(targets) != 1:
+                    fail("ambiguous characteristic function replacement", cell=cell["id"], function=name)
+                    continue
+                target, = targets
                 if kind == "read_reduced_coordinate":
                     if record["implementation"].get("coordinate") != target or record.get("arguments") != [target] or target not in option.get("states", {}): fail("characteristic function interface changed", cell=cell["id"], function=name)
                 elif record.get("arguments") != [] or target not in static or _digest(record["implementation"].get("value")) != _digest(static[target]):
@@ -1950,7 +1964,7 @@ def _check_function_interfaces(cell, option, callbacks, domains, static, fail, u
             categories = list(arguments) + list(bound) + list(unused)  # noqa: MOR002 - compared as a multiset of parameter names
             if sorted(categories) != sorted(formals) or len(categories) != len(set(categories)):
                 fail("reduced formal arguments do not partition original signature", cell=cell["id"], function=name)
-            proved_static = dict(direct_static)
+            proved_static: dict[str, object] = dict(direct_static)
             for argument, value in bound.items():
                 expected = proved_static.get(argument, _UNKNOWN)
                 if expected is _UNKNOWN and argument in providers:
@@ -2145,7 +2159,7 @@ def _original_process_conditioning_inputs(value: JSONValue) -> frozenset[str] | 
     return frozenset(names)
 
 
-def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
+def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
     _check_current_type_sources(original, fail)
     """Independent source-pointer and graph-admission replay for native captures.
 
@@ -2241,7 +2255,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         cardinality = len(raw_values) if isinstance(raw_values, list) else _decode(raw_fields.get("n_points"))
         if cardinality is None and isinstance(_decode(raw_fields.get("points")), list): cardinality = len(_decode(raw_fields["points"]))
         if type(cardinality) is int and domain.get("size") != cardinality: fail("production grid cardinality changed", domain=domain_id)
-        if 'SpecializedGrid' in short(raw):
+        if isinstance(raw, dict) and 'SpecializedGrid' in short(raw):
             cardinality=raw.get('resolved_cardinality')
             if type(cardinality) is int and cardinality>0:
                 if domain.get('size')!=cardinality:fail('specialized native grid cardinality changed',domain=domain_id)

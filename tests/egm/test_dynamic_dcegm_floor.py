@@ -139,11 +139,13 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
     )
     return _SolveOneCombo(
         pieces=pieces,
-        pool={
-            "period": jnp.asarray(0),
-            "age": jnp.asarray(0.0),
-            "discount_factor": jnp.asarray(1.0),
-        },
+        pool=frozendict(
+            {
+                "period": jnp.asarray(0),
+                "age": jnp.asarray(0.0),
+                "discount_factor": jnp.asarray(1.0),
+            }
+        ),
         state_grid=jnp.asarray([-0.125, 0.0]),
         next_regime_to_continuation=frozendict({}),
         savings_point_width=None,
@@ -267,7 +269,7 @@ def test_asset_node_floor_and_direct_channel_have_native_units(
     producer = _build_producer(monkeypatch=monkeypatch)
     node = _SolveOneNode(
         pieces=producer.pieces,
-        combo_pool={**producer.pool, "z": jnp.asarray(z)},
+        combo_pool=frozendict({**producer.pool, "z": jnp.asarray(z)}),
         discount_factor=jnp.asarray(1.0),
         next_regime_to_continuation=frozendict({}),
         dtype=jnp.asarray(0.0).dtype,

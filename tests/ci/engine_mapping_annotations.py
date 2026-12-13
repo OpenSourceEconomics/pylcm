@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ci.precise_annotations import (
+    _TYPE_PARAMETER_FACTORIES,
     SourceText,
     _cast_target,
     _comments,
@@ -21,7 +22,7 @@ from tests.ci.precise_annotations import (
     _Names,
     _noqa_reason,
     _type_children,
-    _type_var_operands,
+    _type_parameter_operands,
 )
 
 ENGINE = Path("src/_lcm")
@@ -108,6 +109,7 @@ def _assignment_annotations(
             and node.value is not None
         ):
             yield node.value
+        yield from _generated_annotations(node)
     elif generated := tuple(_generated_annotations(node)):
         yield from generated
     elif isinstance(node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp):
@@ -123,8 +125,8 @@ def _call_annotations(*, node: ast.Call, names: _Names) -> Iterator[ast.expr]:
         callee = _head_name(node=func, names=names)
         if callee == "cast" and (operand := _cast_target(node)) is not None:
             yield operand
-        elif callee == "TypeVar":
-            yield from _type_var_operands(node)
+        elif callee in _TYPE_PARAMETER_FACTORIES:
+            yield from _type_parameter_operands(node)
         elif callee in {"NewType", "TypeAliasType"} and len(node.args) >= 2:
             yield node.args[1]
     for keyword in node.keywords:

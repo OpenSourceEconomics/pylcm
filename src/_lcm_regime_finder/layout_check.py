@@ -18,7 +18,7 @@ from collections.abc import Callable
 from itertools import product
 from math import prod
 
-from .facts import Facts, Record, fibre_live, linked_points, live_relations, status_axes
+from .facts import FibreMemo, Facts, Record, fibre_live, linked_points, live_relations, status_axes
 from .records import canonical
 
 type Point = tuple[tuple[str, int], ...]
@@ -37,7 +37,7 @@ class _Model:
         ))
         self.domains = facts.domains
         self.axes = {cid: dict(status_axes(facts, c)) for cid, c in self.cells.items()}
-        self.memo: dict = {}
+        self.memo: FibreMemo = {}
 
     def dense(self) -> list[tuple[str, ...]]:
         regimes: dict[str, Record] = {}

@@ -16,12 +16,15 @@ import json
 import math
 import time
 
-from .records import PreparedAtom, IntervalCandidate, DependencyEdge
+from .records import JSONValue, PreparedAtom, IntervalCandidate, DependencyEdge
 from .expressions import AdmissionError, evaluate, jsonable, literal, partial
 
 
 LAYERS = ('admission', 'semantic', 'numerical', 'source_adapter', 'implementation', 'efficiency')
-DEFAULT_ROLE = {'actor': 'agent', 'observations': [], 'commitments': [], 'discount_boundary': 'between_dates'}
+
+
+def _default_role() -> dict[str, JSONValue]:
+    return {'actor': 'agent', 'observations': [], 'commitments': [], 'discount_boundary': 'between_dates'}
 
 
 def canonical(obj):
@@ -105,7 +108,7 @@ def _forcing(problem, program, env, action_names):
     for index, name in enumerate(enumerable):
         choices = {canonical(row[index]): row[index] for row in possible}
         if len(choices) == 1:
-            fixed[name] = next(iter(choices.values()))
+            fixed[name] = possible[0][index]
     return fixed, {'complete': True, 'possible_tuples': len(possible), 'enumerated_axes': enumerable}
 
 
@@ -254,7 +257,7 @@ def prepare(problem):
                         'constant_states': constants, 'forced_actions': fixed,
                         'live_states': set(direct) - set(constants),
                         'free_actions': sorted(set(an) - set(fixed)), 'primitive_reads': primitive_reads,
-                        'forcing': forcing, 'role': deepcopy(program.get('role', DEFAULT_ROLE)),
+                        'forcing': forcing, 'role': deepcopy(program['role']) if 'role' in program else _default_role(),
                         'routing_owner': program.get('routing_owner'), 'terminal': bool(program.get('terminal', False)),
                         'allocation': program.get('allocation', 'per_block'),
                         'source_anchor': program.get('source_anchor'),

@@ -18,18 +18,18 @@ import sys
 import textwrap
 import types
 from typing import Any
-from .records import JSONValue
+from .records import JSONValue, Record
 
 
 
 
-def source_function(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> dict[str, Any]:
+def source_function(value: object, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Record:
     """Capture real callable/library identities and frozen bindings; never call a law."""
     from .callable_identity import capture_callable
     return capture_callable(value, normalize, depth=depth, seen=seen)
 
 
-def normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
+def normalize(value: object, *, depth: int = 0, seen: frozenset[int] = frozenset()) -> Any:
     """Capture a frozen value graph, sharing repeated callback records locally."""
     from .callable_identity import capture_session, current_capture_session
     own = current_capture_session() is None
@@ -234,7 +234,7 @@ def _capture_cached_specializations(model, captured, *, declarations=None):
                 attach(original, record[slot][key], values)
 
 
-def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_store=None) -> dict[str, Any]:
+def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_store=None) -> Record:
     """Inspect an already constructed Model, emitting topology before callbacks.
 
     ``checkpoint`` receives JSON-safe original-graph/progress records. The
@@ -361,9 +361,9 @@ def _refuse_stages(stages: object) -> None:
         )
 
 
-def read_declarations(spec: Any, *, production_metadata: dict | None = None,
-                      semantic_contract: dict | None = None,
-                      specialization_metadata: dict | None = None) -> dict[str, Any]:
+def read_declarations(spec: object, *, production_metadata: Record | None = None,
+                      semantic_contract: Record | None = None,
+                      specialization_metadata: Record | None = None) -> Record:
     """Public pre-program metadata contract, independent of builder syntax.
 
     Pass actual declaration objects/mappings returned by any factory. This

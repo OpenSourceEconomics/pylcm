@@ -516,3 +516,29 @@ def test_original_argument_rebinding_preserves_earlier_alias_dependency() -> Non
         if s["original_labels"] == ["retirement"]
     )
     assert ("disutility") in (retired["allocated_state_axes"])
+
+
+def test_finder_static_tables_are_immutable() -> None:
+    from _lcm_regime_finder import current_api_contract, graph_scope, production_render
+    from _lcm_regime_finder import source_adapter
+
+    assert isinstance(current_api_contract._AUTHORITIES, frozendict)
+    assert isinstance(graph_scope.ALLOCATION, frozendict)
+    assert isinstance(graph_scope.IID_TYPES, frozenset)
+    assert isinstance(graph_scope.AR1_TYPES, frozenset)
+    assert isinstance(source_adapter._CONSTRUCTORS, frozenset)
+    assert isinstance(source_adapter._SUPPORTED_KEYWORDS, frozendict)
+    assert all(
+        isinstance(keys, frozenset)
+        for keys in source_adapter._SUPPORTED_KEYWORDS.values()
+    )
+    for table in (
+        production_render.COLORS,
+        production_render.KIND_NAMES,
+        production_render.STATUS_NAMES,
+        production_render.LAYER_NAMES,
+        production_render._FONT_ROWS,
+        production_render.FONT,
+    ):
+        assert isinstance(table, frozendict)
+    assert all(isinstance(rows, tuple) for rows in production_render.FONT.values())

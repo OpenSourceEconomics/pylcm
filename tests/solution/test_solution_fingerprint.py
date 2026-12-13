@@ -37,6 +37,7 @@ from _lcm.utils.functools import _PositionalAdapter, allow_args
 from lcm import (
     AgeGrid,
     DiscreteGrid,
+    InitialNodes,
     LinearExpectation,
     LinSpacedGrid,
     Phased,
@@ -45,6 +46,7 @@ from lcm import (
     ref,
 )
 from lcm.case_piece import CaseBoundary
+from lcm.exceptions import ModelInitializationError
 from lcm.execution import (
     ExecutionConfig,
     InvariantBlockSchedule,
@@ -2780,3 +2782,107 @@ def test_partial_keyword_order_is_part_of_durable_identity() -> None:
 
     digest = fingerprints._semantic_fingerprint
     assert digest(partial(read, a=1, b=2)) != digest(partial(read, b=2, a=1))
+
+
+class _Receiver:
+    def first(self) -> int:
+        return next(iter(vars(self).values()))
+
+
+class _CallableReceiver(_Receiver):
+    def __call__(self) -> int:
+        return next(iter(vars(self).values()))
+
+
+@dataclass(init=False)
+class _RecordReceiver(_CallableReceiver):
+    positive: int
+    negative: int
+
+
+@pytest.mark.parametrize("kind", [_Receiver, _CallableReceiver, _RecordReceiver])
+def test_receiver_namespace_order_survives_back_references(
+    kind: type[_Receiver],
+) -> None:
+    """A keyed first visit must not hide a callback's observation of its own table."""
+
+    def build(*, reverse: bool) -> _Receiver:
+        receiver = kind()
+        state = vars(receiver)
+        state.update(positive=1, negative=-1)
+        if reverse:
+            state["positive"] = state.pop("positive")
+        state["read"] = receiver.first
+        return receiver
+
+    left = build(reverse=False)
+    right = build(reverse=True)
+    digest = fingerprints._semantic_fingerprint
+    assert (left.first(), right.first()) == (1, -1)
+    assert digest(left.first) == digest(build(reverse=False).first)
+    assert digest(left.first) != digest(right.first)
+    assert digest(vars(left)) != digest(vars(right))
+    if callable(left):
+        assert digest(left) != digest(right)
+
+
+@categorical(ordered=False)
+class _PartialRegime:
+    alive: ScalarInt
+
+
+def _scaled_wealth(*, wealth: ContinuousState, scale: float) -> FloatND:
+    return wealth * scale
+
+
+class _ShiftedPartial(partial[FloatND]):
+    def __call__(self, *, wealth: ContinuousState) -> FloatND:
+        return super().__call__(wealth=wealth) + 1
+
+
+def test_partial_subclass_is_rejected_at_model_construction() -> None:
+    """Binding the same utility and arguments does not seal an override."""
+
+    def model(utility: partial[FloatND]) -> lcm_model.Model:
+        return lcm_model.Model(
+            regimes={
+                "alive": UserRegime(
+                    states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                    functions={"utility": utility},
+                )
+            },
+            n_periods=1,
+            regime_id_class=_PartialRegime,
+            initial_nodes=InitialNodes(by_period={0: "alive"}),
+            edges={},
+        )
+
+    ordinary = partial(_scaled_wealth, scale=1.0)
+    shifted = _ShiftedPartial(_scaled_wealth, scale=1.0)
+    model(ordinary)
+    with pytest.raises(ModelInitializationError, match="partial subclass"):
+        model(shifted)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(lambda: _closure(1), id="function"),
+        pytest.param(lambda: partial(_add, left=1), id="partial"),
+        _FingerprintCertaintyEquivalent,
+        _StatelessFingerprintSolver,
+        pytest.param(lambda: _ConfiguredFingerprintSolver(config=1), id="solver"),
+    ],
+)
+def test_executable_namespace_order_is_preserved_in_nested_state(
+    factory: Callable[[], Callable[..., int] | CertaintyEquivalent | Solver],
+) -> None:
+    """An opaque read of a nested callback or extension may inspect its fields."""
+    left, right = factory(), factory()
+    vars(left).update(positive=1, negative=-1)
+    vars(right).update(negative=-1, positive=1)
+    assert vars(left) == vars(right)
+    assert tuple(vars(left)) != tuple(vars(right))
+    assert fingerprints._semantic_fingerprint(left) != (
+        fingerprints._semantic_fingerprint(right)
+    )

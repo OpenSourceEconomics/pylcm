@@ -1,4 +1,5 @@
 import re
+from array import array
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,37 @@ from tests.ci.mapping_order import (
 )
 
 FINDINGS = (
+    *(
+        pytest.param(
+            "def f(m: dict[str, float]):\n    view = m.values()\n"
+            f"    return {expression}\n",
+            [(3, "MOR003", "array")],
+            id=f"array-{kind}",
+        )
+        for kind, expression in (
+            ("values", "array('d', view)"),
+            ("constructor", "asarray(view)"),
+            ("keyword", "array(object=view)"),
+            ("starred", "array('d', [*view])"),
+            ("tuple", "stack((view,))"),
+        )
+    ),
+    pytest.param(
+        "def f(m: dict[int, float]):\n    return array('d', m)\n",
+        [(2, "MOR003", "array")],
+        id="array-mapping-keys",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    view: ValuesView[int] = m.values()\n"
+        "    return asarray(view)\n",
+        [(3, "MOR003", "array")],
+        id="array-annotated-view",
+    ),
+    pytest.param(
+        "def f(m: dict[str, int]):\n    return array('d', m.values())\n",
+        [(2, "MOR003", "array")],
+        id="array-inline-view-once",
+    ),
     pytest.param(
         "def f(m: dict[str, int]):\n"
         "    if isinstance(m, dict):\n        return tuple(m)\n    return ()\n",
@@ -132,6 +164,22 @@ FINDINGS = (
 )
 
 ORDER_FREE = (
+    *(
+        pytest.param(
+            "def f(m: dict[str, float], names: tuple[str, ...]):\n"
+            "    view = m.values()\n"
+            f"    return array('d', {operand})\n",
+            id=f"array-{kind}",
+        )
+        for kind, operand in (
+            ("named-comprehension", "[m[name] for name in names]"),
+            ("named-tuple", "(m['b'], m['a'])"),
+            ("named-get", "(m.get('a'),)"),
+            ("length", "(len(view),)"),
+            ("sorted", "sorted(view)"),
+            ("declared", "names"),
+        )
+    ),
     pytest.param("(only,) = m.values()", id="singleton-view"),
     pytest.param("m = {}\nt = sorted(m.keys(), key=None)", id="natural-key-order"),
     pytest.param(
@@ -193,6 +241,11 @@ ORDER_FREE = (
 )
 
 NOQA_SUPPRESSIONS = (
+    pytest.param(
+        "def f(m: dict[str, int]):\n    view = m.values()\n"
+        "    return array('d', view)  # noqa: MOR003 - declared boundary\n",
+        id="suppress-at-array-consumer",
+    ),
     pytest.param("t = tuple(m.keys())  # noqa: MOR002 - declaration order\n", id="one"),
     pytest.param(
         "t = tuple(m.keys())  # noqa: E501, MOR002 -- beside another linter\n",
@@ -223,6 +276,20 @@ NOQA_NON_SUPPRESSIONS = (
         id="stale",
     ),
 )
+
+
+def test_array_positions_change_when_equal_mappings_are_reversed() -> None:
+    """The same keyed contents can produce different numeric sequences."""
+
+    def positions(mapping: dict[str, float]) -> list[float]:
+        view = mapping.values()
+        return array("d", view).tolist()  # noqa: MOR003 - intentional reversal witness
+
+    forward = {"a": 1.0, "b": 2.0}
+    reverse = {"b": 2.0, "a": 1.0}
+    assert forward == reverse
+    assert positions(forward) == [1.0, 2.0]
+    assert positions(reverse) == [2.0, 1.0]
 
 
 @pytest.mark.parametrize(("text", "expected"), FINDINGS)

@@ -13,7 +13,7 @@ positional consumer:
   by a list comprehension that is not reduced in place (`all`, `sum`, `sorted`,
   `frozenset`, ...), or used for unpacking, positional pairing with `zip`,
   or keyed extrema and sorting where ties retain input order;
-- `MOR003`: the view, or a comprehension over the mapping, anywhere inside the
+- `MOR003`: the view or mapping, or a comprehension over it, anywhere inside the
   arguments of an array constructor (`stack`, `concatenate`, `array`,
   `meshgrid`, ...);
 - `MOR004`: the view or mapping passed directly to `enumerate(...)`;
@@ -276,7 +276,7 @@ def _consumer(
         return _comprehension_consumer(
             view=view, comprehension=parents[parent], parents=parents
         )
-    return _array_consumer(view=view, parents=parents) if is_view else None
+    return _array_consumer(view=view, parents=parents, through_calls=is_view)
 
 
 def _unpacks(*, parent: ast.AST | None, value: ast.expr) -> bool:
@@ -368,9 +368,18 @@ def _direct_consumer(
 
 
 def _array_consumer(
-    *, view: ast.expr, parents: dict[ast.AST, ast.AST]
+    *,
+    view: ast.expr,
+    parents: dict[ast.AST, ast.AST],
+    through_calls: bool = True,
 ) -> tuple[str, str, str] | None:
-    """Return the array constructor whose arguments hold `view`, if any."""
+    """Return an array constructor consuming this order-bearing expression.
+
+    Known mapping names and view aliases carry order when consumed directly or
+    through tuple/list displays. Stop at named lookup, attribute access and an
+    intervening call: those consume a value, or need evidence of their own.
+    Literal view calls retain the existing ancestor rule.
+    """
     node: ast.AST = view
     while (ancestor := parents.get(node)) is not None and not isinstance(
         ancestor, ast.stmt
@@ -381,6 +390,10 @@ def _array_consumer(
             and _callee_name(ancestor) in _ARRAY_CONSTRUCTORS
         ):
             return ("MOR003", "array", _callee_name(ancestor) or "")
+        if not through_calls and not isinstance(
+            ancestor, ast.Tuple | ast.List | ast.Starred | ast.keyword
+        ):
+            return None
         node = ancestor
     return None
 
@@ -413,7 +426,10 @@ def _mapping_spellings(
         elif (
             isinstance(node, ast.AnnAssign)
             and isinstance(node.target, ast.Name)
-            and _is_mapping_type(node.annotation)
+            and (
+                _is_mapping_type(node.annotation)
+                or (node.value is not None and _is_view(node.value))
+            )
         ):
             scope = _scope(node=node, parents=parents)
             name = node.target.id

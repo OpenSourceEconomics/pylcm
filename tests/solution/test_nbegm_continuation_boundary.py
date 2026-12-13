@@ -121,7 +121,7 @@ def _cell(*, continuation: _BoundContinuation) -> _NBEGMCellContinuation:
         breakpoint_kinds=(),
     )
     return _NBEGMCellContinuation(
-        kwargs={"liquid": jnp.asarray([1.0, 2.0, 3.0])},
+        kwargs=frozendict({"liquid": jnp.asarray([1.0, 2.0, 3.0])}),
         carry=frozendict({}),
         comap_bindings=frozendict({}),
         savings_grid=jnp.asarray([1.0, 2.0, 3.0]),
@@ -182,6 +182,7 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
         continuation_module, "bind_continuation", bind_fixed_continuation
     )
     cell = _cell(continuation=continuation)
+    assert isinstance(cell.param_pool, frozendict)
 
     def read_rows() -> _NBEGMContinuationRows:
         if boundary == "cell":

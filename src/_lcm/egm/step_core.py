@@ -56,6 +56,7 @@ from _lcm.typing import (
     ActionName,
     EconFunctionArg,
     EconFunctionKwargs,
+    FrozenEconFunctionKwargs,
     RegimeName,
     StateName,
 )
@@ -281,7 +282,7 @@ def _get_solve_one_combo(
     del euler_point_width
     return _SolveOneCombo(
         pieces=pieces,
-        pool=pool,
+        pool=frozendict(pool),
         state_grid=state_grid,
         next_regime_to_continuation=next_regime_to_continuation,
         savings_point_width=savings_point_width,
@@ -296,7 +297,7 @@ class _ConstructedCombo:
     """Invocation-local producer state, consumed before numerical publication."""
 
     pieces: _EgmKernelPieces
-    combo_pool: EconFunctionKwargs
+    combo_pool: FrozenEconFunctionKwargs
     discount_factor: ScalarFloat
     utility_of_action: BoundUtilityOfAction
     expected_values: FloatND
@@ -325,7 +326,7 @@ class _SolveOneCombo:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    pool: EconFunctionKwargs
+    pool: FrozenEconFunctionKwargs
     """The kernel's flat params, `period`, and `age`."""
 
     state_grid: Float1D
@@ -510,10 +511,12 @@ class _SolveOneCombo:
         """Run the shared candidate producer before publication chooses coordinates."""
         pieces = self.pieces
         dtype = self.state_grid.dtype
-        combo_pool = {
-            **self.pool,
-            **dict(zip(pieces.combo_names, combo_values, strict=True)),
-        }
+        combo_pool = frozendict(
+            {
+                **self.pool,
+                **dict(zip(pieces.combo_names, combo_values, strict=True)),
+            }
+        )
         pieces = bind_cell_floor(pieces=pieces, pool=combo_pool)
         # Validation pins the default Bellman aggregator, whose single
         # non-(utility, CE) parameter is the discount factor.
@@ -522,7 +525,7 @@ class _SolveOneCombo:
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,
             action_name=pieces.action_name,
-            bound=frozendict(combo_pool),
+            bound=combo_pool,
         )
         compute_node = _get_compute_node(
             pieces=pieces,
@@ -555,7 +558,7 @@ class _SolveOneCombo:
         own_resources_of_state = ResourcesOfState(
             resources_func=pieces.own_resources_func,
             euler_state_name=pieces.euler_state_name,
-            bound=frozendict(combo_pool),
+            bound=combo_pool,
         )
         publish_resources = jax.vmap(own_resources_of_state)(self.state_grid)
 
@@ -712,7 +715,9 @@ def current_node_feasibility(
     """Evaluate predicates on the actual publication grid after inversion."""
     if pieces.feasibility_func is None:
         return jnp.ones(state_grid.shape, dtype=jnp.bool_)
-    return jax.vmap(_CurrentNodeFeasibility(pieces=pieces, pool=pool))(state_grid)
+    return jax.vmap(_CurrentNodeFeasibility(pieces=pieces, pool=frozendict(pool)))(
+        state_grid
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -721,7 +726,7 @@ class _CurrentNodeFeasibility:
 
     pieces: _EgmKernelPieces
     """The installed current-state predicate and liquid role."""
-    pool: EconFunctionKwargs
+    pool: FrozenEconFunctionKwargs
     """Actual discrete/passive values and qualified parameters for this period."""
 
     def __call__(self, state: ScalarFloat) -> ScalarBool:
@@ -942,7 +947,7 @@ class ResourcesOfState:
     euler_state_name: StateName
     """The regime's name for its continuous (Euler) state."""
 
-    bound: EconFunctionKwargs
+    bound: FrozenEconFunctionKwargs
     """Every other argument of `resources_func`, by name."""
 
     def __call__(self, state_value: ScalarFloat) -> ScalarFloat:

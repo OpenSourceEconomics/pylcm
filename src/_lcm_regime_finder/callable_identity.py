@@ -850,13 +850,14 @@ def _beartype_input_config(
         if dict.__len__(overrides) == 0:
             facts = []
         elif tower is True and tower_source == 'f203b27517f63c7b3185d4a721cf94635cb163d823675afb7c96acf644063520':
-            entries = tuple(dict.items(overrides))
             expected = ((float, (float, int)), (complex, (complex, float, int)))
-            if len(entries) == 2 and all(
-                    key is source and type(target) is types.UnionType
-                    and type(target.__args__) is tuple and len(target.__args__) == len(arguments)
-                    and all(item is required for item, required in zip(target.__args__, arguments, strict=True))
-                    for (key, target), (source, arguments) in zip(entries, expected, strict=True)):
+            # Authenticate by identity without invoking a user key's hash or equality.
+            if dict.__len__(overrides) == len(expected) and all(
+                    any(key is source and type(target) is types.UnionType
+                        and type(target.__args__) is tuple and len(target.__args__) == len(arguments)
+                        and all(item is required for item, required in zip(target.__args__, arguments, strict=True))
+                        for key, target in dict.items(overrides))
+                    for source, arguments in expected):
                 facts = [['builtins.float', ['builtins.float', 'builtins.int']],
                          ['builtins.complex', ['builtins.complex', 'builtins.float', 'builtins.int']]]
     return {'strategy': ('O1' if value.strategy is BeartypeStrategy.O1 else 'On' if value.strategy is BeartypeStrategy.On else 'unsupported'),

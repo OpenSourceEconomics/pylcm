@@ -1238,7 +1238,7 @@ class _OpenVisit:
 
     start: int
     replayable: bool = True
-    entered: set[int] = dataclasses.field(default_factory=set)
+    entered: set[tuple[int, bool]] = dataclasses.field(default_factory=set)
     entered_bound_methods: set[tuple[int, int]] = dataclasses.field(default_factory=set)
 
 
@@ -1254,7 +1254,7 @@ class _FunctionVisit:
 
     function: types.FunctionType
     events: tuple[tuple[str, bytes] | SealedBinding | Array, ...]
-    entered: frozenset[int]
+    entered: frozenset[tuple[int, bool]]
     entered_bound_methods: frozenset[tuple[int, int]]
 
 
@@ -1276,7 +1276,9 @@ class _SemanticHasher:
         array_recorder: Callable[[Array], None] | None = None,
     ) -> None:
         self._digest = hashlib.sha256()
-        self._active: dict[int, int] = {}
+        # A keyed visit cannot stand in for an executable one. A receiver can
+        # store its own bound method in the namespace that method iterates.
+        self._active: dict[tuple[int, bool], int] = {}
         self._active_bound_methods: dict[tuple[int, int], int] = {}
         self._binding_recorder = binding_recorder
         self._array_recorder = array_recorder
@@ -1325,7 +1327,7 @@ class _SemanticHasher:
             open_visit.replayable = False
         self.frame(label=label, payload=payload)
 
-    def _enter(self, identity: int) -> None:
+    def _enter(self, identity: tuple[int, bool]) -> None:
         self._active[identity] = len(self._active)
         if self._open_visits:
             self._open_visits[-1].entered.add(identity)
@@ -1349,7 +1351,10 @@ class _SemanticHasher:
         _ignore_beartype_guards: bool = False,
         executable: bool = False,
     ) -> None:
-        if not isinstance(value, types.FunctionType) or id(value) in self._active:
+        if (
+            not isinstance(value, types.FunctionType)
+            or (id(value), False) in self._active
+        ):
             self._visit_value(
                 value=value,
                 _ignore_beartype_guards=_ignore_beartype_guards,
@@ -1541,7 +1546,7 @@ class _SemanticHasher:
             self._visit_native_numeric_type(value)
             return
 
-        identity = id(value)
+        identity = (id(value), executable and not isinstance(value, types.FunctionType))
         if identity in self._active:
             self._back_reference(
                 label="cycle-backreference",
@@ -1683,7 +1688,7 @@ class _SemanticHasher:
                 self.visit(value=value.func)
                 self.visit(value=value.args, executable=True)
                 self.visit(value=value.keywords, executable=True)
-                self._visit_named_state(state=value.__dict__)
+                self._visit_callback_attributes(value.__dict__)
                 self.frame(label="partial-end")
                 return
             if inspect.ismethod(value):
@@ -1724,7 +1729,10 @@ class _SemanticHasher:
                     label="object-state-start",
                     payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
                 )
-                self._visit_named_state(state=state or {}, executable=executable)
+                if executable and state:
+                    self.visit(value=state, executable=True)
+                else:
+                    self._visit_named_state(state=state or {}, executable=executable)
                 self._visit_named_state(state=slots, executable=executable)
                 self.frame(label="object-state-end")
                 return
@@ -1876,7 +1884,7 @@ class _SemanticHasher:
 
     def _visit_custom_jvp(self, value: jax.custom_jvp[_CallResult]) -> None:
         """Hash an exact JAX custom-JVP wrapper through its semantic callables."""
-        identity = id(value)
+        identity = (id(value), False)
         if identity in self._active:
             self._back_reference(
                 label="cycle-backreference",
@@ -2187,7 +2195,7 @@ class _SemanticHasher:
             for name, member in function.__dict__.items()
             if name not in redundant_metadata
         }
-        self._visit_named_state(state=function_state)
+        self._visit_callback_attributes(function_state)
         self.frame(label="function-end")
 
     @staticmethod
@@ -2215,6 +2223,11 @@ class _SemanticHasher:
     @staticmethod
     def _validate_partial_arguments(value: functools.partial[_CallResult]) -> None:
         """Fail closed when a partial binds an argument with unsealed semantics."""
+        if type(value) is not functools.partial:
+            msg = (
+                "Cannot durably fingerprint a partial subclass with unsealed behavior."
+            )
+            raise TypeError(msg)
         for index, argument in enumerate(value.args):
             if not _is_closed_terminal_reference(value=argument):
                 raise TypeError(
@@ -2424,7 +2437,12 @@ class _SemanticHasher:
             label="dataclass-start",
             payload=_DURABLE_TYPE_NAMES.get(type_name, type_name).encode(),
         )
+        # An extension can inspect the runtime namespace, including extra
+        # attributes absent from fields() and assignment order unlike field order.
+        state = self._visit_extension_namespace(value) if executable_fields else None
         for declaration in dataclasses.fields(value):
+            if state and declaration.name in state:
+                continue
             # An optional field left at its default hashes like its absence, so
             # declarations that never use it keep their durable fingerprint.
             if declaration.metadata.get("fingerprint_omit_if_default") and (
@@ -2469,16 +2487,16 @@ class _SemanticHasher:
                 getattr(value, "__qualname__", getattr(value, "__name__", ""))
             ).encode(),
         )
-        # Signature and annotation metadata are already serialized by
-        # ``_visit_signature``. Treating those introspection objects as executable
-        # instance state both double-counts them and sends Python 3.14
-        # ``TypeAliasType`` annotations through the opaque-value policy.
-        dictionary_state = {
-            name: member
-            for name, member in (getattr(value, "__dict__", {}) or {}).items()
-            if name not in {"__annotations__", "__signature__"}
-        }
-        self._visit_named_state(state=dictionary_state)
+        if self._visit_extension_namespace(value) is None:
+            # Shipped adapters use these attributes solely for introspection.
+            # Their annotations are already bound by _visit_signature.
+            self._visit_named_state(
+                state={
+                    name: member
+                    for name, member in (getattr(value, "__dict__", None) or {}).items()
+                    if name not in {"__annotations__", "__signature__"}
+                }
+            )
         self._visit_named_state(state=_slot_state(value))
         call = inspect.getattr_static(type(value), "__call__", None)
         if not inspect.isfunction(call):
@@ -2517,8 +2535,11 @@ class _SemanticHasher:
             payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
         self.visit(value=identity)
+        state = self._visit_extension_namespace(value)
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             for declaration in dataclasses.fields(cast("DataclassInstance", value)):
+                if state and declaration.name in state:
+                    continue
                 if declaration.metadata.get("fingerprint_omit_if_default") and (
                     _matches_semantic_default(
                         value=getattr(value, declaration.name),
@@ -2529,7 +2550,8 @@ class _SemanticHasher:
                 self.frame(label="solver-field", payload=declaration.name.encode())
                 self.visit(value=getattr(value, declaration.name), executable=True)
         else:
-            self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
+            if state is None:
+                self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
             self._visit_named_state(state=_slot_state(value))
         self.frame(label="solver-end")
 
@@ -2544,7 +2566,8 @@ class _SemanticHasher:
             label="certainty-equivalent-start",
             payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
-        self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
+        if self._visit_extension_namespace(value) is None:
+            self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
         self._visit_named_state(state=_slot_state(value))
 
         # Shipped implementations are sealed by the exact pylcm version checked
@@ -2585,6 +2608,28 @@ class _SemanticHasher:
                 self._visit_referenced_bound_method(operation)
         self.frame(label="certainty-equivalent-end")
         return True
+
+    def _visit_extension_namespace(
+        self, value: _Reachable
+    ) -> dict[str, _Reachable] | None:
+        """Bind the namespace a user extension can iterate, before any back-reference.
+
+        Shipped adapters are sealed by package version and use named fields.
+        Return the visited state so declared fields stored there are walked once.
+        """
+        state = getattr(value, "__dict__", None)
+        if not state or _is_shipped_pylcm_type(type(value)):
+            return None
+        self.visit(value=state, executable=True)
+        return state
+
+    def _visit_callback_attributes(self, state: dict[str, _Reachable]) -> None:
+        """Preserve order of user attributes on functions and partials."""
+        if len(state) > 1:
+            self.visit(value=state, executable=True)
+        else:
+            # Empty and singleton attribute tables have only one possible order.
+            self._visit_named_state(state=state)
 
     def _visit_named_state(
         self,

@@ -25,20 +25,20 @@ import zlib
 METRICS = ("work", "storage", "clarity")
 PAGE_NODES = 12
 MAX_PNG_PAGES = 100
-COLORS = {"transition": "#147d86", "joint": "#7c3aed", "imputation": "#087f9b",
+COLORS = frozendict({"transition": "#147d86", "joint": "#7c3aed", "imputation": "#087f9b",
           "value_read": "#2563eb", "gate": "#a16207", "composition_action": "#c2410c",
-          "fallback": "#64748b", "reporting": "#be185d"}
-KIND_NAMES = {"transition": "Transition", "joint": "Joint lottery", "imputation": "Imputation",
+          "fallback": "#64748b", "reporting": "#be185d"})
+KIND_NAMES = frozendict({"transition": "Transition", "joint": "Joint lottery", "imputation": "Imputation",
               "value_read": "Value read", "gate": "Gate", "composition_action": "Composition action",
-              "fallback": "Fallback", "reporting": "Reporting association"}
-STATUS_NAMES = {"RESTRICTED": "Upper bound: some statuses kept as ordinary coordinates",
+              "fallback": "Fallback", "reporting": "Reporting association"})
+STATUS_NAMES = frozendict({"RESTRICTED": "Upper bound: some statuses kept as ordinary coordinates",
                 "COMPLETE": "Complete within the stated family", "INCOMPLETE": "Incomplete",
                 "UNRESOLVED": "Unresolved obligations", "INVALID": "Verification failed",
                 "FAIL": "Failed", "PASS": "Passed", "VERIFIED": "Independently checked",
-                "DECLARED": "Declared contract", "NOT_RUN": "Not run", "UNKNOWN": "Not supplied"}
-LAYER_NAMES = {"facts": "Dependency facts backend", "source_semantics": "Source and semantic check",
+                "DECLARED": "Declared contract", "NOT_RUN": "Not run", "UNKNOWN": "Not supplied"})
+LAYER_NAMES = frozendict({"facts": "Dependency facts backend", "source_semantics": "Source and semantic check",
                "layouts": "Layout search", "layout_check": "Independent layout check",
-               "native_numerical_execution": "Native solve and simulation"}
+               "native_numerical_execution": "Native solve and simulation"})
 
 
 def _json(value):
@@ -365,7 +365,7 @@ def render_html(result, *, _prepared_view=None):
             f'<title>{_h(view["name"])}</title><style>{CSS}</style></head><body>' + "".join(parts) + "</body></html>")
 
 
-_FONT_ROWS = {
+_FONT_ROWS = frozendict({
     "A":"01110 10001 10001 11111 10001 10001 10001","B":"11110 10001 10001 11110 10001 10001 11110",
     "C":"01111 10000 10000 10000 10000 10000 01111","D":"11110 10001 10001 10001 10001 10001 11110",
     "E":"11111 10000 10000 11110 10000 10000 11111","F":"11111 10000 10000 11110 10000 10000 10000",
@@ -391,8 +391,8 @@ _FONT_ROWS = {
     "(":"00010 00100 01000 01000 01000 00100 00010",")":"01000 00100 00010 00010 00010 00100 01000",
     "+":"00000 00100 00100 11111 00100 00100 00000","=":"00000 11111 00000 11111 00000 00000 00000",
     ">":"10000 01000 00100 00010 00100 01000 10000","?":"01110 10001 00001 00010 00100 00000 00100",
-    ";":"00000 00110 00110 00000 00110 00110 00100","%":"11001 11010 00100 01000 10110 00110 00000"}
-FONT = {char: [int(row, 2) for row in pattern.split()] for char, pattern in _FONT_ROWS.items()}
+    ";":"00000 00110 00110 00000 00110 00110 00100","%":"11001 11010 00100 01000 10110 00110 00000"})
+FONT = frozendict({char: tuple(int(row, 2) for row in pattern.split()) for char, pattern in _FONT_ROWS.items()})
 
 
 def _rgb(color):

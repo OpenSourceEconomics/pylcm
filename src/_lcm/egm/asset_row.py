@@ -56,6 +56,7 @@ from _lcm.solution.feasibility import (
 )
 from _lcm.typing import (
     EconFunctionKwargs,
+    FrozenEconFunctionKwargs,
     RegimeName,
     StateName,
 )
@@ -148,7 +149,7 @@ def _get_solve_one_combo_asset_rows(
     """
     return _SolveOneComboAssetRows(
         pieces=pieces,
-        pool=pool,
+        pool=frozendict(pool),
         state_grid=state_grid,
         next_regime_to_continuation=next_regime_to_continuation,
         euler_point_width=euler_point_width,
@@ -170,7 +171,7 @@ class _SolveOneComboAssetRows:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    pool: EconFunctionKwargs
+    pool: FrozenEconFunctionKwargs
     """The kernel's flat params, `period`, and `age`."""
 
     state_grid: Float1D
@@ -211,10 +212,12 @@ class _SolveOneComboAssetRows:
         pieces = self.pieces
         dtype = self.state_grid.dtype
         n_state = int(self.state_grid.shape[0])
-        combo_pool = {
-            **self.pool,
-            **dict(zip(pieces.combo_names, combo_values, strict=True)),
-        }
+        combo_pool = frozendict(
+            {
+                **self.pool,
+                **dict(zip(pieces.combo_names, combo_values, strict=True)),
+            }
+        )
         pieces = bind_cell_floor(pieces=pieces, pool=combo_pool)
         # Validation pins the default Bellman aggregator, whose single
         # non-(utility, CE) parameter is the discount factor.
@@ -364,7 +367,7 @@ class _SolveOneNode:
     pieces: _EgmKernelPieces
     """Build-time statics shared by every per-combo computation."""
 
-    combo_pool: EconFunctionKwargs
+    combo_pool: FrozenEconFunctionKwargs
     """The combo's pool: flat params, `period`, `age`, and the combo's values."""
 
     discount_factor: ScalarFloat

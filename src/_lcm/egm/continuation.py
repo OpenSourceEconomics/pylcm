@@ -106,6 +106,7 @@ from _lcm.typing import (
     EconFunctionArg,
     EconFunctionKwargs,
     EconFunctionsMapping,
+    FrozenEconFunctionKwargs,
     FunctionName,
     NextStateSolutionFunction,
     PytreeValue,
@@ -943,7 +944,7 @@ def _get_child_carry_reader(
     return _ChildCarryReader(
         read=read,
         carry=carry,
-        combo_pool=combo_pool,
+        combo_pool=frozendict(combo_pool),
         post_decision_name=post_decision_name,
         stochastic_node_width=stochastic_node_width,
         risk_aversion=risk_aversion,
@@ -998,7 +999,7 @@ class _ChildCarryReader:
     carry: EGMCarry
     """The target's carry rows for the period."""
 
-    combo_pool: EconFunctionKwargs
+    combo_pool: FrozenEconFunctionKwargs
     """The combo's pool: flat params, `period`, `age`, and the combo's values."""
 
     post_decision_name: FunctionName
@@ -1084,7 +1085,7 @@ class _ChildCarryReader:
                 post_decision_name=self.post_decision_name,
                 next_state_key=read.next_state_key,
             ),
-            deterministic_resources_kwargs=deterministic_resources_kwargs,
+            deterministic_resources_kwargs=frozendict(deterministic_resources_kwargs),
             resources_param_kwargs=resources_param_kwargs,
             savings_value=savings_value,
         )
@@ -1180,7 +1181,7 @@ class _ChildEulerState:
     next_state_func: NextStateSolutionFunction
     """The solution-phase next-state DAG of the target."""
 
-    combo_pool: EconFunctionKwargs
+    combo_pool: FrozenEconFunctionKwargs
     """The combo's pool, bound into every argument but the savings node."""
 
     post_decision_name: FunctionName
@@ -1211,7 +1212,7 @@ class _ActualChildQuery:
 
     read: _ChildRead
     """Canonical target reader and its coordinate/action declarations."""
-    combo_pool: EconFunctionKwargs
+    combo_pool: FrozenEconFunctionKwargs
     """Source values and namespaced target parameter leaves."""
     next_states: frozendict[ReferenceName, EconFunctionArg]
     """Actual deterministic target states at this source candidate."""
@@ -1272,10 +1273,10 @@ class _RowQueriesAndGradients:
     child_euler_state: Callable[[ScalarFloat], ScalarFloat]
     """The child's Euler state as a function of the savings node."""
 
-    deterministic_resources_kwargs: EconFunctionKwargs
+    deterministic_resources_kwargs: FrozenEconFunctionKwargs
     """Deterministic next-state values the resources function reads."""
 
-    resources_param_kwargs: EconFunctionKwargs
+    resources_param_kwargs: FrozenEconFunctionKwargs
     """Flat params and `age`/`period` the resources function reads."""
 
     savings_value: ScalarFloat

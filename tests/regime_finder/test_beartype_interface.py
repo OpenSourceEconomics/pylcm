@@ -240,3 +240,24 @@ def test_a_beartype_wrapper_identity_holds_no_memory_address() -> None:
     text = json.dumps(session.records, default=str)
     for address in (*addresses, match.group(1)):
         assert address not in text
+
+
+def test_tower_authenticates_keys_and_union_arguments_independently_of_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from beartype._util.kind.maplike.utilmapfrozen import FrozenDict
+    from _lcm_regime_finder.callable_identity import _beartype_input_config
+
+    original = _beartype_input_config(CONF)
+    assert original is not None
+    assert original["hint_overrides"] is not None
+    reversed_table = FrozenDict({complex: complex | float | int, float: float | int})
+    monkeypatch.setattr(
+        BeartypeConf, "hint_overrides", property(lambda _: reversed_table)
+    )
+    assert _beartype_input_config(CONF) == original
+    swapped = FrozenDict({complex: float | int, float: complex | float | int})
+    monkeypatch.setattr(BeartypeConf, "hint_overrides", property(lambda _: swapped))
+    invalid = _beartype_input_config(CONF)
+    assert invalid is not None
+    assert invalid["hint_overrides"] is None

@@ -228,6 +228,7 @@ from _lcm.typing import (
     EconFunctionKwargs,
     EconFunctionsMapping,
     FlatParams,
+    FrozenEconFunctionKwargs,
     NextStateSolutionFunction,
     ParamsLeaf,
     PytreeValue,
@@ -6272,7 +6273,9 @@ class _NBEGMContinuousCore:
         coh_of_liquid = _BoundScalarFunction(
             func=self.schedule_spec.coh_of_liquid_dag,
             argument_name=self.schedule_spec.liquid_state_name,
-            bound={name: params[name] for name in self.schedule_spec.coh_param_names},
+            bound=frozendict(
+                {name: params[name] for name in self.schedule_spec.coh_param_names}
+            ),
         )
 
         # Zero declared breakpoints ⇒ an empty partition: one interval covering
@@ -6449,7 +6452,7 @@ class _BoundScalarFunction:
     argument_name: str
     """Name of the argument each call supplies."""
 
-    bound: EconFunctionKwargs
+    bound: FrozenEconFunctionKwargs
     """The other arguments, by parameter name."""
 
     def __call__(self, value: FloatND) -> FloatND:
@@ -7125,15 +7128,17 @@ def _cell_breakpoint(
         z_of_liquid=_BoundScalarFunction(
             func=dag,
             argument_name=liquid_name,
-            bound={
-                **{name: cell[name] for name in source.derived_state_names},
-                **{name: kwargs[name] for name in source.derived_param_names},
-                **{
-                    name: value
-                    for name, value in action_binding.items()
-                    if name in dag_arg_names
-                },
-            },
+            bound=frozendict(
+                {
+                    **{name: cell[name] for name in source.derived_state_names},
+                    **{name: kwargs[name] for name in source.derived_param_names},
+                    **{
+                        name: value
+                        for name, value in action_binding.items()
+                        if name in dag_arg_names
+                    },
+                }
+            ),
         ),
         threshold=threshold,
         equality_owner=source.equality_owner,
@@ -8465,7 +8470,7 @@ class _NBEGMCellContinuation:
     scan requests and consumes one fixed-width row block at a time.
     """
 
-    kwargs: EconFunctionKwargs
+    kwargs: FrozenEconFunctionKwargs
     """The period's state grids and flat params."""
 
     carry: frozendict[RegimeName, EGMCarry]
@@ -8509,7 +8514,7 @@ class _NBEGMCellContinuation:
     action_names: tuple[ActionName, ...] = field(init=False)
     """The declared discrete actions' names; derived at construction."""
 
-    param_pool: EconFunctionKwargs = field(init=False)
+    param_pool: FrozenEconFunctionKwargs = field(init=False)
     """Every non-state entry of `kwargs`; derived at construction."""
 
     def __post_init__(self) -> None:
@@ -8529,11 +8534,13 @@ class _NBEGMCellContinuation:
         object.__setattr__(
             self,
             "param_pool",
-            {
-                key: v
-                for key, v in self.kwargs.items()
-                if key not in self.statics.state_names
-            },
+            frozendict(
+                {
+                    key: v
+                    for key, v in self.kwargs.items()
+                    if key not in self.statics.state_names
+                }
+            ),
         )
 
     def __call__(self, ride_values: tuple[_RideCoordinate, ...]) -> _NBEGMPreparedRead:
@@ -8837,7 +8844,7 @@ def _bind_nbegm_cell_continuation(
     the interval scan requests and consumes one fixed-width row block at a time.
     """
     return _NBEGMCellContinuation(
-        kwargs=kwargs,
+        kwargs=frozendict(kwargs),
         carry=carry,
         comap_bindings=comap_bindings,
         savings_grid=savings_grid,
@@ -8992,18 +8999,18 @@ class _NBEGMCellBinder:
         dtype = canonical_float_dtype()
         return _NBEGMCellSolver(
             binder=self,
-            kwargs=kwargs,
+            kwargs=frozendict(kwargs),
             dtype=dtype,
             liquid=jnp.asarray(kwargs[self.statics.liquid_name], dtype=dtype),
-            coh_params={
-                name: kwargs[name] for name in self.schedule_spec.coh_param_names
-            },
-            utility_params={
-                name: kwargs[name] for name in self.statics.utility_param_names
-            },
-            discount_params={
-                name: kwargs[name] for name in self.statics.discount_param_names
-            },
+            coh_params=frozendict(
+                {name: kwargs[name] for name in self.schedule_spec.coh_param_names}
+            ),
+            utility_params=frozendict(
+                {name: kwargs[name] for name in self.statics.utility_param_names}
+            ),
+            discount_params=frozendict(
+                {name: kwargs[name] for name in self.statics.discount_param_names}
+            ),
             # Epstein-Zin: the aggregator curvature is `rho = 1/psi` where `psi` is
             # the Koopmans aggregator's `intertemporal_elasticity_of_substitution`.
             # The step reads the continuation pair as `(nu, dnu/ds)` and inverts
@@ -9208,7 +9215,7 @@ class _NBEGMCellSolver:
     binder: _NBEGMCellBinder
     """The period-invariant half of the solve."""
 
-    kwargs: EconFunctionKwargs
+    kwargs: FrozenEconFunctionKwargs
     """The period's state grids and flat params."""
 
     dtype: DTypeLike
@@ -9217,13 +9224,13 @@ class _NBEGMCellSolver:
     liquid: Float1D
     """The liquid grid in the canonical dtype."""
 
-    coh_params: EconFunctionKwargs
+    coh_params: FrozenEconFunctionKwargs
     """The composed budget's params, read off `kwargs`."""
 
-    utility_params: EconFunctionKwargs
+    utility_params: FrozenEconFunctionKwargs
     """The utility DAG's params, read off `kwargs`."""
 
-    discount_params: EconFunctionKwargs
+    discount_params: FrozenEconFunctionKwargs
     """The per-cell discount factor's params, read off `kwargs`."""
 
     inverse_eis: FloatND | None
@@ -9722,15 +9729,17 @@ class _NBEGMBranchSolver:
         coh_of_liquid = _BoundScalarFunction(
             func=schedule_spec.coh_of_liquid_dag,
             argument_name=statics.liquid_name,
-            bound={
-                **{name: cell[name] for name in statics.coh_state_names},
-                **cell_solver.coh_params,
-                **{
-                    name: value
-                    for name, value in action_binding.items()
-                    if name in coh_arg_names
-                },
-            },
+            bound=frozendict(
+                {
+                    **{name: cell[name] for name in statics.coh_state_names},
+                    **cell_solver.coh_params,
+                    **{
+                        name: value
+                        for name, value in action_binding.items()
+                        if name in coh_arg_names
+                    },
+                }
+            ),
         )
         utility_action_binding = {
             name: value
@@ -9740,11 +9749,13 @@ class _NBEGMBranchSolver:
         utility_of_consumption = _BoundScalarFunction(
             func=schedule_spec.utility_dag,
             argument_name=statics.consumption_action_name,
-            bound={
-                **{name: cell[name] for name in statics.utility_state_names},
-                **cell_solver.utility_params,
-                **utility_action_binding,
-            },
+            bound=frozendict(
+                {
+                    **{name: cell[name] for name in statics.utility_state_names},
+                    **cell_solver.utility_params,
+                    **utility_action_binding,
+                }
+            ),
         )
         preferences = preferences_from_utility(
             utility_of_action=utility_of_consumption,
@@ -10259,13 +10270,15 @@ class _NBEGMScheduleDiscreteCore:
             coh_of_liquid = _BoundScalarFunction(
                 func=spec.coh_of_liquid_action_dag,
                 argument_name=spec.liquid_state_name,
-                bound={
-                    **{
-                        name: jnp.asarray(binding[name])
-                        for name in spec.coh_action_names
-                    },
-                    **coh_params,
-                },
+                bound=frozendict(
+                    {
+                        **{
+                            name: jnp.asarray(binding[name])
+                            for name in spec.coh_action_names
+                        },
+                        **coh_params,
+                    }
+                ),
             )
             coh_slopes, coh_intercepts = interval_segment_coefficients(
                 schedule=coh_of_liquid,
@@ -10419,13 +10432,15 @@ class _NBEGMDiscreteCore:
             coh_of_liquid = _BoundScalarFunction(
                 func=discrete_spec.coh_of_liquid_dag,
                 argument_name=discrete_spec.liquid_state_name,
-                bound={
-                    **{
-                        name: jnp.asarray(binding[name])
-                        for name in discrete_spec.coh_action_names
-                    },
-                    **coh_params,
-                },
+                bound=frozendict(
+                    {
+                        **{
+                            name: jnp.asarray(binding[name])
+                            for name in discrete_spec.coh_action_names
+                        },
+                        **coh_params,
+                    }
+                ),
             )
             slope, intercept = affine_coefficients(coh_of_liquid)
             choices.append(
@@ -10919,13 +10934,15 @@ class _NBEGMQueryIntervalEvaluators:
                 function = _BoundScalarFunction(
                     func=source.derived_of_liquid_dag,
                     argument_name=self.liquid_name,
-                    bound={
-                        name: pool[name]
-                        for name in inspect.signature(
-                            source.derived_of_liquid_dag
-                        ).parameters
-                        if name != self.liquid_name
-                    },
+                    bound=frozendict(
+                        {
+                            name: pool[name]
+                            for name in inspect.signature(
+                                source.derived_of_liquid_dag
+                            ).parameters
+                            if name != self.liquid_name
+                        }
+                    ),
                 )
                 increasing.append(
                     jax.grad(function)(jnp.asarray(0.0, dtype=dtype)) > 0.0
@@ -11606,7 +11623,7 @@ def _prepare_nbegm_scalar_child_reads(
 class _NBEGMActionEligibility:
     """Bind one actual action beside source resources and current predicates."""
 
-    params: EconFunctionKwargs
+    params: FrozenEconFunctionKwargs
     """The current source's already qualified fixed inputs."""
     binding: frozendict[ActionName, int]
     """One immutable product of the actual discrete action codes."""
@@ -11732,7 +11749,7 @@ class _NBEGMOwnedSingleAxisCore:
         )
         for binding in self.action_bindings:
             eligible = _NBEGMActionEligibility(
-                params=params,
+                params=frozendict(params),
                 binding=binding,
                 liquid_name=self.liquid_name,
                 resources=self.resources,

@@ -12,7 +12,7 @@ import sys
 from .records import CheckLayer
 
 LAYERS = ("finite_model", "finite_operator", "source_alignment", "allocation", "runtime")
-KINDS = {"relabel", "age_split", "support", "forced_coordinate", "quotient", "merge"}
+KINDS = frozenset({"relabel", "age_split", "support", "forced_coordinate", "quotient", "merge"})
 
 
 class Invalid(ValueError):

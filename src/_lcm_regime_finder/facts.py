@@ -15,16 +15,16 @@ they read and forces at most what they force.
 """
 
 import ast
+import operator
 import time
-from fractions import Fraction
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 import functools
 from itertools import product
-from typing import Literal, Protocol
+from typing import Literal, Protocol, SupportsIndex
 
 from .expressions import AdmissionError, jsonable, partial
-from .records import JSONValue, canonical
+from .records import CoordinateValues, Record as Record, canonical
 from .implicit.implicit_core import MDD
 from .semantic_check import (
     _UNKNOWN,
@@ -40,9 +40,8 @@ from .semantic_check import (
     _static,
 )
 
-# Declarations are input records whose keys depend on the admitted schema.
-type Record = dict
-type CoordinateValues = dict[str, JSONValue | Fraction]
+type FibreMemoKey = tuple[str, tuple[tuple[str, int], ...], frozenset[str]]
+type FibreMemo = dict[FibreMemoKey, set[str]]
 type MetadataReadKey = tuple[str, str, str, tuple[str, ...], tuple[tuple[str, str], ...]]
 type DiagramKey = tuple[str, str, str, frozenset[str], int | None]
 type DenseReadKey = tuple[*DiagramKey, tuple[tuple[str, int], ...]]
@@ -51,21 +50,29 @@ type FactsBackendName = Literal["metadata", "dense", "implicit"]
 FACTS_BACKENDS: tuple[FactsBackendName, ...] = ("metadata", "dense", "implicit")
 
 
+def count_limit(limits: Mapping[str, int | float], name: str, default: int) -> int:
+    """Require a count, while time limits may be fractional."""
+    value = limits.get(name, default)
+    if not isinstance(value, SupportsIndex):
+        raise TypeError(f"{name} must be an integer")
+    return operator.index(value)
+
+
 class Facts(Protocol):
     """The facts every backend supplies."""
 
     @property
-    def cells(self) -> Mapping[str, Record]:
+    def cells(self) -> dict[str, Record]:
         """The admitted cells by identifier."""
         ...
 
     @property
-    def callbacks(self) -> Mapping[str, Record]:
+    def callbacks(self) -> dict[str, Record]:
         """The declared callbacks by identifier."""
         ...
 
     @property
-    def domains(self) -> Mapping[str, Record]:
+    def domains(self) -> dict[str, Record]:
         """The declared domains by identifier."""
         ...
 
@@ -75,12 +82,12 @@ class Facts(Protocol):
         ...
 
     @property
-    def constants(self) -> Mapping[str, CoordinateValues]:
+    def constants(self) -> dict[str, CoordinateValues]:
         """Each cell's states with a single value."""
         ...
 
     @property
-    def forced(self) -> Mapping[str, CoordinateValues]:
+    def forced(self) -> dict[str, CoordinateValues]:
         """Each cell's actions with a single admissible value."""
         ...
 
@@ -259,9 +266,9 @@ def fibre_live(
     facts: Facts,
     cell: Record,
     point: Mapping[str, int],
-    memo: dict,
+    memo: FibreMemo,
     ordinary: frozenset[str] = frozenset(),
-    _active: frozenset = frozenset(),
+    _active: frozenset[FibreMemoKey] = frozenset(),
 ) -> set[str]:
     """Return the live state coordinates of the fibre at `point`, statuses included.
 
@@ -293,7 +300,7 @@ def fibre_live(
                     live |= fibre_live(facts, target_cell, target_point, memo, ordinary, _active | {key})
             successors.append((relation, live))
 
-    def needs(fixed: Mapping[str, int]) -> set[str]:
+    def needs(fixed: dict[str, int]) -> set[str]:
         reads = current_reads(facts, cell, statuses=fixed)
         for relation, live in successors:
             for target_axis in live:
@@ -331,7 +338,7 @@ class MetadataFacts:
 
     name: FactsBackendName = "metadata"
 
-    def __init__(self, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> None:
+    def __init__(self, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self.decl = declarations
         self.limits = limits
         self.guard = guard
@@ -343,7 +350,7 @@ class MetadataFacts:
         self.relations = declarations["relations"]
         self._transition_contexts = transition_provider_index(relations=self.relations, callbacks=self.callbacks)
         self._cache: dict[MetadataReadKey, frozenset[str]] = {}
-        self._env_cache: dict = {}
+        self._env_cache: dict[tuple[str, str], CoordinateValues] = {}
         self.forced: dict[str, CoordinateValues] = {}
         self.constants: dict[str, CoordinateValues] = {}
         for c in self.cells.values():
@@ -614,12 +621,12 @@ class SourceFacts:
 
     name: FactsBackendName = "dense"
 
-    def __init__(self, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> None:
+    def __init__(self, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self._setup(declarations, limits, guard)
         # ponytail: serial by default. A 176-cell model took 0.5 s serially and
         # up to 9 s to start a pool; set limits["facts_workers"] where a cell's
         # source interpretation is expensive enough to repay the start-up.
-        workers = min(limits.get("facts_workers", 1), len(self.cells))
+        workers = min(count_limit(limits, "facts_workers", 1), len(self.cells))
         if workers > 1:
             self._compute_in_parallel(workers)
             return
@@ -631,7 +638,7 @@ class SourceFacts:
         except TimeoutError:
             raise FactsBudgetError(backend="dense", unfinished=set(self.cells) - set(done), limit="time budget") from None
 
-    def _setup(self, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> None:
+    def _setup(self, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self.decl = declarations
         self.limits = limits
         self.guard = guard
@@ -683,7 +690,7 @@ class SourceFacts:
         except (TimeoutError, FactsBudgetError):
             raise FactsBudgetError(backend="dense", unfinished=set(self.cells) - finished, limit="time budget") from None
 
-    def _forced_actions(self, cell: Record, static: dict) -> CoordinateValues:
+    def _forced_actions(self, cell: Record, static: CoordinateValues) -> CoordinateValues:
         result = {}
         constraints = [c for c in cell.get("consumers", []) if c.get("kind") in {"constraint", "feasible", "feasibility"}]
         decision_phases = cell.get("decision_phases", ("solve", "simulation"))
@@ -828,7 +835,7 @@ class ImplicitFacts:
 _WORKER: "SourceFacts | None" = None
 
 
-def _start_worker(declarations: Record, limits: Mapping, deadline: float) -> None:
+def _start_worker(declarations: Record, limits: Mapping[str, int | float], deadline: float) -> None:
     """Build one serial backend per worker process, sharing the parent's deadline."""
     global _WORKER
 
@@ -854,7 +861,7 @@ def _cell_task(cid: str):
     return cid, _WORKER.constants[cid], _WORKER.forced[cid], _WORKER._static[cid], answers
 
 
-def make_facts(backend: FactsBackendName, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> Facts:
+def make_facts(backend: FactsBackendName, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> Facts:
     """Return the named backend's facts for these declarations."""
     if backend == "metadata":
         return MetadataFacts(declarations, limits, guard)

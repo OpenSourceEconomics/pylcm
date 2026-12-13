@@ -3,9 +3,15 @@ import hashlib
 import json
 from fractions import Fraction
 from collections.abc import Hashable, Iterable, Mapping, Sequence
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 type JSONValue = bool | int | float | str | Sequence[JSONValue] | Mapping[str, JSONValue] | None
+
+
+# Admitted declaration fields depend on the input schema. Prepared records also
+# carry objects such as sets, fractions and source callbacks before serialization.
+type Record = dict[str, Any]
+type CoordinateValues = dict[str, JSONValue | Fraction]
 
 
 class Diagnostic(TypedDict, total=False):
