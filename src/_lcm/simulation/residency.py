@@ -28,6 +28,7 @@ import jax
 
 from _lcm.solution.host_values import device_copies_of_view
 from _lcm.typing import FootprintTree, PytreeByPeriod
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 type _Spans = tuple[tuple[int, int], ...]
@@ -39,6 +40,16 @@ class DeviceBufferFootprint:
 
     spans: frozendict[jax.Device, _Spans]
     """Merged address intervals; CPU0 and GPU0 remain different device keys."""
+
+    @property
+    def devices(self) -> tuple[jax.Device, ...]:
+        """Name resident devices by backend, process and device ID."""
+        return tuple(
+            sorted(
+                self.spans,
+                key=lambda item: (item.platform, item.process_index, item.id),
+            )
+        )
 
     def __post_init__(self) -> None:
         """Merge each device's caller intervals into normalized spans."""
@@ -129,21 +140,19 @@ def resolve_budget_devices(
 ) -> tuple[jax.Device, ...]:
     """Include actual retained sources under the execution backend's device ceiling.
 
-    Preserve execution order, then append same-backend sources in footprint order.
+    Preserve execution order, then append same-backend sources by process and device ID.
     Host storage on another backend does not acquire an accelerator memory ceiling.
     This inventory changes neither execution placement nor any array's sharding.
     """
     platforms = {device.platform for device in execution_devices}
-    return tuple(
-        dict.fromkeys(
-            (
-                *execution_devices,
-                *(
-                    device
-                    for device, spans in live.spans.items()
-                    if spans and device.platform in platforms
-                ),
-            )
+    return unique_in_order(
+        (
+            *execution_devices,
+            *(
+                device
+                for device in live.devices
+                if live.spans[device] and device.platform in platforms
+            ),
         )
     )
 

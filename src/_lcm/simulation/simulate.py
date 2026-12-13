@@ -235,7 +235,12 @@ from _lcm.typing import (
     StateOrActionName,
     StatesPerRegime,
 )
-from _lcm.utils.containers import invert_regime_ids, key_by_names, values_in_order
+from _lcm.utils.containers import (
+    invert_regime_ids,
+    key_by_names,
+    unique_in_order,
+    values_in_order,
+)
 from _lcm.utils.logging import (
     format_duration,
     log_non_finite_values,
@@ -2995,16 +3000,16 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             states=next_states,
             regimes=regimes,
             base_spaces=base_state_action_spaces,
-            targets=tuple(
-                dict.fromkeys(
-                    (
-                        *realization_targets_next_period,
-                        *(
-                            leg.realized_fallback.regime
-                            for edge in regime.gated_edges.values()
-                            for leg in edge.legs
-                        ),
-                    )
+            targets=unique_in_order(
+                (
+                    *realization_targets_next_period,
+                    *(
+                        leg.realized_fallback.regime
+                        for target in sorted(
+                            regime.gated_edges, key=regime_names_to_ids.__getitem__
+                        )
+                        for leg in regime.gated_edges[target].legs
+                    ),
                 )
             ),
             next_period=period + 1,
@@ -3111,13 +3116,11 @@ def _take_dissolution_routes(
         states=outcome.states,
         regimes=regimes,
         base_spaces=base_spaces,
-        targets=tuple(
-            dict.fromkeys(
-                leg.realized_fallback.regime
-                for source in regimes.values()
-                if (edge := source.gated_edges.get(regime_name)) is not None
-                for leg in edge.legs
-            )
+        targets=unique_in_order(
+            leg.realized_fallback.regime
+            for source in sorted(regimes, key=regime_names_to_ids.__getitem__)
+            if (edge := regimes[source].gated_edges.get(regime_name)) is not None
+            for leg in edge.legs
         ),
         next_period=period,
         ages=ages,
@@ -3780,7 +3783,7 @@ def _read_egm_policy_rows(
     stays unsupported and the caller falls back.
     """
     read = cast("EGMPolicyRead", regime.simulation.egm_policy_read)
-    n_agents = states[regime.simulation.state_names[0]].shape[0]
+    (n_agents,) = {state.shape[0] for state in states.values()}
     selections = _row_selections(
         regime=regime, names=sim_policy.row_discrete_state_names, states=states
     )
@@ -4012,7 +4015,7 @@ def _read_nbegm_grid_policy(
     emitted action is clipped).
     """
     read = cast("NBEGMPolicyRead", regime.simulation.egm_policy_read)
-    n_agents = states[regime.simulation.state_names[0]].shape[0]
+    n_agents = states[read.liquid_state_name].shape[0]
     liquid = jnp.asarray(states[read.liquid_state_name])
     nodes = jnp.asarray(regime.simulation.grids[read.liquid_state_name].to_jax())
     lo, weight = _node_bracket(nodes=nodes, values=liquid)
@@ -4173,7 +4176,7 @@ def _read_nested_policy(
     _fail_if_the_published_capability_is_not_replayable(payload=payload)
     keeper_pol = payload.keeper
     bank = payload.adjuster
-    n_agents = states[regime.simulation.state_names[0]].shape[0]
+    n_agents = states[payload.liquid_state_name].shape[0]
     liquid = jnp.asarray(states[payload.liquid_state_name])
 
     discrete_idx = tuple(
@@ -5195,7 +5198,7 @@ def _prepare_nnbegm_candidate_bank(
     state's domain. Support is the grid's extent for an ordinary continuous
     state; a process state's draw is in support wherever it is finite.
     """
-    n_agents = states[regime.simulation.state_names[0]].shape[0]
+    n_agents = states[sim_policy.state_names[0]].shape[0]
     coordinates = []
     in_support = jnp.ones((n_agents,), dtype=bool)
     for name in sim_policy.state_names:

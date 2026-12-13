@@ -205,6 +205,7 @@ def _synthetic_replay(
             ),
             Q_and_F=frozendict({0: q_and_f}),
             # The synthetic bank carries no constraints of the toy it borrows from.
+            constraint_order=(),
             feasibility_pools_by_period=frozendict(
                 {0: (frozendict({}), frozendict({}))}
             ),

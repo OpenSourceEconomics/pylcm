@@ -20,6 +20,7 @@ from jax.typing import ArrayLike
 
 from _lcm.grids.discrete import MISSING_CAT_CODE
 from _lcm.typing import DiscreteGridValue, RegimeName, RegimeNamesToIds
+from _lcm.utils.containers import unique_in_order
 from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
@@ -252,4 +253,5 @@ def _is_categorical(values: UserGridValues) -> bool:
 
 def _sample(array: np.ndarray) -> list[float | int | str | bool]:
     """Return up to eight distinct offending values, in order of appearance."""
-    return list(dict.fromkeys(np.asarray(array).ravel().tolist()))[:8]
+    items: list[float | int | str | bool] = np.asarray(array).ravel().tolist()
+    return list(unique_in_order(items)[:8])

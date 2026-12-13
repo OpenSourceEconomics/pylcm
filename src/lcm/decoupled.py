@@ -113,6 +113,7 @@ def resolve_koopmans_aggregator(
 def koopmans_aggregator_variants(
     *,
     declaration: KoopmansDeclaration,
+    members: tuple[str, ...],
     phase: Literal["solve", "simulate"] | None = None,
 ) -> tuple[UserFunction, ...]:
     """Return every aggregator the slot runs, in one phase or in both.
@@ -123,6 +124,7 @@ def koopmans_aggregator_variants(
 
     Args:
         declaration: The regime's `koopmans_aggregator` slot.
+        members: The regime layout for a member-specific declaration.
         phase: Restrict to the variants this phase runs; `None` for both.
 
     Returns:
@@ -132,16 +134,20 @@ def koopmans_aggregator_variants(
     phases: tuple[Literal["solve", "simulate"], ...] = (
         ("solve", "simulate") if phase is None else (phase,)
     )
-    found: dict[int, UserFunction] = {}
+    found: list[UserFunction] = []
     for current in phases:
         value, objective = resolve_koopmans_aggregator(
             declaration=declaration, phase=current
         )
-        values = value.values() if isinstance(value, Mapping) else (value,)
+        values = (
+            tuple(value[name] for name in members)
+            if isinstance(value, Mapping)
+            else (value,)
+        )
         for func in itertools.chain(values, (objective,)):
-            if func is not None:
-                found.setdefault(id(func), func)
-    return tuple(found.values())  # noqa: MOR002 - identity-deduplicated in first-seen order
+            if func is not None and all(func is not prior for prior in found):
+                found.append(func)
+    return tuple(found)
 
 
 def _phase_variant(

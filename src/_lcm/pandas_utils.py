@@ -994,7 +994,9 @@ def _resolve_param_consumer(
     )
     if resolved in member_aggregators:
         variants = koopmans_aggregator_variants(
-            declaration=member_aggregators[resolved], phase=phase
+            declaration=member_aggregators[resolved],
+            phase=phase,
+            members=user_regime.members,
         )
         return (
             _variant_declaring(variants=variants, param_name=param_name)
@@ -1584,7 +1586,9 @@ def _build_outcome_mapping(
             name="next_regime",
             size=len(regime_names_to_ids),
             get_code_from_label=_RegimeIdCode(regime_names_to_ids=regime_names_to_ids),
-            valid_labels=tuple(regime_names_to_ids),
+            valid_labels=tuple(
+                sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__)
+            ),
         )
 
     path = tree_path_from_qname(func_name)

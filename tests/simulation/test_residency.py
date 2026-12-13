@@ -67,7 +67,9 @@ def test_only_argument_covered_bytes_leave_residency(
 def test_distinct_backend_devices_do_not_share_pointer_names() -> None:
     """Hardware device tokens with the same local id and pointer remain distinct."""
     # External hardware descriptors let CPU-only CI exercise mixed-backend identity.
-    cpu = cast("jax.Device", Mock(spec=jax.Device, id=0, platform="cpu"))
+    cpu = cast(
+        "jax.Device", Mock(spec=jax.Device, id=0, platform="cpu", process_index=0)
+    )
     gpu = cast("jax.Device", Mock(spec=jax.Device, id=0, platform="gpu"))
     live = residency.DeviceBufferFootprint(
         spans=frozendict({cpu: ((100, 200),), gpu: ((100, 200),)})
@@ -82,9 +84,14 @@ def test_distinct_backend_devices_do_not_share_pointer_names() -> None:
 
 def test_budget_devices_include_only_actual_same_backend_sources() -> None:
     """Source storage participates without giving host RAM an accelerator ceiling."""
-    cpu = cast("jax.Device", Mock(spec=jax.Device, id=0, platform="cpu"))
+    cpu = cast(
+        "jax.Device", Mock(spec=jax.Device, id=0, platform="cpu", process_index=0)
+    )
     first, second, source, empty = (
-        cast("jax.Device", Mock(spec=jax.Device, id=index, platform="gpu"))
+        cast(
+            "jax.Device",
+            Mock(spec=jax.Device, id=index, platform="gpu", process_index=0),
+        )
         for index in range(4)
     )
     live = residency.DeviceBufferFootprint(

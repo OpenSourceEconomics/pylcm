@@ -84,6 +84,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.functools import get_union_of_args
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
@@ -506,7 +507,7 @@ class ResolvedGatedEdge:
         depends on, so a target no reference names stays out of it and costs
         nothing.
         """
-        return tuple(dict.fromkeys(leg.fallback.regime for leg in self.legs))
+        return unique_in_order(leg.fallback.regime for leg in self.legs)
 
     def fold_at(self, *, period: int) -> CompiledEdgeFold:
         """Return the continuation compiled for the period whose arrays it reads."""
@@ -1823,7 +1824,7 @@ def build_reference_params_mapping_for_fold(
     return frozendict(
         {
             regime_name: regime_kernel_params(flat_params, regime_name=regime_name)
-            for regime_name in dict.fromkeys((edge.target, *edge.reference_regimes))
+            for regime_name in unique_in_order((edge.target, *edge.reference_regimes))
         }
     )
 

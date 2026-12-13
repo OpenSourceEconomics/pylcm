@@ -506,13 +506,14 @@ class SeededEntryFrames(SuppliedEntryFrames):
             indices=indices,
             periods=local_periods,
         )
+        supplied = tuple(name for name in plan.physical_names if name in values)
         operation = (
-            _seeded_entry_draw(plan=plan, names=tuple(values), kinds=kinds)
+            _seeded_entry_draw(plan=plan, names=supplied, kinds=kinds)
             if memory is None
             else memory.producers.built(
                 builder=_seeded_entry_draw,
                 plan=plan,
-                names=tuple(values),
+                names=supplied,
                 kinds=kinds,
             )
         )

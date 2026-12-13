@@ -76,15 +76,13 @@ _PROFILED_HELPER_MUTATIONS = {
     "automatic_params:consumer_devices_ignored": (
         "src/_lcm/simulation/entry_allocations.py",
         (
-            "devices = tuple(\n"
-            "                dict.fromkeys(\n"
-            "                    device\n"
-            "                    for phase in phases\n"
-            "                    for device in (\n"
-            "                        phase.placed_devices()\n"
-            "                        if phase.sharded_state_names\n"
-            "                        else phase.placed_devices()[:1]\n"
-            "                    )\n"
+            "devices = unique_in_order(\n"
+            "                device\n"
+            "                for phase in phases\n"
+            "                for device in (\n"
+            "                    phase.placed_devices()\n"
+            "                    if phase.sharded_state_names\n"
+            "                    else phase.placed_devices()[:1]\n"
             "                )\n"
             "            )"
         ),
@@ -323,20 +321,20 @@ _PROFILED_HELPER_MUTATIONS = {
         "src/_lcm/simulation/entry_allocations.py",
         (
             "                    live_footprint=self.snapshot,\n"
-            "                    budget_devices=tuple(dict.fromkeys("
-            "(*self.devices, *live.spans))),\n"
+            "                    budget_devices=unique_in_order("
+            "(*self.devices, *live.devices)),\n"
             "                    budget_bytes=self.budget_bytes,"
         ),
         (
             "                    live_footprint=self.snapshot,\n"
-            "                    budget_devices=tuple(dict.fromkeys("
-            "(*self.devices, *live.spans))),\n"
+            "                    budget_devices=unique_in_order("
+            "(*self.devices, *live.devices)),\n"
             "                    budget_bytes=2**63 - 1,"
         ),
     ),
     "simulation_entry:excluded_source_inventory_omitted": (
         "src/_lcm/simulation/entry_allocations.py",
-        "budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))",
+        "budget_devices = unique_in_order((*self.devices, *live.devices))",
         "budget_devices = self.devices",
     ),
     "simulation_entry:padding_wrong_row": (
@@ -546,8 +544,8 @@ _COMBINED_INPUT_MUTATIONS = {
     ),
     "foreign_copy:source_devices_omitted": (
         "src/_lcm/simulation/solution_copies.py",
-        "dict.fromkeys((*budget_devices, *live.spans, *devices))",
-        "dict.fromkeys(budget_devices)",
+        "unique_in_order((*budget_devices, *live.devices, *devices))",
+        "unique_in_order(budget_devices)",
     ),
     "foreign_copy:cache_layout_omitted": (
         "src/_lcm/simulation/solution_copies.py",

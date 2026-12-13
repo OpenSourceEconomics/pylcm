@@ -17,7 +17,7 @@ and reports `layout`.
 
 import dataclasses
 import logging
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict, TypeGuard, cast
 
@@ -392,7 +392,7 @@ def _compile_cores_for_one_period(
     )
 
     compiled: dict[str, PlannedCore] = {}
-    producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
+    producers: dict[str, ResolvedProducer] = {}
     consumed = consumed_producer_names(graph=graph)
     declared = core_program_order(kernel=period_kernel)
     for core_name in topological_program_order(
@@ -436,16 +436,11 @@ def _compile_cores_for_one_period(
             abstract_inputs=input_transfer_plan is not None,
         )
         if core_name in consumed:
-            records: dict[Hashable, ResolvedProducer] = {
-                resolved.tile_widths: resolve_producer(
-                    program=resolved, templates=templates
-                )
-            }
-            candidates = frozendict(records)
-            assert_width_invariant_internal_outputs(candidates=candidates)
-            producers[core_name] = candidates
+            producer = resolve_producer(program=resolved, templates=templates)
+            assert_width_invariant_internal_outputs(candidates=(producer,))
+            producers[core_name] = producer
         state_action_space = cast("StateActionSpace", context.state_action_space)
-        state_order = tuple(state_action_space.states)
+        state_order = state_action_space.state_names
         layout = resolve_output_layout(
             core_key=core_name,
             value_template=context.next_regime_to_V_arr[kernel_kwargs["regime_name"]],
@@ -455,7 +450,9 @@ def _compile_cores_for_one_period(
         donated = tuple(core_donations.get(core_name, ()))
         jitted = jax.jit(
             resolved.function,
-            static_argnames=tuple(resolved.static_kwargs),
+            static_argnames=tuple(
+                axis.width_keyword for axis in resolved.requirements.axes
+            ),
             out_shardings=layout.out_shardings,
             donate_argnames=donated or None,
         )

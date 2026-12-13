@@ -1069,8 +1069,18 @@ class _SimulationCandidateCompiler:
             (jax.sharding.AxisType.Auto,),
             devices=self.agent_devices,
         )
+        static_names = tuple(
+            axis.width_keyword
+            for axis in self.program.requirements.axes
+            if axis.width_keyword in static_kwargs
+        )
+        if (
+            AGENT_WIDTH_KEYWORD in static_kwargs
+            and AGENT_WIDTH_KEYWORD not in static_names
+        ):
+            static_names += (AGENT_WIDTH_KEYWORD,)
         with jax.set_mesh(mesh):
-            lowered = jax.jit(function, static_argnames=tuple(static_kwargs)).lower(
+            lowered = jax.jit(function, static_argnames=static_names).lower(
                 **arguments, **static_kwargs
             )
         _assert_lowered_output_tree(

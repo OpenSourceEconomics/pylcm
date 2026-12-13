@@ -2008,7 +2008,7 @@ def _prepare_dcegm_query_models(
             + _get_passive_state_names(
                 v_interpolation_info=info, euler_state_name=solver.continuous_state
             ),
-            action_names=tuple(processor.state_action_spaces[name].discrete_actions),
+            action_names=processor.state_action_spaces[name].discrete_action_names,
             coordinate_kind=(
                 "nested_common_resources"
                 if isinstance(outer_solver, _BoundNEGM)
@@ -2023,7 +2023,11 @@ def _prepare_dcegm_query_models(
                 ("resources", bound.resources_target),
                 ("utility", one_member_utility_name(members=user_regime.members)),
                 ("koopmans_aggregator", "koopmans_aggregator"),
-                *((f"predicate:{target}", target) for target in phase.constraints),
+                *(
+                    (f"predicate:{target}", target)
+                    for target in user_regime.constraint_order
+                    if target in phase.constraints
+                ),
                 *(
                     (
                         ("outer_post_decision", outer_solver.outer_post_decision),
@@ -2143,7 +2147,7 @@ def _prepare_nbegm_query_models(
         passive_states, state_names = _nbegm_query_row_state_names(
             info=info, liquid_name=solver.continuous_state
         )
-        action_names = tuple(processor.state_action_spaces[name].discrete_actions)
+        action_names = processor.state_action_spaces[name].discrete_action_names
         recipes = frozendict(
             {
                 period: build_nbegm_interval_recipe(
@@ -2230,7 +2234,11 @@ def _prepare_nbegm_query_models(
                 ("resources", bound.resources_target),
                 ("utility", one_member_utility_name(members=user_regime.members)),
                 ("koopmans_aggregator", "koopmans_aggregator"),
-                *((f"predicate:{target}", target) for target in phase.constraints),
+                *(
+                    (f"predicate:{target}", target)
+                    for target in user_regime.constraint_order
+                    if target in phase.constraints
+                ),
                 *(
                     (f"interval_variable:{target}", target)
                     for target in source_variables
@@ -2238,7 +2246,7 @@ def _prepare_nbegm_query_models(
                 *((f"case_boundary:{target}", target) for target in case_targets),
                 *(
                     (f"case_threshold:{target}", target)
-                    for target in dict.fromkeys(case_threshold_targets)
+                    for target in unique_in_order(case_threshold_targets)
                 ),
             ),
             functions=by_period[periods[0]],
@@ -2399,15 +2407,13 @@ def _nbegm_query_evaluator_targets(
     jump_read: str,
 ) -> tuple[tuple[FunctionName, ...], tuple[FunctionName, ...], list[FunctionName], int]:
     """Resolve source, case and threshold targets from the original declarations."""
-    source_variables = tuple(
-        dict.fromkeys(
-            schedule.variable
-            for schedule in registry.piecewise_affine_schedules
-            if schedule.variable != liquid_name
-        )
+    source_variables = unique_in_order(
+        schedule.variable
+        for schedule in registry.piecewise_affine_schedules
+        if schedule.variable != liquid_name
     )
-    case_targets = tuple(
-        dict.fromkeys(piece.predicate_name for piece in registry.piece_sets)
+    case_targets = unique_in_order(
+        piece.predicate_name for piece in registry.piece_sets
     )
     case_threshold_targets = []
     for piece in registry.piece_sets:
@@ -2598,9 +2604,9 @@ def _fail_if_a_declaration_moved_more_than_the_kernels(
     changed_readers = (
         before_readers is not after_readers
         if before_readers is None or after_readers is None
-        else tuple(before_readers) != tuple(after_readers)
+        else before_readers.keys() != after_readers.keys()
         or any(
-            tuple(before_readers[period]) != tuple(after_readers[period])
+            before_readers[period].keys() != after_readers[period].keys()
             or any(
                 before_readers[period][target] is not after_readers[period][target]
                 for target in before_readers[period]
@@ -2619,7 +2625,7 @@ def _fail_if_a_declaration_moved_more_than_the_kernels(
     if (
         before_slots is not after_slots
         if before_slots is None or after_slots is None
-        else tuple(before_slots) != tuple(after_slots)
+        else before_slots.keys() != after_slots.keys()
         or any(
             before_slots[period] is not after_slots[period] for period in before_slots
         )
@@ -3073,7 +3079,7 @@ def _resolve_gated_edge(
     # axis matches the source's member axis. The member `"self"` follows the
     # one leg under whatever key it was declared.
     source_members = user_regimes[source_name].members
-    if source_members == ("self",):
+    if "self" in source_members:
         (key,) = edge.legs
         leg_order = ((key, "self"),)
     else:
@@ -6395,7 +6401,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
 
         active_periods = simulated_periods[regime_name]
         grids = all_grids[regime_name]
-        state_names = tuple(state_action_space.states)
+        state_names = state_action_space.state_names
         row_discrete_state_names = _get_discrete_state_names(
             v_interpolation_info=own_v_info
         )
@@ -6403,7 +6409,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             v_interpolation_info=own_v_info,
             euler_state_name=bound_nnbegm.inner.continuous_state,
         )
-        discrete_action_names = tuple(state_action_space.discrete_actions)
+        discrete_action_names = state_action_space.discrete_action_names
         discrete_action_code_domains = frozendict(
             {
                 name: cast("DiscreteGrid", grids[name]).codes
@@ -6551,7 +6557,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             v_interpolation_info=own_v_info,
             euler_state_name=bound_solver.continuous_state,
         )
-        row_discrete_action_names = tuple(state_action_space.discrete_actions)
+        row_discrete_action_names = state_action_space.discrete_action_names
         row_names = (
             row_discrete_state_names
             + row_passive_state_names
@@ -6591,14 +6597,14 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         and (
             any(
                 name != cast("_BoundNBEGM", solver).continuous_state
-                for name in state_action_space.states
+                for name in state_action_space.state_names
             )
             or draws_transition_local_lottery(plans=solver_context.transition_plans)
         )
     ):
         bound_nbegm = cast("_BoundNBEGM", solver)
-        state_names = tuple(state_action_space.states)
-        discrete_action_names = tuple(state_action_space.discrete_actions)
+        state_names = state_action_space.state_names
+        discrete_action_names = state_action_space.discrete_action_names
         egm_policy_read = NBEGMPolicyRead(
             action_name=bound_nbegm.continuous_action,
             resources_target=bound_nbegm.budget_target,
@@ -7324,17 +7330,12 @@ def _process_regime_core(
         regime_params_template=regime_params_template,
     )
 
-    # Bundle insertion order fixes the continuation's lottery reduction axes.
-    # Preserve the declared process order independently of Python's hash seed.
-    process_transition_keys = tuple(
-        dict.fromkeys(
-            f"{user_regime}__next_{process}"
-            for user_regime, process in (
-                *target_process_grids,
-                *split_entry_process_grids,
-            )
-        )
-    )
+    # This pool is only for lookup. Each transition plan owns its lottery axes.
+    process_transition_keys = {
+        f"{user_regime}__next_{process}"
+        for user_regime, process in target_process_grids.keys()
+        | split_entry_process_grids.keys()
+    }
     internal_transition = {
         func_name: processed_functions[func_name]
         for func_name in flat_nested_transitions

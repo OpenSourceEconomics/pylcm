@@ -1,6 +1,5 @@
 """Whole bounded handovers preserve structure and every tracing-relevant leaf."""
 
-from collections.abc import Hashable
 from dataclasses import replace
 from typing import Literal, cast
 
@@ -156,11 +155,8 @@ def _producer(
 @pytest.mark.parametrize("checked", [False, True], ids=["ordinary", "checked"])
 def test_whole_bounded_output_is_invariant_across_widths(*, checked: bool) -> None:
     """Distinct records with the same whole-output signature admit either width."""
-    candidates: frozendict[Hashable, ResolvedProducer] = frozendict(
-        {
-            width: _producer(record=_record(checked=checked), width=width)
-            for width in (2, 4)
-        }
+    candidates = tuple(
+        _producer(record=_record(checked=checked), width=width) for width in (2, 4)
     )
     assert assert_width_invariant_internal_outputs(candidates=candidates) is None
 
@@ -174,13 +170,9 @@ def test_whole_bounded_output_refuses_width_dependent_signature(
 ) -> None:
     """A width cannot change whole-output structure, diagnostics or tracing metadata."""
     original = _record(checked=checked)
-    candidates: frozendict[Hashable, ResolvedProducer] = frozendict(
-        {
-            2: _producer(record=original, width=2),
-            4: _producer(
-                record=_changed_record(record=original, change=change), width=4
-            ),
-        }
+    candidates = (
+        _producer(record=original, width=2),
+        _producer(record=_changed_record(record=original, change=change), width=4),
     )
     with pytest.raises(
         ExecutionPlanningError, match="publishes internal output 'result'"

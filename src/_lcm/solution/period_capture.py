@@ -254,10 +254,7 @@ class PeriodLayouts:
     leaves: tuple[LeafLayoutDescriptor, ...]
     """One descriptor per array leaf of `kernel_kwargs`, in leaf order."""
 
-    cores: (
-        dict[str, CoreLayoutDescriptor | None]
-        | frozendict[str, CoreLayoutDescriptor | None]
-    )
+    cores: frozendict[str, CoreLayoutDescriptor | None]
     """One entry per core, keyed as the kernel publishes them. The value is
     `None` for a core whose executable publishes no input/output shardings —
     the eager route's `_EagerCore` is one — which records the layout block as
@@ -509,7 +506,7 @@ def _period_layouts(
         route=f"{kernel_type.__module__}.{kernel_type.__qualname__}",
         device_ids=_layout_device_ids(leaves=leaves, cores=cores),
         leaves=leaves,
-        cores=cores,
+        cores=frozendict(cores),
     )
 
 

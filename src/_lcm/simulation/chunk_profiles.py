@@ -123,7 +123,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
     ShapeDtypePytree,
 )
-from _lcm.utils.containers import values_in_order
+from _lcm.utils.containers import unique_in_order, values_in_order
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
@@ -824,7 +824,14 @@ def _profile_next_agents(
     if runtime_checks:
         checks = drawn_code_checks(
             next_state_names=frozendict(
-                {target: tuple(states) for target, states in next_states.items()}
+                {
+                    target: tuple(
+                        name
+                        for name in regimes[target].simulation.state_names
+                        if name in states
+                    )
+                    for target, states in next_states.items()
+                }
             ),
             regimes=regimes,
             targets=tuple(names),
@@ -856,7 +863,7 @@ def _profile_next_agents(
                 target: frozendict(
                     {
                         reference: values[period + 1][reference]
-                        for reference in dict.fromkeys(
+                        for reference in unique_in_order(
                             (target, *edge.reference_regimes)
                         )
                     }
@@ -981,13 +988,15 @@ def _profile_clip_next_states(
         stored_sharding=mask.sharding, devices=inventory.runtime.agent_devices
     )
     points: dict[str, dict[str, ShapeDtypePytree]] = {}
-    for target in dict.fromkeys(
+    for target in unique_in_order(
         (
             *targets,
             *(
                 leg.realized_fallback.regime
-                for edge in regime.gated_edges.values()
-                for leg in edge.legs
+                for destination in sorted(
+                    regime.gated_edges, key=lambda name: regimes[name].regime_id
+                )
+                for leg in regime.gated_edges[destination].legs
             ),
         )
     ):

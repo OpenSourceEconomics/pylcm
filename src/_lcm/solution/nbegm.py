@@ -237,7 +237,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionsMapping,
 )
-from _lcm.utils.containers import key_by_names, values_in_order
+from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import map_over_leading_axis
 from _lcm.utils.functools import array_result, is_user_function
@@ -1251,7 +1251,11 @@ class NBEGM(OneMarginSolver):
                 regime_name=context.regime_name,
                 continuation_target=target,
                 liquid_state=liquid_state_name,
-                transition_target_names=tuple(context.transitions),
+                transition_target_names=tuple(
+                    name
+                    for name in context.regime_names_by_id
+                    if name in context.transitions
+                ),
                 next_liquid_grid=target_period_grid(
                     context=context,
                     period=period,
@@ -1336,7 +1340,7 @@ class NBEGM(OneMarginSolver):
         the envelope takes the max over branches.
         """
         bound = cast("_BoundNBEGM", self)
-        action_names = tuple(context.state_action_space.discrete_actions)
+        action_names = context.state_action_space.discrete_action_names
         for action_name in action_names:
             # The envelope binds each action into every branch's period utility and
             # discount factor, so an action either reads is supported (a
@@ -1446,7 +1450,9 @@ class NBEGM(OneMarginSolver):
         query_slots_by_period = {}
         reader_capabilities = {}
         param_checks: list[ParamCheck] = []
-        transition_target_names = tuple(context.transitions)
+        transition_target_names = tuple(
+            name for name in context.regime_names_by_id if name in context.transitions
+        )
 
         # The ride-along kernel takes the continuation as a probability-weighted
         # blend over the full reachable target set (`bind_continuation` sums the
@@ -2745,7 +2751,7 @@ class _RideAlongNBEGMPeriodKernel:
             {
                 SIMULATION_POLICY: NBEGMGridPolicy(
                     action=inner_action,
-                    state_names=tuple(state_action_space.states),
+                    state_names=state_action_space.state_names,
                     branch_inner_action=branch_inner_action,
                     branch_value=branch_value,
                     branch_discrete_actions=branch_discrete_actions,
@@ -3695,7 +3701,7 @@ def _continuation_branch_classes(
         tuple(binding[name] for name in continuation_action_names)
         for binding in branch_bindings
     ]
-    distinct = list(dict.fromkeys(keys))
+    distinct = list(unique_in_order(keys))
     class_of_branch = tuple(distinct.index(key) for key in keys)
     representatives = tuple(keys.index(key) for key in distinct)
     return class_of_branch, representatives

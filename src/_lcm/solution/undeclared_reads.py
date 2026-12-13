@@ -17,6 +17,7 @@ from _lcm.engine import Regime
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
 from _lcm.solution.continuation_reads import published_continuation_template
 from _lcm.typing import RegimeName
+from _lcm.utils.containers import unique_in_order
 from lcm.solver_api import EGM_CONTINUATION, ArtifactKey
 
 # Leaf paths a shipped argument builder reads on the host, by artifact key.
@@ -43,7 +44,7 @@ def undeclared_read_pins(
     artifacts: list[ValueArtifactAddress] = []
     reachability = regime.solution.reachability
     if period >= reachability.n_steps - 1:
-        return tuple(dict.fromkeys(artifacts))
+        return unique_in_order(artifacts)
     continuation_specs = _continuation_specs(regimes=regimes)
     for target in reachability.targets(step=period, source=regime_name):
         if declares_no_reads:
@@ -63,7 +64,7 @@ def undeclared_read_pins(
                 every_leaf=declares_no_reads,
             )
         )
-    return tuple(dict.fromkeys(artifacts))
+    return unique_in_order(artifacts)
 
 
 def _continuation_specs(

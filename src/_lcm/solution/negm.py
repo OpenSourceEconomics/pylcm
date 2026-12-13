@@ -528,8 +528,9 @@ class NEGM(TwoMarginSolver):
         )
         passive_state_names = tuple(
             name
-            for name in own_v_info.continuous_states
-            if name != bound_self.inner.continuous_state
+            for name in own_v_info.state_names
+            if name in own_v_info.continuous_states
+            and name != bound_self.inner.continuous_state
         )
         durable_axis_in_carry = len(discrete_state_names) + passive_state_names.index(
             durable_state
@@ -626,7 +627,11 @@ class NEGM(TwoMarginSolver):
                     keeper_kernel=keeper_kernels_by_period[period],
                     adjuster_kernel=adjuster_kernel,
                     regime_name=context.regime_name,
-                    transition_target_names=tuple(context.transitions),
+                    transition_target_names=tuple(
+                        name
+                        for name in context.regime_names_by_id
+                        if name in context.transitions
+                    ),
                     outer_grid_values=outer_grid_values,
                     outer_post_decision=bound_self.outer_post_decision,
                     coh_shift_func=coh_shift_by_period[period],

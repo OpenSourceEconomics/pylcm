@@ -51,6 +51,7 @@ from _lcm.regime_building.transition_support import (
 )
 from _lcm.time import TimeAxis, coordinate_kind, landing_step, step_count
 from _lcm.typing import AnnotationForm, EconFunctionArg, RegimeName
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.initial_nodes import InitialNodes, UserInitialNodes
 from lcm.phased import Phased
@@ -1573,9 +1574,7 @@ def _vector_union(
             "mapping. Use one form for every case: write the vector law's "
             "targets as a per-target mapping, or every case as a vector law."
         )
-    targets = tuple(
-        dict.fromkeys(target for law in laws for target in _law_targets(law))
-    )
+    targets = unique_in_order(target for law in laws for target in _law_targets(law))
     if law_by_period is None or code_by_name is None:
         return next(law for law in laws if isinstance(law, StochasticTransition))
     n_regimes = max(code_by_name.values()) + 1
@@ -1771,4 +1770,10 @@ def _code(*, name: str, code_by_name: frozendict[str, int]) -> int:
 
 def _distinct[T](values: Iterable[T]) -> tuple[T, ...]:
     """Distinct objects by identity, in first-seen order."""
-    return tuple({id(value): value for value in values}.values())  # noqa: MOR002 - identity-deduplicated in first-seen order
+    seen: set[int] = set()
+    result: list[T] = []
+    for value in values:
+        if id(value) not in seen:
+            seen.add(id(value))
+            result.append(value)
+    return tuple(result)

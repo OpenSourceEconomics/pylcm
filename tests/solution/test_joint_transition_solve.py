@@ -246,9 +246,10 @@ def test_joint_transition_lowers_to_one_lottery_and_two_outputs() -> None:
     plan = model._regimes["source"].solution.transition_plans["target"]
 
     assert isinstance(plan, TargetTransitionPlan)
-    assert list(plan.lotteries) == ["match"]
+    assert plan.lottery_order == ("match",)
+    assert plan.lotteries.keys() == {"match"}
     assert isinstance(plan.lotteries["match"], TransitionLotteryInfo)
-    assert list(plan.outputs) == ["wealth", "income"]
+    assert plan.outputs.keys() == {"wealth", "income"}
     assert all(
         isinstance(output, TransitionOutputInfo) for output in plan.outputs.values()
     )

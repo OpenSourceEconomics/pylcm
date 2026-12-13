@@ -1401,9 +1401,7 @@ def _declared_shock_surfaces(
         "initial_state_grids": tuple(
             tuple(model.initial_state_grids(regime_name=name)) for name in names
         ),
-        "regime_states": tuple(
-            tuple(model.user_regimes[name].states) for name in names
-        ),
+        "regime_states": tuple(model.user_regimes[name].state_order for name in names),
         "regime_shocks": tuple(model.user_regimes[name].shocks for name in names),
         "result_state_names": result.state_names,
         "panel_columns": tuple(result.to_dataframe().columns),

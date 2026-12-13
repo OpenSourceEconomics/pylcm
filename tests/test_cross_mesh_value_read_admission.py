@@ -1065,14 +1065,14 @@ def test_every_placement_variant_simulates_the_reference_frames(
     assert matrix[variant]["simulation_matches_reference"] is True
 
 
-def test_declaring_the_regimes_in_the_other_order_swaps_the_device_blocks(
+def test_reordering_regime_storage_preserves_device_blocks(
     matrix: _MatrixReport,
 ) -> None:
-    """Sharded regimes take consecutive blocks in the order they are declared."""
+    """Sharded regimes take consecutive blocks by regime ID."""
     assert (
-        matrix["retired_declared_first"]["devices"]["retired"],
         matrix["retired_declared_first"]["devices"]["working"],
-    ) == ([0, 1, 2], [3, 4])
+        matrix["retired_declared_first"]["devices"]["retired"],
+    ) == ([0, 1], [2, 3, 4])
 
 
 def test_two_regimes_retaining_one_state_still_hold_separate_device_blocks(

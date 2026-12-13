@@ -76,6 +76,7 @@ from _lcm.typing import (
     StateName,
     TransitionFunction,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, FunctionEntry, StateEntry
@@ -559,17 +560,15 @@ class _ContinuationGroupKey:
         # Beside each continuation target, the grids a gated edge into that
         # target reads: its leg fallbacks are interpolated
         # at `period + 1` too, and a reference regime need not be a target.
-        read_regimes = tuple(
-            dict.fromkeys(
-                [
-                    *complete,
-                    *(
-                        reference
-                        for target in complete
-                        for reference in self.gated_reference_regimes.get(target, ())
-                    ),
-                ]
-            )
+        read_regimes = unique_in_order(
+            [
+                *complete,
+                *(
+                    reference
+                    for target in complete
+                    for reference in self.gated_reference_regimes.get(target, ())
+                ),
+            ]
         )
         continuation_sig = continuation_grid_signature_from_schedule(
             grid_schedule=self.grid_schedule,

@@ -645,6 +645,7 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
         ) as product:
             transition_checks._build_off_grid_cell(
                 functions=functions, constraints=constraints,
+                constraint_order=phase.constraint_order,
                 bundle=phase.transitions['target'],
                 transition_plans=frozendict({
                     'target': replace(plan, lotteries=reversed_lotteries)

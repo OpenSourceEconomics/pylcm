@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from _lcm.typing import JSONValue
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ActionName, RegimeName, StateName
 lazy from _lcm_regime_finder.production_render import write_production_report
 
@@ -271,22 +272,21 @@ def result_from_report(
             )
             for block in _rows(group["blocks"]):
                 fibres = _rows(block["fibres"])
-                identifiers = tuple(
-                    dict.fromkeys(
-                        by_place[_integer(f["period"]), str(f["regime"])]
-                        for f in fibres
-                    )
+                identifiers = unique_in_order(
+                    by_place[_integer(f["period"]), str(f["regime"])] for f in fibres
                 )
                 regimes = tuple(sorted({str(f["regime"]) for f in fibres}))
                 result.append(
                     RegimeBlock(
                         regimes=regimes,
                         periods=tuple(_integer(t) for t in _sequence(block["periods"])),
-                        dates=tuple(dict.fromkeys(date(i) for i in identifiers)),
+                        dates=unique_in_order(date(i) for i in identifiers),
                         states=tuple(
-                            n for n in _mapping(block["states"]) if n != "regime"
+                            n
+                            for n in sorted(_mapping(block["states"]))
+                            if n != "regime"
                         ),
-                        actions=tuple(_mapping(block["actions"])),
+                        actions=tuple(sorted(_mapping(block["actions"]))),
                         cells=identifiers,
                         lanes=tuple(lane for lane in lanes if lane.regime in regimes),
                         cost=RegimeCost(
@@ -322,16 +322,16 @@ def result_from_report(
                 periods=tuple(
                     sorted({_integer(cells[i]["period"]) for i in identifiers})
                 ),
-                dates=tuple(dict.fromkeys(date(i) for i in identifiers)),
-                states=tuple(
-                    dict.fromkeys(
-                        n for i in identifiers for n in _mapping(cells[i]["states"])
-                    )
+                dates=unique_in_order(date(i) for i in identifiers),
+                states=unique_in_order(
+                    str(n)
+                    for i in identifiers
+                    for n in _sequence(cells[i]["state_order"])
                 ),
-                actions=tuple(
-                    dict.fromkeys(
-                        n for i in identifiers for n in _mapping(cells[i]["actions"])
-                    )
+                actions=unique_in_order(
+                    str(n)
+                    for i in identifiers
+                    for n in _sequence(cells[i]["action_order"])
                 ),
                 cells=tuple(identifiers),
                 lanes=(),

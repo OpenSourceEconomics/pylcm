@@ -49,6 +49,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, tiled_productmap, vmap_1d
 from _lcm.utils.functools import allow_args, allow_only_kwargs
@@ -126,7 +127,7 @@ def get_landing_counting_max_Q_over_a(
         Q_and_F=Q_and_F, action_names=action_names, state_names=state_names
     )
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
     bounded = bool(runtime_bound_specs(function=Q_and_F))
     action_mapped = productmap(

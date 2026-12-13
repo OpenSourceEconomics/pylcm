@@ -515,7 +515,7 @@ def _read_initial_cohorts(
         )
     ):
         raise _SerialValidationRequired
-    names = tuple(regime_names_to_ids)
+    names = tuple(sorted(regime_names_to_ids, key=regime_names_to_ids.__getitem__))
     specs = tuple(
         spec
         for spec in _discrete_initial_specs(regimes=regimes, names=names)
@@ -1984,7 +1984,7 @@ def _constraints_read_age_specialized_functions(regime: Regime) -> bool:
         return False
     pool = {**dict(regime.simulation.functions), **dict(regime.simulation.constraints)}
     ancestors = get_ancestors(
-        pool, targets=list(regime.simulation.constraints), include_targets=True
+        pool, targets=list(regime.simulation.constraint_order), include_targets=True
     )
     return not specialized.isdisjoint(ancestors)
 
@@ -1995,9 +1995,9 @@ class _RegimeFeasibility:
 
     feasible: Bool1D
     """`True` for each agent of the regime admitting an action, in `idx_arr` order."""
-    agent_states: dict[str, FloatND | IntND]
+    agent_states: frozendict[str, FloatND | IntND]
     """Per-agent state arrays read by the regime's feasibility function."""
-    flat_actions: dict[ActionName, FloatND | IntND]
+    flat_actions: frozendict[ActionName, FloatND | IntND]
     """Flat action grid the verdict was evaluated on; empty without actions."""
     idx_arr: Int1D | _HostIntArray
     """Agent indices of the regime, in verdict order."""
@@ -2346,8 +2346,8 @@ def _regime_feasibility_mask(  # noqa: C901, PLR0912
             agent_indices=agent_indices,
             ages=ages,
         ),
-        agent_states=agent_states,
-        flat_actions=flat_actions,
+        agent_states=frozendict(agent_states),
+        flat_actions=frozendict(flat_actions),
         idx_arr=cast("Int1D | _HostIntArray", idx_arr),
         state_names=tuple(state_names),
     )
@@ -2565,9 +2565,9 @@ def _is_combo_feasible_for_all_agents(
 def _per_constraint_feasibility(
     *,
     regime: Regime,
-    agent_states: dict[str, FloatND | IntND],
+    agent_states: frozendict[str, FloatND | IntND],
     regime_params: dict[QualifiedName, ParamsLeaf],
-    flat_actions: dict[ActionName, FloatND | IntND],
+    flat_actions: frozendict[ActionName, FloatND | IntND],
     idx_arr: Int1D | _HostIntArray,
     infeasible_indices: Sequence[int],
     memory: SimulationMemory | None = None,
@@ -2598,7 +2598,7 @@ def _per_constraint_feasibility(
         function=_gather_feasibility_inputs,
         arguments=frozendict(
             {
-                "states": frozendict(agent_states),
+                "states": agent_states,
                 "indices": infeasible_positions.astype(np.int32),
                 "periods": np.empty(0, dtype=np.int32),
             }
@@ -2636,7 +2636,7 @@ def _per_constraint_feasibility(
             agent_states=frozendict(single_states),
             action_kwargs=frozendict(single_actions),
             filtered_params=frozendict(single_params),
-            flat_actions=frozendict(flat_actions),
+            flat_actions=flat_actions,
             memory=memory,
         )
         out[name] = np.asarray(any_feasible)

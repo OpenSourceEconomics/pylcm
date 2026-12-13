@@ -10,7 +10,7 @@ from itertools import product
 from math import prod
 
 from .facts import Facts, FactsBackendName, Record, fibre_live, linked_points, live_relations, status_axes
-from .records import canonical
+from .records import unique_in_order, canonical
 
 
 def regime_kinds(declarations: Record) -> dict[str, Record]:
@@ -172,14 +172,17 @@ class LayoutProblem:
         # a layout of the contracted lanes is a layout of the full family, so its
         # count is an upper bound there. limits["contract_unproved"] = False keeps
         # such statuses as lanes instead, at the cost of a larger search.
-        self.reasons = {name: reason for name in sorted(member_test)
+        status_order = unique_in_order(
+            name for cid in self.cell_order for name, _ in status_axes(facts, self.cells[cid])
+        )
+        self.reasons = {name: reason for name in status_order if name in member_test
                         if (reason := self._grid_differs(name)) is not None}
         self.inert = member_test - set(self.reasons)
         if not limits.get("contract_unproved", True):
             self.reasons = {}
         limit = limits.get("lanes_per_regime", 12)
         self.contracted = set(self.inert) | set(self.reasons)
-        self.restricted: list[str] = list(self.reasons)
+        self.restricted: list[str] = [name for name in status_order if name in self.reasons]
         while True:
             self.lanes = self._lanes(frozenset(self.contracted))
             crowded = [i for i, lanes in enumerate(self.lanes) if len(lanes) > limit]

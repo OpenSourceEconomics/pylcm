@@ -393,9 +393,7 @@ def build_egm_step_functions(
     )
     # Canonical position of the Euler axis in the published V array: after
     # the discrete-state axes, at its slot within the continuous-state order.
-    euler_axis_in_V = len(own_discrete_state_names) + tuple(
-        own_v_info.continuous_states
-    ).index(solver.continuous_state)
+    euler_axis_in_V = own_v_info.state_names.index(solver.continuous_state)
     leading_shape = (
         tuple(
             int((own_v_info.discrete_states[name].to_jax()).shape[0])
@@ -560,6 +558,11 @@ def build_egm_step_functions(
             else period_to_user_regimes.get(representative_period + 1, user_regimes)
         )
         kernel = _get_egm_step(
+            constraint_order=tuple(
+                name
+                for name in user_regimes[regime_name].constraint_order
+                if name in group_constraints
+            ),
             solver=solver,
             user_regimes=child_user_regimes,
             laws=laws,
@@ -650,6 +653,7 @@ def compute_egm_carry_length(*, solver: DCEGM) -> int:
 
 def _get_egm_step(
     *,
+    constraint_order: tuple[str, ...],
     solver: _BoundDCEGM,
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
@@ -691,6 +695,7 @@ def _get_egm_step(
         _get_solve_one_combo_asset_rows if asset_row_mode else _get_solve_one_combo
     )
     pieces = _build_kernel_pieces(
+        constraint_order=constraint_order,
         solver=solver,
         user_regimes=user_regimes,
         laws=laws,
@@ -1279,6 +1284,7 @@ def _reorder_combo_axes(
 
 def _build_kernel_pieces(
     *,
+    constraint_order: tuple[str, ...],
     solver: _BoundDCEGM,
     user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
@@ -1363,7 +1369,9 @@ def _build_kernel_pieces(
             functions=functions, target=solver.resources
         ),
         feasibility_func=_build_feasibility_function(
-            functions=functions, constraints=constraints
+            constraint_order=constraint_order,
+            functions=functions,
+            constraints=constraints,
         ),
         build_W_kwargs=_get_build_W_kwargs(
             functions=functions, koopmans_aggregator=koopmans_aggregator
@@ -1400,6 +1408,7 @@ def _build_kernel_pieces(
 
 def _build_feasibility_function(
     *,
+    constraint_order: tuple[str, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
 ) -> Callable[..., ScalarBool] | None:
@@ -1415,13 +1424,18 @@ def _build_feasibility_function(
     """
     if not constraints:
         return None
+    if (
+        len(constraint_order) != len(constraints)
+        or set(constraint_order) != constraints.keys()
+    ):
+        raise ValueError("The kernel must schedule each constraint once.")
     return _ComboFeasibility(
         constraints_func=concatenate_functions(
             functions={
                 **dict(functions),
                 **dict(constraints),
             },
-            targets=list(constraints),
+            targets=list(constraint_order),
             return_type="dict",
             enforce_signature=False,
             set_annotations=True,

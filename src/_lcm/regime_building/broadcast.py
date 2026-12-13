@@ -146,6 +146,10 @@ def merge_model_slots(
     merged_regimes: dict[RegimeName, UserRegime] = {}
     broadcast_variables: dict[RegimeName, frozenset[StateOrActionName]] = {}
     resolved_outputs: set[FunctionName] = set()
+    # Read the model-level declarations once at the model input boundary.
+    model_states = tuple(model_slots.get("states", ()))
+    model_actions = tuple(model_slots.get("actions", ()))
+    model_constraints = tuple(model_slots.get("constraints", ()))
 
     for regime_name, user_regime in user_regimes.items():
         household = _names_the_household_writes(user_regime=user_regime)
@@ -204,8 +208,22 @@ def merge_model_slots(
             regime_slot=frozendict(user_regime.actions),
             model_slot=model_slots.get("actions", frozendict()),
         )
-        constraints, pin_errors = add_conditional_action_pins(
+        state_order = tuple(
+            name for name in (*model_states, *user_regime.state_order) if name in states
+        )
+        action_order = tuple(
+            name
+            for name in (*model_actions, *user_regime.action_order)
+            if name in actions
+        )
+        constraint_order = tuple(
+            name
+            for name in (*model_constraints, *user_regime.constraint_order)
+            if name in constraints
+        )
+        constraints, pin_names, pin_errors = add_conditional_action_pins(
             regime_name=regime_name,
+            action_order=action_order,
             actions=actions,
             constraints=constraints,
             readers=(
@@ -249,10 +267,12 @@ def merge_model_slots(
             # form is taken after the merge.
             merged = user_regime.replace(
                 functions=functions,
-                constraints=constraints,
-                states=states,
+                constraints={
+                    name: constraints[name] for name in (*constraint_order, *pin_names)
+                },
+                states={name: states[name] for name in state_order},
                 state_transitions=state_transitions,
-                actions=actions,
+                actions={name: actions[name] for name in action_order},
                 output_only_functions=(
                     *user_regime.output_only_functions,
                     *broadcast_outputs,
@@ -394,13 +414,13 @@ def prune_broadcast_variables(
                 state_transitions[name] = retained
         pruned_regimes[regime_name] = user_regime.replace(
             states={
-                name: grid
-                for name, grid in user_regime.states.items()
+                name: user_regime.states[name]
+                for name in user_regime.state_order
                 if name not in pruned
             },
             actions={
-                name: grid
-                for name, grid in user_regime.actions.items()
+                name: user_regime.actions[name]
+                for name in user_regime.action_order
                 if name not in pruned
             },
             state_transitions=state_transitions,
@@ -627,8 +647,8 @@ def split_post_decision_states(
     regimes = {
         name: regime.replace(
             states={
-                state: grid
-                for state, grid in regime.states.items()
+                state: regime.states[state]
+                for state in regime.state_order
                 if state not in post_decision_states.get(name, {})
             }
         )

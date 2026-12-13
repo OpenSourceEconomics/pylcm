@@ -53,6 +53,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.dispatchers import productmap, tiled_productmap, vmap_1d
 from _lcm.utils.functools import allow_args, allow_only_kwargs
 from lcm.typing import BoolND, FloatND, IntND, ReferenceName, ScalarFloat
@@ -205,7 +206,7 @@ def get_max_Q_over_a(
     # A Pareto weight is evaluated at the cell, so its free parameters ride in
     # this kernel's own signature alongside `Q_and_F`'s.
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
 
     bound_summary = bool(has_action_integrity(function=Q_and_F))
@@ -482,7 +483,7 @@ def get_streaming_max_Q_over_a(
         co_map_v_arr_in_axes=co_map_v_arr_in_axes,
     )
     extra_param_names = list(
-        dict.fromkeys(
+        unique_in_order(
             (
                 *_get_extra_param_names(
                     Q_and_F=Q_and_F,
@@ -685,7 +686,7 @@ def get_action_partitioned_max_Q_over_a(
         state_names=state_names,
     )
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
     # The keyword order differs from the streamed builder's call on purpose:
     # that call is a certified mutation anchor and must stay unique.
@@ -1026,7 +1027,7 @@ def get_argmax_and_max_Q_over_a(
     # A Pareto weight is evaluated at the cell, so its free parameters ride in
     # this kernel's own signature alongside `Q_and_F`'s.
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *pareto_weights.param_names))
     )
 
     bound_summary = bool(has_action_integrity(function=Q_and_F))

@@ -24,6 +24,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.solution.backward_induction import _lowering_key
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 
@@ -51,15 +52,13 @@ def copy_solution_leaf(
         )
     argument_buffers = measure_buffer_footprint(tree=leaf)
     live = union_buffer_footprints(footprints=(live_footprint(), argument_buffers))
-    devices = tuple(argument_buffers.spans)
+    devices = argument_buffers.devices
     # Empty arrays still have a physical layout and need an executing device.
     if not devices:
-        devices = tuple(
-            dict.fromkeys(shard.device for shard in leaf.addressable_shards)
-        )
+        devices = unique_in_order(shard.device for shard in leaf.addressable_shards)
     all_devices = tuple(
         device
-        for device in dict.fromkeys((*budget_devices, *live.spans, *devices))
+        for device in unique_in_order((*budget_devices, *live.devices, *devices))
         if device.platform in platforms
     )
     require_transfer_headroom(

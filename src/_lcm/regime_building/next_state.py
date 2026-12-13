@@ -546,11 +546,11 @@ def _create_ar1_next_func(
     grid: _AR1Process,
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None = None,
 ) -> StochasticNextFunction:
-    fixed_params = dict(grid.params)
+    fixed_params = grid.params
     runtime_names = tuple(
         qname_from_tree_path((state_name, p)) for p in grid.params_to_pass_at_runtime
     )
-    runtime_param_names = dict(
+    runtime_param_names = tuple(
         zip(runtime_names, grid.params_to_pass_at_runtime, strict=True)
     )
     args = (
@@ -580,10 +580,10 @@ class _AR1NextState:
     """Name of the process state whose current value the draw conditions on."""
     args: tuple[tuple[ReferenceName, str], ...]
     """Argument names and annotations, in signature order."""
-    fixed_params: dict[str, ScalarFloat]
+    fixed_params: frozendict[str, ScalarFloat]
     """Process parameters fixed at construction."""
-    runtime_param_names: dict[str, str]
-    """Mapping of qualified runtime-param names to the process's own names."""
+    runtime_param_names: tuple[tuple[str, str], ...]
+    """Qualified and process-local runtime names in signature order."""
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None
     """The conditioned parameters' values by code, or `None` if unconditioned."""
     draw_shock: Callable[..., ContinuousState]
@@ -602,7 +602,7 @@ class _AR1NextState:
         params = frozendict(
             {
                 **self.fixed_params,
-                **{raw: kwargs[qn] for qn, raw in self.runtime_param_names.items()},
+                **{raw: kwargs[qn] for qn, raw in self.runtime_param_names},
                 **_conditioned_sigma(conditioned=self.conditioned, kwargs=kwargs),
             }
         )
@@ -620,11 +620,11 @@ def _create_iid_next_func(
     grid: _IIDProcess,
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None = None,
 ) -> StochasticNextFunction:
-    fixed_params = dict(grid.params)
+    fixed_params = grid.params
     runtime_names = tuple(
         qname_from_tree_path((state_name, p)) for p in grid.params_to_pass_at_runtime
     )
-    runtime_param_names = dict(
+    runtime_param_names = tuple(
         zip(runtime_names, grid.params_to_pass_at_runtime, strict=True)
     )
     args = (
@@ -650,10 +650,10 @@ class _IIDNextState:
     """Qualified `<target>__next_<state>` name of the transition."""
     args: tuple[tuple[ReferenceName, str], ...]
     """Argument names and annotations, in signature order."""
-    fixed_params: dict[str, ScalarFloat]
+    fixed_params: frozendict[str, ScalarFloat]
     """Process parameters fixed at construction."""
-    runtime_param_names: dict[str, str]
-    """Mapping of qualified runtime-param names to the process's own names."""
+    runtime_param_names: tuple[tuple[str, str], ...]
+    """Qualified and process-local runtime names in signature order."""
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None
     """The conditioned parameters' values by code, or `None` if unconditioned."""
     draw_shock: Callable[..., ContinuousState]
@@ -672,7 +672,7 @@ class _IIDNextState:
         params = frozendict(
             {
                 **self.fixed_params,
-                **{raw: kwargs[qn] for qn, raw in self.runtime_param_names.items()},
+                **{raw: kwargs[qn] for qn, raw in self.runtime_param_names},
                 **_conditioned_sigma(conditioned=self.conditioned, kwargs=kwargs),
             }
         )

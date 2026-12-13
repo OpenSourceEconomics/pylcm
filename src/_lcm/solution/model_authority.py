@@ -75,6 +75,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.identity import ArtifactRuntimeType
 from lcm.exceptions import ExecutionPlanningError
@@ -1698,7 +1699,7 @@ def _validate_finite_nnbegm_policy_query_authority(
         state_names=_declared_carry_row_state_names(
             regime=regime, state_action_space=state_action_space
         ),
-        action_names=tuple(state_action_space.discrete_actions),
+        action_names=state_action_space.discrete_action_names,
     )
     _validate_nnbegm_policy_floor_authority(
         regime=regime,
@@ -1860,7 +1861,7 @@ def _validate_model_query_spec(
         state_names=_declared_carry_row_state_names(
             regime=regime, state_action_space=state_action_space
         ),
-        action_names=tuple(state_action_space.discrete_actions),
+        action_names=state_action_space.discrete_action_names,
     )
     finite = expected.finite_outer
     if finite is not None and (
@@ -1949,7 +1950,7 @@ def _egm_carry_artifact_layout(  # noqa: C901, PLR0912, PLR0915
         state_action_space=state_action_space,
     )
     row_action_names = (
-        tuple(state_action_space.discrete_actions)
+        state_action_space.discrete_action_names
         if spec.layout.retains_discrete_action_rows
         else ()
     )
@@ -2064,7 +2065,7 @@ def _egm_carry_artifact_layout(  # noqa: C901, PLR0912, PLR0915
     elif isinstance(policy_read, NNBEGMPolicyRead):
         policy_action_names = (policy_read.inner_action_name,)
     else:
-        continuous_actions = tuple(state_action_space.continuous_actions)
+        continuous_actions = state_action_space.continuous_action_names
         if len(continuous_actions) != 1:
             raise TypeError(
                 "An EGM carry policy row does not declare exactly one action role."
@@ -2127,11 +2128,11 @@ def _declared_carry_row_state_names(
                     return tuple(role.state_names)
     discrete = tuple(
         name
-        for name in state_action_space.states
+        for name in state_action_space.state_names
         if name in regime.solution.discrete_state_names
     )
     continuous = tuple(
-        name for name in state_action_space.states if name not in discrete
+        name for name in state_action_space.state_names if name not in discrete
     )
     return (*discrete, *continuous[1:])
 
@@ -2155,7 +2156,7 @@ def _declared_carry_trailing_state(
         return policy_read.liquid_state_name
     candidates = tuple(
         name
-        for name in state_action_space.states
+        for name in state_action_space.state_names
         if name not in row_state_names
         and name not in regime.solution.discrete_state_names
     )
@@ -2192,7 +2193,7 @@ def _model_role_axes(
 
 def _unique_names(names: tuple[str, ...]) -> tuple[str, ...]:
     """Preserve declaration order while removing repeated semantic roles."""
-    return tuple(dict.fromkeys(names))
+    return unique_in_order(names)
 
 
 def _authority_from_template(

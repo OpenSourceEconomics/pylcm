@@ -8,7 +8,7 @@ the exact shapes, dtypes and weak typing it will receive instead of a stand-in.
 
 import dataclasses
 import functools
-from collections.abc import Callable, Hashable
+from collections.abc import Callable
 from typing import cast
 
 import jax
@@ -110,15 +110,15 @@ def resolve_producer(
 def internal_input_templates(
     *,
     program: MaterializedCoreProgram,
-    producers: frozendict[str, frozendict[Hashable, ResolvedProducer]],
+    producers: frozendict[str, ResolvedProducer],
 ) -> frozendict[ReferenceName, ShapeDtypePytree]:
     """Return abstract templates for one program's internal inputs.
 
     Each template is the subtree of the producer's abstract output that the
     producer's `InternalOutputSpec` selects, so its leaves are
-    `jax.ShapeDtypeStruct`. A producer is offered as its width candidates, which
-    `assert_width_invariant_internal_outputs` has shown publish one subtree per
-    label, so the planner's top-ranked candidate names what any of them names.
+    `jax.ShapeDtypeStruct`. The planner passes the top-ranked producer.
+    Each subsequently bound candidate must publish the same subtree per label,
+    as checked by `assert_width_invariant_internal_outputs`.
     The producer is not traced here: its abstract output was traced once, when
     its own invocation became complete. An argument the program builds itself may
     not also be declared as an internal input: the two would silently disagree at
@@ -132,7 +132,7 @@ def internal_input_templates(
                 "internal inputs also declare."
             )
             raise ValueError(msg)
-        producer = next(iter(producers[ref.producer].values()))
+        producer = producers[ref.producer]
         spec = _declared_output(
             producer=producer, label=ref.label, consumer=program.name
         )
@@ -171,7 +171,7 @@ def assert_internal_inputs(
 
 
 def assert_width_invariant_internal_outputs(
-    *, candidates: frozendict[Hashable, ResolvedProducer]
+    *, candidates: tuple[ResolvedProducer, ...]
 ) -> None:
     """Fail when one producer publishes different subtrees at different widths.
 
@@ -186,10 +186,10 @@ def assert_width_invariant_internal_outputs(
     if not candidates:
         msg = "A consumed producer must have at least one width candidate."
         raise ExecutionPlanningError(msg)
-    reference = next(iter(candidates.values()))
+    reference = candidates[0]
     for spec in reference.internal_outputs:
         expected = _published_signature(record=reference, spec=spec)
-        for record in candidates.values():
+        for record in candidates:
             actual = _published_signature(record=record, spec=spec)
             if actual == expected:
                 continue

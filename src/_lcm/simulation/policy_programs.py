@@ -34,6 +34,7 @@ from _lcm.typing import (
     QAndFKwargs,
     RegimeName,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.solver_api import SIMULATION_POLICY
 from lcm.typing import (
     ActionName,
@@ -129,12 +130,10 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
         value_reads = rekeyed_value_reads(
             reads=decision.requirements.value_reads, core_key=POLICY_RANK
         )
-        reference_names = tuple(
-            dict.fromkeys(
-                read.source.argument
-                for read in value_reads
-                if read.source.argument not in (None, "next_regime_to_V_arr")
-            )
+        reference_names = unique_in_order(
+            read.source.argument
+            for read in value_reads
+            if read.source.argument not in (None, "next_regime_to_V_arr")
         )
         ranking[period] = _program(
             name=POLICY_RANK,

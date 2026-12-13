@@ -52,6 +52,7 @@ from _lcm.user_regime_validation import (
     fail_if_a_joint_target_is_unreachable,
     validate_regimes,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.collective import Gate, MemberRoute, ProjectedRegimeValue
 from lcm.composition_actions import CompositionAction, Consent
 from lcm.exceptions import (
@@ -369,6 +370,7 @@ def _composition_policy_demand(
             for period in schedules.coverage_by_regime[source]:
                 for kind in ("Raw", "Participating", "Full"):
                     required, final = _composition_action_reads(
+                        members=regime.members,
                         declaration=declaration,
                         source=source,
                         kind=kind,
@@ -386,6 +388,7 @@ def _composition_policy_demand(
 
 def _composition_action_reads(
     *,
+    members: tuple[str, ...],
     declaration: CompositionAction | None,
     source: RegimeName,
     kind: str,
@@ -402,11 +405,15 @@ def _composition_action_reads(
         )
     ):
         return (), ()
-    landings = tuple(dict.fromkeys(t.regime for t in declaration.destinations.values()))
+    landings = unique_in_order(
+        declaration.destinations[member].regime
+        for member in members
+        if member in declaration.destinations
+    )
     required = tuple((regime, "Participating") for regime in landings)
     if isinstance(declaration.rule, Consent):
         required += ((source, "Raw"), (declaration.rule.counterparty.regime, "Raw"))
-    return tuple(dict.fromkeys(required)), landings if kind == "Full" else ()
+    return unique_in_order(required), landings if kind == "Full" else ()
 
 
 def demanded_composition_action_function_paths(
@@ -738,7 +745,7 @@ def complete_role_fallbacks(
                     legs=frozendict(
                         {
                             route: _identity_fallback_route(
-                                route=leg, states=tuple(regimes[target].states)
+                                route=leg, states=regimes[target].state_order
                             )
                             for route, leg in edge.legs.items()
                         }
@@ -1324,10 +1331,8 @@ def bind_graph_support(
                         previous = dropped.get((source, step))
                         dropped[(source, step)] = DroppedCells(
                             age=age,
-                            targets=tuple(
-                                dict.fromkeys(
-                                    (*(previous.targets if previous else ()), *missing)
-                                )
+                            targets=unique_in_order(
+                                (*(previous.targets if previous else ()), *missing)
                             ),
                             law_over_all_targets=(
                                 not isinstance(law, frozendict)
@@ -1603,8 +1608,8 @@ def _gate_fallbacks(
     side: Side,
 ) -> tuple[RegimeName, ...]:
     """The gate-closed regimes of the gated targets among `targets`, for one side."""
-    return tuple(
-        dict.fromkeys(
+    return unique_in_order(
+        (
             (leg.solve_fallback if side == "solve" else leg.simulate_fallback).regime
             for target, edge in gated_edges.items()
             if target in targets

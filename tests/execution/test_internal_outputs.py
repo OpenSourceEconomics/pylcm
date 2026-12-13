@@ -5,7 +5,7 @@ at dispatch that the arrays handed over match that declaration.
 """
 
 import dataclasses
-from collections.abc import Hashable, Mapping
+from collections.abc import Mapping
 from typing import Literal, TypedDict, cast
 
 import jax
@@ -166,25 +166,21 @@ class _MaxReduction:
 
 def _records(
     *, materialized: Mapping[str, MaterializedCoreProgram], names: tuple[str, ...]
-) -> dict[str, frozendict[Hashable, ResolvedProducer]]:
-    """Trace the named producers once each and key them by one width candidate.
+) -> dict[str, ResolvedProducer]:
+    """Trace the named producers once each at the top-ranked width.
 
     Every producer of these fixtures reads nothing itself and streams nothing, so
     its complete invocation is its argument tree and its one candidate is empty.
     """
-    return {name: frozendict(_one_record(program=materialized[name])) for name in names}
+    return {name: _one_record(program=materialized[name]) for name in names}
 
 
-def _one_record(
-    *, program: MaterializedCoreProgram
-) -> dict[Hashable, ResolvedProducer]:
+def _one_record(*, program: MaterializedCoreProgram) -> ResolvedProducer:
     """Trace one producer that reads nothing and streams nothing."""
-    return {
-        (): resolve_producer(
-            program=resolve_core_program(program=program, tile_widths=frozendict({})),
-            templates=frozendict({}),
-        )
-    }
+    return resolve_producer(
+        program=resolve_core_program(program=program, tile_widths=frozendict({})),
+        templates=frozendict({}),
+    )
 
 
 def _middle_function(*, upstream: FloatND) -> FloatND:
@@ -284,21 +280,20 @@ def _streaming_program(*, label: str, path: tuple[int, ...]) -> CoreProgram:
 
 def _streaming_candidates(
     *, label: str, path: tuple[int, ...]
-) -> frozendict[Hashable, ResolvedProducer]:
+) -> tuple[ResolvedProducer, ...]:
     """Trace one planned producer at two legal widths of its candidate axis."""
     materialized = materialize_core_program(
         program=_streaming_program(label=label, path=path), context=_context()
     )
-    records: dict[Hashable, ResolvedProducer] = {
-        (("candidate", width),): resolve_producer(
+    return tuple(
+        resolve_producer(
             program=resolve_core_program(
                 program=materialized, tile_widths=frozendict({"candidate": width})
             ),
             templates=frozendict({}),
         )
         for width in (2, 4)
-    }
-    return frozendict(records)
+    )
 
 
 def test_consumers_are_ordered_after_their_producers() -> None:
@@ -592,20 +587,18 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
     middle_templates = internal_input_templates(
         program=materialized["middle"], producers=frozendict(root_records)
     )
-    middle_record: dict[Hashable, ResolvedProducer] = {
-        (): resolve_producer(
-            program=resolve_core_program(
-                program=materialized["middle"], tile_widths=frozendict({})
-            ),
-            templates=middle_templates,
-        )
-    }
+    middle_record = resolve_producer(
+        program=resolve_core_program(
+            program=materialized["middle"], tile_widths=frozendict({})
+        ),
+        templates=middle_templates,
+    )
 
     templates = cast(
         "Mapping[str, jax.ShapeDtypeStruct]",
         internal_input_templates(
             program=materialized["leaf"],
-            producers=frozendict({"middle": frozendict(middle_record)}),
+            producers=frozendict({"middle": middle_record}),
         ),
     )
 
@@ -628,7 +621,7 @@ def test_a_producer_traced_without_its_upstream_template_is_refused() -> None:
 def test_a_producer_traced_without_its_static_width_is_refused() -> None:
     """Dropping a planned producer's width binding is a missing keyword."""
     candidates = _streaming_candidates(label="value", path=(0,))
-    resolved = next(iter(candidates.values()))
+    resolved = candidates[0]
 
     with pytest.raises(TypeError, match="width"):
         resolve_producer(
@@ -650,7 +643,7 @@ def test_a_planned_producers_static_width_reaches_its_abstract_output() -> None:
     """A width the planner owns sizes the traced body, not a tracer."""
     candidates = _streaming_candidates(label="blocks", path=(1,))
 
-    narrow = next(iter(candidates.values()))
+    narrow = candidates[0]
 
     assert cast(
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]", narrow.abstract_output
@@ -675,7 +668,7 @@ def test_a_width_invariant_published_output_is_admitted() -> None:
 def test_an_empty_candidate_mapping_is_refused() -> None:
     """A consumed producer traced at no width is refused, not silently admitted."""
     with pytest.raises(ExecutionPlanningError, match="at least one width candidate"):
-        assert_width_invariant_internal_outputs(candidates=frozendict({}))
+        assert_width_invariant_internal_outputs(candidates=())
 
 
 def test_one_producer_feeding_two_consumers_is_traced_once() -> None:
@@ -728,9 +721,7 @@ class _ScalarPublisher:
         )
 
 
-def _scalar_candidates(
-    *, weak_widths: frozenset[int]
-) -> frozendict[Hashable, ResolvedProducer]:
+def _scalar_candidates(*, weak_widths: frozenset[int]) -> tuple[ResolvedProducer, ...]:
     """Trace one scalar-publishing producer at two legal widths of its axis."""
     materialized = materialize_core_program(
         program=dataclasses.replace(
@@ -739,23 +730,22 @@ def _scalar_candidates(
         ),
         context=_context(),
     )
-    records: dict[Hashable, ResolvedProducer] = {
-        (("candidate", width),): resolve_producer(
+    return tuple(
+        resolve_producer(
             program=resolve_core_program(
                 program=materialized, tile_widths=frozendict({"candidate": width})
             ),
             templates=frozendict({}),
         )
         for width in (2, 4)
-    }
-    return frozendict(records)
+    )
 
 
 def _width_dependent_scalar_leaves() -> tuple[
     jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
 ]:
     """Return the scalar published at the narrow and at the wide width."""
-    narrow, wide = _scalar_candidates(weak_widths=frozenset({2})).values()
+    narrow, wide = _scalar_candidates(weak_widths=frozenset({2}))
     return (
         cast(
             "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]", narrow.abstract_output

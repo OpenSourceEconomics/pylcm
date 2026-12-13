@@ -154,7 +154,7 @@ def _compiled_cores(
     build_context = _build_context(context)
     graph = core_program_graph(kernel=kernel)
     compiled: dict[str, jax.stages.Compiled] = {}
-    producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
+    producers: dict[str, ResolvedProducer] = {}
     consumed = consumed_producer_names(graph=graph)
     for name in topological_program_order(
         graph=graph, order=core_program_order(kernel=kernel)
@@ -181,9 +181,7 @@ def _compiled_cores(
                 ),
                 input_transfer_plan=_aligned_transfer_plan(program=materialized),
             )
-            producers[name] = frozendict(
-                {(): resolve_producer(program=resolved, templates=templates)}
-            )
+            producers[name] = resolve_producer(program=resolved, templates=templates)
         compiled[name] = (
             jax.jit(materialized.function, static_argnames=tuple(static_kwargs))
             .lower(**materialized.arguments, **templates, **static_kwargs)

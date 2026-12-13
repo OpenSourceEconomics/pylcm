@@ -827,9 +827,7 @@ class NNBEGM(TwoMarginSolver):
                     ),
                     row_discrete_state_names=row_discrete_state_names,
                     row_passive_state_names=row_passive_state_names,
-                    inner_discrete_action_names=tuple(
-                        context.state_action_space.discrete_actions
-                    ),
+                    inner_discrete_action_names=context.state_action_space.discrete_action_names,
                     replay_functions=resolved_by_period[period].functions,
                     replay_bindable_names=(
                         context.flat_param_names
@@ -2826,7 +2824,7 @@ def _nnbegm_inner_action(
     """
     names = [
         name
-        for name in context.state_action_space.continuous_actions
+        for name in context.state_action_space.continuous_action_names
         if name != outer_action
     ]
     if len(names) != 1:

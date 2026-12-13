@@ -60,19 +60,7 @@ class SequenceLeaf(UserSequenceLeaf):
     __slots__ = ()
 
 
-def _user_flatten(leaf: UserSequenceLeaf) -> tuple[tuple[LeafEntry, ...], None]:
-    return leaf.data, None
-
-
-# keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _user_unflatten(_aux: None, values: Sequence[LeafEntry]) -> UserSequenceLeaf:
-    return UserSequenceLeaf(values)
-
-
-# keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _canonical_unflatten(_aux: None, values: Sequence[LeafEntry]) -> SequenceLeaf:
-    return SequenceLeaf(values)
-
-
-jax.tree_util.register_pytree_node(UserSequenceLeaf, _user_flatten, _user_unflatten)
-jax.tree_util.register_pytree_node(SequenceLeaf, _user_flatten, _canonical_unflatten)
+jax.tree_util.register_dataclass(
+    UserSequenceLeaf, data_fields=("data",), meta_fields=()
+)
+jax.tree_util.register_dataclass(SequenceLeaf, data_fields=("data",), meta_fields=())

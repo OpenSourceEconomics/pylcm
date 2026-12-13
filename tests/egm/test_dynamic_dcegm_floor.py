@@ -103,6 +103,7 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
     monkeypatch.setattr(step_core, "_get_compute_node", _analytic_compute_node)
     monkeypatch.setattr(asset_row_module, "_get_compute_node", _analytic_compute_node)
     pieces = step_module._build_kernel_pieces(
+        constraint_order=(),
         solver=solver,
         user_regimes=frozendict({}),
         laws=frozendict({}),

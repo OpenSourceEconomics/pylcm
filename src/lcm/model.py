@@ -5001,7 +5001,7 @@ class Model:
                     process_grid_resolver=process_grid_resolver,
                     producers=self._simulate_entry_operations,
                 )
-                padded_n_agents = len(next(iter(initial_conditions.values())))
+                padded_n_agents = len(initial_conditions["regime_id"])
             component_values: (
                 SolvingComponentValues | UploadedComponentValues | None
             ) = (
@@ -5370,7 +5370,10 @@ class Model:
 
         """
         failures = []
-        if next(iter(self._regimes.values())).simulation.programs.grouping is None:
+        if (
+            self._regimes[self._regime_names_by_id[0]].simulation.programs.grouping
+            is None
+        ):
             failures.append(
                 "the simulate phase may change the blocked state, so agents "
                 "cannot be grouped by its code"
@@ -5543,14 +5546,7 @@ class Model:
                     use_categorical_codes=use_categorical_codes,
                 )
                 processed_params = flat_params
-                first_state = (
-                    np.asarray(next(iter(states.values()))) if states else None  # noqa: MOR003 - any one state serves the rank check
-                )
-                if first_state is not None and first_state.ndim != 1:
-                    raise InvalidInitialConditionsError(
-                        "Joint normal policy inputs must be one-dimensional arrays."
-                    )
-                n_rows = len(first_state) if first_state is not None else 1
+                n_rows = _joint_policy_rows(states=states)
                 lowered = self._lower_joint_initial_conditions(
                     initial_conditions={
                         **states,
@@ -5572,7 +5568,7 @@ class Model:
                 regimes=frozendict({regime_name: regime}),
                 array_writer=allocations,
             )
-            n_rows = len(next(iter(states.values()))) if states else 0
+            n_rows = max((len(column) for column in states.values()), default=0)
             if states:
                 # Rows split evenly over the agent devices, as simulated
                 # agents do: the last row is repeated and trimmed afterwards.
@@ -5601,7 +5597,7 @@ class Model:
                 keep_intermediates=frozenset(keep_intermediates),
                 n_query_rows=(
                     n_rows
-                    if states and len(next(iter(states.values()))) != n_rows
+                    if any(len(column) != n_rows for column in states.values())
                     else None
                 ),
                 use_categorical_codes=use_categorical_codes,
@@ -5726,7 +5722,7 @@ class Model:
             ),
             base=base,
         )
-        n_rows = len(next(iter(space.states.values()))) if space.states else 1
+        n_rows = max((len(column) for column in space.states.values()), default=1)
         runtime_regime = self._runtime_regimes_for_shape(compile_batch_size=n_rows)[
             regime_name
         ]
@@ -5806,6 +5802,7 @@ class Model:
                     unit.close()
                 return _trim_lookup_rows(
                     lookup=PolicyLookup(
+                        action_names=space.action_names,
                         actions=policy_first[0],
                         value=policy_first[1],
                         Q=None,
@@ -5891,7 +5888,7 @@ class Model:
         # A taste-shock regime draws its discrete action, so the lookup decodes
         # the continuous action attaining each combination's `Qc` instead.
         indices, decoded_names = (
-            (by_role[CONDITIONAL_ACTION_INDEX], tuple(space.continuous_actions))
+            (by_role[CONDITIONAL_ACTION_INDEX], space.continuous_action_names)
             if regime.has_taste_shocks
             else (by_role[ACTION_INDEX], space.action_names)
         )
@@ -5956,6 +5953,7 @@ class Model:
             value = jnp.where(accepted[..., None], policy_value, value)
         return _trim_lookup_rows(
             lookup=PolicyLookup(
+                action_names=space.action_names,
                 actions=None if regime.has_taste_shocks else actions,
                 value=value,
                 Q=by_role.get(ACTION_VALUES),
@@ -5987,7 +5985,7 @@ class Model:
         regime = self.user_regimes.get(regime_name)
         if regime is None:
             raise InvalidSimulationInputError(
-                f"Unknown regime {regime_name!r}; known: {tuple(self.user_regimes)}."
+                f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             )
         grids = dict(regime.states)
         for name, lowering in self._composite_states.items():
@@ -6009,18 +6007,25 @@ class Model:
             raise InvalidSimulationInputError(
                 f"Unknown regime {regime_name!r}; known: {self._regime_names_by_id}."
             )
-        names = dict.fromkeys(regime.simulation.state_names)
-        for name, lowering in self._composite_states.items():
-            if name in names:
-                names.pop(name)
-                names.update(dict.fromkeys(lowering.members))
-        for group, process in joint_normal_declarations(
-            regime.simulation.grids
-        ).items():
-            for name in coordinate_names(group=group, process=process):
-                names.pop(name, None)
-            names.update(dict.fromkeys(process.states))
-        return tuple(name for name in names if name not in self._node_state_names)
+        expansions = {
+            coordinate: process.states
+            for group, process in joint_normal_declarations(
+                regime.simulation.grids
+            ).items()
+            for coordinate in coordinate_names(group=group, process=process)
+        }
+        names = []
+        for state in regime.simulation.state_names:
+            composite = self._composite_states.get(state)
+            physical = (
+                composite.members
+                if composite is not None
+                else expansions.get(state, (state,))
+            )
+            names.extend(
+                name for name in physical if name not in self._node_state_names
+            )
+        return unique_in_order(names)
 
     @beartype(conf=SIMULATION_INPUT_CONF)
     def initial_state_bounds(
@@ -6142,13 +6147,13 @@ class Model:
             or self.step_of(period=period, regime_name=regime_name)
             not in regime.active_periods
         ):
-            valued = dict.fromkeys(
+            valued = unique_in_order(
                 step // self._time.n_stages for step in regime.active_periods
             )
             msg = (
                 f"State grid period must be an integer at which regime "
                 f"{regime_name!r} is valued; got {period!r}. "
-                f"Valued periods: {tuple(valued)}."
+                f"Valued periods: {valued}."
             )
             raise InvalidSimulationInputError(msg)
         states = regime.solution.state_action_space(
@@ -6435,7 +6440,7 @@ class Model:
             if not {"age", "regime_name"} <= set(initial_conditions.columns):
                 return
             names = initial_conditions["regime_name"].to_numpy()
-            known = np.isin(names, list(self.regime_names_to_ids))
+            known = np.isin(names, self._regime_names_by_id)
             self._fail_if_start_pairs_are_not_permitted(
                 codes=np.asarray(
                     [self.regime_names_to_ids[name] for name in names[known]],
@@ -6780,6 +6785,20 @@ _INTERMEDIATE_ROLES: frozendict[Intermediate, str] = frozendict(
         "Q_objective": OBJECTIVE_PROFILE,
     }
 )
+
+
+def _joint_policy_rows(*, states: PolicyStates) -> int:
+    """Require one common agent extent before expanding physical inputs."""
+    if any(np.ndim(column) != 1 for column in states.values()):
+        raise InvalidInitialConditionsError(
+            "Joint normal policy inputs must be one-dimensional arrays."
+        )
+    lengths = {len(column) for column in states.values()}
+    if len(lengths) > 1:
+        raise InvalidInitialConditionsError(
+            "Joint normal policy inputs must have equal lengths."
+        )
+    return max(lengths, default=1)
 
 
 def _fail_if_invalid_intermediates(
@@ -7538,6 +7557,7 @@ def _admit_trimmed_lookup_rows(
                         tuple(
                             getattr(lookup, field.name)
                             for field in dataclasses.fields(lookup)
+                            if field.name != "action_names"
                         ),
                         kept,
                     ),
@@ -7571,6 +7591,7 @@ def _map_lookup_arrays(
         **{
             field.name: apply(getattr(lookup, field.name))
             for field in dataclasses.fields(lookup)
+            if field.name != "action_names"
         },
     )
 

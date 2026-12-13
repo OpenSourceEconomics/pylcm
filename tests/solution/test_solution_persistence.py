@@ -2041,13 +2041,17 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
     ref = _REPLAY_REFS[0]
     source_descriptor = source.metadata.artifact_descriptors[ref]
     source_authority = source._artifact_authority[ref]
-    source_leaf = next(iter(source_authority.leaves.values()))
+    source_leaf = source_authority.leaves[()]
     paths = (("sequence:0",), ("sequence:1",))
+    # Different dtypes expose an accidental positional zip with the reversed map.
+    dtypes = {paths[0]: "float32", paths[1]: "int32"}
     descriptor = dataclasses.replace(
         source_descriptor,
         payload_type_id="builtins.tuple",
         leaf_descriptors=tuple(
-            dataclasses.replace(source_descriptor.leaf_descriptors[0], path=path)
+            dataclasses.replace(
+                source_descriptor.leaf_descriptors[0], path=path, dtype=dtypes[path]
+            )
             for path in paths
         ),
     )
@@ -2056,7 +2060,7 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
         artifact_descriptors={**source.metadata.artifact_descriptors, ref: descriptor},
     )
     first = jnp.asarray([1.0, 2.0], dtype=jnp.float32)
-    second = jnp.asarray([3.0, 4.0], dtype=jnp.float32)
+    second = jnp.asarray([3, 4], dtype=jnp.int32)
     result = dataclasses.replace(
         source,
         metadata=metadata,
@@ -2069,11 +2073,12 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
         payload_runtime_type=tuple,
         template=(
             jnp.zeros((2,), dtype=jnp.float32),
-            jnp.zeros((2,), dtype=jnp.float32),
+            jnp.zeros((2,), dtype=jnp.int32),
         ),
         container_runtime_types={(): tuple},
         leaves={
-            path: dataclasses.replace(source_leaf, path=path) for path in paths[::-1]
+            path: dataclasses.replace(source_leaf, path=path, dtype=dtypes[path])
+            for path in paths[::-1]
         },
         axes=source_authority.axes,
         state_roles=source_authority.state_roles,
@@ -2103,4 +2108,5 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
     )
     assert type(materialized) is tuple
     np.testing.assert_array_equal(materialized[0], first)
+    assert np.asarray(materialized[1]).dtype == second.dtype
     np.testing.assert_array_equal(materialized[1], second)

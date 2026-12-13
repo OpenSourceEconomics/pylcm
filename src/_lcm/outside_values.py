@@ -52,6 +52,7 @@ from _lcm.policy_queries import (
     QueryKind,
     QueryNode,
     _as_target_state,
+    _definition_order,
     _mapped_query_states,
     _mapped_query_valid,
     _node_inputs,
@@ -163,7 +164,9 @@ def align_outside_read(
         canonical_regimes=canonical_regimes,
         value_periods_by_regime=value_periods_by_regime,
     )
-    for state in sorted(node.read.projection):
+    for state in node.context.state_action_space.state_names:
+        if state not in node.read.projection:
+            continue
         if reason is not None:
             break
         reason = _unaligned_state(
@@ -526,16 +529,21 @@ def _unaligned_state(
             f"{root.read.target!r}, a shock nor the time"
         )
     try:
-        shocks = _read_frame_shocks(
+        frame_shocks = _read_frame_shocks(
             state=state, helper=helper, names=names, definitions=definitions
         )
-        if isinstance(shocks, str):
-            return shocks
+        if isinstance(frame_shocks, str):
+            return frame_shocks
+        shock_names = tuple(f"_lcm_frame_shock_{i}" for i in range(len(frame_shocks)))
+        shocks = frozendict(zip(shock_names, frame_shocks, strict=True))
         return _unproved_points(
             state=state,
             node=node,
             projection=_flat_projection(helper=helper, names=names, shocks=shocks),
-            names=(*(name for name in names if name != _PHYSICAL_CONTEXTS), *shocks),
+            names=(
+                *(name for name in names if name != _PHYSICAL_CONTEXTS),
+                *shock_names,
+            ),
             root=root,
             shocks=shocks,
             specialized=_age_specialized_states(
@@ -555,8 +563,8 @@ def _read_frame_shocks(
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
     definitions: frozendict[QueryKey, QueryNode],
-) -> dict[str, _FrameShock] | str:
-    """The frame shocks a projection reads, by input name; else why they are unknown."""
+) -> tuple[_FrameShock, ...] | str:
+    """Return frame shocks in query and law order, or the reason they are unknown."""
     cells = (
         frozenset()
         if _PHYSICAL_CONTEXTS not in names
@@ -567,16 +575,38 @@ def _read_frame_shocks(
             f"the projection of state {state!r} reads shocks that no query is known "
             "to realise"
         )
-    shocks = {}
-    for index, (owner, shock) in enumerate(sorted(cells)):
-        found = _frame_shock(owner=owner, shock=shock, definitions=definitions)
-        if found is None:
-            return (
-                f"the projection of state {state!r} reads shock {shock!r} without "
-                "its nodes"
-            )
-        shocks[f"_lcm_frame_shock_{index}"] = found
-    return shocks
+    if not cells:
+        return ()
+    owners = {key for key, _ in cells}
+    shocks = []
+    for key in _definition_order(definitions=definitions):
+        if key not in owners:
+            continue
+        node = definitions[key]
+        plan = node.context.current_iid_plans.get(node.read.period)
+        own = () if plan is None else tuple(group for group, _, _ in plan.bindings)
+        bindings = _bindings(
+            node=node, definitions=definitions, period=node.read.period
+        )
+        for group in (*own, *node.observation_groups):
+            laws = bindings[group].group
+            for name in laws.order:
+                if (key, name) not in cells:
+                    continue
+                nodes = _group_nodes(key=key, group=group, definitions=definitions)
+                if nodes is None:
+                    return (
+                        f"the projection of state {state!r} reads shock {name!r} "
+                        "without its nodes"
+                    )
+                shocks.append(
+                    _FrameShock(
+                        owner=key, shock=name, law=laws.shocks[name], nodes=nodes
+                    )
+                )
+    if len(shocks) != len(cells) or {(s.owner, s.shock) for s in shocks} != cells:
+        return f"the projection of state {state!r} reads an unbound or ambiguous shock"
+    return tuple(shocks)
 
 
 def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
@@ -586,7 +616,7 @@ def _unproved_points(  # noqa: PLR0911 - one refusal per failed proof obligation
     projection: Callable[..., PytreeValue],
     names: tuple[str, ...],
     root: QueryNode,
-    shocks: dict[str, _FrameShock],
+    shocks: frozendict[str, _FrameShock],
     specialized: frozenset[StateName],
 ) -> str | None:
     """Prove one projected state a grid point; None when proved, else the reason.
@@ -668,7 +698,7 @@ def _flat_projection(
     *,
     helper: Callable[..., PytreeValue],
     names: tuple[str, ...],
-    shocks: dict[str, _FrameShock],
+    shocks: frozendict[str, _FrameShock],
 ) -> Callable[..., PytreeValue]:
     """The projection with one scalar input per state, time and frame shock it reads.
 
@@ -705,29 +735,6 @@ def _shock_values(*, frame_shock: _FrameShock) -> np.ndarray:
             np.asarray(frame_shock.nodes.discrete_codes[frame_shock.shock])
         )
     return np.asarray(frame_shock.nodes.base_nodes).ravel()
-
-
-def _frame_shock(
-    *, owner: str, shock: ShockName, definitions: frozendict[QueryKey, QueryNode]
-) -> _FrameShock | None:
-    """The law of a shock in a query's frame and the nodes that realise it there."""
-    node = definitions[owner]
-    for group, binding in _bindings(
-        node=node, definitions=definitions, period=node.read.period
-    ).items():
-        if shock in binding.group.shocks:
-            nodes = _group_nodes(key=owner, group=group, definitions=definitions)
-            return (
-                None
-                if nodes is None
-                else _FrameShock(
-                    owner=owner,
-                    shock=shock,
-                    law=binding.group.shocks[shock],
-                    nodes=nodes,
-                )
-            )
-    return None
 
 
 def _kept_groups(

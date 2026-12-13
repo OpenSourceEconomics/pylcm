@@ -14,7 +14,7 @@ from collections.abc import Callable, Hashable, Mapping, Sequence, Set
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
-from .records import SemanticCheck, Diagnostic, JSONValue
+from .records import unique_in_order, SemanticCheck, Diagnostic, JSONValue
 import hashlib
 import json
 import math
@@ -790,7 +790,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return unknown('captured _reads/codes/decoded/positions do not match the complete forwarded func interface')
         code_names = {key: value for key, value in codes.items()
                       if isinstance(key, str) and isinstance(value, str)}
-        forwarded_reads = tuple(dict.fromkeys(code_names.get(item, item) for item in reads
+        forwarded_reads = tuple(unique_in_order(code_names.get(item, item) for item in reads
                                              if isinstance(item, str)))
         return inputs if inputs == forwarded_reads else unknown('advertised Model names omit or change a forwarded operand')
     if inputs != free:
@@ -1020,7 +1020,7 @@ class SourceProof:
             formals = list(native_inputs)
             effective = list(native_inputs)
         exposed = set(effective)
-        input_names = list(dict.fromkeys([*formals, *effective]))
+        input_names = list(unique_in_order([*formals, *effective]))
         # Keyword partials supply defaults, not immutable application values.
         # Exposed formals resolve from the model DAG at the outer boundary and
         # from explicit arguments/effective defaults at a helper call site.
@@ -2313,7 +2313,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
             declaration[key] = {name: value for name, value in {**source.get(key, {}), **declaration.get(key, {})}.items() if value is not None}
         for key in ("koopmans_aggregator", "certainty_equivalent", "pareto_objective"):
             if declaration.get(key) is None and source.get(key) is not None: declaration[key] = source[key]
-        declaration["output_only_functions"] = list(dict.fromkeys([*source.get("output_only_functions", []), *declaration.get("output_only_functions", [])]))
+        declaration["output_only_functions"] = list(unique_in_order([*source.get("output_only_functions", []), *declaration.get("output_only_functions", [])]))
     starts = graph.get("initial_nodes", source.get("initial_nodes", []))
     start_pairs = original_schedule[2] if original_schedule else ({(positions.get(number(date)), regime) for date, regime in starts} if isinstance(starts, list) else None)
     for cell in cells.values():

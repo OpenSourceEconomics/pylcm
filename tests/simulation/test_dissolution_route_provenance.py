@@ -17,6 +17,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.typing import DataclassInstance
 from lcm import (
     AgeGrid,
     ByAge,
@@ -127,6 +128,7 @@ def build_chain_model(
     enable_jit: bool = True,
     gate_order: tuple[str, ...] = ("a", "b"),
     b_fallback: str = "c",
+    regime_id_class: type[DataclassInstance] = RouteId,
 ) -> Model:
     """`source` gates into `a` (fallback `b`) and into `b` (fallback `c`)."""
     grid = IrregSpacedGrid(points=np.array([1.0, 3.0]))
@@ -157,7 +159,7 @@ def build_chain_model(
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         initial_nodes={0: "source"},
-        regime_id_class=RouteId,
+        regime_id_class=regime_id_class,
         enable_jit=enable_jit,
     )
 

@@ -299,6 +299,7 @@ from _lcm.typing import (
     ValueND,
     ValueTemplate,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import add_counts
 from _lcm.utils.logging import (
     format_duration,
@@ -2989,8 +2990,8 @@ def _build_planned_input_liveness(
             declares_no_reads=declares_no_reads,
         )
         if value_storage == "host":
-            dispatch_accesses[(period, regime_name)] = tuple(
-                dict.fromkeys((*declared, *undeclared))
+            dispatch_accesses[(period, regime_name)] = unique_in_order(
+                (*declared, *undeclared)
             )
         else:
             dispatch_accesses[(period, regime_name)] = declared
@@ -3012,13 +3013,11 @@ def _build_planned_input_liveness(
         )
         for dispatch, reads in tuple(dispatch_accesses.items()):  # noqa: MOR002 - snapshot so entries can be rebound; each key is handled alone
             period = dispatch[0]
-            dispatch_accesses[dispatch] = tuple(
-                dict.fromkeys(
-                    (
-                        *reads,
-                        *values_by_period.get(period, ()),
-                        *values_by_period.get(period + 1, ()),
-                    )
+            dispatch_accesses[dispatch] = unique_in_order(
+                (
+                    *reads,
+                    *values_by_period.get(period, ()),
+                    *values_by_period.get(period + 1, ()),
                 )
             )
     known = {
@@ -3364,7 +3363,7 @@ def _unique_value_artifacts(
     artifacts: Iterable[ValueArtifactAddress],
 ) -> tuple[ValueArtifactAddress, ...]:
     """Deduplicate one dispatch in declaration order."""
-    return tuple(dict.fromkeys(artifacts))
+    return unique_in_order(artifacts)
 
 
 def _by_regime_id(*, regimes: frozendict[RegimeName, Regime]) -> tuple[RegimeName, ...]:
@@ -3436,7 +3435,7 @@ def _retained_continuation_leaves(
             )
             for leaf_path in template.leaves()
         )
-    return tuple(dict.fromkeys(leaves))
+    return unique_in_order(leaves)
 
 
 def gated_edge_fold_value_reads(
@@ -4641,7 +4640,7 @@ def _host_storage_fit(
                 continue
             keys = tuple(
                 key
-                for key in dict.fromkeys(
+                for key in unique_in_order(
                     (primary, fallback_keys.get(candidate, primary))
                 )
                 if key in compiled and key in memory_by_lowering_key
@@ -5513,12 +5512,10 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                     admission_keys[candidate] = fallback_keys[candidate]
                     _refuse_out_of_memory(source=source, triple=triple)
                     continue
-                variant_keys = tuple(
-                    dict.fromkeys(
-                        (
-                            lowering_keys[candidate],
-                            fallback_keys.get(candidate, lowering_keys[candidate]),
-                        )
+                variant_keys = unique_in_order(
+                    (
+                        lowering_keys[candidate],
+                        fallback_keys.get(candidate, lowering_keys[candidate]),
                     )
                 )
                 # The donating variant was measured when the candidate was
@@ -6660,9 +6657,10 @@ def _lower_resolved_candidate(
 ) -> jax.stages.Lowered:
     """Trace and lower one resolved solve candidate at its output layout."""
     static_kwargs = resolved.static_kwargs
+    static_names = tuple(axis.width_keyword for axis in resolved.requirements.axes)
     jitted = jax.jit(
         resolved.function,
-        static_argnames=tuple(static_kwargs),
+        static_argnames=static_names,
         out_shardings=layout.out_shardings,
         donate_argnames=donated or None,
     )
@@ -7086,12 +7084,7 @@ def _checked_producer_records(
 
     """
     assert_width_invariant_internal_outputs(
-        candidates=frozendict(
-            {
-                "top-ranked": top,
-                "bound": resolve_producer(program=candidate, templates=templates),
-            }
-        )
+        candidates=(top, resolve_producer(program=candidate, templates=templates))
     )
 
 
@@ -7533,7 +7526,7 @@ def _build_structural_blueprint(
     # A producer's records are kept only while its own graph is being resolved,
     # and only when some consumer of that graph names it, so no argument tree is
     # held across the whole solve. Each record adds one abstract-shape tree.
-    producers: dict[str, frozendict[Hashable, ResolvedProducer]] = {}
+    producers: dict[str, ResolvedProducer] = {}
     consumed_names: frozenset[str] = frozenset()
     current_cell: tuple[RegimeName, int] | None = None
     value_axis_names = _value_axis_names(regimes=regimes)
@@ -7612,7 +7605,7 @@ def _build_structural_blueprint(
             )
             if family is not None:
                 family_width_candidates[family] = width_candidates
-        state_order = tuple(state_action_space.states)
+        state_order = state_action_space.state_names
         consumed = core_key in consumed_names
         # A consumer is lowered against the producer's top-ranked subtree, so a
         # later candidate whose published shape, dtype or weak typing follows the
@@ -7664,7 +7657,7 @@ def _build_structural_blueprint(
         internal_templates[candidate] = templates
         frontier_lengths[triple] = len(width_candidates)
         if top_record is not None:
-            producers[core_key] = frozendict({candidate[1]: top_record})
+            producers[core_key] = top_record
     transfer_consumers = _transfer_consumer_counts(resolved_programs=resolved_programs)
     resolved_programs.update(
         _apply_transfer_marks(programs=resolved_programs, consumers=transfer_consumers)

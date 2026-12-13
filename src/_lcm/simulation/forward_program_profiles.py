@@ -54,7 +54,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     SimulationPolicy,
 )
-from _lcm.utils.containers import key_by_names, values_in_order
+from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ActionName, ReferenceName, RegimeName
 lazy from _lcm.simulation.simulate import (
@@ -206,7 +206,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 target: frozendict(
                     {
                         reference: values[period + 1][reference]
-                        for reference in dict.fromkeys(
+                        for reference in unique_in_order(
                             (target, *edge.reference_regimes)
                         )
                     }

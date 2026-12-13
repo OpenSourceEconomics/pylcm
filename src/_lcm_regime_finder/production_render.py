@@ -10,6 +10,7 @@ from __future__ import annotations
 import binascii
 from collections import Counter
 import hashlib
+from .records import unique_in_order
 import html
 import json
 import math
@@ -94,7 +95,7 @@ def _model_name(result, declarations):
 
 
 def _dates(values, limit=None):
-    values = list(dict.fromkeys(_text(x) for x in values))
+    values = list(unique_in_order(_text(x) for x in values))
     if not values:
         return "Not supplied"
     if limit and len(values) > limit:
@@ -130,7 +131,7 @@ def _graph(declarations, plan=None, title="Original declaration graph"):
     edges, internal = [], []
     for index, relation in enumerate(declarations.get("relations", [])):
         source = owner.get(relation.get("source"))
-        destinations = list(dict.fromkeys(owner[c] for c in relation.get("targets", []) if c in owner))
+        destinations = list(unique_in_order(owner[c] for c in relation.get("targets", []) if c in owner))
         if source is None:
             continue
         base = {"relation_id": relation.get("id"), "kind": relation.get("kind", "unknown"),
@@ -266,7 +267,7 @@ def _plan(point, declarations):
     for group in point["layout"]:
         for block in group["blocks"]:
             fibres = block["fibres"]
-            blocks.append({"cells": list(dict.fromkeys(by_place[f["period"], f["regime"]] for f in fibres)),
+            blocks.append({"cells": list(unique_in_order(by_place[f["period"], f["regime"]] for f in fibres)),
                            "original_regimes": sorted({f["regime"] for f in fibres}),
                            "state_axes": block["states"], "action_axes": block["actions"]})
     return {"blocks": blocks}

@@ -207,9 +207,13 @@ def _edges(
     """
     edges: dict[int, set[tuple[RegimeName, RegimeName, str]]] = {}
     for phase_name in ("solution", "simulation"):
-        reachability = getattr(next(iter(regimes.values())), phase_name).reachability
+        reachability = getattr(
+            min(regimes.values(), key=lambda item: item.regime_id), phase_name
+        ).reachability
         for step in range(reachability.n_steps - 1):
-            for source in sorted(reachability.active_regimes_by_period[step]):
+            for source in reachability.regime_names_by_id:
+                if source not in reachability.active_regimes_by_period[step]:
+                    continue
                 for target in reachability.targets(step=step, source=source):
                     if target not in carriers:
                         continue
@@ -383,7 +387,7 @@ def _build_program(
         laws[law_name] = phase.transitions[target][law_name]
     law_func = concatenate_functions(
         functions=dict(functions) | laws,
-        targets=list(laws),  # noqa: MOR002 - dags returns the laws keyed by name
+        targets=[f"next_{member}" for member in members],
         return_type="dict",
         enforce_signature=False,
     )
@@ -408,7 +412,7 @@ def _build_program(
     feasibility = (
         concatenate_functions(
             functions=dict(functions) | usable,
-            targets=list(usable),  # noqa: MOR002 - the constraints are combined by logical and, which commutes
+            targets=[name for name in phase.constraint_order if name in usable],
             aggregator=jnp.logical_and,
             enforce_signature=False,
         )

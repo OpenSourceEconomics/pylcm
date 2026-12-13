@@ -83,8 +83,8 @@ def _get_passive_state_names(
     """
     return tuple(
         name
-        for name in v_interpolation_info.continuous_states
-        if name != euler_state_name
+        for name in v_interpolation_info.state_names
+        if name in v_interpolation_info.continuous_states and name != euler_state_name
     )
 
 
@@ -157,7 +157,7 @@ def _get_child_state_name(
         f"A carry target without its own Euler state must carry the source's "
         f"Euler state '{source_euler_state_name}' as a grid-backed continuous "
         f"state, or have exactly one such state; its states are "
-        f"{tuple(user_regime.states)}."
+        f"{user_regime.state_order}."
     )
     raise ValueError(msg)
 

@@ -303,7 +303,7 @@ def _terminal_template(*, context: SolverBuildContext) -> _Carry:
     return _Carry(
         count=_placed_zeros(
             shape=(*(int(node.size) for node in states), 1),
-            state_names=tuple(context.state_action_space.states),
+            state_names=context.state_action_space.state_names,
             context=context,
         )
     )
@@ -347,7 +347,7 @@ class _TerminalCarrySolver(Solver):
                 OutputRole.VALUE,
                 _Carry(
                     count=StateAxesLeading(  # ty: ignore[invalid-argument-type]
-                        state_names=tuple(context.state_action_space.states)
+                        state_names=context.state_action_space.state_names
                     )
                 ),
             ),
@@ -509,7 +509,7 @@ class _SharedLeafTerminalSolver(Solver):
             function=_value_and_shared_leaf,
             output_roles=(
                 OutputRole.VALUE,
-                StateAxesLeading(state_names=tuple(context.state_action_space.states)),
+                StateAxesLeading(state_names=context.state_action_space.state_names),
             ),
         )
         zeros = _terminal_template(context=context).count

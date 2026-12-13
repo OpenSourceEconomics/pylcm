@@ -54,6 +54,7 @@ from _lcm.typing import (
     PytreeValue,
     RegimeName,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import Float1D, Int1D
 lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
 lazy from _lcm.egm.validation_materialization import (
@@ -254,15 +255,13 @@ class SimulationEntryAllocations:
                     )
                 )
             )
-            devices = tuple(
-                dict.fromkeys(
-                    device
-                    for phase in phases
-                    for device in (
-                        phase.placed_devices()
-                        if phase.sharded_state_names
-                        else phase.placed_devices()[:1]
-                    )
+            devices = unique_in_order(
+                device
+                for phase in phases
+                for device in (
+                    phase.placed_devices()
+                    if phase.sharded_state_names
+                    else phase.placed_devices()[:1]
                 )
             )
             if not devices:
@@ -277,7 +276,7 @@ class SimulationEntryAllocations:
                 devices=devices,
                 budget_bytes=self.budget_bytes,
                 live_footprint=live,
-                budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                budget_devices=unique_in_order((*self.devices, *live.devices)),
             )
             on_devices = arguments["solve_params"]
             if path[0] == EDGES:
@@ -341,7 +340,7 @@ class SimulationEntryAllocations:
                     devices=devices,
                     budget_bytes=self.budget_bytes,
                     live_footprint=live,
-                    budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                    budget_devices=unique_in_order((*self.devices, *live.devices)),
                 )["query_solve_params"]
                 if path[0] == EDGES:
                     edges[path[-1]] = copied
@@ -397,7 +396,7 @@ class SimulationEntryAllocations:
             else np.asarray(value, dtype=dtype)
         )
         live = self.snapshot()
-        budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))
+        budget_devices = unique_in_order((*self.devices, *live.devices))
         placed = place_simulation_arguments(
             arguments=frozendict({name: canonical}),
             agent_arg_names=(),
@@ -627,7 +626,7 @@ class SimulationEntryAllocations:
                     agent_arg_names=(),
                     devices=(self.devices[0],),
                     live_footprint=self.snapshot,
-                    budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                    budget_devices=unique_in_order((*self.devices, *live.devices)),
                     budget_bytes=self.budget_bytes,
                 ),
             )

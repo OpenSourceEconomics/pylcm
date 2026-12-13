@@ -88,6 +88,16 @@ def test_mapping_leaf_keeps_named_jax_paths() -> None:
         assert paths == {".data['a']": 1.0, ".data['b']": 2.0}
 
 
+def test_sequence_leaf_keeps_named_jax_paths() -> None:
+    for wrapper in (UserSequenceLeaf, SequenceLeaf):
+        leaf = wrapper((jnp.array(2.0), jnp.array(1.0)))
+        paths = {
+            jax.tree_util.keystr(path): float(value)
+            for path, value in jax.tree_util.tree_leaves_with_path(leaf)
+        }
+        assert paths == {".data[0]": 2.0, ".data[1]": 1.0}
+
+
 def test_jax_tree_map_roundtrip() -> None:
     leaf = MappingLeaf({"x": jnp.array(1.0), "y": jnp.array(2.0)})
     doubled = jax.tree.map(lambda v: v * 2, leaf)

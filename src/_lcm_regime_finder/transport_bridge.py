@@ -247,6 +247,7 @@ def validate_generated_transport(problem, report, max_cells=20000):
                   required=estimates['candidate_rows'], max_cells=max_cells)
         old_cells, new_cells, projection, representatives = {}, {}, {}, {}
         old_records, new_records, old_lookup = {}, {}, {}
+        old_order, new_order = [], []
         for atom in model['atoms']:
             atom_id, sn = atom['id'], atom['declared_states']
             kept = interfaces[atom_id]['states']
@@ -259,8 +260,10 @@ def validate_generated_transport(problem, report, max_cells=20000):
                     fibers[key] = nid
                     representatives[nid] = oid
                     new_records[nid] = (atom, state)
+                    new_order.append(nid)
                 projection[oid] = fibers[key]
                 old_records[oid] = (atom, state)
+                old_order.append(oid)
                 old_lookup[(atom_id, _assignment_key(state, sn))] = oid
         by_age = defaultdict(list)
         for atom in model['atoms']:
@@ -376,11 +379,11 @@ def validate_generated_transport(problem, report, max_cells=20000):
                 'policy_claim': 'values_argmax_lifted_law', 'simulation_choice': 'same_declared_primitives',
                 'cases': [{'id': 'generated-scalar-instance', 'parameters': numeric_parameters,
                     'original': {'objective': 'value', 'stages': stages, 'cells': old_cells,
-                                 'information_partition': [[x] for x in old_cells]},
+                                 'information_partition': [[x] for x in old_order]},
                     'reduced': {'objective': 'value', 'stages': stages, 'cells': new_cells,
-                                'information_partition': [[x] for x in new_cells]},
-                    'starts': [{'id': f'incoming:{x}', 'kind': 'incoming', 'original': {x: 1}, 'reduced': {projection[x]: 1}} for x in old_cells],
-                    'certificate': {'kind': 'quotient', 'support': {'original': list(old_cells), 'reduced': list(new_cells)},
+                                'information_partition': [[x] for x in new_order]},
+                    'starts': [{'id': f'incoming:{x}', 'kind': 'incoming', 'original': {x: 1}, 'reduced': {projection[x]: 1}} for x in old_order],
+                    'certificate': {'kind': 'quotient', 'support': {'original': list(old_order), 'reduced': list(new_order)},
                                     'state_map': projection, 'action_embedding': embeddings,
                                     'fixed_action_attributes': fixed, 'taste_group_map': tastes},
                     'agents': {'original': {}, 'reduced': {}}}], 'obligations': []}

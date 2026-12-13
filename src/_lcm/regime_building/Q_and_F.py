@@ -100,6 +100,7 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
@@ -3708,7 +3709,7 @@ def draw_dependencies_by_law(
         stochastic_names: This target's stochastic `next_<state>` names.
 
     Returns:
-        Immutable mapping of each draw-dependent law in `bundle` order to the
+        Immutable mapping from each draw-dependent law to the
         draws it reads. Laws reading none are absent.
 
     """
@@ -4189,7 +4190,13 @@ def _build_target_continuation(
     # A declared entry is a coordinate like any other, so a law reading a
     # sibling draw is resolved inside that draw's axes whether it feeds a
     # coordinate or an entry.
-    dependent_coordinate_names = tuple(dependencies_by_law)
+    dependent_coordinate_names = tuple(
+        f"next_{name}"
+        for name in transition_plans[target_regime_name].output_order
+        if f"next_{name}" in dependencies_by_law
+    )
+    if set(dependent_coordinate_names) != dependencies_by_law.keys():
+        raise ModelInitializationError("A draw-dependent law has no transition output.")
     node_values = frozendict(
         {
             name: v_interpolation_info.discrete_states[
@@ -4263,7 +4270,9 @@ def _build_target_continuation(
             if name not in shock_average.integrated_draws
         )
         dependent_coordinate_names = tuple(
-            name for name in dependencies_by_law if name != shock_average.law_name
+            name
+            for name in dependent_coordinate_names
+            if name != shock_average.law_name
         )
         averaged_inputs = (
             shock_average.law.base,
@@ -4797,7 +4806,7 @@ def _with_landing_counts(
         value_args=value_args,
         count_landings=count_landings,
         count_args=count_args,
-        arg_names=tuple(dict.fromkeys((*value_args, *count_args))),
+        arg_names=unique_in_order((*value_args, *count_args)),
     )
 
 
@@ -5245,13 +5254,11 @@ def _get_U_and_F(
         raise ValueError("The feasibility order must name each active constraint once.")
     runtime_bounds = tuple(bound for bound in bound_specs if bound.kind == "dag")
     if runtime_bounds:
-        target_names = tuple(
-            dict.fromkeys(
-                (
-                    *utility_names,
-                    *constraint_order,
-                    *(cast("str", bound.lower_target) for bound in runtime_bounds),
-                )
+        target_names = unique_in_order(
+            (
+                *utility_names,
+                *constraint_order,
+                *(cast("str", bound.lower_target) for bound in runtime_bounds),
             )
         )
         return _BoundUtilitiesAndF(
@@ -5298,8 +5305,8 @@ class _BoundFeasibility:
             )
         _publish_signature(
             target=self,
-            arg_names=tuple(
-                dict.fromkeys((*inspect.signature(self.flow).parameters, "period"))
+            arg_names=unique_in_order(
+                (*inspect.signature(self.flow).parameters, "period")
             ),
             return_annotation="BoundedResult",
             name="bound_feasibility",

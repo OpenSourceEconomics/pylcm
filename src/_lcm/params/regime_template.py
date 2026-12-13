@@ -60,6 +60,7 @@ from _lcm.typing import (
     StateName,
     TransitionFunctionName,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import path_segment_name_errors
 from _lcm.utils.functools import get_union_of_args, is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent
@@ -1710,7 +1711,9 @@ def _add_koopmans_aggregator_params(
         # so a name that two of them declare is one parameter.
         tree: dict[str, str] = {}
         for aggregator in reversed(
-            koopmans_aggregator_variants(declaration=declaration)
+            koopmans_aggregator_variants(
+                declaration=declaration, members=user_regime.members
+            )
         ):
             tree = merge_template_params(
                 left=tree,
@@ -2211,7 +2214,9 @@ def _regime_transition_entries(
                     solve=solve_cells.get(target_regime_name),
                     simulate=simulate_cells.get(target_regime_name),
                 )
-                for target_regime_name in dict.fromkeys((*solve_cells, *simulate_cells))
+                for target_regime_name in unique_in_order(
+                    (*solve_cells, *simulate_cells)
+                )
             }
         )
     if isinstance(transition, Mapping):

@@ -272,7 +272,7 @@ def bind_reading_regimes(
     process, its value is a node and `<name>_code` its position; elsewhere the
     name keeps its discrete grid, whose `<name>_code` is the category code.
     """
-    process_names = tuple(_declared_process_grids(regimes=regimes))
+    process_names = frozenset(_declared_process_grids(regimes=regimes))
     return frozendict(
         {
             regime_name: frozendict(

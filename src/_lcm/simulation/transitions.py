@@ -216,7 +216,14 @@ def fail_if_drawn_codes_leave_their_grids(
     """
     checks = drawn_code_checks(
         next_state_names=frozendict(
-            {target: tuple(states) for target, states in next_states.items()}
+            {
+                target: tuple(
+                    name
+                    for name in regimes[target].simulation.state_names
+                    if name in states
+                )
+                for target, states in next_states.items()
+            }
         ),
         regimes=regimes,
         targets=targets,

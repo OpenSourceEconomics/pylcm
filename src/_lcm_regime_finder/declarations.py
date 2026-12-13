@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 import copy
 from fractions import Fraction
 import hashlib
+from .records import unique_in_order
 import json
 import operator
 
@@ -794,7 +795,7 @@ def normalize_declarations(snapshot,production_contract=None):
         for k in global_fields:r[k]={name:value for name,value in r[k].items() if value is not None}
         for k in ('koopmans_aggregator','certainty_equivalent','pareto_objective'):
             if r.get(k) is None and source.get(k) is not None:r[k]=source[k]
-        r['output_only_functions']=list(dict.fromkeys([*source.get('output_only_functions',[]),*r.get('output_only_functions',[])]))
+        r['output_only_functions']=list(unique_in_order([*source.get('output_only_functions',[]),*r.get('output_only_functions',[])]))
     time=plain((fields(source.get('ages',{})) or {}).get('exact_values'))
     n=source.get('n_periods')
     if time is None and isinstance(n,int):time=list(range(n))

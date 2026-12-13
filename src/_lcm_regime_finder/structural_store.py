@@ -99,7 +99,7 @@ class CaptureStore:
         for ref in self.refs: ref['store_root'] = root
         self.header = {'schema': 'regime-structural-capture/v1', 'manifest': manifest,
                        'path': str(final_path.relative_to(self.destination.parent)),
-                       'source_comparison': 'PASS', 'complete_roots': list(self.roots)}
+                       'source_comparison': 'PASS', 'complete_roots': ['S' + str(i) for i in range(len(self.roots))]}
         self.reader = reader
         self.roots.clear(); self.names.clear()
         return self.header

@@ -536,7 +536,7 @@ class EGM(OneMarginSolver):
             user_regime=context.user_regimes[context.regime_name],
             solver_name="EGM",
         )
-        discrete_actions = tuple(context.state_action_space.discrete_actions)
+        discrete_actions = context.state_action_space.discrete_action_names
         if discrete_actions:
             msg = (
                 f"EGM regime '{context.regime_name}' has discrete actions "
@@ -565,14 +565,15 @@ class EGM(OneMarginSolver):
                 msg = (
                     f"EGM regime '{context.regime_name}' continues into terminal "
                     f"regime '{target}', which has actions "
-                    f"{list(target_user_regime.actions)}. A terminal EGM carry "
+                    f"{list(target_user_regime.action_order)}. A terminal EGM carry "
                     "is utility on the state grid and cannot represent a final-"
                     "period optimization; remove the actions or use GridSearch "
                     "for the parent."
                 )
                 raise ModelInitializationError(msg)
+            info = context.regime_to_v_interpolation_info[target]
             target_states = tuple(
-                context.regime_to_v_interpolation_info[target].continuous_states
+                name for name in info.state_names if name in info.continuous_states
             )
             if len(target_states) != 1:
                 msg = (
@@ -584,7 +585,7 @@ class EGM(OneMarginSolver):
                 )
                 raise ModelInitializationError(msg)
             target_discrete = tuple(
-                context.regime_to_v_interpolation_info[target].discrete_states
+                name for name in info.state_names if name in info.discrete_states
             )
             if target_discrete:
                 msg = (
@@ -650,7 +651,10 @@ class EGM(OneMarginSolver):
         # neither is inherited from this regime's spelling.
         target_state_names = {
             target: next(
-                iter(context.regime_to_v_interpolation_info[target].continuous_states)
+                name
+                for name in context.regime_to_v_interpolation_info[target].state_names
+                if name
+                in context.regime_to_v_interpolation_info[target].continuous_states
             )
             for target in period_to_target.values()
         }
@@ -801,7 +805,11 @@ class EGM(OneMarginSolver):
                 regime_name=context.regime_name,
                 continuation_target=target,
                 liquid_state=liquid_state,
-                transition_target_names=tuple(context.transitions),
+                transition_target_names=tuple(
+                    name
+                    for name in context.regime_names_by_id
+                    if name in context.transitions
+                ),
                 next_liquid_grid=target_period_grid(
                     context=context,
                     period=period,

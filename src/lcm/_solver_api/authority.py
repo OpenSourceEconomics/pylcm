@@ -525,9 +525,13 @@ def _artifact_authority_template_snapshot(
         plan=plan,
         leaves=public_template_leaves,
     )
-    if len(public_template_leaves) != len(leaves):
+    if len(public_template_leaves) != len(leaves) or not _same_paths(
+        paths=snapshot.leaf_paths, leaves=leaves
+    ):
         raise TypeError("Artifact authority public leaf binding is inconsistent.")
-    for path, public_leaf in zip(leaves, public_template_leaves, strict=True):
+    for path, public_leaf in zip(
+        snapshot.leaf_paths, public_template_leaves, strict=True
+    ):
         declaration = leaves[path]
         if (
             public_leaf.is_deleted()

@@ -49,13 +49,15 @@ def add_conditional_action_pins(
     *,
     regime_name: RegimeName,
     actions: dict[ActionName, ActionEntry],
+    action_order: tuple[ActionName, ...],
     constraints: dict[FunctionName, ConstraintEntry],
     readers: tuple[_Reader, ...],
-) -> tuple[dict[FunctionName, ConstraintEntry], list[str]]:
+) -> tuple[dict[FunctionName, ConstraintEntry], tuple[FunctionName, ...], list[str]]:
     """Add one pin constraint per conditional action of a merged regime.
 
     Args:
         regime_name: Name of the regime, for error messages.
+        action_order: Names of the merged actions in declaration order.
         actions: Mapping of the regime's merged action names to their grids.
         constraints: Mapping of the regime's merged constraint names to
             constraints.
@@ -63,7 +65,7 @@ def add_conditional_action_pins(
             transitions, read for the annotations the pins copy.
 
     Returns:
-        Tuple of the constraints with the pins added and the error messages for
+        The constraints with the pins added, the pin names and error messages for
         conditions the regime cannot evaluate.
 
     """
@@ -72,7 +74,9 @@ def add_conditional_action_pins(
     }
     pinned: dict[FunctionName, ConstraintEntry] = dict(constraints)
     errors: list[str] = []
-    for action_name, grid in actions.items():
+    pin_names = []
+    for action_name in action_order:
+        grid = actions[action_name]
         if not isinstance(grid, ConditionalAction):
             continue
         condition_errors = _condition_errors(
@@ -100,13 +104,15 @@ def add_conditional_action_pins(
         )
         errors.extend(condition_errors)
         if not condition_errors:
+            pin_names.append(pin_name)
             pinned[pin_name] = _create_pin(
+                action_order=action_order,
                 action_name=action_name,
                 action=grid,
                 nodes=nodes,
                 readers=readers,
             )
-    return pinned, errors
+    return pinned, tuple(pin_names), errors
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,6 +130,8 @@ class _ConditionalActionPin:
     action_name: ActionName
     """Name of the conditional action."""
 
+    condition_names: tuple[ActionName, ...]
+    """Condition inputs in action axis order."""
     active_when: frozendict[ActionName, frozenset[DiscreteGridValue]]
     """Mapping of discrete action names to the values that activate the action."""
 
@@ -142,7 +150,8 @@ class _ConditionalActionPin:
 
     def __call__(self, **actions: FloatND | IntND) -> BoolND:
         active = jnp.asarray(True)  # noqa: FBT003
-        for name, values in self.active_when.items():
+        for name in self.condition_names:
+            values = self.active_when[name]
             matches = jnp.asarray(False)  # noqa: FBT003
             for listed in values:
                 matches = matches | (actions[name] == listed)
@@ -171,9 +180,11 @@ class _SignedPin:
         signature = inspect.Signature(
             [
                 inspect.Parameter(
-                    name, inspect.Parameter.KEYWORD_ONLY, annotation=annotation
+                    name,
+                    inspect.Parameter.KEYWORD_ONLY,
+                    annotation=self.annotations[name],
                 )
-                for name, annotation in self.annotations.items()  # noqa: MOR002 - keyword-only parameters, which the DAG binds by name
+                for name in (*self.pin.condition_names, self.pin.action_name)
             ],
             return_annotation="BoolND",
         )
@@ -191,6 +202,7 @@ class _SignedPin:
 
 def _create_pin(
     *,
+    action_order: tuple[ActionName, ...],
     action_name: ActionName,
     action: ConditionalAction,
     nodes: Float1D,
@@ -204,6 +216,9 @@ def _create_pin(
     """
     pin = _ConditionalActionPin(
         action_name=action_name,
+        condition_names=tuple(
+            name for name in action_order if name in action.active_when
+        ),
         active_when=action.active_when,
         inactive_node=float(nodes[action.inactive_index]),
         node_dtype=str(nodes.dtype),
@@ -273,18 +288,17 @@ def bind_specialized_annotations(
         )
         bound[name] = regime.replace(
             constraints={
-                **regime.constraints,
-                **{
-                    pin_name: _sign(pin=pin.pin, readers=resolved)
-                    for pin_name, pin in pins.items()
-                },
+                key: _sign(pin=pins[key].pin, readers=resolved)
+                if key in pins
+                else regime.constraints[key]
+                for key in regime.constraint_order
             }
         )
     return frozendict(bound)
 
 
 def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _SignedPin:
-    arg_names = (*pin.active_when, pin.action_name)
+    arg_names = (*pin.condition_names, pin.action_name)
     return _SignedPin(
         pin=pin,
         annotations=frozendict(
@@ -409,12 +423,18 @@ def _values_taken(*, grid: DiscreteGrid) -> frozenset[DiscreteGridValue]:
 def _find_annotation(
     *, callables: Iterator[UserFunction], arg_name: ReferenceName
 ) -> str | None:
-    """Return the annotation the first callable declaring `arg_name` gives it."""
+    """Copy an agreed annotation, leaving conflicting reader types to DAG validation."""
+    declared = set()
     for func in callables:
+        if isinstance(func, _SignedPin):
+            continue
         annotations = ensure_annotations_are_strings(get_annotations(func))
         if arg_name in annotations:
-            return annotations[arg_name]
-    return None
+            declared.add(annotations[arg_name])
+    if len(declared) != 1:
+        return None
+    (annotation,) = declared
+    return annotation
 
 
 def _callables(readers: Iterable[_Reader]) -> Iterator[UserFunction]:

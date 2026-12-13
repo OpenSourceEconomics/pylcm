@@ -133,6 +133,7 @@ from _lcm.typing import (
     StateOrActionName,
     StatesPerRegime,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.dispatchers import map_over_leading_axis, productmap
 from lcm.exceptions import ExecutionPlanningError
 from lcm.shocks import Discrete
@@ -245,7 +246,7 @@ def build_simulation_programs(
     action_value_roles: dict[int, tuple[str, ...]] = {}
     action_values: dict[int, CoreProgram] = {}
     space = context.state_action_space
-    lookup_agent_arg_names = tuple(space.states)
+    lookup_agent_arg_names = space.state_names
     for period in decision:
         kernel = Q_and_F_functions[period]
         declared_lookup_agent_names = (
@@ -521,7 +522,7 @@ def attach_gated_simulation_programs(
                                                     GATED_NEXT_STATE,
                                                 )
                                             )
-                                            for fallback in dict.fromkeys(
+                                            for fallback in unique_in_order(
                                                 leg.realized_fallback.regime
                                                 for leg in regime.gated_edges[
                                                     target
@@ -822,18 +823,16 @@ def _fail_if_the_streamed_reduction_is_wrong(
 
 def _decision_agent_arg_names(*, context: SolverBuildContext) -> tuple[str, ...]:
     """Return the decision arguments carrying a per-agent leading axis."""
-    names = tuple(context.state_action_space.states)
+    names = context.state_action_space.state_names
     if context.has_taste_shocks:
         names = (*names, "taste_shock_key")
     if context.current_iid_draw_plan is not None:
-        names = tuple(
-            dict.fromkeys(
-                (
-                    *names,
-                    *sorted(context.current_iid_draw_plan.state_inputs),
-                    CURRENT_IID_KEYS_ARGUMENT,
-                    CURRENT_IID_OVERRIDES_ARGUMENT,
-                )
+        names = unique_in_order(
+            (
+                *names,
+                *context.current_iid_draw_plan.state_input_order,
+                CURRENT_IID_KEYS_ARGUMENT,
+                CURRENT_IID_OVERRIDES_ARGUMENT,
             )
         )
     return names
@@ -921,7 +920,7 @@ def _decision_body(
         Q_and_F=Q_and_F, action_names=action_names, state_names=state_names
     )
     extra_param_names = list(
-        dict.fromkeys((*extra_param_names, *context.pareto_weights.param_names))
+        unique_in_order((*extra_param_names, *context.pareto_weights.param_names))
     )
     cell = with_signature(
         _StreamedArgmaxQOverA(
@@ -1163,7 +1162,7 @@ def _decision_with_action_parts(
             else body(parts=parts)
         ),
         args=list(
-            dict.fromkeys(
+            unique_in_order(
                 (
                     *inspect.signature(parts).parameters,
                     *pareto_weights.arg_names,

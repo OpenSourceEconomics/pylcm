@@ -64,6 +64,9 @@ _FORMAT_VERSION_FILE = "format_version"
 class PolicyLookup:
     """The optimal choice and value at caller-supplied states of one regime-period."""
 
+    action_names: tuple[ActionName, ...]
+    """Action axes of the queried grid, including when taste shocks hide the choice."""
+
     actions: frozendict[ActionName, FloatND] | None
     """Argmax action value per action name, one entry per queried state row.
 
@@ -92,7 +95,7 @@ class PolicyLookup:
     Q: FloatND | None = None
     """Action values over the queried action grid, or `None` unless requested.
 
-    One leading row axis, then one axis per action in the order of `actions`,
+    One leading row axis, then one axis per action in `action_names` order,
     then the member axis. Raw and unmasked: an infeasible entry holds the value
     the action would have,
     which may exceed `value`; only `F` excludes it from the maximization.

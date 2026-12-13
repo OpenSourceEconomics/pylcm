@@ -30,6 +30,7 @@ from _lcm.simulation.residency import (
 )
 from _lcm.solution.backward_induction import _lowering_key
 from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.utils.containers import unique_in_order
 from lcm.typing import ReferenceName
 
 type _StageOperand = _OperandLeaf | complex
@@ -64,7 +65,7 @@ def run_eager_stage[T: PytreeValue](
         device for device in devices if device in required.device_set
     )
     current = live_footprint()
-    budget_devices = tuple(dict.fromkeys((*devices, *current.spans)))
+    budget_devices = unique_in_order((*devices, *current.devices))
     placed = place_simulation_arguments(
         arguments=arguments,
         agent_arg_names=(),

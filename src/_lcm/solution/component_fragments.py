@@ -408,6 +408,7 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         for code in _require_exact_list(value=manifest["codes"], label="fragment codes")
     )
     blocks: dict[int, dict[Coordinate, np.ndarray]] = {code: {} for code in codes}
+    listed_coordinates: dict[int, list[Coordinate]] = {code: [] for code in codes}
     for entry in cast("list[dict[str, JSONValue]]", manifest["values"]):
         identity = _require_exact_dict(
             value=entry["identity"], label=f"fragment {path.name} value address"
@@ -440,14 +441,16 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
                 f"{(code, *coordinate)!r}."
             )
             raise SolutionIntegrityError(msg)
+        listed_coordinates[code].append(coordinate)
         blocks[code][coordinate] = _read_leaf(
             path=path, file=file, entry=entry, listed=listed
         )
-    for code, code_blocks in blocks.items():
-        if tuple(code_blocks) != coordinates:
+    for code in codes:
+        if tuple(listed_coordinates[code]) != coordinates:
             msg = (
                 f"Fragment {path.name} lists the values of code {code} at "
-                f"{tuple(code_blocks)!r}, not at its coordinates {coordinates!r}."
+                f"{tuple(listed_coordinates[code])!r}, "
+                f"not at its coordinates {coordinates!r}."
             )
             raise SolutionIntegrityError(msg)
     panel_entry = manifest["panel"]

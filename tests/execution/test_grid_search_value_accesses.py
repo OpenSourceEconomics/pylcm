@@ -130,6 +130,7 @@ def test_edge_references_are_filtered_to_this_periods_reachable_targets() -> Non
     object.__setattr__(context, "regime_name", "single_f")
     object.__setattr__(context, "user_regimes", model.user_regimes)
     object.__setattr__(context, "laws", model.graph.laws)
+    object.__setattr__(context, "regime_names_by_id", model._regime_names_by_id)
 
     assert (
         _edge_reference_regimes_for_targets(

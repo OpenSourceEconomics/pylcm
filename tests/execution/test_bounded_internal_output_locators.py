@@ -88,7 +88,7 @@ def test_bounded_internal_paths_supply_abstract_consumer_templates() -> None:
     record = resolve_producer(program=producer, templates=frozendict({}))
     templates = internal_input_templates(
         program=materialized["consumer"],
-        producers=frozendict({"producer": frozendict({(): record})}),
+        producers=frozendict({"producer": record}),
     )
     value_template = templates["upstream_value"]
     assert isinstance(value_template, jax.ShapeDtypeStruct)

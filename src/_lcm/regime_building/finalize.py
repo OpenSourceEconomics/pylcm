@@ -49,6 +49,7 @@ from _lcm.user_regime_validation import (
     _validate_completeness,
     inherits_shipped_form,
 )
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
@@ -571,7 +572,7 @@ def _compose_case_piece_outputs(
 ) -> None:
     """Build each split output declared by a complete pair of case pieces."""
     registry = collect_nbegm_metadata(functions=frozendict(functions))
-    producer_names = dict.fromkeys(
+    producer_names = unique_in_order(
         name
         for piece_set in registry.piece_sets
         for name in (

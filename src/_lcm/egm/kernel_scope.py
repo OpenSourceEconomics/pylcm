@@ -262,7 +262,7 @@ def _find_unsupported_terminal_target_feature(
     if user_regime.actions:
         return (
             f"its terminal target regime '{target}' has actions "
-            f"{list(user_regime.actions)}, so its carry is not "
+            f"{list(user_regime.action_order)}, so its carry is not "
             "its utility on the state grid."
         )
     return None
@@ -282,7 +282,11 @@ def _find_unsupported_terminal_continuous_state(
     axis by name); any further continuous states must be passive states the
     parent itself carries (the durable / outer margin).
     """
-    continuous_state_names = list(target_info.continuous_states)
+    continuous_state_names = [
+        name
+        for name in target_info.state_names
+        if name in target_info.continuous_states
+    ]
     if euler_state_name not in continuous_state_names:
         return (
             f"its terminal target regime '{target}' has continuous states "

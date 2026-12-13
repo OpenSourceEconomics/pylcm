@@ -162,11 +162,18 @@ class CurrentIIDDrawPlan:
         )
 
     @property
+    def state_input_order(self) -> tuple[ReferenceName, ...]:
+        """Order operands by group and first dependency, including carried states."""
+        return unique_in_order(
+            name
+            for group in self.group_order
+            for name in self.bindings[group].state_input_order
+        )
+
+    @property
     def state_inputs(self) -> frozenset[ReferenceName]:
         """Return actual current-state operands, including carried-only states."""
-        return frozenset(
-            name for binding in self.bindings.values() for name in binding.state_inputs
-        )
+        return frozenset(self.state_input_order)
 
     def realise(
         self,

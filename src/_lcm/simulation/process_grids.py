@@ -41,6 +41,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.typing import HostArray
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.processes import (
     LogNormalIIDProcess,
@@ -369,7 +370,12 @@ class SimulationProcessGrids:
                 devices=execution_devices,
                 budget_bytes=self.budget_bytes,
                 live_footprint=current,
-                budget_devices=tuple(dict.fromkeys((*self.devices, *current.spans))),
+                budget_devices=unique_in_order(
+                    (
+                        *self.devices,
+                        *current.devices,
+                    )
+                ),
             ),
         )
         self.temporary_roots.append(placed)

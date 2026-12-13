@@ -30,7 +30,7 @@ from _lcm.typing import (
     RegimeName,
     RegimeNamesToIds,
 )
-from _lcm.utils.containers import invert_regime_ids
+from _lcm.utils.containers import invert_regime_ids, unique_in_order
 from _lcm.utils.counts import sum_counts
 from lcm.exceptions import (
     InvalidInitialConditionsError,
@@ -370,7 +370,9 @@ def _shock_declarations(
     """List each support, its (reader step, path column) pairs, and whether held."""
     declarations: list[tuple[RegimeName, Grid, tuple[tuple[int, int], ...], bool]] = []
     for regime_name, regime in regimes.items():
-        simulation_periods = tuple(regime.simulation.feasibility_pools_by_period)
+        simulation_periods = tuple(
+            sorted(regime.simulation.feasibility_pools_by_period)
+        )
         grid = regime.simulation.grids.get(name)
         if (
             grid is not None
@@ -386,7 +388,7 @@ def _shock_declarations(
                 )
             )
         local_grid = post_decision_shocks.get(regime_name, {}).get(name, grid)
-        local_reads = dict.fromkeys(
+        local_reads = unique_in_order(
             (step, landing_step(ages=ages, step=step, target=target))
             for step in simulation_periods
             if step < regime.simulation.reachability.n_steps - 1
@@ -572,7 +574,7 @@ def bind_shock_path_programs(
             continue
         pools = regime.simulation.feasibility_pools_by_period
         groups = group_periods_by_key(
-            active_periods=tuple(pools),
+            active_periods=tuple(sorted(pools)),
             key=lambda period: id(pools[period][0]),
         )
         built_by_period: dict[int, _PerAgentFunction] = {}

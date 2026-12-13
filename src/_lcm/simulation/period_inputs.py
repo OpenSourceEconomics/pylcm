@@ -19,6 +19,7 @@ from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.continuation_reads import rekeyed_value_reads
 from _lcm.solution.host_values import DeclaredValues, StoredValues
 from _lcm.typing import QAndFArg, QAndFKwargs, SimulationPolicy
+from _lcm.utils.containers import unique_in_order
 from lcm.solver_api import SIMULATION_POLICY, ReplayReader
 from lcm.typing import FloatND, ReferenceName, RegimeName
 
@@ -178,7 +179,7 @@ def gate_reads(
                         path=(target, reference),
                     ),
                 )
-                for reference in dict.fromkeys((target, *edge.reference_regimes))
+                for reference in unique_in_order((target, *edge.reference_regimes))
             )
     return tuple(reads)
 

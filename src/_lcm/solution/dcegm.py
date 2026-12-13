@@ -593,7 +593,11 @@ class DCEGM(OneMarginSolver):
         argument_builder = _DCEGMArgumentBuilder(
             regime_name=context.regime_name,
             stateful_targets=build.stateful_targets,
-            transition_target_names=tuple(context.transitions),
+            transition_target_names=tuple(
+                name
+                for name in context.regime_names_by_id
+                if name in context.transitions
+            ),
         )
         # Periods sharing one numerical core share both output-specialized
         # programs. The values variant drops the optional policy inside the
@@ -753,7 +757,11 @@ class DCEGM(OneMarginSolver):
                 _core_programs=programs_by_core[id(core)],
                 regime_name=context.regime_name,
                 stateful_targets=build.stateful_targets,
-                transition_target_names=tuple(context.transitions),
+                transition_target_names=tuple(
+                    name
+                    for name in context.regime_names_by_id
+                    if name in context.transitions
+                ),
                 own_bound_specs=own_bound_specs,
                 query_input_authorities=query_slots,
                 retain_nested_feasibility=cast(  # noqa: SLF001

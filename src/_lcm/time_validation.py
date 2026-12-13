@@ -12,6 +12,7 @@ from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaws
 from _lcm.shock_registry import _iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.functools import is_user_function
 from lcm.composition_actions import CompositionAction, Consent
 from lcm.consumption_savings_regime import _EGMFamilyRegime
@@ -324,7 +325,9 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
         )
         nonlinear[name] = [
             func
-            for func in koopmans_aggregator_variants(declaration=effective)
+            for func in koopmans_aggregator_variants(
+                declaration=effective, members=regime.members
+            )
             if not isinstance(func, LinearAggregator)
         ]
         if set(by_age) - within_ages and not has_utility[name] and nonlinear[name]:
@@ -385,7 +388,7 @@ def validate_stages(  # noqa: C901, PLR0912, PLR0915 - one pass over the regimes
     if problems:
         raise ModelInitializationError(
             "The model's stages are inconsistent: "
-            + "; ".join(dict.fromkeys(problems))
+            + "; ".join(unique_in_order(problems))
             + "."
         )
 

@@ -330,8 +330,7 @@ def _restore_public_inputs(
         )[name],
         "flat_params": flat_params,
         "ages": ages,
-        # frozendict's pytree children retain insertion order. The archive
-        # sorts JSON keys, so reconstruct the production topology's order here.
+        # Recover each operand from its regime address, independent of JSON order.
         "next_regime_to_V_arr": frozendict(
             {
                 key: values["next_regime_to_V_arr"][key]

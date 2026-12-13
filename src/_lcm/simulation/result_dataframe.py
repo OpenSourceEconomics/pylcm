@@ -29,6 +29,7 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.processes import JointNormalIIDProcess
 from lcm.typing import BoolND, FloatND, FunctionName, IntND
 
@@ -193,7 +194,18 @@ def _process_regime(
     ]
 
     data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = dict(
-        _concatenate_and_filter(period_dicts)
+        _concatenate_and_filter(
+            period_dicts=period_dicts,
+            layout=(
+                "agent_id",
+                "period",
+                "value",
+                "own_member",
+                "nested_policy_fallback",
+                *regime_states,
+                *regime_actions,
+            ),
+        )
     )
 
     recorded_value = data.pop("value")
@@ -349,7 +361,9 @@ def _extract_period_data(
 
 
 def _concatenate_and_filter(
+    *,
     period_dicts: list[dict[str, FloatND | IntND | BoolND]],
+    layout: tuple[str, ...],
 ) -> dict[str, np.ndarray]:
     """Concatenate period data on host and filter to in-regime agents.
 
@@ -366,10 +380,11 @@ def _concatenate_and_filter(
     The function mutates `period_dicts` (every dict is emptied on
     completion). The caller treats the list as consumed.
     """
-    keys = tuple(
-        dict.fromkeys(
-            key for data in period_dicts for key in data if key != "_in_regime"
-        )
+    # Extra shock columns can vary by period. Give them a stable display
+    # order after the common columns and declared state and action layouts.
+    available = {key for data in period_dicts for key in data if key != "_in_regime"}
+    keys = unique_in_order(key for key in layout if key in available) + tuple(
+        sorted(available.difference(layout))
     )
 
     mask_chunks: list[np.ndarray] = []

@@ -157,6 +157,29 @@ def _below_cap(consumption: float) -> bool:
     return consumption <= 50.0
 
 
+def test_merging_preserves_declared_axes_when_regime_storage_is_reversed() -> None:
+    grid = DiscreteGrid(category_class=_Skill)
+    regime = UserRegime(
+        states={"z": grid, "a": grid},
+        actions={"effort": grid, "choice": grid},
+        constraints={"within_wealth": _within_wealth, "below_cap": _below_cap},
+        functions={"utility": _utility_plain},
+    )
+    for slot in ("states", "actions", "constraints"):
+        entries = getattr(regime, slot)
+        object.__setattr__(regime, slot, frozendict(reversed(tuple(entries.items()))))
+    regimes = frozendict({"dead": regime})
+    laws, _ = bind_edge_laws(
+        edges={},
+        regimes=regimes,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+    )
+    merged, _ = merge_model_slots(user_regimes=regimes, laws=laws, model_slots={})
+    assert merged["dead"].state_order == ("z", "a")
+    assert merged["dead"].action_order == ("effort", "choice")
+    assert merged["dead"].constraint_order == ("within_wealth", "below_cap")
+
+
 def test_merge_model_slots_composes_each_slot_from_both_levels() -> None:
     """Model entries precede regime entries, masks drop out, and so do laws.
 

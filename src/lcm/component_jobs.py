@@ -835,7 +835,8 @@ def _n_agents(*, initial_conditions: UserInitialConditions | pd.DataFrame) -> in
     """Return the number of agents of a population."""
     if isinstance(initial_conditions, pd.DataFrame):
         return len(initial_conditions)
-    return len(next(iter(initial_conditions.values())))
+    (count,) = {len(column) for column in initial_conditions.values()}
+    return count
 
 
 def _initial_conditions_sha256(
@@ -886,7 +887,7 @@ def _planned_rows(
         holding each code, in grid order.
 
     """
-    route = next(iter(model._regimes.values())).simulation.programs.grouping  # noqa: SLF001
+    route = model._regimes[model._regime_names_by_id[0]].simulation.programs.grouping  # noqa: SLF001
     if route is None:
         msg = "Simulating component jobs require the model's invariant agent grouping."
         raise ExecutionPlanningError(msg)
