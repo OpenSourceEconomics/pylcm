@@ -119,7 +119,7 @@ class ReadDiscovery:
         return path
 
     def freeze(self):
-        return InputReads(tuple(self.identities.values()),
+        return InputReads(tuple(self.identities[name] for name in sorted(self.identities)),
                           frozendict(dict(self.paths)),
                           frozendict(dict(self.documents)),
                           frozendict(dict(self.texts)), tuple(self.edges))

@@ -140,7 +140,7 @@ def _support_union(
         unique[_value_key(value)] = value
         if len(unique) > _SUPPORT_IMAGE_LIMIT:
             return None
-    return tuple(unique.values())
+    return tuple(sorted(unique.values()))
 
 
 def _support_branch(
@@ -320,7 +320,7 @@ class _CallableRecords:
                                 "capture_graph_sha256": graph})
             if record.get("capture_graph_sha256") != graph or record.get("identity_sha256") != identity:
                 self.errors.append("callable graph identity changed: " + ref)
-            pending = list(record.values())
+            pending = [record[k] for k in sorted(record)]
             while pending:
                 value = pending.pop()
                 if isinstance(value, list):
@@ -985,7 +985,7 @@ class SourceProof:
         if self.steps > 100_000 or len(self.active) > 32:
             self.notes.add("source proof budget exhausted")
             return _join(_Abstract(frozenset(self.providers)),
-                         *(supplied or {}).values(), proved=False)
+                         *(supplied or {}).values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
         if isinstance(callback, str):
             for name, target in self.providers.items():
                 if target == callback and name in self.stop:
@@ -1010,7 +1010,7 @@ class SourceProof:
             meta = resolved
         if any(not isinstance(meta.get(field, {}), Mapping) for field in ("bindings", "defaults", "partial_bindings", "partial_keywords")):
             self.notes.add("original callable has malformed binding or default metadata")
-            return _join(_Abstract(frozenset(self.providers)), *(supplied or {}).values(), proved=False)
+            return _join(_Abstract(frozenset(self.providers)), *(supplied or {}).values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
         native_inputs = _native_wrapper_inputs(meta, self.callable_records, self.notes)
         formals = list(meta.get("raw_arguments", meta.get("arguments", record.get("arguments", []))))
         provided = supplied or {}
@@ -1047,7 +1047,7 @@ class SourceProof:
         structural = (record.get('dependency_contract') == 'pylcm-declared-inputs/v1'
                       and not unresolved_specialization and not unresolved_inputs)
         fallback_names = effective if structural else input_names
-        fallback = _join(*(env[name] for name in fallback_names), *provided.values(), proved=structural)
+        fallback = _join(*(env[name] for name in fallback_names), *provided.values(), proved=structural)  # noqa: MOR001 - join unions read sets and checks all proofs
         if invalid_capture or self.callable_records.errors or meta.get("capture_status", "COMPLETE") != "COMPLETE":
             self.notes.add("original compact capture is incomplete or its identity changed")
             return _join(fallback, proved=False)
@@ -1059,7 +1059,7 @@ class SourceProof:
             return _join(fallback, proved=False)
         if native_inputs is not None:
             # The checked forwarder retains every operand and proves no value.
-            return _join(*(env[name] for name in native_inputs), *provided.values())
+            return _join(*(env[name] for name in native_inputs), *provided.values())  # noqa: MOR001 - join unions read sets and checks all proofs
         if meta.get('native_temporal_source') is not None:
             self.notes.add('native temporal input or source agreement is unavailable')
             return _join(fallback, proved=False)
@@ -1376,7 +1376,7 @@ class SourceProof:
                 if (allowed.get(canonical) == operation == 'asarray' and sealed
                         and len(args) == 1 and set(kwargs) <= {'dtype'}
                         and all(kw.arg is not None for kw in node.keywords)):
-                    return _join(*args, *kwargs.values())
+                    return _join(*args, *kwargs.values())  # noqa: MOR001 - join unions read sets and checks all proofs
                 numeric = {module + '.' + name: name for module in ('numpy', 'jax.numpy')
                            for name in ('maximum', 'minimum', 'exp', 'clip', 'stack', 'sum', 'log', 'sqrt')}
                 arity = {'maximum': 2, 'minimum': 2, 'exp': 1, 'clip': 3, 'stack': 1, 'sum': 1, 'log': 1, 'sqrt': 1}
@@ -1385,7 +1385,7 @@ class SourceProof:
                     axis = kwargs['axis'].value
                     if (axis is None or type(axis) is int
                             or (isinstance(axis, tuple) and all(type(item) is int for item in axis))):
-                        return _join(*args, *kwargs.values())
+                        return _join(*args, *kwargs.values())  # noqa: MOR001 - join unions read sets and checks all proofs
                 if (sealed and numeric.get(canonical) == operation and not kwargs and not unpacked
                         and len(args) == arity.get(operation)):
                     return _join(*args)
@@ -1409,8 +1409,8 @@ class SourceProof:
             self.notes.add("opaque call target " + ast.unparse(node.func))
             # Unknown helper may have captured dependencies. Its signature and
             # every original formal remain a conservative proof obligation.
-            return _join(*args, *kwargs.values(), *unpacked, *env.values(), proved=False)
-        return _join(*env.values(), proved=False)
+            return _join(*args, *kwargs.values(), *unpacked, *env.values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
+        return _join(*env.values(), proved=False)  # noqa: MOR001 - join unions read sets and checks all proofs
 
 
 def _pointer(value: Any, path: str) -> Any:
@@ -1780,7 +1780,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
                 if constant not in static or _digest(static[constant]) != _digest(value):
                     fail("unproved reconstruction constant", cell=cell_id, name=constant)
             _check_function_interfaces(cell, option, callbacks, domains, static, fail, unknown, captures)
-            stops = identity_stops(callbacks, [p["callback"] for p in state_projection.values() if p.get("kind") == "characteristic"])
+            stops = identity_stops(callbacks, [p["callback"] for p in state_projection.values() if p.get("kind") == "characteristic"])  # noqa: MOR002 - only the set of identity stops is consumed
             for consumer in cell.get("consumers", []):
                 for phase in (("solve", "simulation") if consumer.get("phase", "both") == "both" else (consumer["phase"],)):
                     required = facts.callback_reads(consumer.get("callback", ""), cell, phase, stops=stops)
@@ -1825,7 +1825,7 @@ def _check_semantics(original: dict, normalized: dict, analysis: dict, *, facts=
             source_option = option_index.get(source, {}).get(choices.get(source))
             if source_option is None: continue
             source_cell = cells[source]
-            stops = identity_stops(callbacks, [p["callback"] for p in source_option.get("state_projection", {}).values() if p.get("kind") == "characteristic"])
+            stops = identity_stops(callbacks, [p["callback"] for p in source_option.get("state_projection", {}).values() if p.get("kind") == "characteristic"])  # noqa: MOR002 - only the set of identity stops is consumed
             static = _static(source_cell, domains)
             static.update(source_option.get("constants", {}))
             available = set(source_option.get("states", {})) | set(source_option.get("actions", {}))
@@ -1947,7 +1947,7 @@ def _check_function_interfaces(cell, option, callbacks, domains, static, fail, u
             arguments = record.get("arguments", [])
             bound = record.get("bound_arguments", {})
             unused = record.get("unused_arguments", [])
-            categories = list(arguments) + list(bound) + list(unused)
+            categories = list(arguments) + list(bound) + list(unused)  # noqa: MOR002 - compared as a multiset of parameter names
             if sorted(categories) != sorted(formals) or len(categories) != len(set(categories)):
                 fail("reduced formal arguments do not partition original signature", cell=cell["id"], function=name)
             proved_static = dict(direct_static)
@@ -1984,7 +1984,7 @@ def _original_schedule(source, dates):
         return tag.split(".")[-1] if isinstance(tag, str) else ""
     def items(value):
         if isinstance(value, dict) and value.get("kind") == "mapping": return value.get("items", [])
-        return list(value.items()) if isinstance(value, dict) else []
+        return list(value.items()) if isinstance(value, dict) else []  # noqa: MOR002 - capture source entries at the serialization boundary
     def rational(value): return Fraction(str(_decode(value)))
     exact_dates = list(map(rational, dates))
     clock = "age" if source.get("ages") is not None else "period"
@@ -2077,7 +2077,7 @@ def _original_schedule(source, dates):
                     else: raise ValueError("Original numerical routing law lacks declared targets")
                 gate_map = _independent_gate_map(data, "gates", "arrivals")
             elif isinstance(entry, dict) and "kind" not in entry:
-                targets = [target for target, selector in entry.items() if selects(selector, period)]
+                targets = {target for target, selector in entry.items() if selects(selector, period)}
                 gate_map = {}
             else: raise ValueError("Unsupported original graph schedule declaration")
             for target in targets:
@@ -2100,10 +2100,13 @@ def _original_schedule(source, dates):
 
 
 def _independent_gate_map(payload, *keys):
-    pairs = [(target, value) for key in keys for target, value in payload.get(key, {}).items()]
-    if len({target for target, _ in pairs}) != len(pairs):
-        raise ValueError("Original target has conflicting gate/arrival declarations")
-    return dict(pairs)
+    gates = {}
+    for key in keys:
+        for target, value in payload.get(key, {}).items():
+            if target in gates:
+                raise ValueError("Original target has conflicting gate/arrival declarations")
+            gates[target] = value
+    return gates
 
 
 def _check_current_type_sources(original, fail):
@@ -2260,7 +2263,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
                 elif domains.get(phase_id, {}).get("original") != raw_fields.get(original_field): fail("original phase grid changed", domain=domain_id, phase=phase)
             inherited_grid = domains.get(domain.get('phase_domains', {}).get('simulation' if imputed else 'solve'))
         elif short(raw) == 'ConditionalAction':
-            bases = [candidate for candidate in domains.values() if candidate.get('original') == raw_fields.get('grid')]
+            bases = [candidate for candidate in domains.values() if candidate.get('original') == raw_fields.get('grid')]  # noqa: MOR002 - unique matching domain required
             if len(bases) != 1:
                 fail('original conditional action grid is not unique', domain=domain_id)
             else:
@@ -2369,7 +2372,12 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         if start_pairs is not None and cell.get("admissible_start") != ((period, regime) in start_pairs): fail("admissible original start changed", cell=cell["id"])
         if set(cell.get("states", {})) != set(declaration.get("states", {})): fail("original state axes omitted", cell=cell.get("id"))
         if set(cell.get("actions", {})) != set(declaration.get("actions", {})): fail("original action axes omitted", cell=cell.get("id"))
-        for kind in ("states", "actions"):
+        for kind, field in (("states", "state_order"), ("actions", "action_order")):
+            axes = set(declaration.get(kind, {}))
+            explicit = [axis for axis in declaration.get(field, ()) if axis in axes]
+            expected = explicit + sorted(axes.difference(explicit))
+            if len(expected) != len(axes) or cell.get(field) != expected:
+                fail("original axis order changed", cell=cell["id"], axis_kind=kind)
             for axis, domain_id in cell.get(kind, {}).items():
                 if domains.get(domain_id, {}).get("original") != declaration.get(kind, {}).get(axis): fail("cell domain is not its original declaration", cell=cell["id"], axis=axis)
         if set(cell.get("derived_categoricals", {})) != set(declaration.get("derived_categoricals", {})): fail("original derived category domain omitted", cell=cell["id"])
@@ -2413,7 +2421,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
             if phase == "simulation":
                 # Constraints are phase-invariant and reported outputs simulated.
                 expected_roots += [("feasible", phase, selected(value, phase, period))
-                                   for value in declaration.get("constraints", {}).values() if value is not None]
+                                   for key in sorted(declaration.get("constraints", {})) if (value := declaration["constraints"][key]) is not None]
                 expected_roots += [("reporting", phase, selected(declaration["functions"][name], phase, period))
                                    for name in declaration.get("output_only_functions", []) if name in declaration.get("functions", {})]
             # Each phase's choice prices that phase's variant of these roots.
@@ -2665,7 +2673,7 @@ def _check_capture(original: dict, normalized: dict, fail, unknown) -> None:
         native_law = fields(laws.get(cell["regime"]))
         declared_gates = _independent_gate_map(native_law, "gated_edges", "arrivals")
         gate_records = [(target_regime, side, selected(gate, side, cell["period"] + 1))
-                        for target_regime, gate in declared_gates.items() for side in ("solve", "simulation")]
+                        for target_regime, gate in sorted(declared_gates.items()) for side in ("solve", "simulation")]
         if original_schedule:
             gate_records += [(target, side, gate) for period, regime, target, side, gate in original_schedule[3] if period == cell["period"] and regime == cell["regime"]]
         for target_regime, gate_phase, gate in gate_records:

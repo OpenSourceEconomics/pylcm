@@ -14,10 +14,8 @@
   `key_by_names` from `_lcm.utils.containers`. The `mapping-order` hook
   (`tests/ci/mapping_order.py`) reports a mapping view feeding a splat, `tuple`,
   `list`, an array constructor or `enumerate` under `src/`; a deliberate one
-  carries `# noqa: MORxxx - <reason>`. In the files its `--iteration-files`
-  pattern in `.pre-commit-config.yaml` matches, it also reports a mapping iterated
-  directly (`tuple(m)`) and a generator or list comprehension over a view or a
-  mapping; add a file to the pattern once its findings are resolved
+  carries `# noqa: MORxxx - <reason>`. The same check covers direct iteration
+  and comprehensions over mappings and their views throughout the source tree.
 - Inside the engine (`src/_lcm`) an annotation names the concrete
   `frozendict[K, V]`; `Mapping` and `MutableMapping` stay in the public package
   `src/lcm`. The `engine-mapping-annotations` hook

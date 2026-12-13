@@ -213,10 +213,7 @@ repos:
         files: ^((src|tests|benchmarks)/.*\.py|docs/.*\.ipynb)$
         exclude: ^src/_lcm_regime_finder/
         require_serial: true
-      # One invocation sees every file, so its closing summary counts the whole run.
-      # Mappings iterated directly, and views iterated by a comprehension, are
-      # checked only in the files `--iteration-files` matches; add a file to it
-      # once its findings are resolved.
+      # Check direct iteration and comprehensions across the entire source tree.
       - id: mapping-order
         name: positions come from names, not a mapping's order
         entry: pixi run -e type-checking python -m tests.ci.mapping_order
@@ -224,7 +221,6 @@ repos:
           - --iteration-files=.*
         language: system
         files: ^src/.*\.py$
-        exclude: ^src/_lcm_regime_finder/
         require_serial: true
       # This check scans the whole engine.
       - id: engine-mapping-annotations

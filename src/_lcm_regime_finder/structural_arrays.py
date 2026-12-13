@@ -81,7 +81,7 @@ class NativeWriter(Writer):
     def stamp(self, value):
         if type(value) is TypeSource: return type_information(value.cls)
         if type(value) is frozendict:
-            return [(self.token(k), self.token(v)) for k, v in value.items()]
+            return [(self.token(k), self.token(v)) for k, v in value.items()]  # noqa: MOR002 - capture source entries at the serialization boundary
         if is_dataclass(value) and not isinstance(value, type) and type(value) is not BufferSource:
             return [(field.name, self.token(getattr(value, field.name))) for field in fields(value)]
         if type(value) is BufferSource:
@@ -105,7 +105,7 @@ class NativeWriter(Writer):
             self.records.append(None); self.active.add(id(value))
             self.watchers.append((value, self.stamp(value)))
             if type(value) is frozendict:
-                body = ['frozendict', [[self.visit(k), self.visit(v)] for k, v in value.items()]]
+                body = ['frozendict', [[self.visit(k), self.visit(v)] for k, v in value.items()]]  # noqa: MOR002 - capture source entries at the serialization boundary
             else:
                 authority = TypeSource(type(value))
                 info = type_information(type(value))

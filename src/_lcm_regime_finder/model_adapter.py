@@ -403,7 +403,7 @@ def _stage_channels(snapshot: dict, regimes: dict, nodes: dict) -> tuple[dict[st
     terminal = {name for name in regimes if not outgoing.get(name)}
     recurrences = {name: math.gcd(*(b - a for a, b in zip(admitted, admitted[1:])))
                    for name, admitted in nodes.items() if name not in terminal and len(admitted) >= 3}
-    nonunit = [step for step in recurrences.values() if step > 1]
+    nonunit = sorted(step for step in recurrences.values() if step > 1)
     cadence = math.gcd(*nonunit) if nonunit else 1
     if cadence <= 1:
         return {name: "main" for name in regimes}, 1
@@ -567,7 +567,7 @@ def adapt_snapshot(snapshot: dict[str, Any], *, name: str = "Constructed pylcm m
         discount_source = declaration.get("functions", {}).get("discount_factor")
         discount = {"opaque": "unchanged-original-discount", "reads": [],
                     "arguments": [expression(discount_source)] if discount_source is not None else []}
-        feasibility = [expression(c, predicate=True) for c in declaration.get("constraints", {}).values()]
+        feasibility = [expression(declaration["constraints"][key], predicate=True) for key in sorted(declaration.get("constraints", {}))]
         outputs = {key: expression(declaration["functions"][key]) for key in declaration.get("output_only_functions", [])
                    if key in declaration.get("functions", {})}
         for operator in ("koopmans_aggregator", "certainty_equivalent"):

@@ -156,7 +156,8 @@ class LayoutProblem:
 
     def __init__(self, declarations: Record, facts: Facts, limits: Mapping, guard: Callable[[], None]) -> None:
         self.facts, self.guard = facts, guard
-        self.cells = {c["id"]: c for c in facts.cells.values()}
+        self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
+        self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
         self.domains = facts.domains
         self.kinds = regime_kinds(declarations)
         self.dense = dense_regimes(self.kinds)
@@ -210,13 +211,13 @@ class LayoutProblem:
                     raise NotImplementedError(msg)
 
     def points(self, cid: str, ordinary: frozenset[str] = frozenset()) -> list[dict[str, int]]:
-        axes = [(n, c) for n, c in self.axes[cid].items() if n not in ordinary]
+        axes = [(n, c) for n, c in status_axes(self.facts, self.cells[cid]) if n not in ordinary]
         return [dict(zip([n for n, _ in axes], combo, strict=True)) for combo in product(*(c for _, c in axes))]
 
     def _kept_fibres(self) -> set[FibreKey]:
         """Fibres reachable from every point of the initial cells along links."""
-        frontier = [(cid, tuple(sorted(p.items()))) for cid, cell in self.cells.items()
-                    if cell.get("admissible_start") for p in self.points(cid)]
+        frontier = [(cid, tuple(sorted(p.items()))) for cid in self.cell_order
+                    if self.cells[cid].get("admissible_start") for p in self.points(cid)]
         kept = set(frontier)
         while frontier:
             self.guard()
@@ -357,7 +358,7 @@ class LayoutProblem:
         action_grids = {name: max(self._size(c["actions"][name]) for c in cells if name in c["actions"])
                         for name in sorted(actions)}
         # Members of one dense regime share their member axis (`regime_kinds`).
-        rows = prod([len(g) if isinstance(g, list) else g for g in grids.values()]) * member_count(cells[0])
+        rows = prod(len(g) if isinstance(g, list) else g for g in grids.values()) * member_count(cells[0])
         storage = len(periods) * rows
         # Infeasible values (Supplement :289-294) under the fill rule: at a member
         # without action j every value but the first is infeasible. A block in
@@ -447,7 +448,7 @@ class LayoutProblem:
         """
         total = 0
         for members in self.dense:
-            cells = [c for c in self.cells.values() if c["regime"] in members]
+            cells = [self.cells[cid] for cid in self.cell_order if self.cells[cid]["regime"] in members]
             rows = (len(members) if len(members) > 1 else 1) * member_count(cells[0])
             for kind in ("states", "actions"):
                 for name in sorted({n for c in cells for n in c[kind]}):

@@ -144,8 +144,8 @@ def _stages(problem, model):
         if len(roles) != 1:
             _stop('UNRESOLVED', 'stage_role_encoding',
                   'The inherited checker needs exactly one actor/information/order role per date; a role-indexed extension is required.',
-                  age=age, roles=list(roles.values()))
-        role = next(iter(roles.values()))
+                  age=age, roles=[roles[key] for key in sorted(roles)])
+        (role,) = roles.values()
         stages.append({'age': age, 'actor': role.get('actor', 'agent'),
                        'observations': role.get('observations', []),
                        'commitment': role.get('commitments', role.get('commitment', [])),

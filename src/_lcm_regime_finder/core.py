@@ -348,7 +348,7 @@ def prepare(problem):
     for e in edges:
         if e['offset'] == 0 and e['target'] not in successors[e['source']]:
             successors[e['source']].add(e['target']); indegree[e['target']] += 1
-    queue = [x for x, n in indegree.items() if n == 0]; visited = 0
+    queue = [x for x, n in indegree.items() if n == 0]; visited = 0  # noqa: MOR002 - only the number visited determines acyclicity
     while queue:
         x = queue.pop(); visited += 1
         for y in successors[x]:
@@ -441,7 +441,13 @@ def segment(problem, model, lane, start, stop, *, original=False):
     if type(unit) is not int or unit < 0: raise AdmissionError('boundary_unit must be a nonnegative integer')
     enumeration = len(ids)*ns*na
     boundary_rows = len(crossings)*ns*na
-    status_values=list({canonical(a['status']):a['status'] for a in atoms}.values())
+    status_values = []
+    seen_statuses = set()
+    for atom in atoms:
+        key = canonical(atom['status'])
+        if key not in seen_statuses:
+            status_values.append(atom['status'])
+            seen_statuses.add(key)
     solve_states=[x for x in state_axes if solve_axis(problem['states'][x])]
     simulation_states=[x for x in state_axes if not solve_axis(problem['states'][x])]
     return {'atoms':ids,'ages':sorted({a['age'] for a in atoms}), 'status':status_values[0] if len(status_values)==1 else None,
@@ -642,11 +648,11 @@ def find_regimes(problem, budget=None):
                 'lower_bound':[cost['work'],cost['blocks']] if complete else [0,0],
                 'gap':0 if complete else None,'incomplete_reason':None if complete else 'candidate or wall-time budget exhausted; original feasible incumbent retained',
                 'counterfactual_segments':[{**{k:e[k] for k in ['start','stop']},'lane':key,'cost':e['segment']['cost'],
-                    'allocated_state_axes':e['segment']['allocated_state_axes'],'allocated_action_axes':e['segment']['allocated_action_axes']} for key,entries in all_candidates.items() for e in entries],
+                    'allocated_state_axes':e['segment']['allocated_state_axes'],'allocated_action_axes':e['segment']['allocated_action_axes']} for key,entries in sorted(all_candidates.items()) for e in entries],
                 'rejected_segments':rejected},
             'certificate':{'version':1,'problem_sha256':digest(problem),'analysis_sha256':digest(public),
                 'complete':complete,'branch':branch,'potentials':potentials,'chosen_segments':chosen_indices,
-                'score':[cost['work'],cost['blocks']],'family_sha256':digest({key:[{'start':e['start'],'stop':e['stop'],'cost':e['segment']['cost']} for e in entries] for key,entries in all_candidates.items()})}})
+                'score':[cost['work'],cost['blocks']],'family_sha256':digest({key:[{'start':e['start'],'stop':e['stop'],'cost':e['segment']['cost']} for e in entries] for key,entries in sorted(all_candidates.items())})}})
         report['diagnostics']=_diagnostics(problem,model,chosen)
         if not complete: report['diagnostics'].append({'kind':'UNRESOLVED','reason':'Search budget exhausted','witness':{'segments_evaluated':count},'proposed_change':'rerun with larger explicit budget','validation_status':'incumbent_only'})
         report['layers']['efficiency']={'status':'PASS' if complete else 'UNRESOLVED','checks':count,'notes':['Cost is an explicit enumeration/dispatch proxy, not measured hardware speed or peak live memory.']}

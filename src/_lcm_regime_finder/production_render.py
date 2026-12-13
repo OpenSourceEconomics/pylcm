@@ -326,7 +326,7 @@ def render_markdown(result, *, _prepared_view=None):
     original = result.get("original_cost") or {}
     lines = ["# " + _md(view["name"]), "", _md(_headline(view)), "",
              "## Checks", ""]
-    lines += [f"- {_md(LAYER_NAMES.get(k, k))}: {_md(_status(v))}" for k, v in (result.get("layers") or {}).items()]
+    lines += [f"- {_md(LAYER_NAMES.get(k, k))}: {_md(_status(v))}" for k, v in sorted((result.get("layers") or {}).items())]
     lines += ["", "## Original model", "",
               f'Evaluations {_md(_number(original.get("work")))}, stored values {_md(_number(original.get("storage")))}, '
               f'regimes {_md(_number(original.get("clarity")))}.', "",
@@ -344,7 +344,7 @@ def render_markdown(result, *, _prepared_view=None):
 def render_html(result, *, _prepared_view=None):
     view = _prepared_view or _view(result)
     original = result.get("original_cost") or {}
-    layers = "".join(f"<li>{_h(LAYER_NAMES.get(k, k))}: {_badge(v)}</li>" for k, v in (result.get("layers") or {}).items())
+    layers = "".join(f"<li>{_h(LAYER_NAMES.get(k, k))}: {_badge(v)}</li>" for k, v in sorted((result.get("layers") or {}).items()))
     parts = [f'<main><p class="eyebrow">Regime layout analysis</p><h1>{_h(view["name"])}</h1>',
              f'<p class="lead">{_h(_headline(view))}</p><p>Status: {_badge(result.get("status"))}</p><ul>{layers}</ul>',
              '<section class="card"><h2>Original model</h2><div class="metrics">' +

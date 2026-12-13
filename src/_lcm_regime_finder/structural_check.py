@@ -82,8 +82,8 @@ def logical_observation(source, *, array_type=LogicalArray):
         seen[key] = index
         objects.append(None)
         kind = type(value)
-        if kind in (dict, frozendict): item = ['dict' if kind is dict else 'frozendict', [[walk(k), walk(v)] for k, v in value.items()]]
-        elif kind in (tuple, list): item = [kind.__name__, [walk(v) for v in value]]
+        if kind in (dict, frozendict): item = ['dict' if kind is dict else 'frozendict', [[walk(k), walk(v)] for k, v in value.items()]]  # noqa: MOR002 - capture source entries at the serialization boundary
+        elif kind in (tuple, list): item = [kind.__name__, [walk(v) for v in value]]  # noqa: MOR002 - branch accepts only sequences
         elif kind in (set, frozenset): item = [kind.__name__, [walk(v) for v in sorted(value, key=sort_key)]]
         elif kind is bytearray: item = ['bytearray', bytes(value).hex()]
         elif kind is array_type: item = ['array', walk(value.shape), value.dtype, value.order, walk(value.data)]

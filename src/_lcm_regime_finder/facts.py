@@ -386,7 +386,7 @@ class MetadataFacts:
             pending = dict(providers)
             for _ in range(len(pending) + 1):
                 changed = False
-                for name, cbid in list(pending.items()):
+                for name, cbid in pending.copy().items():
                     cb = self.callbacks[cbid]
                     if name in env:
                         pending.pop(name)
@@ -586,7 +586,8 @@ def status_axes(facts: Facts, cell: Record) -> tuple[tuple[str, tuple[int, ...]]
     period.
     """
     axes = []
-    for name, domain_id in cell["states"].items():
+    for name in cell.get("state_order", sorted(cell["states"])):
+        domain_id = cell["states"][name]
         if name in cell.get("renegotiated_states", ()):
             continue
         domain = facts.domains[domain_id]
@@ -841,7 +842,7 @@ def _cell_task(cid: str):
     positions = {id(r): i for i, r in enumerate(_WORKER.relations)}
     answers = [
         ((callback, cell, phase, stops, positions[relation] if relation is not None else None, fixed), reads)
-        for (callback, cell, phase, stops, relation, fixed), reads in _WORKER._cache.items()
+        for (callback, cell, phase, stops, relation, fixed), reads in _WORKER._cache.items()  # noqa: MOR002 - worker cache merged by full key
         if (callback, cell, phase, stops, relation, fixed) not in before
     ]
     return cid, _WORKER.constants[cid], _WORKER.forced[cid], _WORKER._static[cid], answers

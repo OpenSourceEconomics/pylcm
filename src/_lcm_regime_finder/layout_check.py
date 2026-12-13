@@ -28,14 +28,19 @@ type Fibre = tuple[str, Point]
 class _Model:
     def __init__(self, declarations: Record, facts: Facts) -> None:
         self.facts = facts
-        self.cells = {c["id"]: c for c in facts.cells.values()}
+        self.cell_order = tuple(cell["id"] for cell in declarations["cells"])
+        self.cells = {cid: facts.cells[cid] for cid in self.cell_order}
         self.domains = facts.domains
         self.axes = {cid: dict(status_axes(facts, c)) for cid, c in self.cells.items()}
         self.memo: dict = {}
 
     def dense(self) -> list[tuple[str, ...]]:
         regimes: dict[str, Record] = {}
-        for cell in self.cells.values():
+        order = []
+        for cid in self.cell_order:
+            cell = self.cells[cid]
+            if cell["regime"] not in regimes:
+                order.append(cell["regime"])
             ops = cell.get("operators", {})
             # Members in their order, the whole composition action and the Pareto
             # weight states with the nodes of their grids are part of a regime's
@@ -53,14 +58,14 @@ class _Model:
                 r["grids"].setdefault(a, set()).add(repr((self.domains[d].get("kind"), self.domains[d].get("values", d))))
         # An action that two nonterminal regimes of one kind declare on unequal
         # grids is part of the kind of every regime that has it.
-        living = [r for r in regimes.values() if not r["terminal"]]
+        living = [regimes[n] for n in order if not regimes[n]["terminal"]]
         unequal = [tuple((a, tuple(sorted(g))) for a, g in sorted(r["grids"].items())
                          if any(o["kind"] == r["kind"] and o["grids"].get(a, g) != g for o in living)) for r in living]
         for r, own in zip(living, unequal, strict=True):
             r["kind"] = repr((r["kind"], own))
-        out: list[tuple[str, ...]] = [(n,) for n, r in regimes.items() if r["terminal"]]
+        out: list[tuple[str, ...]] = [(n,) for n in order if regimes[n]["terminal"]]
         for kind in {r["kind"] for r in regimes.values() if not r["terminal"]}:
-            names = [n for n, r in regimes.items() if not r["terminal"] and r["kind"] == kind]
+            names = [n for n in order if not regimes[n]["terminal"] and regimes[n]["kind"] == kind]
             plain = sorted(n for n in names if regimes[n]["law"] is None)
             shocked = sorted(n for n in names if regimes[n]["law"] is not None)
             if plain and len(shocked) == 1 and not any(regimes[n]["choice"] for n in plain):
@@ -71,11 +76,13 @@ class _Model:
         return sorted(out)
 
     def points(self, cid: str, skip: frozenset[str] = frozenset()) -> list[Point]:
-        axes = sorted((n, c) for n, c in self.axes[cid].items() if n not in skip)
-        return [tuple(zip([n for n, _ in axes], combo, strict=True)) for combo in product(*(c for _, c in axes))]
+        axes = [(n, c) for n, c in status_axes(self.facts, self.cells[cid]) if n not in skip]
+        # Enumerate in layout order. Encode each named point in the same canonical
+        # form as the fibre keys read from the certificate.
+        return [tuple(sorted(zip([n for n, _ in axes], combo, strict=True))) for combo in product(*(c for _, c in axes))]
 
     def kept(self) -> set[Fibre]:
-        todo = [(cid, p) for cid, c in self.cells.items() if c.get("admissible_start") for p in self.points(cid)]
+        todo = [(cid, p) for cid in self.cell_order if self.cells[cid].get("admissible_start") for p in self.points(cid)]
         seen = set(todo)
         while todo:
             cid, point = todo.pop()
@@ -241,7 +248,7 @@ def check_layouts(declarations: Record, facts: Facts, result: Record, guard: Cal
         errors.append("original count differs from the model as written")
     ev0 = 0
     for members in dense:
-        member_cells = [c for c in model.cells.values() if c["regime"] in members]
+        member_cells = [model.cells[cid] for cid in model.cell_order if model.cells[cid]["regime"] in members]
         values: dict[str, set[str]] = {}
         sizes: dict[tuple[str, str], int] = {}
         for c in member_cells:

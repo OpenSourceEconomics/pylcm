@@ -262,7 +262,7 @@ def _advertised_signature_stamp(value):
         return ('signature', tuple(
             (name, parameter.kind.name, _live_token(parameter.default),
              _live_token(parameter.annotation))
-            for name, parameter in value.parameters.items()),
+            for name, parameter in value.parameters.items()),  # noqa: MOR002 - signature declares parameter order
             _live_token(value.return_annotation))
     return _live_token(value)
 
@@ -506,7 +506,7 @@ class CaptureSession:
             self.obligations.append('Capture incomplete; unexpanded records do not establish dependency absence')
         reverse = {ref: set() for ref in self.records}
         for owner, record in self.records.items():
-            pending = list(record.values())
+            pending = [record[k] for k in sorted(record)]
             while pending:
                 value = pending.pop()
                 if isinstance(value, list):
@@ -1004,7 +1004,7 @@ def _beartype_forwarding(value: object) -> tuple[types.FunctionType, inspect.Sig
                 if value.__globals__.get(name, getattr(builtins, name, None)) is not reference.__globals__.get(name, getattr(builtins, name, None)):
                     return None
         if receiver is not None:
-            parameters = list(signature.parameters.values())
+            parameters = list(signature.parameters.values())  # noqa: MOR002 - signature declares parameter order
             if not parameters or parameters[0].kind not in (parameters[0].POSITIONAL_ONLY, parameters[0].POSITIONAL_OR_KEYWORD):
                 return None
             signature = signature.replace(parameters=parameters[1:])
@@ -1050,7 +1050,7 @@ def _capture_record(value, normalize, session):
         # __wrapped__ advertises another callable's interface; it does not
         # change the wrapper's actual defaults or call behavior.
         signature = inspect.signature(value, follow_wrapped=False)
-        result['arguments'] = [name for name, parameter in signature.parameters.items()
+        result['arguments'] = [name for name, parameter in signature.parameters.items()  # noqa: MOR002 - signature declares parameter order
                                if parameter.kind not in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)]
         result['parameter_kinds'] = {name: parameter.kind.name for name, parameter in signature.parameters.items()}
         result['variadic'] = any(parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
@@ -1081,7 +1081,7 @@ def _capture_record(value, normalize, session):
     result['code_sha256'] = _code_digest(raw)
     try:
         raw_signature = inspect.signature(raw, follow_wrapped=False)
-        result['raw_arguments'] = list(raw_signature.parameters)
+        result['raw_arguments'] = list(raw_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in raw_signature.parameters.values()):
             result['variadic'] = True
     except (TypeError, ValueError):
@@ -1096,7 +1096,7 @@ def _capture_record(value, normalize, session):
     if declared is not None and declared.function is value and declared.signature is not None:
         result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
         result['physical_variadic'] = result['variadic']
-        result['arguments'] = [name for name, p in declared.signature.parameters.items()
+        result['arguments'] = [name for name, p in declared.signature.parameters.items()  # noqa: MOR002 - signature declares parameter order
                                if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
         result['parameter_kinds'] = {name: p.kind.name for name, p in declared.signature.parameters.items()}
         result['variadic'] = any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
@@ -1105,14 +1105,14 @@ def _capture_record(value, normalize, session):
     elif interface is not None:
         _, effective_signature = interface
         result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
-        result['arguments'] = list(effective_signature.parameters)
+        result['arguments'] = list(effective_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         result['parameter_kinds'] = {name: p.kind.name for name, p in effective_signature.parameters.items()}
         result['advertised_signature_origin'] = 'regenerated-beartype-wrapper/v1'
     elif temporal_interface is not None:
         effective_signature = temporal_interface[2]
         result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
         result['physical_variadic'] = result['variadic']
-        result['arguments'] = list(effective_signature.parameters)
+        result['arguments'] = list(effective_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         result['parameter_kinds'] = {name: p.kind.name for name, p in effective_signature.parameters.items()}
         result['variadic'] = False
         result['advertised_signature_origin'] = 'source-bound-native-temporal/v1'
@@ -1126,7 +1126,7 @@ def _capture_record(value, normalize, session):
                 for p in effective_signature.parameters.values())):
             result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
             result['physical_variadic'] = result['variadic']
-            result['arguments'] = list(effective_signature.parameters)
+            result['arguments'] = list(effective_signature.parameters)  # noqa: MOR002 - signature declares parameter order
             result['parameter_kinds'] = {name: p.kind.name for name, p in effective_signature.parameters.items()}
             result['variadic'] = False
             result['advertised_signature_origin'] = 'source-bound-native-wrapper/v1'
@@ -1205,7 +1205,7 @@ def _capture_record(value, normalize, session):
             result['bindings'][name] = result['bound_self']
         else:
             result['bindings'][name] = norm(item)
-    pending = list(result['bindings'].values())
+    pending = [result['bindings'][k] for k in sorted(result['bindings'])]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):

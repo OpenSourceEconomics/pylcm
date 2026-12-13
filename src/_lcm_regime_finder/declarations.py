@@ -57,7 +57,7 @@ def plain(value):
 
 def _items(value):
     if isinstance(value,dict) and value.get("kind")=="mapping": return value.get("items",[])
-    return list(value.items()) if isinstance(value,dict) else list(value or [])
+    return list(value.items()) if isinstance(value,dict) else list(value or [])  # noqa: MOR002 - capture source entries at the serialization boundary
 
 
 def _select(value, phase, period, age):
@@ -233,6 +233,9 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
     """
     if 'edges' not in source:raise DeclarationError('Pre-program spec needs original edges or an explicitly captured effective graph')
     phases={};laws={};gates={};n=len(times)
+    # Legacy JSON declarations can lack IDs. Canonicalize their labels on input.
+    ids = source.get("regime_names_to_ids") or {}
+    def priority(name):return (0,ids[name]) if name in ids else (1,name)
     for phase in ('solve','simulation'):
         edge_source=_select(source['edges'],phase,0,times[0])
         if not isinstance(edge_source,dict) or 'kind' in edge_source:raise DeclarationError('Phase edge declaration is not a mapping')
@@ -243,8 +246,8 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
                 ef=fields(edge);declared=ef.get('targets');gate_map=_transition_gates(ef,'gates','arrivals')
                 for period in range(n-1):
                     law=schedule_law(ef.get('law'),phase,period,times,coordinate_kind)
-                    named=[law] if isinstance(law,str) else list(law) if isinstance(law,dict) and 'kind' not in law else None
-                    targets=([t for t,sel in (declared or {}).items() if period in selector_periods(sel,times,coordinate_kind)] if declared is not None else named)
+                    named=[law] if isinstance(law,str) else sorted(law, key=priority) if isinstance(law,dict) and 'kind' not in law else None
+                    targets=([t for t in sorted(declared, key=priority) if period in selector_periods(declared[t],times,coordinate_kind)] if declared is not None else named)
                     if targets is None:
                         if law is None:targets=[]
                         else:raise DeclarationError('Vector/deterministic transition requires explicit target selectors')
@@ -253,7 +256,7 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
                     rows[period][name]=list(targets);laws[(phase,period,name)]=law;gates[(phase,period,name)]=gate_map
             elif isinstance(edge,dict) and 'kind' not in edge:
                 for period in range(n-1):
-                    targets=[t for t,sel in edge.items() if period in selector_periods(sel,times,coordinate_kind)]
+                    targets=[t for t in sorted(edge, key=priority) if period in selector_periods(edge[t],times,coordinate_kind)]
                     if len(targets)>1:raise DeclarationError('Multiple plain edges require an explicit original Transition law')
                     rows[period][name]=targets;laws[(phase,period,name)]=None
             else:raise DeclarationError('Unsupported edge declaration; supply its captured effective graph')
@@ -466,7 +469,7 @@ class ScalarSource:
                     # actual inputs, not every formal of the enclosing caller.
                     self.unresolved_calls.append('Opaque captured helper '+ast.unparse(node.func)+': '+str(error))
                     return {'opaque':digest({'target':target['identity_sha256'],'call':ast.dump(node)}),
-                            'reads':[], 'arguments':list(helper.env.values())+list(actual.values())}
+                            'reads':[], 'arguments':[helper.env[name] for name in names]+[helper.env[name] for name in sorted(set(helper.env).difference(names))]}
                 self.unresolved_calls.extend(helper.unresolved_calls)
                 return result
             raise DeclarationError("Call target lacks a proved identity-bound interpretation: "+ast.unparse(node.func))
@@ -861,8 +864,16 @@ def normalize_declarations(snapshot,production_contract=None):
         if cell['role'] is None:normal.obligation('role_timing_contract',path,'Actor/information/commitment/discount equivalence is not supplied; preserve original identity')
         axis_maps = {'states': {}, 'actions': {}}
         cell.update(axis_maps)
-        for kind in ('states','actions'):
-            for axis,value in declaration.get(kind,{}).items():
+        for kind, field in (('states','state_order'),('actions','action_order')):
+            entries = declaration.get(kind, {})
+            # Older input files omit the layout and global declarations can add axes.
+            explicit = [axis for axis in declaration.get(field, ()) if axis in entries]
+            if len(set(explicit)) != len(explicit):
+                raise DeclarationError('Duplicate axis in '+field)
+            ordered_axes: list[str] = [*explicit, *sorted(set(entries).difference(explicit))]
+            cell[field] = ordered_axes
+            for axis in ordered_axes:
+                value = entries[axis]
                 axis_maps[kind][axis]=normal.domain(value,pointer(pointer(fp,kind),axis),period)
                 domain=normal.domains[axis_maps[kind][axis]]
                 if isinstance(domain.get('codes'),list) and isinstance(domain.get('values'),list):
@@ -1041,7 +1052,10 @@ def normalize_declarations(snapshot,production_contract=None):
                 target_states = by_id[target_id]['states']
                 if not isinstance(target_states, dict):
                     raise DeclarationError('Target state domains must be a mapping')
-                target_axes=[axis for axis,did in target_states.items() if phase!='solve' or normal.domains[did].get('solve_axis',True)]
+                axis_order = by_id[target_id]['state_order']
+                if not isinstance(axis_order, list) or not all(isinstance(axis, str) for axis in axis_order):
+                    raise DeclarationError('Target state layout must contain state names')
+                target_axes=[axis for axis in axis_order if axis in target_states and (phase!='solve' or normal.domains[target_states[axis]].get('solve_axis',True))]
                 for axis in target_axes:
                     if axis in produced:continue
                     value=_select(declaration.get('state_transitions',{}).get(axis),phase,period,date)

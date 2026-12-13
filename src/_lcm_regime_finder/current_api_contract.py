@@ -773,11 +773,11 @@ def inspect_temporal_input_authority(
         target_signature, signature = inspect.signature(target), inspect.signature(value)
         if type(target_signature) is not Signature or type(signature) is not Signature:
             return None
-        target_names = tuple(target_signature.parameters)
+        target_names = tuple(target_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         exposed = (*target_names, 'period') if 'period' not in target_names else target_names
         if (any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) or p.default is not p.empty
                 for p in target_signature.parameters.values())
-                or parameters != exposed or tuple(signature.parameters) != exposed
+                or parameters != exposed or tuple(signature.parameters) != exposed  # noqa: MOR002 - signature declares parameter order
                 or any(p.kind != p.KEYWORD_ONLY or p.default is not p.empty for p in signature.parameters.values())
                 or closure['passes_period'] != ('period' in target_names)
                 or not set(names) <= set(target_names) or set(names) & {'age', 'period'}):

@@ -118,7 +118,7 @@ def _normalize(value: Any, *, depth: int = 0, seen: frozenset[int] = frozenset()
         if all(isinstance(k, str) for k in value):
             return {k: normalize(v, depth=depth + 1, seen=visited) for k, v in value.items()}
         return {"kind": "mapping", "items": [[normalize(k, depth=depth + 1, seen=visited),
-                                                 normalize(v, depth=depth + 1, seen=visited)] for k, v in value.items()]}
+                                                 normalize(v, depth=depth + 1, seen=visited)] for k, v in value.items()]}  # noqa: MOR002 - capture source entries at the serialization boundary
     if isinstance(value, (tuple, list, set, frozenset)):
         result = [normalize(v, depth=depth + 1, seen=visited) for v in value]
         if isinstance(value, (set, frozenset)):
@@ -344,7 +344,7 @@ def read_model(model: Any, *, checkpoint=None, capture_limits=None, structural_s
     result["specialization_execution"] = "NOT_RUN; cached native period functions inspected; absent construction products remain unresolved"
     result["test_defined_callbacks"] = [
         {"file": record["source_file"], "qualname": record.get("qualname"), "sha256": record.get("source_sha256")}
-        for record in session.records.values() if "/tests/" in (record.get("source_file") or "")]
+        for key in sorted(session.records) for record in (session.records[key],) if "/tests/" in (record.get("source_file") or "")]
     if checkpoint is not None:
         checkpoint({"stage": "capture_complete" if capture_report["status"] == "COMPLETE" else "capture_incomplete",
                     "capture_report": result["capture_report"],

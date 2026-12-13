@@ -578,7 +578,9 @@ class CallbackAnalysis:
             temporary.lineno = fn.node.lineno; temporary.end_lineno = fn.node.end_lineno
             # Expand the local bindings for the opaque dependency calculation.
             temporary.body = [ast.Assign(targets=[ast.Name(id=k, ctx=ast.Store())], value=v)
-                              for k, v in local.items()] + temporary.body
+                              for stmt in _body_without_docstring(fn.node) if isinstance(stmt, ast.Assign)
+                              for target in stmt.targets if target.id in local
+                              for k, v in ((target.id, local[target.id]),)] + temporary.body
             key = (str(fn.module.path), temporary.name)
             old = self.dependency_cache.pop(key, None)
             result = self.opaque(Function(fn.module, temporary))
@@ -719,7 +721,8 @@ def adapt_source(source_path, config=None, *, reads=None):
                 nxt = (age_list[i+1], target)
                 if nxt not in source_nodes: source_nodes.add(nxt); todo.append(nxt)
     overlapping = any(sum((tick, name) in source_nodes for name in regimes)>1 for tick in age_list)
-    modes = {name:i for i,name in enumerate(regimes)} if overlapping else {}
+    # Assign stable IDs when importing source without runtime regime IDs.
+    modes = {name:i for i,name in enumerate(sorted(regimes))} if overlapping else {}
     states, actions, programs = {}, {}, []
     external_parameters = {}
     for name, declaration in regimes.items():
@@ -780,7 +783,7 @@ def adapt_source(source_path, config=None, *, reads=None):
                    "role": {"actor": "individual", "observations": ["beginning-of-stage information"],
                             "commitments": ["current action before next-state draws"], "discount_boundary": "one source period"},
                    "reward": reward, "discount": "discount_factor",
-                   "feasible": [analysis.predicate(v) for v in constraints.values()] or "True",
+                   "feasible": [analysis.predicate(constraints[key]) for key in sorted(constraints)] or "True",
                    "terminal": terminal, "terminal_payoff": reward if terminal else "0",
                    "transitions": rows, "outputs": {}, "allocation": "per_block",
                    "source_anchor": module.anchor(declaration.node)}
@@ -829,7 +832,7 @@ def adapt_source(source_path, config=None, *, reads=None):
                    "Overlapping original source modes form a fixed observed status family; cross-mode coalescing is outside this adapter's class."],
                 "no_oracle_inputs":True}}
     result["source_adapter"]["unsupported"] = list(result["source_adapter"]["limitations"])
-    if overlapping: result["status_axes"] = {"source_mode":list(modes.values())}
+    if overlapping: result["status_axes"] = {"source_mode":list(range(len(modes)))}
     result["source_adapter"]["mode_labels"] = {str(v):k for k,v in modes.items()}
     return result
 

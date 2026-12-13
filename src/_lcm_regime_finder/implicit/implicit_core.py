@@ -90,7 +90,7 @@ def pack(value: object) -> JSONValue:
             children.sort(key=lambda x: json.dumps(x, sort_keys=True))
         return [type(value).__name__, children]
     if isinstance(value, dict):
-        return ["dict", [[pack(k), pack(v)] for k, v in value.items()]]
+        return ["dict", [[pack(k), pack(v)] for k, v in value.items()]]  # noqa: MOR002 - capture source entries at the serialization boundary
     if type(value) in (Unknown, Failure, Eval, ReadCertificate, Support):
         return [
             type(value).__name__,
